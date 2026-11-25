@@ -9,6 +9,7 @@ import {
 } from '@spotlight/api-client';
 import { CardConfigurator } from '@/features/cards/components/card-configurator';
 import {
+  GRADING_REVEAL_MS,
   GradingAnalysisSheet,
   clearGradingAnalysisCache,
 } from '@/features/cards/components/grading-analysis-sheet';
@@ -42,6 +43,8 @@ function renderSheet(
       setName="Paldea Evolved"
       variant="Holofoil"
       visible={visible}
+      // The calculating beat + count-up have their own test below.
+      animated={false}
       {...props}
     />
   );
@@ -68,16 +71,36 @@ describe('GradingAnalysisSheet', () => {
     jest.clearAllMocks();
   });
 
-  it('shows the loading state while the analysis is on its way', async () => {
+  it('shows the calculating steps while the analysis is on its way', async () => {
     let resolve: (value: CardGradingAnalysis | null) => void = () => {};
     renderSheet(() => new Promise((done) => { resolve = done; }));
 
     expect(screen.getByText('✦ Worth grading?')).toBeTruthy();
-    expect(screen.getByTestId('grading-analysis-sheet-loading')).toHaveTextContent('Analyzing…');
-    expect(screen.getByTestId('grading-analysis-sheet-skeleton')).toBeTruthy();
+    expect(screen.getByTestId('grading-analysis-sheet-calculating')).toBeTruthy();
+    expect(screen.getByText('Pulling PSA 10 sales…')).toBeTruthy();
 
     await act(async () => resolve(mockCardGradingAnalysis));
-    expect(screen.queryByTestId('grading-analysis-sheet-loading')).toBeNull();
+    expect(screen.queryByTestId('grading-analysis-sheet-calculating')).toBeNull();
+  });
+
+  it('animated: holds the reveal for the calculating beat, then counts the number up', async () => {
+    jest.useFakeTimers();
+    try {
+      renderSheet(async () => mockCardGradingAnalysis, { animated: true });
+      await act(async () => {});
+      // The data is already here, but the steps still run.
+      expect(screen.getByTestId('grading-analysis-sheet-calculating')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(600));
+      expect(screen.getByText('Checking the raw price…')).toBeTruthy();
+
+      act(() => jest.advanceTimersByTime(GRADING_REVEAL_MS));
+      expect(screen.queryByTestId('grading-analysis-sheet-calculating')).toBeNull();
+      expect(screen.getByTestId('grading-analysis-sheet-hero')).not.toHaveTextContent('+$233');
+      act(() => jest.advanceTimersByTime(1000));
+      expect(screen.getByTestId('grading-analysis-sheet-hero')).toHaveTextContent('+$233');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('leads with one big number: the best grade over selling raw, then the catch', async () => {
@@ -108,19 +131,16 @@ describe('GradingAnalysisSheet', () => {
     expect(screen.getByTestId('grading-analysis-sheet-hero-caption')).toHaveTextContent('even at a PSA 10');
   });
 
-  it('"How we got this" opens the summary, ✓/✗ outcomes, the raw reference and the costs', async () => {
+  it('"How we got this" is a 4-line receipt', async () => {
     renderSheet(async () => mockCardGradingAnalysis);
     fireEvent.press(await screen.findByTestId('grading-analysis-sheet-details-toggle'));
 
-    expect(screen.getByTestId('grading-analysis-sheet-summary')).toHaveTextContent(mockCardGradingAnalysis.summary);
-    expect(screen.getByTestId('grading-analysis-sheet-outcome-10')).toHaveTextContent(/PSA 10\$310 → you keep ~\$275✓/);
-    expect(screen.getByTestId('grading-analysis-sheet-outcome-9-mark')).toHaveTextContent('✓');
-    expect(screen.getByTestId('grading-analysis-sheet-outcome-8-mark')).toHaveTextContent('✗');
-    expect(screen.getByTestId('grading-analysis-sheet-raw')).toHaveTextContent('Raw NM$42');
-    expect(screen.getByTestId('grading-analysis-sheet-costs'))
-      .toHaveTextContent('Value Bulk · $24.99 + ~$10 shipping · ~65 business days');
+    expect(screen.getByTestId('grading-analysis-sheet-receipt-graded')).toHaveTextContent('PSA 10 sells for$310');
+    expect(screen.getByTestId('grading-analysis-sheet-receipt-raw')).toHaveTextContent('Instead of selling raw−$42');
+    expect(screen.getByTestId('grading-analysis-sheet-receipt-cost')).toHaveTextContent('Grading + shipping−$35');
+    expect(screen.getByTestId('grading-analysis-sheet-receipt-total')).toHaveTextContent('You make+$233');
     expect(screen.getByTestId('grading-analysis-sheet-fees-caption'))
-      .toHaveTextContent('Fees: PSA, as of Nov 1, 2026 · estimates, not a guarantee');
+      .toHaveTextContent('Estimates from recent sales · PSA fees as of Nov 1, 2026');
   });
 
   it('says so when there are not enough PSA sales (204)', async () => {

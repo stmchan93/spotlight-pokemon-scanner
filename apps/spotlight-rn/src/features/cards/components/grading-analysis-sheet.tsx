@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
@@ -13,17 +13,17 @@ import {
   Button,
   SheetHeader,
   SheetSurface,
-  SkeletonBlock,
   Text,
   borderWidths,
+  radii,
   layout,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
+import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { assistantHref } from '@/features/assistant/assistant-route';
-import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -112,60 +112,80 @@ type GradingAnalysisSheetProps = {
   setName: string;
   cardNumber: string;
   testID?: string;
+  /** The calculating beat + count-up. Off under Reduce Motion (and in tests). */
+  animated?: boolean;
 };
 
-function ShimmerSkeleton({ testID }: { testID: string }) {
-  const theme = useSpotlightTheme();
-  const reduceMotion = useReduceMotion();
-  const opacity = useRef(new Animated.Value(1)).current;
+// The "calculating" beat before the reveal (owner, 2026-11-25): real work is
+// usually instant (cached), so the steps run for at least this long.
+const CALCULATING_STEPS = [
+  'Pulling PSA 10 sales…',
+  'Checking the raw price…',
+  'Adding PSA fees and shipping…',
+  'Running the numbers…',
+];
+const STEP_MS = 550;
+export const GRADING_REVEAL_MS = CALCULATING_STEPS.length * STEP_MS;
+const COUNT_UP_MS = 900;
 
+function CalculatingSteps({ testID }: { testID: string }) {
+  const [step, setStep] = useState(0);
   useEffect(() => {
-    if (reduceMotion) {
-      return undefined;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.45, duration: 700, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 1, duration: 700, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [opacity, reduceMotion]);
-
+    const timer = setInterval(() => setStep((index) => Math.min(index + 1, CALCULATING_STEPS.length - 1)), STEP_MS);
+    return () => clearInterval(timer);
+  }, []);
   return (
-    <Animated.View style={[styles.skeleton, { opacity }]} testID={testID}>
-      <SkeletonBlock height={22} radius={theme.radii.xs} width="60%" />
-      <SkeletonBlock height={14} radius={theme.radii.xs} />
-      <SkeletonBlock height={14} radius={theme.radii.xs} width="85%" />
-      <SkeletonBlock height={44} radius={theme.radii.sm} />
-      <SkeletonBlock height={44} radius={theme.radii.sm} />
-    </Animated.View>
+    <View style={styles.calculating} testID={testID}>
+      <EkalightAiFlare size={36} />
+      <AssistantThinkingIndicator label={CALCULATING_STEPS[step]} style={styles.calculatingStep} testID={`${testID}-step`} />
+    </View>
   );
 }
 
-function OutcomeRow({ outcome, testID }: { outcome: CardGradingOutcome; testID: string }) {
+/** Counts 0 → `target` with an ease-out; `target` straight away when not animated. */
+function useCountUp(target: number, animated: boolean) {
+  const [value, setValue] = useState(animated ? 0 : target);
+  useEffect(() => {
+    if (!animated) {
+      setValue(target);
+      return undefined;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const progress = Math.min((Date.now() - start) / COUNT_UP_MS, 1);
+      setValue(target * (1 - (1 - progress) ** 3));
+      if (progress >= 1) {
+        clearInterval(timer);
+      }
+    }, 16);
+    return () => clearInterval(timer);
+  }, [animated, target]);
+  return value;
+}
+
+function ReceiptRow({ label, value, strong, testID }: { label: string; value: string; strong?: boolean; testID: string }) {
   const theme = useSpotlightTheme();
-  const good = outcome.gainVsRawUsd > 0;
-  const keep = outcome.netUsd >= 0
-    ? `you keep ~${usd(outcome.netUsd)}`
-    : `you lose ~${usd(Math.abs(outcome.netUsd))}`;
+  const role = strong ? theme.typography.label : theme.typography.body;
   return (
-    <View style={[styles.row, { borderColor: theme.colors.gray100 }]} testID={testID}>
-      <Text style={[theme.typography.label, styles.rowGrade, { color: theme.colors.gray900 }]}>
-        {`PSA ${outcome.grade}`}
-      </Text>
-      <Text numberOfLines={1} style={[theme.typography.body, styles.rowMiddle, { color: theme.colors.gray900 }]}>
-        {`${usd(outcome.priceUsd)} → ${keep}`}
-      </Text>
-      <Text
-        accessibilityLabel={good ? 'Beats selling raw' : 'Worse than selling raw'}
-        style={[theme.typography.label, { color: good ? theme.colors.green500 : theme.colors.red500 }]}
-        testID={`${testID}-mark`}
-      >
-        {good ? '✓' : '✗'}
-      </Text>
+    <View style={styles.receiptRow} testID={testID}>
+      <Text style={[role, styles.receiptLabel, { color: theme.colors.gray900 }]}>{label}</Text>
+      <Text style={[role, { color: theme.colors.gray900 }]}>{value}</Text>
     </View>
+  );
+}
+
+function HeroNumber({ value, animated, testID }: { value: number; animated: boolean; testID: string }) {
+  const theme = useSpotlightTheme();
+  const shown = useCountUp(Math.round(value), animated);
+  return (
+    <Text
+      adjustsFontSizeToFit
+      numberOfLines={1}
+      style={[theme.typography.heroNumber, { color: value > 0 ? theme.colors.green500 : theme.colors.red500 }]}
+      testID={testID}
+    >
+      {signedUsd(Math.abs(value) >= 10 ? Math.round(shown) : value)}
+    </Text>
   );
 }
 
@@ -180,6 +200,7 @@ export function GradingAnalysisSheet({
   setName,
   cardNumber,
   testID = 'grading-analysis-sheet',
+  animated = true,
 }: GradingAnalysisSheetProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
@@ -187,6 +208,19 @@ export function GradingAnalysisSheet({
   const { spotlightRepository } = useAppServices();
   const [state, setState] = useState<SheetState>({ kind: 'loading' });
   const [showDetails, setShowDetails] = useState(false);
+  const reduceMotion = useReduceMotion();
+  const theatrics = animated && !reduceMotion;
+  // The reveal waits for the data AND the calculating beat.
+  const [beatDone, setBeatDone] = useState(!theatrics);
+  useEffect(() => {
+    if (!visible || !theatrics) {
+      setBeatDone(true);
+      return undefined;
+    }
+    setBeatDone(false);
+    const timer = setTimeout(() => setBeatDone(true), GRADING_REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, [theatrics, visible]);
   const requestRef = useRef(0);
 
   const load = useCallback((force: boolean) => {
@@ -258,16 +292,10 @@ export function GradingAnalysisSheet({
   }
 
   const renderBody = () => {
+    if (state.kind === 'loading' || (state.kind === 'result' && !beatDone)) {
+      return <CalculatingSteps testID={`${testID}-calculating`} />;
+    }
     switch (state.kind) {
-      case 'loading':
-        return (
-          <View style={styles.block}>
-            <Text style={[theme.typography.body, { color: theme.colors.gray600 }]} testID={`${testID}-loading`}>
-              Analyzing…
-            </Text>
-            <ShimmerSkeleton testID={`${testID}-skeleton`} />
-          </View>
-        );
       case 'error':
         return (
           <View style={styles.block} testID={`${testID}-error`}>
@@ -292,12 +320,6 @@ export function GradingAnalysisSheet({
         );
       case 'result': {
         const { analysis } = state;
-        const costs = [
-          analysis.tier.name,
-          // The fee is PSA's exact price; shipping is an estimate.
-          `${formatCurrency(analysis.tier.feeUsd)} + ~${usd(analysis.shippingUsd)} shipping`,
-          analysis.tier.turnaroundText,
-        ].filter(Boolean).join(' · ');
         const feesAsOf = shortDate(analysis.feesAsOf);
         const hero = heroFor(analysis);
         return (
@@ -309,17 +331,7 @@ export function GradingAnalysisSheet({
                 accessible
                 style={styles.hero}
               >
-                <Text
-                  adjustsFontSizeToFit
-                  numberOfLines={1}
-                  style={[
-                    theme.typography.heroNumber,
-                    { color: hero.best.gainVsRawUsd > 0 ? theme.colors.green500 : theme.colors.red500 },
-                  ]}
-                  testID={`${testID}-hero`}
-                >
-                  {signedUsd(hero.best.gainVsRawUsd)}
-                </Text>
+                <HeroNumber animated={theatrics} testID={`${testID}-hero`} value={hero.best.gainVsRawUsd} />
                 <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-hero-caption`}>
                   {hero.caption}
                 </Text>
@@ -328,44 +340,31 @@ export function GradingAnalysisSheet({
                 </Text>
               </View>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: showDetails }}
-              hitSlop={8}
-              onPress={() => setShowDetails((open) => !open)}
-              style={styles.detailsToggle}
-              testID={`${testID}-details-toggle`}
-            >
-              <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>
-                {showDetails ? 'Hide details' : 'How we got this ›'}
-              </Text>
-            </Pressable>
-            {showDetails ? (
-              <View style={styles.block} testID={`${testID}-details`}>
-                {analysis.summary ? (
-                  <Text style={[theme.typography.body, { color: theme.colors.textSecondary }]} testID={`${testID}-summary`}>
-                    {analysis.summary}
-                  </Text>
-                ) : null}
-                <View>
-                  {analysis.outcomes.map((outcome) => (
-                    <OutcomeRow key={outcome.grade} outcome={outcome} testID={`${testID}-outcome-${outcome.grade}`} />
-                  ))}
-                  <View style={[styles.row, { borderColor: theme.colors.gray100 }]} testID={`${testID}-raw`}>
-                    <Text style={[theme.typography.label, styles.rowGrade, { color: theme.colors.gray600 }]}>Raw NM</Text>
-                    <Text style={[theme.typography.body, styles.rowMiddle, { color: theme.colors.gray600 }]}>
-                      {usd(analysis.rawPriceUsd)}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.costs}>
-                  <Text style={[theme.typography.caption, { color: theme.colors.gray900 }]} testID={`${testID}-costs`}>
-                    {costs}
-                  </Text>
-                  <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-fees-caption`}>
-                    {`Fees: PSA${feesAsOf ? `, as of ${feesAsOf}` : ''} · estimates, not a guarantee`}
-                  </Text>
-                </View>
+            {hero ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showDetails }}
+                hitSlop={8}
+                onPress={() => setShowDetails((open) => !open)}
+                style={styles.detailsToggle}
+                testID={`${testID}-details-toggle`}
+              >
+                <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>
+                  {showDetails ? 'Hide' : 'How we got this ›'}
+                </Text>
+              </Pressable>
+            ) : null}
+            {hero && showDetails ? (
+              // The whole math as a 4-line receipt.
+              <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]} testID={`${testID}-details`}>
+                <ReceiptRow label={`PSA ${hero.best.grade} sells for`} testID={`${testID}-receipt-graded`} value={usd(hero.best.priceUsd)} />
+                <ReceiptRow label="Instead of selling raw" testID={`${testID}-receipt-raw`} value={`−${usd(analysis.rawPriceUsd)}`} />
+                <ReceiptRow label="Grading + shipping" testID={`${testID}-receipt-cost`} value={`−${usd(analysis.totalCostUsd)}`} />
+                <View style={[styles.receiptRule, { backgroundColor: theme.colors.gray200 }]} />
+                <ReceiptRow label="You make" strong testID={`${testID}-receipt-total`} value={signedUsd(hero.best.gainVsRawUsd)} />
+                <Text style={[theme.typography.overline, styles.receiptNote, { color: theme.colors.gray600 }]} testID={`${testID}-fees-caption`}>
+                  {`Estimates from recent sales${feesAsOf ? ` · PSA fees as of ${feesAsOf}` : ''}`}
+                </Text>
               </View>
             ) : null}
           </View>
@@ -425,9 +424,6 @@ const styles = StyleSheet.create({
   catchLine: {
     marginTop: spacing.xxs,
   },
-  costs: {
-    gap: spacing.xxxs,
-  },
   detailsToggle: {
     alignSelf: 'center',
     paddingVertical: spacing.xxs,
@@ -440,18 +436,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.pageGutter,
     paddingTop: spacing.md,
   },
-  row: {
-    alignItems: 'center',
-    borderBottomWidth: borderWidths.ruleSnapped,
-    flexDirection: 'row',
-    gap: spacing.xs,
-    paddingVertical: spacing.xs,
+  receipt: {
+    borderCurve: 'continuous',
+    borderRadius: radii.sm,
+    gap: spacing.xxs,
+    padding: spacing.sm,
   },
-  rowGrade: {
-    width: 64,
-  },
-  rowMiddle: {
+  receiptLabel: {
     flex: 1,
+  },
+  receiptNote: {
+    marginTop: spacing.xxs,
+  },
+  receiptRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  receiptRule: {
+    height: borderWidths.ruleSnapped,
   },
   sheet: {
     bottom: 0,
@@ -460,7 +462,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 0,
   },
-  skeleton: {
-    gap: spacing.xxs,
+  calculatingStep: {
+    alignSelf: 'center',
+  },
+  calculating: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
   },
 });

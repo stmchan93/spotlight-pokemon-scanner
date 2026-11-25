@@ -57,7 +57,8 @@ describe('card detail "Worth grading?"', () => {
     fireEvent.press(await screen.findByTestId('detail-configurator-variant-raw'));
     fireEvent.press(screen.getByTestId('detail-worth-grading'));
 
-    expect(await screen.findByTestId('detail-grading-sheet-hero')).toHaveTextContent('+$38');
+    // The real sheet plays its calculating beat (~2s) and count-up first.
+    await waitFor(() => expect(screen.getByTestId('detail-grading-sheet-hero')).toHaveTextContent('+$38'), { timeout: 5000 });
     expect(getCardGradingAnalysis).toHaveBeenCalledWith({ cardId: 'sm7-1', variant: 'Raw', grader: 'PSA' });
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_analysis_opened', { cardId: 'sm7-1', game: 'pokemon' });
   });

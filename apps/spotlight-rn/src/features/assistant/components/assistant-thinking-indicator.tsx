@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -29,7 +29,16 @@ function Dot({ progress, color }: { progress: SharedValue<number>; color: string
 }
 
 /** The assistant's "typing" row: three pulsing dots and a short status line. Static under Reduce Motion. */
-export function AssistantThinkingIndicator({ label, testID }: { label: string; testID?: string }) {
+export function AssistantThinkingIndicator({
+  label,
+  style,
+  testID,
+}: {
+  label: string;
+  /** Placement override; the row hugs the leading edge by default. */
+  style?: StyleProp<ViewStyle>;
+  testID?: string;
+}) {
   const theme = useSpotlightTheme();
   const reduceMotion = useReduceMotion();
   const first = useSharedValue(0);
@@ -62,7 +71,7 @@ export function AssistantThinkingIndicator({ label, testID }: { label: string; t
       accessibilityLabel={label}
       accessibilityLiveRegion="polite"
       accessible
-      style={styles.row}
+      style={[styles.row, style]}
       testID={testID}
     >
       <View style={styles.dots}>
