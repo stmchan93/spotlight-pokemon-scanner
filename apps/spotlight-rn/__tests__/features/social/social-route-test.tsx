@@ -69,7 +69,8 @@ describe('Social route', () => {
     expect(screen.queryByTestId('feed-tabs-tab-yourPosts')).toBeNull();
     expect(screen.queryByTestId('feed-events-tabs')).toBeNull();
     expect(screen.queryByTestId(`event-card-${upcomingFeatured.id}-save`)).toBeNull();
-    expect(screen.getByTestId('feed-events-title').props.children).toBe('UPCOMING SPOTLIGHT EVENTS');
+    expect(screen.getByTestId('feed-events-filter-location')).toBeTruthy();
+    expect(screen.queryByTestId('feed-events-filter-past')).toBeNull();
     expect(fetchGlobalFeedItems).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
   });

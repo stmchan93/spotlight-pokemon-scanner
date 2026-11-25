@@ -102,7 +102,7 @@ export const SOCIAL_TAB_ORDER: readonly SocialTab[] = ['forYou', 'news', 'yourPo
 const SOCIAL_TABS: readonly PageTab<SocialTab>[] = [
   { value: 'forYou', label: 'For you' },
   { value: 'news', label: 'News' },
-  { value: 'yourPosts', label: 'Post' },
+  { value: 'yourPosts', label: 'Your posts' },
   { value: 'events', label: 'Events' },
 ];
 /** Guests get EVENTS only: the other pages read RLS-scoped data (posts, reactions) a guest has none of. */

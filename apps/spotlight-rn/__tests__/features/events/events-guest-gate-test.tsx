@@ -226,36 +226,35 @@ describe('guest on the Events list', () => {
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 
-  it('shows only the upcoming list: no search, share, Saved/Past tabs or hearts', async () => {
+  it('shows only the upcoming list: no search, share, SAVED/PAST EVENTS chips or hearts', async () => {
     renderList();
     expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
-    expect(screen.getByTestId('events-title').props.children).toBe('UPCOMING SPOTLIGHT EVENTS');
+    expect(screen.getByTestId('events-filter-location')).toBeTruthy();
+    expect(screen.getByTestId('events-filter-date')).toBeTruthy();
     for (const id of [
       `event-card-${upcomingFeatured.id}-save`,
       'events-menu',
       'events-search',
       'events-share',
       'events-actions',
-      'events-tabs',
-      'events-tabs-tab-tickets',
-      'events-tabs-tab-saved',
-      'events-tabs-tab-past',
+      'events-filter-saved',
+      'events-filter-past',
     ]) {
       expect(screen.queryByTestId(id)).toBeNull();
     }
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('signed in: tabs and the heart work', async () => {
+  it('signed in: SAVED, PAST EVENTS and the heart work', async () => {
     mockIsGuest = false;
     renderList();
     fireEvent.press(await screen.findByTestId(`event-card-${upcomingFeatured.id}-save`));
     await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalled());
     expect(screen.queryByTestId('events-menu')).toBeNull();
-    fireEvent.press(screen.getByTestId('events-tabs-tab-past'));
-    expect(screen.getByTestId('events-title').props.children).toBe('PAST SPOTLIGHT EVENTS');
-    fireEvent.press(screen.getByTestId('events-tabs-tab-saved'));
-    expect(screen.getByTestId('events-title').props.children).toBe('SAVED EVENTS');
+    fireEvent.press(screen.getByTestId('events-filter-past'));
+    expect(screen.getByTestId('events-filter-past').props.accessibilityState).toMatchObject({ selected: true });
+    fireEvent.press(screen.getByTestId('events-filter-saved'));
+    expect(screen.getByTestId('events-filter-saved').props.accessibilityState).toMatchObject({ selected: true });
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 });

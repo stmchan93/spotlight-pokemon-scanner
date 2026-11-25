@@ -117,7 +117,7 @@ describe('EventsScreen', () => {
     expect(screen.queryByTestId('events-featured')).toBeNull();
   });
 
-  it('EVENTS lists only upcoming shows; PAST EVENTS lists the rest', async () => {
+  it('lists only upcoming shows; the PAST EVENTS chip swaps in the rest', async () => {
     renderEvents();
     await screen.findByTestId('event-card-hawaii-2026-10');
     expect(cardIds()).toEqual([
@@ -125,52 +125,69 @@ describe('EventsScreen', () => {
       'event-card-pomona-2026-12',
       'event-card-irvine-2027-01',
     ]);
-    expect(screen.getByTestId('events-title').props.children).toBe('UPCOMING SPOTLIGHT EVENTS');
+    expect(screen.queryByTestId('events-title')).toBeNull();
 
-    fireEvent.press(screen.getByTestId('events-tabs-tab-past'));
+    fireEvent.press(screen.getByTestId('events-filter-past'));
     expect(cardIds()).toEqual(['event-card-ontario-2026-08']);
-    expect(screen.getByTestId('events-title').props.children).toBe('PAST SPOTLIGHT EVENTS');
+    fireEvent.press(screen.getByTestId('events-filter-past'));
+    expect(cardIds()).toHaveLength(3);
   });
 
-  it('TICKETS sits between EVENTS and SAVED and is honestly empty (no ticket records exist)', async () => {
+  it('shows the chips in Figma order: LOCATION, DATE, SAVED, PAST EVENTS', async () => {
     renderEvents();
     await screen.findByTestId('event-card-hawaii-2026-10');
-    const tabs = within(screen.getByTestId('events-tabs'))
-      .getAllByTestId(/^events-tabs-tab-/)
+    const chips = within(screen.getByTestId('events-filters'))
+      .getAllByTestId(/^events-filter-[a-z]+$/)
       .map((node) => node.props.testID);
-    expect(tabs).toEqual(['events-tabs-tab-events', 'events-tabs-tab-tickets', 'events-tabs-tab-saved', 'events-tabs-tab-past']);
-    fireEvent.press(screen.getByTestId('events-tabs-tab-tickets'));
-    expect(screen.getByTestId('events-title').props.children).toBe('MY TICKETS');
-    expect(screen.getByTestId('events-tickets-empty')).toBeTruthy();
-    expect(cardIds()).toEqual([]);
+    expect(chips).toEqual(['events-filter-location', 'events-filter-date', 'events-filter-saved', 'events-filter-past']);
+    expect(screen.queryByTestId('events-tabs')).toBeNull();
+    expect(screen.queryByTestId('events-tickets-empty')).toBeNull();
   });
 
   it('PAST EVENTS shows an empty state when nothing is past', async () => {
     renderEvents(async () => ({ items: [upcomingFeatured] }));
     await screen.findByTestId('event-card-hawaii-2026-10');
-    fireEvent.press(screen.getByTestId('events-tabs-tab-past'));
+    fireEvent.press(screen.getByTestId('events-filter-past'));
     expect(screen.getByTestId('events-past-empty')).toBeTruthy();
   });
 
-  it('renders a region tab per state in the feed and filters by it', async () => {
+  it('LOCATION picks a state from the feed and the chip names it', async () => {
     renderEvents();
     await screen.findByTestId('event-card-hawaii-2026-10');
-    expect(screen.getByTestId('events-regions-tab-all')).toBeTruthy();
-    expect(screen.getByTestId('events-regions-tab-HI')).toBeTruthy();
-    expect(screen.getByTestId('events-regions-tab-CA')).toBeTruthy();
-    expect(screen.queryByTestId('events-regions-tab-TX')).toBeNull();
+    fireEvent.press(screen.getByTestId('events-filter-location'));
+    expect(screen.getByTestId('events-location-sheet-option-all')).toBeTruthy();
+    expect(screen.getByTestId('events-location-sheet-option-HI')).toBeTruthy();
+    expect(screen.queryByTestId('events-location-sheet-option-TX')).toBeNull();
 
-    fireEvent.press(screen.getByTestId('events-regions-tab-CA'));
+    fireEvent.press(screen.getByTestId('events-location-sheet-option-CA'));
     expect(cardIds()).toEqual(['event-card-pomona-2026-12', 'event-card-irvine-2027-01']);
-    // The region sticks across chips.
-    fireEvent.press(screen.getByTestId('events-tabs-tab-past'));
-    expect(cardIds()).toEqual(['event-card-ontario-2026-08']);
-    fireEvent.press(screen.getByTestId('events-regions-tab-HI'));
-    expect(screen.getByTestId('events-past-empty')).toBeTruthy();
+    expect(screen.getByLabelText('Location, California')).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId('events-tabs-tab-events'));
-    fireEvent.press(screen.getByTestId('events-regions-tab-all'));
+    // The location sticks when PAST EVENTS is on.
+    fireEvent.press(screen.getByTestId('events-filter-past'));
+    expect(cardIds()).toEqual(['event-card-ontario-2026-08']);
+
+    fireEvent.press(screen.getByTestId('events-filter-location'));
+    fireEvent.press(screen.getByTestId('events-location-sheet-option-all'));
+    fireEvent.press(screen.getByTestId('events-filter-past'));
     expect(cardIds()).toHaveLength(3);
+  });
+
+  it('DATE lists the show dates in the current location and filters to one', async () => {
+    renderEvents();
+    await screen.findByTestId('event-card-hawaii-2026-10');
+    fireEvent.press(screen.getByTestId('events-filter-location'));
+    fireEvent.press(screen.getByTestId('events-location-sheet-option-CA'));
+
+    fireEvent.press(screen.getByTestId('events-filter-date'));
+    expect(screen.getByTestId('events-date-sheet-option-2026-12-05')).toBeTruthy();
+    expect(screen.getByTestId('events-date-sheet-option-2027-01-09')).toBeTruthy();
+    // Hawaii's date isn't offered while California is picked.
+    expect(screen.queryByTestId(`events-date-sheet-option-${upcomingFeatured.startDate}`)).toBeNull();
+
+    fireEvent.press(screen.getByTestId('events-date-sheet-option-2027-01-09'));
+    expect(cardIds()).toEqual(['event-card-irvine-2027-01']);
+    expect(screen.getByLabelText('Date, Jan. 9')).toBeTruthy();
   });
 
   it('pushes the detail route when a card is pressed', async () => {
@@ -179,15 +196,15 @@ describe('EventsScreen', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'pomona-2026-12' } });
   });
 
-  it('Saved tab starts empty and fills when a card heart is tapped', async () => {
+  it('SAVED starts empty and fills when a card heart is tapped', async () => {
     renderEvents();
     await screen.findByTestId('event-card-hawaii-2026-10');
 
-    fireEvent.press(screen.getByTestId('events-tabs-tab-saved'));
+    fireEvent.press(screen.getByTestId('events-filter-saved'));
     expect(screen.getByTestId('events-saved-empty')).toBeTruthy();
     expect(cardIds()).toEqual([]);
 
-    fireEvent.press(screen.getByTestId('events-tabs-tab-events'));
+    fireEvent.press(screen.getByTestId('events-filter-saved'));
     const heart = screen.getByTestId('event-card-pomona-2026-12-save');
     expect(heart.props.accessibilityState).toMatchObject({ selected: false });
     fireEvent.press(heart);
@@ -195,7 +212,7 @@ describe('EventsScreen', () => {
       selected: true,
     });
 
-    fireEvent.press(screen.getByTestId('events-tabs-tab-saved'));
+    fireEvent.press(screen.getByTestId('events-filter-saved'));
     expect(screen.queryByTestId('events-saved-empty')).toBeNull();
     expect(cardIds()).toEqual(['event-card-pomona-2026-12']);
     expect(AsyncStorage.setItem).toHaveBeenCalledWith(

@@ -382,7 +382,7 @@ describe('FeedScreen', () => {
     expect(push).toHaveBeenCalledWith('/new-post');
   });
 
-  describe('the FOR YOU / NEWS / POST / EVENTS tabs (Figma 6769:6887)', () => {
+  describe('the FOR YOU / NEWS / YOUR POSTS / EVENTS tabs (Figma 6769:6887)', () => {
     it('renders the four tabs in order with FOR YOU selected', async () => {
       renderFeed();
       await waitFor(() => expect(screen.getByText('Feed post')).toBeTruthy());
@@ -390,9 +390,8 @@ describe('FeedScreen', () => {
       expect(SOCIAL_TAB_ORDER).toEqual(['forYou', 'news', 'yourPosts', 'events']);
       expect(screen.getByText('FOR YOU')).toBeTruthy();
       expect(screen.getByText('NEWS')).toBeTruthy();
-      expect(screen.getByText('POST')).toBeTruthy();
+      expect(screen.getByText('YOUR POSTS')).toBeTruthy();
       expect(screen.getByText('EVENTS')).toBeTruthy();
-      expect(screen.queryByText('YOUR POSTS')).toBeNull();
       expect(screen.queryByText('MARKET WATCH')).toBeNull();
       expect(screen.getByTestId('feed-tabs-tab-forYou').props.accessibilityState.selected).toBe(true);
     });
@@ -494,9 +493,9 @@ describe('FeedScreen', () => {
       fireEvent.press(screen.getByTestId('feed-tabs-tab-events'));
 
       expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
-      expect(screen.getByTestId('feed-events-title').props.children).toBe('UPCOMING SPOTLIGHT EVENTS');
-      expect(screen.getByTestId('feed-events-tabs-tab-past')).toBeTruthy();
-      expect(screen.getByTestId('feed-events-regions')).toBeTruthy();
+      expect(screen.getByTestId('feed-events-filter-location')).toBeTruthy();
+      expect(screen.getByTestId('feed-events-filter-past')).toBeTruthy();
+      expect(screen.getByTestId('feed-events-filter-date')).toBeTruthy();
       expect(screen.queryByLabelText('Spotlight Card Show')).toBeNull();
     });
 
