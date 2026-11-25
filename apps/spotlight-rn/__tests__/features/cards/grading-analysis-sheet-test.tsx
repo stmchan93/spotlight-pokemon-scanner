@@ -51,8 +51,11 @@ function renderSheet(
   return { ...view, onClose, rerenderVisible: (visible: boolean) => view.rerender(element(visible)) };
 }
 
-function withVerdict(verdict: CardGradingAnalysis['verdict']): CardGradingAnalysis {
-  return { ...mockCardGradingAnalysis, verdict };
+function withVerdict(
+  verdict: CardGradingAnalysis['verdict'],
+  outcomes: CardGradingAnalysis['outcomes'] = mockCardGradingAnalysis.outcomes,
+): CardGradingAnalysis {
+  return { ...mockCardGradingAnalysis, verdict, outcomes };
 }
 
 describe('GradingAnalysisSheet', () => {
@@ -69,7 +72,7 @@ describe('GradingAnalysisSheet', () => {
     let resolve: (value: CardGradingAnalysis | null) => void = () => {};
     renderSheet(() => new Promise((done) => { resolve = done; }));
 
-    expect(screen.getByText('✦ Ekalight analysis')).toBeTruthy();
+    expect(screen.getByText('✦ Worth grading?')).toBeTruthy();
     expect(screen.getByTestId('grading-analysis-sheet-loading')).toHaveTextContent('Analyzing…');
     expect(screen.getByTestId('grading-analysis-sheet-skeleton')).toBeTruthy();
 
@@ -77,20 +80,39 @@ describe('GradingAnalysisSheet', () => {
     expect(screen.queryByTestId('grading-analysis-sheet-loading')).toBeNull();
   });
 
-  it.each([
-    ['worth_it', 'Worth grading'],
-    ['only_at_10', 'Only worth it at a PSA 10'],
-    ['not_worth_it', 'Not worth grading'],
-  ] as const)('headlines the %s verdict', async (verdict, headline) => {
-    renderSheet(async () => withVerdict(verdict));
-
-    expect(await screen.findByTestId('grading-analysis-sheet-headline')).toHaveTextContent(headline);
-  });
-
-  it('renders the summary, ✓/✗ outcomes, the raw reference and the costs', async () => {
+  it('leads with one big number: the best grade over selling raw, then the catch', async () => {
     renderSheet(async () => mockCardGradingAnalysis);
 
-    expect(await screen.findByTestId('grading-analysis-sheet-summary')).toHaveTextContent(mockCardGradingAnalysis.summary);
+    expect(await screen.findByTestId('grading-analysis-sheet-hero')).toHaveTextContent('+$233');
+    expect(screen.getByTestId('grading-analysis-sheet-hero-caption')).toHaveTextContent('if it grades PSA 10');
+    expect(screen.getByTestId('grading-analysis-sheet-catch')).toHaveTextContent('A 9 still makes $18 · ~$35 to grade');
+    // The breakdown waits behind "How we got this".
+    expect(screen.queryByTestId('grading-analysis-sheet-details')).toBeNull();
+    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_analysis_result', { verdict: 'worth_it', summarySource: 'ai' });
+  });
+
+  it('says what a 9 costs you when only a 10 pays', async () => {
+    renderSheet(async () => mockCardGradingAnalysisOnlyAt10);
+
+    expect(await screen.findByTestId('grading-analysis-sheet-hero')).toHaveTextContent('+$38');
+    expect(screen.getByTestId('grading-analysis-sheet-catch')).toHaveTextContent('A 9 loses $15 · ~$35 to grade');
+  });
+
+  it('shows the loss when even the top grade does not pay', async () => {
+    renderSheet(async () => withVerdict('not_worth_it', [
+      { grade: '10', priceUsd: 40, netUsd: 5.01, gainVsRawUsd: -6.99, worthIt: false },
+      { grade: '9', priceUsd: 30, netUsd: -4.99, gainVsRawUsd: -16.99, worthIt: false },
+    ]));
+
+    expect(await screen.findByTestId('grading-analysis-sheet-hero')).toHaveTextContent('−$6.99');
+    expect(screen.getByTestId('grading-analysis-sheet-hero-caption')).toHaveTextContent('even at a PSA 10');
+  });
+
+  it('"How we got this" opens the summary, ✓/✗ outcomes, the raw reference and the costs', async () => {
+    renderSheet(async () => mockCardGradingAnalysis);
+    fireEvent.press(await screen.findByTestId('grading-analysis-sheet-details-toggle'));
+
+    expect(screen.getByTestId('grading-analysis-sheet-summary')).toHaveTextContent(mockCardGradingAnalysis.summary);
     expect(screen.getByTestId('grading-analysis-sheet-outcome-10')).toHaveTextContent(/PSA 10\$310 → you keep ~\$275✓/);
     expect(screen.getByTestId('grading-analysis-sheet-outcome-9-mark')).toHaveTextContent('✓');
     expect(screen.getByTestId('grading-analysis-sheet-outcome-8-mark')).toHaveTextContent('✗');
@@ -99,7 +121,6 @@ describe('GradingAnalysisSheet', () => {
       .toHaveTextContent('Value Bulk · $24.99 + ~$10 shipping · ~65 business days');
     expect(screen.getByTestId('grading-analysis-sheet-fees-caption'))
       .toHaveTextContent('Fees: PSA, as of Nov 1, 2026 · estimates, not a guarantee');
-    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_analysis_result', { verdict: 'worth_it', summarySource: 'ai' });
   });
 
   it('says so when there are not enough PSA sales (204)', async () => {
@@ -117,26 +138,26 @@ describe('GradingAnalysisSheet', () => {
 
     fireEvent.press(await screen.findByTestId('grading-analysis-sheet-retry'));
 
-    expect(await screen.findByTestId('grading-analysis-sheet-headline')).toHaveTextContent('Only worth it at a PSA 10');
+    expect(await screen.findByTestId('grading-analysis-sheet-hero')).toHaveTextContent('+$38');
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('fetches once per card + printing and re-opens from the session cache', async () => {
     const fetcher = jest.fn(async () => mockCardGradingAnalysis);
     const { rerenderVisible } = renderSheet(fetcher);
-    await screen.findByTestId('grading-analysis-sheet-headline');
+    await screen.findByTestId('grading-analysis-sheet-hero');
 
     rerenderVisible(false);
     rerenderVisible(true);
 
-    expect(screen.getByTestId('grading-analysis-sheet-headline')).toHaveTextContent('Worth grading');
+    expect(screen.getByTestId('grading-analysis-sheet-hero')).toHaveTextContent('+$233');
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledWith({ cardId: 'sv2-232', variant: 'Holofoil', grader: 'PSA' });
   });
 
   it('Ask Ekalight closes the sheet and opens the chat with the question', async () => {
     const { onClose } = renderSheet(async () => mockCardGradingAnalysis);
-    await screen.findByTestId('grading-analysis-sheet-headline');
+    await screen.findByTestId('grading-analysis-sheet-hero');
 
     fireEvent.press(screen.getByTestId('grading-analysis-sheet-ask'));
 

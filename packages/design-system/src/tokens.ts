@@ -360,6 +360,14 @@ export const textStyles = {
     lineHeight: 38,
     color: colors.textPrimary,
   } satisfies TextStyle,
+  // Non-library: the one big number on a hero answer ("+$652" on Worth grading?).
+  heroNumber: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 56,
+    lineHeight: 64,
+    color: colors.gray900,
+  } satisfies TextStyle,
   // Figma "Title-large" — 23/700
   titleLarge: {
     ...numericFontVariant,

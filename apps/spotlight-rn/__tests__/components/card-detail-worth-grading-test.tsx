@@ -57,7 +57,7 @@ describe('card detail "Worth grading?"', () => {
     fireEvent.press(await screen.findByTestId('detail-configurator-variant-raw'));
     fireEvent.press(screen.getByTestId('detail-worth-grading'));
 
-    expect(await screen.findByTestId('detail-grading-sheet-headline')).toHaveTextContent('Only worth it at a PSA 10');
+    expect(await screen.findByTestId('detail-grading-sheet-hero')).toHaveTextContent('+$38');
     expect(getCardGradingAnalysis).toHaveBeenCalledWith({ cardId: 'sm7-1', variant: 'Raw', grader: 'PSA' });
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_analysis_opened', { cardId: 'sm7-1', game: 'pokemon' });
   });

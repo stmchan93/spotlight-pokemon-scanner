@@ -57,6 +57,33 @@ function usd(value: number) {
   }).format(value);
 }
 
+function signedUsd(value: number) {
+  return `${value >= 0 ? '+' : '−'}${usd(Math.abs(value))}`;
+}
+
+/**
+ * The hero: the best grade's gain over selling raw, then the catch — what the
+ * next grade down does — and the all-in cost. Null when there are no outcomes.
+ */
+export function heroFor(analysis: CardGradingAnalysis) {
+  const best = analysis.outcomes.reduce<CardGradingOutcome | null>(
+    (top, outcome) => (top == null || outcome.gainVsRawUsd > top.gainVsRawUsd ? outcome : top),
+    null,
+  );
+  if (!best) {
+    return null;
+  }
+  const caption = best.gainVsRawUsd > 0 ? `if it grades PSA ${best.grade}` : `even at a PSA ${best.grade}`;
+  const next = analysis.outcomes.find((outcome) => Number(outcome.grade) === Number(best.grade) - 1);
+  const nextPart = next
+    ? next.gainVsRawUsd < 0
+      ? `A ${next.grade} loses ${usd(Math.abs(next.gainVsRawUsd))}`
+      : `A ${next.grade} still makes ${usd(next.gainVsRawUsd)}`
+    : null;
+  const catchLine = [nextPart, `~${usd(analysis.totalCostUsd)} to grade`].filter(Boolean).join(' · ');
+  return { best, caption, catchLine };
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function shortDate(iso: string | null): string | null {
@@ -142,7 +169,7 @@ function OutcomeRow({ outcome, testID }: { outcome: CardGradingOutcome; testID: 
   );
 }
 
-/** "✦ Ekalight analysis": is grading this card with PSA worth it? */
+/** "✦ Worth grading?": is grading this card with PSA worth it? One big number, details on tap. */
 export function GradingAnalysisSheet({
   visible,
   onClose,
@@ -159,6 +186,7 @@ export function GradingAnalysisSheet({
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
   const [state, setState] = useState<SheetState>({ kind: 'loading' });
+  const [showDetails, setShowDetails] = useState(false);
   const requestRef = useRef(0);
 
   const load = useCallback((force: boolean) => {
@@ -197,6 +225,7 @@ export function GradingAnalysisSheet({
   useEffect(() => {
     if (!visible) {
       requestRef.current += 1;
+      setShowDetails(false);
       return;
     }
     load(false);
@@ -270,35 +299,75 @@ export function GradingAnalysisSheet({
           analysis.tier.turnaroundText,
         ].filter(Boolean).join(' · ');
         const feesAsOf = shortDate(analysis.feesAsOf);
+        const hero = heroFor(analysis);
         return (
           <View style={styles.block} testID={`${testID}-result`}>
-            <Text style={[theme.typography.titleSmall, { color: theme.colors.gray900 }]} testID={`${testID}-headline`}>
-              {GRADING_VERDICT_HEADLINES[analysis.verdict]}
-            </Text>
-            {analysis.summary ? (
-              <Text style={[theme.typography.body, { color: theme.colors.textSecondary }]} testID={`${testID}-summary`}>
-                {analysis.summary}
-              </Text>
-            ) : null}
-            <View>
-              {analysis.outcomes.map((outcome) => (
-                <OutcomeRow key={outcome.grade} outcome={outcome} testID={`${testID}-outcome-${outcome.grade}`} />
-              ))}
-              <View style={[styles.row, { borderColor: theme.colors.gray100 }]} testID={`${testID}-raw`}>
-                <Text style={[theme.typography.label, styles.rowGrade, { color: theme.colors.gray600 }]}>Raw NM</Text>
-                <Text style={[theme.typography.body, styles.rowMiddle, { color: theme.colors.gray600 }]}>
-                  {usd(analysis.rawPriceUsd)}
+            {hero ? (
+              // One big number (owner, 2026-11-25): the best grade's gain over selling raw.
+              <View
+                accessibilityLabel={`${GRADING_VERDICT_HEADLINES[analysis.verdict]}. ${signedUsd(hero.best.gainVsRawUsd)} ${hero.caption}. ${hero.catchLine}`}
+                accessible
+                style={styles.hero}
+              >
+                <Text
+                  adjustsFontSizeToFit
+                  numberOfLines={1}
+                  style={[
+                    theme.typography.heroNumber,
+                    { color: hero.best.gainVsRawUsd > 0 ? theme.colors.green500 : theme.colors.red500 },
+                  ]}
+                  testID={`${testID}-hero`}
+                >
+                  {signedUsd(hero.best.gainVsRawUsd)}
+                </Text>
+                <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-hero-caption`}>
+                  {hero.caption}
+                </Text>
+                <Text style={[theme.typography.caption, styles.catchLine, { color: theme.colors.gray600 }]} testID={`${testID}-catch`}>
+                  {hero.catchLine}
                 </Text>
               </View>
-            </View>
-            <View style={styles.costs}>
-              <Text style={[theme.typography.caption, { color: theme.colors.gray900 }]} testID={`${testID}-costs`}>
-                {costs}
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showDetails }}
+              hitSlop={8}
+              onPress={() => setShowDetails((open) => !open)}
+              style={styles.detailsToggle}
+              testID={`${testID}-details-toggle`}
+            >
+              <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>
+                {showDetails ? 'Hide details' : 'How we got this ›'}
               </Text>
-              <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-fees-caption`}>
-                {`Fees: PSA${feesAsOf ? `, as of ${feesAsOf}` : ''} · estimates, not a guarantee`}
-              </Text>
-            </View>
+            </Pressable>
+            {showDetails ? (
+              <View style={styles.block} testID={`${testID}-details`}>
+                {analysis.summary ? (
+                  <Text style={[theme.typography.body, { color: theme.colors.textSecondary }]} testID={`${testID}-summary`}>
+                    {analysis.summary}
+                  </Text>
+                ) : null}
+                <View>
+                  {analysis.outcomes.map((outcome) => (
+                    <OutcomeRow key={outcome.grade} outcome={outcome} testID={`${testID}-outcome-${outcome.grade}`} />
+                  ))}
+                  <View style={[styles.row, { borderColor: theme.colors.gray100 }]} testID={`${testID}-raw`}>
+                    <Text style={[theme.typography.label, styles.rowGrade, { color: theme.colors.gray600 }]}>Raw NM</Text>
+                    <Text style={[theme.typography.body, styles.rowMiddle, { color: theme.colors.gray600 }]}>
+                      {usd(analysis.rawPriceUsd)}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.costs}>
+                  <Text style={[theme.typography.caption, { color: theme.colors.gray900 }]} testID={`${testID}-costs`}>
+                    {costs}
+                  </Text>
+                  <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-fees-caption`}>
+                    {`Fees: PSA${feesAsOf ? `, as of ${feesAsOf}` : ''} · estimates, not a guarantee`}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
           </View>
         );
       }
@@ -321,7 +390,7 @@ export function GradingAnalysisSheet({
         style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
         testID={testID}
       >
-        <SheetHeader style={styles.header} title="✦ Ekalight analysis" />
+        <SheetHeader style={styles.header} title="✦ Worth grading?" />
         <ScrollView contentContainerStyle={styles.body}>
           {renderBody()}
           <Button
@@ -353,8 +422,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.pageGutter,
     paddingTop: spacing.xs,
   },
+  catchLine: {
+    marginTop: spacing.xxs,
+  },
   costs: {
     gap: spacing.xxxs,
+  },
+  detailsToggle: {
+    alignSelf: 'center',
+    paddingVertical: spacing.xxs,
+  },
+  hero: {
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
   },
   header: {
     paddingHorizontal: layout.pageGutter,
