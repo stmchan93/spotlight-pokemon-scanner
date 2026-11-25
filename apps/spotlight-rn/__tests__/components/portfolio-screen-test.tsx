@@ -2314,7 +2314,7 @@ describe('PortfolioScreen', () => {
   });
 
   // Figma 6775:16424: Watchlist and Market Analytics moved to the WATCHLIST bottom tab.
-  it('shows only COLLECTION · MASTERSET', async () => {
+  it('shows only COLLECTION · MASTER SET', async () => {
     renderPortfolioScreen();
     await screen.findByTestId('portfolio-header-title');
 
@@ -2322,7 +2322,7 @@ describe('PortfolioScreen', () => {
       expect(screen.getByTestId(`portfolio-profile-tabs-tab-${tab}`)).toBeTruthy();
     });
     expect(screen.getByText('COLLECTION')).toBeTruthy();
-    expect(screen.getByText('MASTERSET')).toBeTruthy();
+    expect(screen.getByText('MASTER SET')).toBeTruthy();
     ['watchlist', 'market', 'activity'].forEach((tab) => {
       expect(screen.queryByTestId(`portfolio-profile-tabs-tab-${tab}`)).toBeNull();
     });

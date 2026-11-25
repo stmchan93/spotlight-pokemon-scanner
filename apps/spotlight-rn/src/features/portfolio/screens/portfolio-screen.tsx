@@ -142,13 +142,13 @@ const SCAN_GLYPH_SIZE = 22;
 // Status bar → avatar slot on Home's cover (Figma 6775:16424: slot at y128 under a 59pt bar).
 const HOME_AVATAR_TOP = 69;
 
-// Home's profile tabs (Figma 6775:16424): COLLECTION | MASTERSET. Watchlist and
+// Home's profile tabs (Figma 6775:16424): COLLECTION | MASTER SET. Watchlist and
 // Market Analytics live on the WATCHLIST bottom tab. For Sale still renders a
 // gated "Coming soon" behind its flag.
 type ProfileTab = 'collection' | 'masterset' | 'forsale';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
-  { value: 'masterset', label: 'Masterset' },
+  { value: 'masterset', label: 'Master Set' },
   { value: 'forsale', label: 'For Sale' },
 ];
 // Mounts on first visit rather than with Home, so its set-catalog reads are
@@ -390,7 +390,7 @@ export function PortfolioScreen({
   const router = useRouter();
   const auth = useAuth();
   const currentUser = auth.currentUser;
-  // Home's profile tab (Collection / Masterset).
+  // Home's profile tab (Collection / Master Set).
   const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('collection');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<ProfileTab>>(() => new Set(['collection']));
   if (!visitedTabs.has(activeProfileTab)) {
