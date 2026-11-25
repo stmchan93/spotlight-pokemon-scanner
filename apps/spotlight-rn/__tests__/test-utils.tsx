@@ -131,6 +131,13 @@ export function createTestSpotlightRepository(
       return overrides.searchCatalogCardsPage?.(...args)
         ?? baseRepository.searchCatalogCardsPage(...args);
     },
+    fetchTrendingSearches: (...args) => {
+      // The base mock resolves [] (no trending searches) and void.
+      return overrides.fetchTrendingSearches?.(...args) ?? baseRepository.fetchTrendingSearches(...args);
+    },
+    logSearchEvent: (...args) => {
+      return overrides.logSearchEvent?.(...args) ?? baseRepository.logSearchEvent(...args);
+    },
     matchScannerCapture: (...args) => {
       return overrides.matchScannerCapture?.(...args)
         ?? baseRepository.matchScannerCapture(...args);

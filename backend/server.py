@@ -201,6 +201,7 @@ import calendar_feed
 import expo_push
 import hot_cards
 import market_alerts
+import search_trends
 import user_ai_settings
 import vendor_offers
 import watch_printings
@@ -2208,6 +2209,8 @@ HOT_CARDS_ENABLED_ENV = "HOT_CARDS_ENABLED"
 SET_SPOTLIGHT_ENABLED_ENV = "SET_SPOTLIGHT_ENABLED"
 NEWS_FEED_ENABLED_ENV = "NEWS_FEED_ENABLED"
 CALENDAR_ENABLED_ENV = "CALENDAR_ENABLED"
+# Search landing "Trending searches" (search_trends.py): POST events + GET chips.
+SEARCH_TRENDS_ENABLED_ENV = "SEARCH_TRENDS_ENABLED"
 META_PULSE_WINDOWS = (7, 30, 90)
 META_GROUP_CACHE_MAX_ENTRIES = 512
 # "You own N" is computed per request from the caller's holdings; a short TTL
@@ -2569,6 +2572,8 @@ class SpotlightScanService:
             user_ai_settings.ensure_schema(bootstrap_connection)
             # Vendor price tags: buy/sell settings + the Bought log.
             vendor_offers.ensure_schema(bootstrap_connection)
+            # Daily trending-search aggregates (no user ids).
+            search_trends.ensure_schema(bootstrap_connection)
             bootstrap_connection.commit()
             self.index = load_index(bootstrap_connection)
         finally:
@@ -29009,6 +29014,25 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             self._write_json(HTTPStatus.OK, payload)
             return
 
+        if parsed.path == "/api/v1/search/trending":
+            if not _env_flag(SEARCH_TRENDS_ENABLED_ENV):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
+                return
+            trend_params = parse_qs(parsed.query)
+            game = trend_params.get("game", [""])[0].strip().lower() or None
+            if game is not None and game not in SUPPORTED_GAMES:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": f"unknown game: {game}"})
+                return
+            limit = search_trends.parse_limit(trend_params.get("limit", [search_trends.DEFAULT_LIMIT])[0])
+            try:
+                payload = search_trends.trending_searches(self.service.connection, game=game, limit=limit)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Trending searches failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
         if parsed.path == "/api/v1/market/hot":
             if not _env_flag(HOT_CARDS_ENABLED_ENV):
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
@@ -29787,6 +29811,33 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
         self._write_json(HTTPStatus.OK, {"postId": post_id})
 
+    def _handle_search_event_post(self) -> None:
+        """Count one settled search. Stores text + game + day only — the caller
+        identity is checked like other app writes but never persisted."""
+        if self._require_request_identity() is None:
+            return
+        if not _env_flag(SEARCH_TRENDS_ENABLED_ENV):
+            self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            content_length = -1
+        if content_length < 0 or content_length > search_trends.MAX_BODY_BYTES:
+            self._write_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"})
+            return
+        payload = self._read_json_body()
+        if not isinstance(payload, dict):
+            self._write_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
+            return
+        game = search_trends.normalize_game(payload.get("game"), SUPPORTED_GAMES)
+        try:
+            recorded = search_trends.record_search(self.service.connection, payload.get("query"), game=game)
+        except sqlite3.Error:
+            traceback.print_exc()
+            recorded = False
+        self._write_json(HTTPStatus.OK, {"ok": True, "recorded": recorded})
+
     @_instrument_http_request
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -29800,6 +29851,10 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/v1/feed/news/thread":
             self._handle_news_thread_post()
+            return
+
+        if parsed.path == "/api/v1/search/events":
+            self._handle_search_event_post()
             return
 
         if parsed.path.startswith("/api/v1/cards/") and parsed.path.endswith("/refresh-pricing"):

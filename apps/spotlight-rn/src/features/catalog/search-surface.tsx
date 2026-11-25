@@ -6,8 +6,7 @@ import {
   saveCardDetailPreviewFromCatalogResult,
   saveCardDetailPreviewFromForeignInventoryEntry,
 } from '@/features/cards/card-detail-preview-session';
-import { ExpansionBrowserScreen } from '@/features/catalog/screens/expansion-browser-screen';
-import type { SearchMode } from '@/features/catalog/screens/game-sets-screen';
+import { SearchScreen, type SearchScreenProps } from '@/features/catalog/screens/search-screen';
 import { useAppServices } from '@/providers/app-providers';
 
 /**
@@ -16,12 +15,12 @@ import { useAppServices } from '@/providers/app-providers';
  * `<SearchSurface mode="tab" />`. One place owns where a result, a person or
  * one of their cards goes, so the two entry points cannot drift.
  */
-export function SearchSurface({ mode }: { mode: SearchMode }) {
+export function SearchSurface({ mode }: { mode: SearchScreenProps['mode'] }) {
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
 
   return (
-    <ExpansionBrowserScreen
+    <SearchScreen
       mode={mode}
       onAskAssistant={(question, game) => {
         router.push(assistantHref('home', [], game, null, question));
@@ -36,6 +35,13 @@ export function SearchSurface({ mode }: { mode: SearchMode }) {
             previewId: saveCardDetailPreviewFromCatalogResult(result),
           },
         });
+      }}
+      onOpenCardId={(cardId, imageUrl) => {
+        prefetchCardDetail(spotlightRepository, cardId, undefined, imageUrl);
+        router.push({ pathname: '/cards/[cardId]', params: { cardId } });
+      }}
+      onOpenEvent={(event) => {
+        router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never);
       }}
       onOpenHolding={(_profile, entry) => {
         // Someone else's copy: a display-only preview, never their entry id —
@@ -64,9 +70,13 @@ export function SearchSurface({ mode }: { mode: SearchMode }) {
           params: { expansionId: expansion.id, game: selectedGame, name: expansion.name },
         });
       }}
-      onViewAll={(section, selectedGame) => {
-        // A pushed route, so back-swipe returns to Search.
-        router.push({ pathname: '/catalog/game/[game]', params: { game: selectedGame, view: section } });
+      onViewAllEvents={() => {
+        // Where `/events` redirects: the Events page of Social.
+        router.push('/social?tab=events' as never);
+      }}
+      onViewAllSealed={(selectedGame) => {
+        // A pushed route, so back-swipe returns to Search. The route accepts 'all'.
+        router.push({ pathname: '/catalog/game/[game]', params: { game: selectedGame, view: 'sealed' } });
       }}
     />
   );

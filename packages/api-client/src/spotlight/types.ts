@@ -1909,6 +1909,9 @@ export type MetaPulseQuery = {
   kind?: MetaPulseKind;
 };
 
+/** A query people searched often lately (`GET /api/v1/search/trending`). */
+export type TrendingSearch = { query: string; count: number };
+
 export type HotCardsQuery = {
   /** Omitted = all games. */
   game?: CardGame | null;

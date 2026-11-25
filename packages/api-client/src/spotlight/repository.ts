@@ -209,6 +209,7 @@ import type {
   MarketHeatmapSetQuery,
   HotCards,
   HotCardsQuery,
+  TrendingSearch,
   MetaPulse,
   MetaPulseQuery,
   MetaGroupDetail,
@@ -532,6 +533,10 @@ export interface SpotlightRepository {
   */
   fetchMetaPulse(query?: MetaPulseQuery): Promise<MetaPulse | null>;
   fetchHotCards(query?: HotCardsQuery): Promise<HotCards | null>;
+  /** Search's TRENDING SEARCHES: [] when the route is off or the read fails. */
+  fetchTrendingSearches(game?: CardGame | null): Promise<TrendingSearch[]>;
+  /** A settled search (submitted, suggestion tapped, result opened). Text + game only; never throws. */
+  logSearchEvent(query: string, game?: CardGame | null): Promise<void>;
   /** This week's pick when `setId` is omitted. */
   fetchSetSpotlight(query?: SetSpotlightQuery): Promise<SetSpotlight | null>;
   fetchNewsFeed(query?: NewsFeedQuery): Promise<NewsFeed | null>;
@@ -4422,6 +4427,12 @@ export class MockSpotlightRepository implements SpotlightRepository {
         : mockMetaPulse.groups.filter((group) => group.lane === lane),
     };
   }
+
+  async fetchTrendingSearches(_game?: CardGame | null): Promise<TrendingSearch[]> {
+    return [];
+  }
+
+  async logSearchEvent(_query: string, _game?: CardGame | null): Promise<void> {}
 
   async fetchHotCards(query?: HotCardsQuery): Promise<HotCards | null> {
     const game = query?.game ?? null;
@@ -9510,6 +9521,38 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       kind: query?.kind,
     });
     return result.disabled ? null : parseMetaPulsePayload(result.data, query);
+  }
+
+  async fetchTrendingSearches(game?: CardGame | null): Promise<TrendingSearch[]> {
+    try {
+      const result = await this.requestMetaFeedRead('/api/v1/search/trending', { game: game ?? undefined, limit: 8 });
+      if (result.disabled) {
+        return [];
+      }
+      const raw = (result.data as { searches?: unknown }).searches;
+      return Array.isArray(raw)
+        ? raw.flatMap((item) => {
+            const record = (item ?? {}) as { query?: unknown; count?: unknown };
+            return typeof record.query === 'string' && record.query.trim()
+              ? [{ query: record.query, count: typeof record.count === 'number' ? record.count : 0 }]
+              : [];
+          })
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async logSearchEvent(query: string, game?: CardGame | null): Promise<void> {
+    try {
+      await this.requestJsonOrThrow(`${this.baseUrl}/api/v1/search/events`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, game: game ?? null }),
+      });
+    } catch {
+      // Best effort: trending is a nicety, never an error the user sees.
+    }
   }
 
   async fetchHotCards(query?: HotCardsQuery): Promise<HotCards | null> {

@@ -1,0 +1,161 @@
+"""Trending searches for the Search landing.
+
+Settled searches (submit, suggestion tap, result open) are counted per day as
+(query_key, game, day) aggregates. No user id, IP or device id is stored —
+only the normalized text, the game and the day.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterable
+
+WINDOW_DAYS = 7
+MIN_COUNT = 2
+DEFAULT_LIMIT = 8
+MAX_LIMIT = 20
+MAX_QUERY_CHARS = 60
+MIN_QUERY_CHARS = 2
+MAX_BODY_BYTES = 2048
+RETENTION_DAYS = 30
+
+_WHITESPACE_RE = re.compile(r"\s+")
+_URL_RE = re.compile(
+    r"(://|\bwww\.|\b[\w-]+\.(com|net|org|io|co|app|gg|me|ly|us|uk|ca|au|jp|de|info|biz|xyz|dev)\b)",
+    re.IGNORECASE,
+)
+_PHONE_SEPARATORS_RE = re.compile(r"[\s\-().+]")
+_PHONE_RE = re.compile(r"\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}")
+
+_last_prune_day: str | None = None
+
+
+def ensure_schema(connection: sqlite3.Connection) -> None:
+    # Small new table; game '' = no game given.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS search_trend_daily (
+            query_key TEXT NOT NULL,
+            game TEXT NOT NULL DEFAULT '',
+            day TEXT NOT NULL,
+            display TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 0,
+            last_seen_at TEXT NOT NULL,
+            PRIMARY KEY (query_key, game, day)
+        )
+        """
+    )
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_search_trend_daily_day ON search_trend_daily (day)")
+
+
+def normalize_query(raw: Any) -> str | None:
+    """Display text for a search, or None when it must not be stored."""
+    if not isinstance(raw, str):
+        return None
+    text = _WHITESPACE_RE.sub(" ", raw).strip()
+    if "@" in text or _URL_RE.search(text) or _PHONE_RE.search(text):
+        return None
+    bare = _PHONE_SEPARATORS_RE.sub("", text)
+    if bare.isdigit() and len(bare) >= 7:
+        return None
+    text = text[:MAX_QUERY_CHARS].rstrip()
+    if len(text) < MIN_QUERY_CHARS:
+        return None
+    return text
+
+
+def query_key(display: str) -> str:
+    return display.casefold()
+
+
+def normalize_game(raw: Any, supported_games: Iterable[str]) -> str:
+    """Known game slug, else '' (an unknown game never fails the event)."""
+    if not isinstance(raw, str):
+        return ""
+    game = raw.strip().lower()
+    return game if game in set(supported_games) else ""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def record_search(
+    connection: sqlite3.Connection,
+    raw_query: Any,
+    *,
+    game: str = "",
+    now: datetime | None = None,
+) -> bool:
+    """Count one settled search. Returns False when the query was rejected."""
+    global _last_prune_day
+    display = normalize_query(raw_query)
+    if display is None:
+        return False
+    moment = now or _utc_now()
+    day = moment.date().isoformat()
+    seen_at = moment.isoformat()
+    connection.execute(
+        """
+        INSERT INTO search_trend_daily (query_key, game, day, display, count, last_seen_at)
+        VALUES (?, ?, ?, ?, 1, ?)
+        ON CONFLICT (query_key, game, day) DO UPDATE SET
+            count = count + 1,
+            display = excluded.display,
+            last_seen_at = excluded.last_seen_at
+        """,
+        (query_key(display), game or "", day, display, seen_at),
+    )
+    if _last_prune_day != day:
+        cutoff = (moment.date() - timedelta(days=RETENTION_DAYS)).isoformat()
+        connection.execute("DELETE FROM search_trend_daily WHERE day < ?", (cutoff,))
+        _last_prune_day = day
+    connection.commit()
+    return True
+
+
+def parse_limit(raw: Any) -> int:
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_LIMIT
+    return max(1, min(MAX_LIMIT, value))
+
+
+def trending_searches(
+    connection: sqlite3.Connection,
+    *,
+    game: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    moment = now or _utc_now()
+    # Today plus the previous six days.
+    since = (moment.date() - timedelta(days=WINDOW_DAYS - 1)).isoformat()
+    sql = "SELECT query_key, display, count, last_seen_at FROM search_trend_daily WHERE day >= ?"
+    params: list[Any] = [since]
+    if game:
+        sql += " AND game = ?"
+        params.append(game)
+    totals: dict[str, list[Any]] = {}
+    for key, display, count, seen_at in connection.execute(sql, params):
+        entry = totals.get(key)
+        if entry is None:
+            totals[key] = [display, int(count), seen_at]
+            continue
+        entry[1] += int(count)
+        if seen_at > entry[2]:  # newest spelling wins
+            entry[0], entry[2] = display, seen_at
+    # Count desc; ties go to the most recently searched (stable two-pass sort).
+    ranked = sorted(
+        (entry for entry in totals.values() if entry[1] >= MIN_COUNT),
+        key=lambda entry: entry[2],
+        reverse=True,
+    )
+    ranked.sort(key=lambda entry: entry[1], reverse=True)
+    return {
+        "searches": [{"query": entry[0], "count": entry[1]} for entry in ranked[: parse_limit(limit)]],
+        "windowDays": WINDOW_DAYS,
+    }

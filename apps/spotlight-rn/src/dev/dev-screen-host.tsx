@@ -3,6 +3,7 @@ import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
 import {
+  CARD_GAMES,
   MOCK_ASSISTANT_SEED_THREAD_ID,
   MOCK_ASSISTANT_SLAB_THREAD_ID,
   type SpotlightRepository,
@@ -18,7 +19,7 @@ import { clearCardDetailCache } from '@/features/cards/card-detail-prefetch';
 import { CardSimilarSection } from '@/features/cards/components/card-similar-section';
 import { CardDetailScreen } from '@/features/cards/screens/card-detail-screen';
 import { ScanCandidateReviewScreen } from '@/features/cards/screens/scan-candidate-review-screen';
-import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
+import { CatalogSearchFilterSheet, type SearchFilters } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { CatalogSearchScreen } from '@/features/catalog/screens/catalog-search-screen';
 import { ExpansionBrowserScreen } from '@/features/catalog/screens/expansion-browser-screen';
 import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-detail-screen';
@@ -255,7 +256,7 @@ const devScreens: Record<string, () => ReactElement> = {
   'search-cards': () => (
     <ExpansionBrowserScreen mode="tab" onClose={noop} onOpenCard={noop} onSelectExpansion={noop} />
   ),
-  // Search's filter sheet open over the CARDS tab (PRODUCT / RARITY groups).
+  // Search's filter sheet (Figma 6775:18826): GAME / RARITY groups.
   'search-filter-sheet': () => <DevSearchFilterSheetScreen />,
   'search-people': () => (
     <ExpansionBrowserScreen
@@ -373,11 +374,11 @@ function setSocialOverridesInstalled(installed: boolean) {
 }
 
 function DevSearchFilterSheetScreen() {
-  const [filter, setFilter] = useState<Parameters<typeof CatalogSearchFilterSheet>[0]['activeFilter']>(null);
+  const [filters, setFilters] = useState<SearchFilters>({ game: 'all', rarity: null });
   return (
     <>
       <ExpansionBrowserScreen mode="tab" onClose={noop} onOpenCard={noop} onSelectExpansion={noop} />
-      <CatalogSearchFilterSheet activeFilter={filter} onApply={setFilter} onClose={noop} visible />
+      <CatalogSearchFilterSheet active={filters} games={CARD_GAMES} onApply={setFilters} onClose={noop} visible />
     </>
   );
 }
