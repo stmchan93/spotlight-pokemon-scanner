@@ -9,10 +9,10 @@
     "Turnaround is the grader's own estimate in business days (CGC says working days); none of them guarantee it.",
     "Tier selection rule for the backend: pick the cheapest tier with available=true whose max_declared_value_usd is >= the card's value (treat null as unlimited) and whose min_cards is <= the number of cards. default_tier is that pick for one card under the grader's lowest open cap.",
     "'tiers' lists only tiers a single card can use today (open, no card minimum), so a loader that just takes the cheapest tier whose cap covers the value gets the right answer. Paused, sold-out and minimum-count tiers are kept in 'other_tiers' for reference.",
-    "return_shipping is the grader's own return fee where published. Inbound shipping to the grader is paid by the submitter and is not in this table. Where no return fee is published, shipping_usd (a product default, not a researched number) is used.",
+    "return_shipping is the grader's own return fee where published. shipping_usd is the submitter's inbound postage for the most common way people mail one card: USPS Ground Advantage retail, 1-4 oz, $7.90 at the post office in 2026 (Pitney Bowes 2026 USPS rate chart; zone 1; holiday surcharge excluded), rounded to $8. Owner call 2026-11-25: model the most common way.",
     "Owner: update this file by hand when a grader reprices; bump as_of and retrieved_at. No OTA needed (backend data)."
   ],
-  "shipping_usd": 20.0,
+  "shipping_usd": 8.0,
   "graders": {
     "PSA": {
       "source_url": "https://www.psacard.com/pricing",
