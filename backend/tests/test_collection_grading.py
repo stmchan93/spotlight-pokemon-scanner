@@ -73,6 +73,18 @@ class CollectionGradingTests(unittest.TestCase):
         )
         self.assertEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"])
 
+    def test_app_gets_every_card_the_model_only_the_top_few(self):
+        prices = {key: (10.0, {"10": 500.0 + i}) for i, key in enumerate("abc")}
+        result = collection_grading.collection_candidates(FakeService(prices), _db(), "u")
+        card = collection_grading.list_card(result)
+        self.assertEqual(card["kind"], "grading_list")
+        self.assertEqual(card["count"], 3)
+        self.assertEqual([c["card_id"] for c in card["cards"]], ["c", "b", "a"])
+        with mock.patch.object(collection_grading, "MODEL_TOP", 2):
+            self.assertEqual(len(collection_grading.for_model(result)["worth_grading"]), 2)
+        self.assertEqual(collection_grading.for_model(result)["worth_grading_count"], 3)
+        self.assertIsNone(collection_grading.list_card({"worth_grading": []}))
+
     def test_unpriced_cards_are_counted_not_listed(self):
         result = collection_grading.collection_candidates(FakeService({}), _db(), "u")
         self.assertEqual(result["worth_grading"], [])

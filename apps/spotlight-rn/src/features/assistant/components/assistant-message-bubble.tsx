@@ -125,7 +125,7 @@ export function AssistantMessageBubble({
   // A single-card deal / grading card carries the art: a lone tile underneath would repeat it.
   const verdictIds = new Set(
     verdicts.flatMap((verdict): string[] => {
-      if (verdict.kind === 'grading') {
+      if (verdict.kind === 'grading' || verdict.kind === 'grading_list') {
         return verdict.cards.map((card) => card.cardId);
       }
       return verdict.kind === 'deal' ? verdict.items.map((item) => item.cardId) : [];

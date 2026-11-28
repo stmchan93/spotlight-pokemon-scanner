@@ -31,6 +31,7 @@ import type {
   AssistantVerdictItem,
   AssistantDealVerdictCode,
   AssistantGradingRecommendation,
+  AssistantGradingListVerdict,
   AssistantGradingVerdict,
   AssistantTradeSide,
   AssistantTrayAddRow,
@@ -654,9 +655,39 @@ export function parseAssistantVerdict(value: unknown): AssistantVerdict | null {
         fees: { asOf: asString(fees.as_of), placeholder: fees.placeholder === true, shippingUsd: asNumber(fees.shipping_usd) },
       };
     }
+    case 'grading_list': {
+      const cards = parseList(raw.cards, parseGradingListCard);
+      return cards.length > 0 ? { kind: 'grading_list', count: Math.max(cards.length, asInt(raw.count) ?? 0), cards } : null;
+    }
     default:
       return null;
   }
+}
+
+function parseGradingListCard(value: unknown): AssistantGradingListVerdict['cards'][number] | null {
+  const raw = asRecord(value);
+  const cardId = raw ? asString(raw.card_id) : null;
+  const rawPriceUsd = raw ? asNumber(raw.raw_price_usd) : null;
+  const bestGradePriceUsd = raw ? asNumber(raw.best_grade_price_usd) : null;
+  const gainVsRawUsd = raw ? asNumber(raw.gain_vs_raw_usd) : null;
+  const gradingCostUsd = raw ? asNumber(raw.grading_cost_usd) : null;
+  if (!raw || !cardId || rawPriceUsd == null || bestGradePriceUsd == null || gainVsRawUsd == null || gradingCostUsd == null) {
+    return null;
+  }
+  return {
+    cardId,
+    name: asString(raw.name) ?? '',
+    setName: asString(raw.set) ?? '',
+    number: asString(raw.number) ?? '',
+    imageSmallUrl: asString(raw.image_small_url),
+    rawPriceUsd,
+    bestGrade: asString(raw.best_grade) ?? 'PSA 10',
+    bestGradePriceUsd,
+    gainVsRawUsd,
+    nextGrade: asString(raw.next_grade),
+    nextGradeGainVsRawUsd: asNumber(raw.next_grade_gain_vs_raw_usd),
+    gradingCostUsd,
+  };
 }
 
 export function parseAssistantMessages(value: unknown): AssistantMessage[] {

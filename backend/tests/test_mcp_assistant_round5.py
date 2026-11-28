@@ -310,7 +310,7 @@ class AnswerShapeTests(unittest.TestCase):
         for rule in ("never say tag, tagged, matching", "Never list both endpoint prices",
                      "open with the actual move and dates", "ambiguous=true", "total_value_usd",
                      "never a table", "Of the 3 cards in your scan tray", "This scanned card", "market estimates",
-                     "if it grades PSA 10 · a PSA 9 loses", "ONE worth_grading call"):
+                     "if it grades PSA 10 · a PSA 9 loses $307", "ONE worth_grading call"):
             self.assertIn(rule, SYSTEM_PROMPT)
         self.assertNotIn("except the worth-grading table", SYSTEM_PROMPT)
 

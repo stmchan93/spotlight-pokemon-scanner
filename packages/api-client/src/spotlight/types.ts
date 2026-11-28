@@ -3344,7 +3344,33 @@ export type AssistantGradingVerdict = {
   fees: { asOf: string | null; placeholder: boolean; shippingUsd: number | null };
 };
 
-export type AssistantVerdict = AssistantDealVerdict | AssistantTradeVerdict | AssistantGradingVerdict;
+/** "Which of my cards are worth grading?": every raw card that gains at its best PSA grade, best first. */
+export type AssistantGradingListVerdict = {
+  kind: 'grading_list';
+  count: number;
+  cards: {
+    cardId: string;
+    name: string;
+    setName: string;
+    number: string;
+    imageSmallUrl: string | null;
+    rawPriceUsd: number;
+    /** "PSA 10" */
+    bestGrade: string;
+    bestGradePriceUsd: number;
+    /** best grade's price - raw - PSA fee - shipping (the card page's math). */
+    gainVsRawUsd: number;
+    nextGrade: string | null;
+    nextGradeGainVsRawUsd: number | null;
+    gradingCostUsd: number;
+  }[];
+};
+
+export type AssistantVerdict =
+  | AssistantDealVerdict
+  | AssistantTradeVerdict
+  | AssistantGradingVerdict
+  | AssistantGradingListVerdict;
 
 export type AssistantPrintingChoice = {
   kind: 'pick_printing';

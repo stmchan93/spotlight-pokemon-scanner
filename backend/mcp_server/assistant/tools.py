@@ -1963,7 +1963,11 @@ class AssistantToolbox:
             lines = result["cards"]
         else:
             result = collection_grading.collection_candidates(service, self.conn, owner_user_id)
-            lines = result["worth_grading"]
+            # The list card shows every card; no tiles, and the AI reads only the top few.
+            return ToolOutcome(
+                strip_for_model(collection_grading.for_model(result)),
+                verdict=collection_grading.list_card(result),
+            )
         # Tiles are exactly the cards the answer names, best first.
         return ToolOutcome(strip_for_model(result), cards=card_refs(lines))
 

@@ -15,6 +15,8 @@ from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, card_by
 # Enough for a real binder; each card is a couple of indexed reads.
 MAX_COLLECTION_CARDS = 150
 MAX_RETURNED = 10
+# The AI reads only the top few; the app gets the full list (no extra tokens).
+MODEL_TOP = 5
 
 
 def psa_analysis(service: Any, card_id: str, variant: str | None = None) -> dict[str, Any] | None:
@@ -109,7 +111,8 @@ def collection_candidates(service: Any, conn: Any, owner_user_id: str) -> dict[s
     scored = [line for card_id, variant in singles if (line := candidate(service, conn, card_id, variant))]
     worth = sorted((line for line in scored if line["gain_vs_raw_usd"] > 0), key=lambda line: -line["gain_vs_raw_usd"])
     return {
-        "worth_grading": worth[:MAX_RETURNED],
+        # Every card that gains, best first: the app's list card shows them all.
+        "worth_grading": worth,
         "worth_grading_count": len(worth),
         "checked_count": len(scored),
         "no_psa_prices_count": len(singles) - len(scored),
@@ -122,3 +125,23 @@ def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, 
     """The same line for named cards (a scanned card, the scan tray)."""
     lines = [line for card_id in dict.fromkeys(card_ids) if (line := candidate(service, conn, card_id, None))]
     return {"cards": lines[:MAX_RETURNED], "no_psa_prices": [cid for cid in card_ids if cid not in {l["card_id"] for l in lines}]}
+
+
+def list_card(result: dict[str, Any]) -> dict[str, Any] | None:
+    """The chat's "N of your cards are worth grading" card: every card that gains, best first."""
+    cards = result.get("worth_grading") or []
+    if not cards:
+        return None
+    keys = ("card_id", "name", "set", "number", "image_small_url", "raw_price_usd", "best_grade", "best_grade_price_usd",
+            "gain_vs_raw_usd", "next_grade", "next_grade_gain_vs_raw_usd", "grading_cost_usd")
+    return {
+        "kind": "grading_list",
+        "count": len(cards),
+        "checked_count": result.get("checked_count"),
+        "cards": [{key: card.get(key) for key in keys} for card in cards],
+    }
+
+
+def for_model(result: dict[str, Any]) -> dict[str, Any]:
+    """What the AI reads: the count and the top few (the app shows the rest)."""
+    return {**result, "worth_grading": (result.get("worth_grading") or [])[:MODEL_TOP]}

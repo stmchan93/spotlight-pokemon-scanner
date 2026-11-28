@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import type {
   AssistantDealVerdict,
+  AssistantGradingListVerdict,
   AssistantGradingVerdict,
   AssistantTradeSide,
   AssistantTradeVerdict,
@@ -19,6 +20,8 @@ const THUMB_WIDTH = 40;
 const THUMB_HEIGHT = 56;
 const THUMB_RADIUS = 4;
 const MAX_TRADE_NAMES = 4;
+// The list card opens on the top few; See all shows the rest (already in the payload, no new request).
+const GRADING_LIST_TOP = 5;
 
 type Tone = 'good' | 'neutral' | 'bad' | 'unknown';
 
@@ -316,6 +319,112 @@ function GradingCard({ verdict, onOpenCard, testID }: { verdict: AssistantGradin
   );
 }
 
+// Whole dollars from $10 up, cents below (the card page's Worth grading? sheet does the same).
+function gradingUsd(value: number, { signed = false } = {}): string {
+  const digits = Math.abs(value) >= 10 ? 0 : 2;
+  const text = new Intl.NumberFormat('en-US', {
+    style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits,
+  }).format(Math.abs(value));
+  return signed ? `${value >= 0 ? '+' : '−'}${text}` : text;
+}
+
+/** The 4-line math under a row: the card page's "How we got this" receipt. */
+function GradingReceipt({
+  card,
+  onOpenCard,
+  testID,
+}: {
+  card: AssistantGradingListVerdict['cards'][number];
+  onOpenCard: (id: string) => void;
+  testID: string;
+}) {
+  const theme = useSpotlightTheme();
+  const line = (label: string, value: string, strong = false) => (
+    <View style={styles.receiptRow}>
+      <Text style={[strong ? theme.typography.labelStrong : theme.typography.caption, styles.receiptLabel, { color: theme.colors.gray900 }]}>
+        {label}
+      </Text>
+      <Text style={[strong ? theme.typography.labelStrong : theme.typography.caption, { color: theme.colors.gray900 }]}>{value}</Text>
+    </View>
+  );
+  return (
+    <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]} testID={testID}>
+      {line(`${card.bestGrade} sells for`, gradingUsd(card.bestGradePriceUsd))}
+      {line('Instead of selling raw', `−${gradingUsd(card.rawPriceUsd)}`)}
+      {line('Grading + shipping', `−${gradingUsd(card.gradingCostUsd)}`)}
+      <View style={[styles.receiptRule, { backgroundColor: theme.colors.gray200 }]} />
+      {line('You make', gradingUsd(card.gainVsRawUsd, { signed: true }), true)}
+      <Pressable accessibilityRole="link" hitSlop={6} onPress={() => onOpenCard(card.cardId)} testID={`${testID}-open`}>
+        <Text style={[theme.typography.captionMedium, { color: theme.colors.gray900 }]}>Open card ›</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** "Which of my cards are worth grading?": one big number per card, best first; tap a card for its math. */
+function GradingListCard({
+  verdict,
+  onOpenCard,
+  testID,
+}: {
+  verdict: AssistantGradingListVerdict;
+  onOpenCard: (id: string) => void;
+  testID: string;
+}) {
+  const theme = useSpotlightTheme();
+  const [showAll, setShowAll] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const shown = showAll ? verdict.cards : verdict.cards.slice(0, GRADING_LIST_TOP);
+  const hidden = verdict.cards.length - shown.length;
+  return (
+    <Shell testID={testID}>
+      <Text style={[theme.typography.labelStrong, { color: theme.colors.gray900 }]} testID={`${testID}-title`}>
+        {`✦ ${verdict.count} of your cards are worth grading`}
+      </Text>
+      {shown.map((card) => {
+        const open = openId === card.cardId;
+        const next = card.nextGrade && card.nextGradeGainVsRawUsd != null
+          ? ` · a ${card.nextGrade.replace('PSA ', '')}: ${gradingUsd(card.nextGradeGainVsRawUsd, { signed: true })}`
+          : '';
+        return (
+          <View key={card.cardId} style={styles.gradingCard}>
+            <Pressable
+              accessibilityHint="Shows how it's calculated"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: open }}
+              onPress={() => setOpenId(open ? null : card.cardId)}
+              style={({ pressed }) => [styles.itemRow, { opacity: pressed ? 0.7 : 1 }]}
+              testID={`${testID}-row-${card.cardId}`}
+            >
+              <Thumb uri={card.imageSmallUrl} />
+              <View style={styles.copy}>
+                <Text numberOfLines={1} style={[theme.typography.labelStrong, { color: theme.colors.gray900 }]}>
+                  {card.name}
+                </Text>
+                <Text numberOfLines={1} style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
+                  {`if it's a ${card.bestGrade}${next}`}
+                </Text>
+              </View>
+              <Text style={[theme.typography.titleMedium, { color: theme.colors.green500 }]} testID={`${testID}-gain-${card.cardId}`}>
+                {gradingUsd(card.gainVsRawUsd, { signed: true })}
+              </Text>
+            </Pressable>
+            {open ? <GradingReceipt card={card} onOpenCard={onOpenCard} testID={`${testID}-receipt-${card.cardId}`} /> : null}
+          </View>
+        );
+      })}
+      {hidden > 0 ? (
+        <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setShowAll(true)} testID={`${testID}-see-all`}>
+          <Text style={[theme.typography.captionMedium, { color: theme.colors.gray900 }]}>{`See all ${verdict.cards.length} ›`}</Text>
+        </Pressable>
+      ) : null}
+      <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID={`${testID}-hint`}>
+        {"Tap a card to see how it's calculated · after PSA's fee and shipping"}
+      </Text>
+    </Shell>
+  );
+}
+
 type AssistantVerdictCardProps = {
   verdict: AssistantVerdict;
   onOpenCard: (cardId: string) => void;
@@ -331,6 +440,8 @@ export function AssistantVerdictCard({ verdict, onOpenCard, testID }: AssistantV
       return <TradeCard testID={testID} verdict={verdict} />;
     case 'grading':
       return <GradingCard onOpenCard={onOpenCard} testID={testID} verdict={verdict} />;
+    case 'grading_list':
+      return <GradingListCard onOpenCard={onOpenCard} testID={testID} verdict={verdict} />;
     default:
       return null;
   }
@@ -410,5 +521,22 @@ const styles = StyleSheet.create({
   },
   scenarioComp: {
     flex: 1,
+  },
+  receipt: {
+    borderCurve: 'continuous',
+    borderRadius: radii.sm,
+    gap: spacing.xxxs,
+    padding: spacing.xs,
+  },
+  receiptLabel: {
+    flex: 1,
+  },
+  receiptRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  receiptRule: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: spacing.xxxs,
   },
 });

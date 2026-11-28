@@ -58,6 +58,17 @@ const gradingWire = {
   fees: { as_of: '2026-11-21', placeholder: false, shipping_usd: 20 },
 };
 
+const listCard = (id: string, gain: number) => ({
+  card_id: id, name: `Card ${id}`, set: 'Evolving Skies', number: '215/203', image_small_url: null,
+  raw_price_usd: 2145.1, best_grade: 'PSA 10', best_grade_price_usd: 4473.73, gain_vs_raw_usd: gain,
+  next_grade: 'PSA 9', next_grade_gain_vs_raw_usd: -306.78, grading_cost_usd: 391.99,
+});
+const gradingListWire = {
+  kind: 'grading_list',
+  count: 7,
+  cards: [1937, 1779, 800, 682, 662, 598, 487].map((gain, index) => listCard(`c${index}`, gain)),
+};
+
 function reply(verdicts: unknown[]): AssistantMessage {
   const parsed = parseAssistantMessage({
     id: 'a1', thread_id: 't', role: 'assistant', text: '**Fair.**', cards: [], actions: [], created_at: 'x',
@@ -102,6 +113,33 @@ describe('verdict wire', () => {
     expect(parseAssistantAction({
       id: 'c', type: 'create_collection', params: { name: 'Show stock', holding_ids: ['h1'] },
     })).toMatchObject({ params: { name: 'Show stock', holdingIds: ['h1'] } });
+  });
+});
+
+describe('grading list card', () => {
+  const id = 'assistant-message-a1-verdict-0';
+
+  it('shows the count, the top 5 with big gains, and See all for the rest', () => {
+    renderBubble(reply([gradingListWire]));
+    expect(screen.getByTestId(`${id}-title`)).toHaveTextContent('✦ 7 of your cards are worth grading');
+    expect(screen.getByTestId(`${id}-gain-c0`)).toHaveTextContent('+$1,937');
+    expect(screen.getByTestId(`${id}-row-c0`)).toHaveTextContent("if it's a PSA 10 · a 9: −$307", { exact: false });
+    expect(screen.queryByTestId(`${id}-row-c5`)).toBeNull();
+    fireEvent.press(screen.getByTestId(`${id}-see-all`));
+    expect(screen.getByTestId(`${id}-row-c6`)).toBeTruthy();
+    expect(screen.queryByTestId(`${id}-see-all`)).toBeNull();
+  });
+
+  it('a row opens its 4-line math, and Open card goes to the card page', () => {
+    const onOpenCard = renderBubble(reply([gradingListWire]));
+    fireEvent.press(screen.getByTestId(`${id}-row-c0`));
+    const receipt = screen.getByTestId(`${id}-receipt-c0`);
+    expect(receipt).toHaveTextContent('PSA 10 sells for$4,474', { exact: false });
+    expect(receipt).toHaveTextContent('Instead of selling raw−$2,145', { exact: false });
+    expect(receipt).toHaveTextContent('Grading + shipping−$392', { exact: false });
+    expect(receipt).toHaveTextContent('You make+$1,937', { exact: false });
+    fireEvent.press(screen.getByTestId(`${id}-receipt-c0-open`));
+    expect(onOpenCard).toHaveBeenCalledWith('c0');
   });
 });
 
