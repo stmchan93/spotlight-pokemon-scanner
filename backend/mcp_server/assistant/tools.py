@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import collection_grading
 from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, card_by_id, game_display_name
 
 from mcp_server.filters import ToolInputError, uses_art_filters
@@ -414,11 +415,30 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         ),
     },
     {
+        "name": "worth_grading",
+        "description": (
+            "PSA 'Worth grading?' with the same numbers as the card page. No card_ids: every raw single the user owns, "
+            "ranked by gain_vs_raw_usd (what the best PSA grade adds over selling raw, after the PSA fee and shipping); "
+            "worth_grading lists only cards that gain, worth_grading_count is how many. With card_ids: those cards (a "
+            "scanned card, the scan tray). Each card has best_grade, gain_vs_raw_usd, next_grade with "
+            "next_grade_gain_vs_raw_usd (what the grade below does), grading_cost_usd and verdict."
+        ),
+        "input_schema": _obj(
+            {
+                "card_ids": {
+                    "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
+                    "description": "Specific cards; null for the whole collection.",
+                },
+            },
+            ["card_ids"],
+        ),
+        "strict": True,
+    },
+    {
         "name": "grading_upside",
         "description": GRADING_UPSIDE_DESCRIPTION.replace("up to 10 card_ids (usually ", "up to 3 card_ids (")
         .replace("graded market estimate", "graded market price")
-        + " Pass the user's 3 most valuable raw singles (get_my_collection sort=value_desc, product=single; skip "
-        "slabs); they are the candidates to compare. For a scan tray question, pass the tray's card ids. Answer with one "
+        + " Only for BGS or CGC questions; PSA 'worth grading' questions use worth_grading. Answer with one "
         "bullet per card (never a table) and don't call a comp an estimate or say what it's based on. Each card also has "
         "scenarios (PSA 10/9/8; BGS/CGC rows only where a sale or market exists): net_usd = comp - raw - grading fee "
         "- return shipping, break_even (lowest grade that still profits) and recommendation. 'Should I grade this?' "
@@ -681,6 +701,7 @@ READ_TOOLS = (
     "get_market_trends",
     "find_top_graded",
     "grading_upside",
+    "worth_grading",
 )
 
 
@@ -1862,6 +1883,8 @@ class AssistantToolbox:
     # --- reads ---------------------------------------------------------------
 
     def _read(self, name: str, args: dict[str, Any], owner_user_id: str, *, question: str = "") -> ToolOutcome:
+        if name == "worth_grading":
+            return self._worth_grading(args, owner_user_id)
         kwargs: dict[str, Any] = {}
         if name in FILTER_TOOLS:
             kwargs["card_filter"] = args.get("filter")
@@ -1931,6 +1954,18 @@ class AssistantToolbox:
             )
         verdict = grading_card(result) if name == "grading_upside" and isinstance(result, dict) else None
         return ToolOutcome(strip_for_model(result), cards=result_refs(result), chart=chart, verdict=verdict)
+
+    def _worth_grading(self, args: dict[str, Any], owner_user_id: str) -> ToolOutcome:
+        card_ids = [str(card_id) for card_id in args.get("card_ids") or [] if str(card_id or "").strip()]
+        service = self.tools.service
+        if card_ids:
+            result = collection_grading.cards_candidates(service, self.conn, card_ids)
+            lines = result["cards"]
+        else:
+            result = collection_grading.collection_candidates(service, self.conn, owner_user_id)
+            lines = result["worth_grading"]
+        # Tiles are exactly the cards the answer names, best first.
+        return ToolOutcome(strip_for_model(result), cards=card_refs(lines))
 
     # --- verdict tools (deal / trade) ------------------------------------------
 

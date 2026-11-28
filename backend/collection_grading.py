@@ -1,0 +1,124 @@
+"""PSA "Worth grading?" numbers for chat answers, the same math as the card page.
+
+The card page's sheet (``SpotlightScanService.card_grading_analysis``) reads the
+raw NM and PSA rows of ``card_price_trends`` and runs ``grading_analysis.build_analysis``;
+this module reads the same rows the same way, so the chat and the sheet agree.
+No AI summary per card: a collection-wide answer is numbers only. SQLite only.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import grading_analysis
+from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, card_by_id
+
+# Enough for a real binder; each card is a couple of indexed reads.
+MAX_COLLECTION_CARDS = 150
+MAX_RETURNED = 10
+
+
+def psa_analysis(service: Any, card_id: str, variant: str | None = None) -> dict[str, Any] | None:
+    """The sheet's analysis for one card/printing without its summary; None when unpriced."""
+    raw_trends = service.card_price_trends(card_id, mode="raw", variant=variant) or {}
+    graded_trends = service.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant, grader="PSA") or {}
+    raw_price = service._usd_trend_price(raw_trends, DEFAULT_RAW_CONDITION)
+    grade_prices: dict[str, float] = {}
+    for row in graded_trends.get("rows") or []:
+        parts = str((row or {}).get("key") or "").split()
+        if len(parts) != 2 or parts[0].upper() != "PSA":
+            continue
+        grade = grading_analysis.normalize_grade(parts[1])
+        price = service._usd_trend_price({"rows": [row]}, row.get("key"))
+        if grade is not None and price is not None:
+            grade_prices[grade] = price
+    try:
+        return grading_analysis.build_analysis(
+            card_id=card_id, variant=variant, raw_price_usd=raw_price, grade_prices_usd=grade_prices, prices_as_of=None
+        )
+    except grading_analysis.NoGradingData:
+        return None
+
+
+def _card_fields(card: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "card_id": card.get("id"),
+        "name": card.get("name"),
+        "set": card.get("setName"),
+        "number": card.get("number"),
+        "language": card.get("language"),
+        "image_small_url": card.get("imageSmallURL") or card.get("imageURL"),
+        "app_url": f"spotlight://cards/{card.get('id')}",
+    }
+
+
+def candidate(service: Any, conn: Any, card_id: str, variant: str | None) -> dict[str, Any] | None:
+    """One card's chat line: the best grade's gain over selling raw, the grade below it, the cost."""
+    analysis = psa_analysis(service, card_id, variant)
+    card = card_by_id(conn, card_id)
+    if analysis is None or card is None:
+        return None
+    outcomes = analysis.get("outcomes") or []
+    if not outcomes:
+        return None
+    best = max(outcomes, key=lambda outcome: outcome["gainVsRawUsd"])
+    below = next(
+        (outcome for outcome in outcomes if _grade_number(outcome["grade"]) == _grade_number(best["grade"]) - 1),
+        None,
+    )
+    return {
+        **_card_fields(card),
+        "variant": variant,
+        "price_usd": analysis["rawPriceUsd"],
+        "raw_price_usd": analysis["rawPriceUsd"],
+        "best_grade": f"PSA {best['grade']}",
+        "best_grade_price_usd": best["priceUsd"],
+        "gain_vs_raw_usd": best["gainVsRawUsd"],
+        "next_grade": f"PSA {below['grade']}" if below else None,
+        "next_grade_gain_vs_raw_usd": below["gainVsRawUsd"] if below else None,
+        "grading_cost_usd": analysis["totalCostUsd"],
+        "verdict": analysis["verdict"],
+    }
+
+
+def _grade_number(grade: Any) -> float:
+    try:
+        return float(grade)
+    except (TypeError, ValueError):
+        return -1.0
+
+
+def owned_raw_singles(conn: Any, owner_user_id: str) -> list[tuple[str, str | None]]:
+    """(card_id, printing) for each raw single the owner holds."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT d.card_id, d.variant_name
+        FROM deck_entries d JOIN cards c ON c.id = d.card_id
+        WHERE d.owner_user_id = ? AND d.quantity > 0
+          AND COALESCE(d.item_kind, '') != 'slab' AND d.grader IS NULL
+          AND COALESCE(c.supertype, '') != 'Sealed'
+        LIMIT ?
+        """,
+        (owner_user_id, MAX_COLLECTION_CARDS),
+    ).fetchall()
+    return [(str(row[0]), row[1]) for row in rows]
+
+
+def collection_candidates(service: Any, conn: Any, owner_user_id: str) -> dict[str, Any]:
+    """Every raw single the owner holds, ranked by what its best PSA grade adds over selling raw."""
+    singles = owned_raw_singles(conn, owner_user_id)
+    scored = [line for card_id, variant in singles if (line := candidate(service, conn, card_id, variant))]
+    worth = sorted((line for line in scored if line["gain_vs_raw_usd"] > 0), key=lambda line: -line["gain_vs_raw_usd"])
+    return {
+        "worth_grading": worth[:MAX_RETURNED],
+        "worth_grading_count": len(worth),
+        "checked_count": len(scored),
+        "no_psa_prices_count": len(singles) - len(scored),
+        "raw_singles_count": len(singles),
+        "basis": "gain_vs_raw_usd = best PSA grade's price - raw NM price - PSA fee - shipping (same as the card page)",
+    }
+
+
+def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, Any]:
+    """The same line for named cards (a scanned card, the scan tray)."""
+    lines = [line for card_id in dict.fromkeys(card_ids) if (line := candidate(service, conn, card_id, None))]
+    return {"cards": lines[:MAX_RETURNED], "no_psa_prices": [cid for cid in card_ids if cid not in {l["card_id"] for l in lines}]}

@@ -1,0 +1,83 @@
+import sqlite3
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+import collection_grading  # noqa: E402
+import grading_analysis  # noqa: E402
+
+
+class FakeService:
+    """card_price_trends rows like the card page's: raw NM + PSA grades."""
+
+    def __init__(self, prices):
+        self.prices = prices
+
+    def card_price_trends(self, card_id, *, mode, variant=None, grader=None):
+        raw, graded = self.prices.get(card_id, (None, {}))
+        if mode == "raw":
+            return {"rows": [{"key": "NM", "currencyCode": "USD", "currentPrice": raw}]} if raw else {}
+        return {"rows": [{"key": f"PSA {g}", "currencyCode": "USD", "currentPrice": p} for g, p in graded.items()]}
+
+    @staticmethod
+    def _usd_trend_price(trends, key):
+        for row in trends.get("rows") or []:
+            if row.get("key") == key and row.get("currentPrice"):
+                return float(row["currentPrice"])
+        return None
+
+
+def _db():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE cards (id TEXT, supertype TEXT)")
+    conn.execute(
+        "CREATE TABLE deck_entries (owner_user_id TEXT, card_id TEXT, variant_name TEXT, item_kind TEXT, grader TEXT, quantity INT)"
+    )
+    for card_id, supertype in [("a", "Pokémon"), ("b", "Pokémon"), ("c", "Pokémon"), ("slab", "Pokémon"), ("box", "Sealed")]:
+        conn.execute("INSERT INTO cards VALUES (?, ?)", (card_id, supertype))
+    rows = [("u", "a", None, "card", None, 1), ("u", "b", None, "card", None, 2), ("u", "c", None, "card", None, 1),
+            ("u", "slab", None, "slab", "PSA", 1), ("u", "box", None, "card", None, 1), ("other", "a", None, "card", None, 1)]
+    conn.executemany("INSERT INTO deck_entries VALUES (?, ?, ?, ?, ?, ?)", rows)
+    return conn
+
+
+
+
+class CollectionGradingTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(collection_grading, "card_by_id", lambda conn, cid: {"id": cid, "name": cid.upper()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_ranks_raw_singles_by_gain_and_skips_slabs_sealed_and_others(self):
+        service = FakeService({
+            "a": (100.0, {"10": 400.0, "9": 120.0}),  # gains at 10
+            "b": (50.0, {"10": 1000.0, "9": 300.0}),  # gains most
+            "c": (200.0, {"10": 210.0}),  # loses after costs
+        })
+        result = collection_grading.collection_candidates(service, _db(), "u")
+        self.assertEqual(result["raw_singles_count"], 3)
+        self.assertEqual([line["card_id"] for line in result["worth_grading"]], ["b", "a"])
+        self.assertEqual(result["worth_grading_count"], 2)
+        top = result["worth_grading"][0]
+        self.assertEqual(top["best_grade"], "PSA 10")
+        self.assertEqual(top["next_grade"], "PSA 9")
+        # Same math as the card page's sheet.
+        sheet = grading_analysis.build_analysis(
+            card_id="b", variant=None, raw_price_usd=50.0, grade_prices_usd={"10": 1000.0, "9": 300.0}, prices_as_of=None
+        )
+        self.assertEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"])
+
+    def test_unpriced_cards_are_counted_not_listed(self):
+        result = collection_grading.collection_candidates(FakeService({}), _db(), "u")
+        self.assertEqual(result["worth_grading"], [])
+        self.assertEqual(result["no_psa_prices_count"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
