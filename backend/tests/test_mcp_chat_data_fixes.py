@@ -383,7 +383,8 @@ class GradingUpsideTests(ChatFixCase):
         tool = next(tool for tool in TOOL_DEFINITIONS if tool["name"] == "grading_upside")
         self.assertTrue(tool["strict"])
         self.assertEqual(tool["input_schema"]["required"], ["card_ids"])
-        self.assertIn("raw $504.48 → PSA 10 $1,450 (+$945.52, +187%)", SYSTEM_PROMPT)  # owner 2026-11-20: no tables
+        # Bullets, never a table (owner 2026-11-20); PSA questions now go through worth_grading.
+        self.assertIn("if it grades PSA 10 · a PSA 9 loses", SYSTEM_PROMPT)
         outcome = AssistantToolbox(self.tools).run("grading_upside", {"card_ids": ["xy5-54"]}, owner_user_id=USER_A)
         self.assertFalse(outcome.is_error, outcome.content)
         self.assertEqual(outcome.content["cards"][0]["comp_price_usd"], 400.0)
