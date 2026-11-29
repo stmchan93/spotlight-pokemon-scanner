@@ -31,7 +31,7 @@ export const mockCardGradingPlanGrade: CardGradingPlan = {
     { grade: '9', priceUsd: 1500, netUsd: 310 },
     { grade: '8', priceUsd: 980, netUsd: -210 },
     { grade: '7', priceUsd: 760, netUsd: -430 },
-    // Below the verdict grades: only the app's grade picker shows these (no PSA 8.5/6.5 etc.).
+    // Past the first loss (the 8): the bars and the grade picker stop before these.
     { grade: '6', priceUsd: 620, netUsd: -570 },
     { grade: '5', priceUsd: 480, netUsd: -710 },
   ],

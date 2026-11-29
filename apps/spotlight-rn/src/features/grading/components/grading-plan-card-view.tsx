@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { IconBulb, IconStarFilled } from '@tabler/icons-react-native';
+import { NavArrowDown } from 'iconoir-react-native';
 
 import type { CardGradingPlan, CardGradingPlanGrader, CardGradingPlanOutcome, GradingAction } from '@spotlight/api-client';
 import {
   Button,
   Checkbox,
+  PillButton,
   SectionHeader,
   Text,
   borderWidths,
@@ -15,7 +17,8 @@ import {
 } from '@spotlight/design-system';
 
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
-import { FilterChipRow, type FilterChipItem } from '@/components/filter-chip-row';
+// The app's one-pick option sheet (Events' Location / Date dropdowns), reused as is.
+import { EventFilterSheet } from '@/features/events/components/event-filter-sheet';
 import { alternativeHint, shortDate, signedUsd, usd } from '@/features/grading/grading-format';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -172,20 +175,42 @@ export function gradingMath(plan: CardGradingPlan, grade?: string, grader?: stri
   return { grader: name, grade: at, lines, netUsd };
 }
 
-/** "If it's a PSA 8" (no grader: "If it's an 8"). */
-export function mathTitle(grader: string | null, grade: string): string {
-  return grader ? `If it's a ${grader} ${grade}` : `If it's ${grade === '8' ? 'an' : 'a'} ${grade}`;
+/**
+ * The bars and the picker: 10 down while the net is >= 0, then the first loss, then stop.
+ * Unpriced grades are skipped; an unprofitable 10 shows alone.
+ */
+export function barOutcomes(outcomes: readonly CardGradingPlanOutcome[]): CardGradingPlanOutcome[] {
+  const shown: CardGradingPlanOutcome[] = [];
+  for (const outcome of outcomes) {
+    shown.push(outcome);
+    if (outcome.netUsd < 0) {
+      break;
+    }
+  }
+  return shown;
 }
 
 /**
- * The grades the picker offers for `grader`, best first: every priced grade for
- * the ★ grader (its outcomes), only the 9 and 10 nets for the others.
+ * "At least an 8" while the verdict is to grade; "If it's a 9" for Sell raw and the
+ * 10 (nothing beats it). The grade itself is the picker, so it's returned apart.
  */
+export function mathTitleParts(plan: CardGradingPlan, grade: string): { lead: string; grade: string } {
+  const article = grade === '8' ? 'an' : 'a';
+  const atLeast = (plan.verdict.action === 'grade' || plan.verdict.action === 'hold') && grade !== '10';
+  return { lead: `${atLeast ? 'At least' : "If it's"} ${article}`, grade };
+}
+
+export function mathTitle(plan: CardGradingPlan, grade: string): string {
+  const parts = mathTitleParts(plan, grade);
+  return `${parts.lead} ${parts.grade}`;
+}
+
+/** The grades the picker offers: the bars' grades for the star grader, only 10 and 9 for the others. */
 export function mathGrades(plan: CardGradingPlan, grader: string | null): string[] {
   const star = recommendedGrader(plan);
   const entry = grader && grader !== star?.grader ? plan.graders.find((item) => item.grader === grader) : null;
   if (!entry) {
-    return plan.outcomes.map((item) => item.grade);
+    return barOutcomes(plan.outcomes).map((item) => item.grade);
   }
   return [entry.netAt10Usd != null ? '10' : null, entry.netAt9Usd != null ? '9' : null]
     .filter((grade): grade is string => grade != null);
@@ -221,54 +246,72 @@ function MathLines({ lines, testID }: { lines: GradingMathLine[]; testID: string
   );
 }
 
-/** One receipt with a grade picker; missing grades are left off the picker. */
+/** One receipt; the grade in its title opens a sheet of the grades the bars show. */
 function GradingMath({ plan, grader, testID }: { plan: CardGradingPlan; grader: string | null; testID: string }) {
   const theme = useSpotlightTheme();
   const [picked, setPicked] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const grades = mathGrades(plan, grader);
-  const fallback = gradingMath(plan, undefined, grader)?.grade ?? grades[0];
-  // A pick the current grader can't show (switching to a 9/10-only grader) falls back.
-  const grade = picked && grades.includes(picked) ? picked : fallback;
+  const fallback = gradingMath(plan, undefined, grader)?.grade;
+  // A pick the current grader can't show (a 9/10-only grader) falls back to its default.
+  const grade = picked && grades.includes(picked)
+    ? picked
+    : fallback && grades.includes(fallback) ? fallback : grades[0];
   const math = grade ? gradingMath(plan, grade, grader) : null;
   if (!math) {
     return null;
   }
-  const chips: FilterChipItem<string>[] = grades.map((item) => ({
-    key: item,
-    label: item,
-    accessibilityLabel: `${math.grader ? `${math.grader} ` : ''}${item}`,
-  }));
+  const title = mathTitleParts(plan, math.grade);
+  // Name the grader once the user picks one other than the star.
+  const suffix = grader && grader !== recommendedGrader(plan)?.grader ? ` · ${grader}` : '';
+  const titleStyle = [theme.typography.label, { color: theme.colors.gray900 }];
   return (
     <View style={styles.section} testID={`${testID}-math`}>
       <SectionHeader size="compact" title="How we got this" />
-      {chips.length > 1 ? (
-        <FilterChipRow
-          activeKey={math.grade}
-          inset={theme.layout.pageGutter}
-          items={chips}
-          onChange={setPicked}
-          style={{ marginHorizontal: -theme.layout.pageGutter }}
-          testID={`${testID}-math-grade`}
-        />
-      ) : null}
       <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]}>
-        <Text style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]} testID={`${testID}-math-title`}>
-          {mathTitle(math.grader, math.grade)}
-        </Text>
+        <View accessibilityLabel={`${mathTitle(plan, math.grade)}${suffix}`} style={styles.mathTitle} testID={`${testID}-math-title`}>
+          <Text style={titleStyle}>{title.lead}</Text>
+          {grades.length > 1 ? (
+            <PillButton
+              accessibilityLabel={`Grade ${math.grade}, choose another grade`}
+              label={math.grade}
+              labelRole="caption"
+              onPress={() => setPickerOpen(true)}
+              size="sm"
+              testID={`${testID}-math-grade`}
+              tone="filled"
+              trailing={<NavArrowDown color={theme.colors.gray900} height={GRADE_ARROW_SIZE} strokeWidth={1.5} width={GRADE_ARROW_SIZE} />}
+            />
+          ) : (
+            <Text style={titleStyle} testID={`${testID}-math-grade`}>{math.grade}</Text>
+          )}
+          {suffix ? <Text style={titleStyle}>{suffix}</Text> : null}
+        </View>
         <MathLines lines={math.lines} testID={`${testID}-math`} />
         <MathTotal netUsd={math.netUsd} testID={`${testID}-math-total`} />
       </View>
+      <EventFilterSheet
+        onClose={() => setPickerOpen(false)}
+        onSelect={(value) => {
+          setPicked(value);
+          setPickerOpen(false);
+        }}
+        options={grades.map((item) => ({ value: item, label: `${math.grader ? `${math.grader} ` : ''}${item}` }))}
+        selected={math.grade}
+        testID={`${testID}-math-grade-sheet`}
+        title="Grade"
+        visible={pickerOpen}
+      />
     </View>
   );
 }
 
-// The bars show the grades the verdict weighs (10 to 7); the picker above reaches the rest.
-const BAR_MIN_GRADE = 7;
+const GRADE_ARROW_SIZE = 14;
 
 function OutcomeBars({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
   const theme = useSpotlightTheme();
   const best = plan.graders.find((item) => item.best)?.grader ?? plan.verdict.grader;
-  const outcomes = plan.outcomes.filter((item) => Number(item.grade) >= BAR_MIN_GRADE);
+  const outcomes = barOutcomes(plan.outcomes);
   const max = Math.max(...outcomes.map((item) => Math.abs(item.netUsd)), 1);
   return (
     <View style={styles.section} testID={`${testID}-outcomes`}>
@@ -612,6 +655,12 @@ const styles = StyleSheet.create({
   netCell: {
     textAlign: 'right',
     width: spacing.xxxl * 2,
+  },
+  mathTitle: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xxs,
   },
   receipt: {
     borderCurve: 'continuous',

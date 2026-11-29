@@ -13,7 +13,7 @@ import {
   planCounts,
   planHeadline,
 } from '@/features/grading/grading-format';
-import { bestGraderReason, gradingMath, mathGrades, mathTitle } from '@/features/grading/components/grading-plan-card-view';
+import { barOutcomes, bestGraderReason, gradingMath, mathGrades, mathTitle } from '@/features/grading/components/grading-plan-card-view';
 import { progressLine, rowHeadline } from '@/features/grading/screens/grading-plan-screen';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
@@ -147,14 +147,27 @@ describe('grading math', () => {
     expect(gradingMath(noTen, '10')).toBeNull();
   });
 
-  it('titles the receipt by grader and grade', () => {
-    expect(mathTitle('PSA', '8')).toBe("If it's a PSA 8");
-    expect(mathTitle(null, '8')).toBe("If it's an 8");
-    expect(mathTitle(null, '9')).toBe("If it's a 9");
+  it('titles the receipt "At least" while grading, "If it\'s" for Sell raw and the 10', () => {
+    expect(mathTitle(mockCardGradingPlanGrade, '9')).toBe('At least a 9');
+    expect(mathTitle(mockCardGradingPlanGrade, '8')).toBe('At least an 8');
+    expect(mathTitle(mockCardGradingPlanGrade, '10')).toBe("If it's a 10");
+    expect(mathTitle(mockCardGradingPlanSellRaw, '9')).toBe("If it's a 9");
   });
 
-  it('offers every priced grade for the star grader, only 10 and 9 for the others', () => {
-    expect(mathGrades(mockCardGradingPlanGrade, 'PSA')).toEqual(['10', '9', '8', '7', '6', '5']);
+  it('bars run from 10 down to the first loss, skipping unpriced grades', () => {
+    const at = (pairs: [string, number][]) => pairs.map(([grade, netUsd]) => ({ grade, priceUsd: 1, netUsd }));
+    const grades = (pairs: [string, number][]) => barOutcomes(at(pairs)).map((item) => item.grade);
+    expect(grades([['10', 50], ['9', 10], ['8', -5], ['7', -20], ['6', 3]])).toEqual(['10', '9', '8']);
+    // Even the 10 loses: the 10 alone.
+    expect(grades([['10', -5], ['9', -20]])).toEqual(['10']);
+    // A gap (no 9 price) isn't a stop.
+    expect(grades([['10', 50], ['8', 10], ['7', -1], ['6', -9]])).toEqual(['10', '8', '7']);
+    // Nothing loses: every priced grade.
+    expect(grades([['10', 50], ['9', 10]])).toEqual(['10', '9']);
+  });
+
+  it('offers the bars\' grades for the star grader, only 10 and 9 for the others', () => {
+    expect(mathGrades(mockCardGradingPlanGrade, 'PSA')).toEqual(['10', '9', '8']);
     expect(mathGrades(mockCardGradingPlanGrade, 'CGC')).toEqual(['10', '9']);
     const noTen = {
       ...mockCardGradingPlanGrade,
