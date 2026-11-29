@@ -57,15 +57,6 @@ function Verdict({
   const tone = useActionTone(plan.verdict.action);
   const [showFacts, setShowFacts] = useState(false);
   const { verdict } = plan;
-  const best = plan.graders.find((item) => item.best) ?? plan.graders.find((item) => item.grader === verdict.grader);
-  // Readable in a glance: headline, one short line, then the three numbers that decide it.
-  const stats = [
-    verdict.breakEvenGrade ? `Needs ${verdict.breakEvenGrade}${verdict.breakEvenGrade === '10' ? '' : '+'}` : null,
-    best && best.netAt9Usd != null && verdict.action !== 'sell_raw'
-      ? `${signedUsd(best.netAt9Usd)} at a 9`
-      : best && best.netAt10Usd != null ? `${signedUsd(best.netAt10Usd)} at a 10` : null,
-    best?.waitText ?? null,
-  ].filter((item): item is string => Boolean(item));
   const hint = plan.alternative ? alternativeHint(plan.alternative) : null;
   return (
     <View style={[styles.verdict, { backgroundColor: tone.surface }]} testID={`${testID}-verdict`}>
@@ -81,15 +72,6 @@ function Verdict({
         <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-reason`}>
           {verdict.reason}
         </Text>
-      ) : null}
-      {stats.length > 0 ? (
-        <View style={styles.stats} testID={`${testID}-stats`}>
-          {stats.map((stat) => (
-            <View key={stat} style={[styles.stat, { backgroundColor: theme.colors.gray0 }]}>
-              <Text style={[theme.typography.captionMedium, { color: theme.colors.gray900 }]}>{stat}</Text>
-            </View>
-          ))}
-        </View>
       ) : null}
       {hint ? (
         <Pressable
@@ -275,9 +257,6 @@ function OutcomeBars({ plan, testID }: { plan: CardGradingPlan; testID: string }
           </View>
         );
       })}
-      <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-        After the fee, shipping and the {usd(plan.rawPriceUsd)} raw value you give up.
-      </Text>
     </View>
   );
 }
@@ -508,17 +487,6 @@ const styles = StyleSheet.create({
   },
   facts: {
     gap: spacing.xxxs,
-  },
-  stat: {
-    borderCurve: 'continuous',
-    borderRadius: radii.pill,
-    paddingHorizontal: spacing.xs,
-    paddingVertical: spacing.xxxs,
-  },
-  stats: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xxs,
   },
   hint: {
     alignItems: 'center',

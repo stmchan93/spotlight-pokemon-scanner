@@ -102,7 +102,7 @@ describe('GradingCardScreen', () => {
     renderCard(gradingRepository().repository);
 
     expect(await screen.findByText('Grade it at PSA')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-card-stats')).toHaveTextContent(/Needs 9\+/);
+    expect(screen.queryByTestId('grading-plan-card-stats')).toBeNull();
     // The math is on screen without a tap, in place of the facts toggle.
     expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('PSA 9 sells for$1,500');
     expect(screen.getByTestId('grading-plan-card-math-raw')).toHaveTextContent('Selling it raw instead−$1,120');
@@ -145,7 +145,7 @@ describe('GradingCardScreen', () => {
   it('renders the sell-raw verdict with the no-PSA fallback note', async () => {
     renderCard(gradingRepository().repository, 'sm7-1');
     expect(await screen.findByText('Sell it raw')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-card-stats')).toHaveTextContent(/Needs 10/);
+    expect(screen.queryByTestId('grading-plan-card-stats')).toBeNull();
     expect(screen.getByTestId('grading-plan-card-fallback')).toHaveTextContent('No PSA prices for this card — showing CGC');
     expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('CGC 9 sells for$52');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You lose−$26');
