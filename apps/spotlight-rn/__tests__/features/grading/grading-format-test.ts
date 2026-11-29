@@ -148,10 +148,12 @@ describe('grading math', () => {
   });
 
   it('titles the receipt "At least" while grading, "If it\'s" for Sell raw and the 10', () => {
-    expect(mathTitle(mockCardGradingPlanGrade, '9')).toBe('At least a 9');
-    expect(mathTitle(mockCardGradingPlanGrade, '8')).toBe('At least an 8');
-    expect(mathTitle(mockCardGradingPlanGrade, '10')).toBe("If it's a 10");
-    expect(mathTitle(mockCardGradingPlanSellRaw, '9')).toBe("If it's a 9");
+    expect(mathTitle(mockCardGradingPlanGrade, '9', 'PSA')).toBe('At least a PSA 9');
+    expect(mathTitle(mockCardGradingPlanGrade, '8', 'PSA')).toBe('At least a PSA 8');
+    expect(mathTitle(mockCardGradingPlanGrade, '10', 'PSA')).toBe("If it's a PSA 10");
+    expect(mathTitle(mockCardGradingPlanSellRaw, '9', 'CGC')).toBe("If it's a CGC 9");
+    // No grader name: the bare grade takes "an 8".
+    expect(mathTitle(mockCardGradingPlanGrade, '8', null)).toBe('At least an 8');
   });
 
   it('bars run from 10 down to the first loss, skipping unpriced grades', () => {

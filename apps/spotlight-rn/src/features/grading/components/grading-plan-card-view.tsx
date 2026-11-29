@@ -191,17 +191,18 @@ export function barOutcomes(outcomes: readonly CardGradingPlanOutcome[]): CardGr
 }
 
 /**
- * "At least an 8" while the verdict is to grade; "If it's a 9" for Sell raw and the
- * 10 (nothing beats it). The grade itself is the picker, so it's returned apart.
+ * "At least a PSA 9" while the verdict is to grade; "If it's a PSA 9" for Sell raw and
+ * the 10 (nothing beats it). The grade itself is the picker, so it's returned apart.
+ * Grader names all start with a consonant sound ("a PSA"); bare grades need "an 8".
  */
-export function mathTitleParts(plan: CardGradingPlan, grade: string): { lead: string; grade: string } {
-  const article = grade === '8' ? 'an' : 'a';
+export function mathTitleParts(plan: CardGradingPlan, grade: string, grader: string | null): { lead: string; grade: string } {
+  const article = grader ? `a ${grader}` : grade === '8' ? 'an' : 'a';
   const atLeast = (plan.verdict.action === 'grade' || plan.verdict.action === 'hold') && grade !== '10';
   return { lead: `${atLeast ? 'At least' : "If it's"} ${article}`, grade };
 }
 
-export function mathTitle(plan: CardGradingPlan, grade: string): string {
-  const parts = mathTitleParts(plan, grade);
+export function mathTitle(plan: CardGradingPlan, grade: string, grader: string | null): string {
+  const parts = mathTitleParts(plan, grade, grader);
   return `${parts.lead} ${parts.grade}`;
 }
 
@@ -261,15 +262,13 @@ function GradingMath({ plan, grader, testID }: { plan: CardGradingPlan; grader: 
   if (!math) {
     return null;
   }
-  const title = mathTitleParts(plan, math.grade);
-  // Name the grader once the user picks one other than the star.
-  const suffix = grader && grader !== recommendedGrader(plan)?.grader ? ` · ${grader}` : '';
+  const title = mathTitleParts(plan, math.grade, math.grader);
   const titleStyle = [theme.typography.label, { color: theme.colors.gray900 }];
   return (
     <View style={styles.section} testID={`${testID}-math`}>
       <SectionHeader size="compact" title="How we got this" />
       <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]}>
-        <View accessibilityLabel={`${mathTitle(plan, math.grade)}${suffix}`} style={styles.mathTitle} testID={`${testID}-math-title`}>
+        <View accessibilityLabel={mathTitle(plan, math.grade, math.grader)} style={styles.mathTitle} testID={`${testID}-math-title`}>
           <Text style={titleStyle}>{title.lead}</Text>
           {grades.length > 1 ? (
             <PillButton
@@ -285,7 +284,6 @@ function GradingMath({ plan, grader, testID }: { plan: CardGradingPlan; grader: 
           ) : (
             <Text style={titleStyle} testID={`${testID}-math-grade`}>{math.grade}</Text>
           )}
-          {suffix ? <Text style={titleStyle}>{suffix}</Text> : null}
         </View>
         <MathLines lines={math.lines} testID={`${testID}-math`} />
         <MathTotal netUsd={math.netUsd} testID={`${testID}-math-total`} />
@@ -406,11 +404,15 @@ function CompareGraders({
   plan,
   selected,
   onSelect,
+  open,
+  onToggle,
   testID,
 }: {
   plan: CardGradingPlan;
   selected: string | null;
   onSelect: (grader: string) => void;
+  open: boolean;
+  onToggle: () => void;
   testID: string;
 }) {
   const theme = useSpotlightTheme();
@@ -421,47 +423,58 @@ function CompareGraders({
   const headerStyle = [theme.typography.overline, styles.netCell, { color: theme.colors.gray600 }];
   return (
     <View style={styles.section} testID={`${testID}-graders`}>
-      <SectionHeader size="compact" title="Compare graders" />
-      <View style={styles.graderRow} testID={`${testID}-graders-header`}>
-        <View style={styles.graderCopy} />
-        <Text style={headerStyle}>{"If it's a 9"}</Text>
-        <Text style={headerStyle}>{"If it's a 10"}</Text>
-      </View>
-      {plan.graders.map((item) => {
-        const isSelected = item.grader === selected;
-        return (
-          <Pressable
-            accessibilityHint="Shows this grader's math above"
-            accessibilityRole="button"
-            accessibilityState={{ selected: isSelected }}
-            key={`${item.grader}-${item.tier}`}
-            onPress={() => onSelect(item.grader)}
-            style={[styles.graderRow, styles.graderRowTappable, isSelected ? { backgroundColor: theme.colors.gray50 } : null]}
-            testID={`${testID}-grader-${item.grader}`}
-          >
-            <View style={styles.graderCopy}>
-              <View style={styles.graderTitle}>
-                {item.best ? (
-                  <IconStarFilled color={theme.colors.starFavorited} size={14} testID={`${testID}-grader-${item.grader}-best`} />
-                ) : null}
-                <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{graderName(item)}</Text>
-              </View>
-              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-                {[usd(item.feeUsd), item.waitText?.replace(/^~/, '')].filter(Boolean).join(' · ')}
+      {/* Collapsed by default; the header keeps the picked grader in view. */}
+      <SectionHeader
+        expanded={open}
+        onPress={onToggle}
+        size="compact"
+        testID={`${testID}-graders-toggle`}
+        title={open || !selected ? 'Compare graders' : `Compare graders · ${selected}`}
+      />
+      {open ? (
+        <>
+          <View style={styles.graderRow} testID={`${testID}-graders-header`}>
+            <View style={styles.graderCopy} />
+            <Text style={headerStyle}>{"If it's a 9"}</Text>
+            <Text style={headerStyle}>{"If it's a 10"}</Text>
+          </View>
+          {plan.graders.map((item) => {
+            const isSelected = item.grader === selected;
+            return (
+              <Pressable
+                accessibilityHint="Shows this grader's math above"
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                key={`${item.grader}-${item.tier}`}
+                onPress={() => onSelect(item.grader)}
+                style={[styles.graderRow, styles.graderRowTappable, isSelected ? { backgroundColor: theme.colors.gray50 } : null]}
+                testID={`${testID}-grader-${item.grader}`}
+              >
+                <View style={styles.graderCopy}>
+                  <View style={styles.graderTitle}>
+                    {item.best ? (
+                      <IconStarFilled color={theme.colors.starFavorited} size={14} testID={`${testID}-grader-${item.grader}-best`} />
+                    ) : null}
+                    <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{graderName(item)}</Text>
+                  </View>
+                  <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
+                    {[usd(item.feeUsd), item.waitText?.replace(/^~/, '')].filter(Boolean).join(' · ')}
+                  </Text>
+                </View>
+                <NetCell testID={`${testID}-grader-${item.grader}-9`} value={item.netAt9Usd} />
+                <NetCell testID={`${testID}-grader-${item.grader}-10`} value={item.netAt10Usd} />
+              </Pressable>
+            );
+          })}
+          {reason ? (
+            <View style={styles.graderTitle} testID={`${testID}-graders-best`}>
+              <IconStarFilled color={theme.colors.starFavorited} size={14} />
+              <Text style={[theme.typography.caption, styles.hintText, { color: theme.colors.gray700 }]}>
+                {reason}
               </Text>
             </View>
-            <NetCell testID={`${testID}-grader-${item.grader}-9`} value={item.netAt9Usd} />
-            <NetCell testID={`${testID}-grader-${item.grader}-10`} value={item.netAt10Usd} />
-          </Pressable>
-        );
-      })}
-      {reason ? (
-        <View style={styles.graderTitle} testID={`${testID}-graders-best`}>
-          <IconStarFilled color={theme.colors.starFavorited} size={14} />
-          <Text style={[theme.typography.caption, styles.hintText, { color: theme.colors.gray700 }]}>
-            {reason}
-          </Text>
-        </View>
+          ) : null}
+        </>
       ) : null}
     </View>
   );
@@ -545,14 +558,19 @@ export function GradingPlanCardView({
   const hasMath = gradingMath(plan) != null;
   const star = recommendedGrader(plan)?.grader ?? null;
   const [selected, setSelected] = useState<string | null>(star);
-  const [compared, setCompared] = useState(false);
-  // Compare graders is always open; picking another grader is the "compare" signal.
-  const selectGrader = (grader: string) => {
-    if (grader !== star && !compared) {
-      setCompared(true);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const openCompare = () => {
+    if (!compareOpen) {
       capturePostHogEvent(AnalyticsEvent.gradingCompareOpened, { source: analyticsSource });
     }
-    setSelected(grader);
+    setCompareOpen(true);
+  };
+  const toggleCompare = () => {
+    if (compareOpen) {
+      setCompareOpen(false);
+    } else {
+      openCompare();
+    }
   };
   const onAlternativePress = () => {
     if (plan.alternative) {
@@ -560,7 +578,8 @@ export function GradingPlanCardView({
         grader: plan.alternative.grader,
         kind: plan.alternative.kind,
       });
-      selectGrader(plan.alternative.grader);
+      setSelected(plan.alternative.grader);
+      openCompare();
     }
   };
   return (
@@ -568,7 +587,14 @@ export function GradingPlanCardView({
       <Verdict onAlternativePress={onAlternativePress} plan={plan} showFactsToggle={!hasMath} testID={testID} />
       <GradingMath grader={selected} plan={plan} testID={testID} />
       {plan.outcomes.length > 0 ? <OutcomeBars plan={plan} testID={testID} /> : null}
-      <CompareGraders onSelect={selectGrader} plan={plan} selected={selected} testID={testID} />
+      <CompareGraders
+        onSelect={setSelected}
+        onToggle={toggleCompare}
+        open={compareOpen}
+        plan={plan}
+        selected={selected}
+        testID={testID}
+      />
       <Market plan={plan} testID={testID} />
       <Checklist items={plan.checklist} testID={testID} />
       <Button
