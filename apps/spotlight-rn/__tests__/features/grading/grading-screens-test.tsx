@@ -223,6 +223,22 @@ describe('GradingPlanScreen', () => {
     return { onOpenCard };
   }
 
+  it('rotates the progress lines and ends on "you can leave"', () => {
+    jest.useFakeTimers();
+    try {
+      const getCollectionGradingPlan = jest.fn(() => new Promise<typeof mockCollectionGradingPlan>(() => {}));
+      const { repository } = gradingRepository({ getCollectionGradingPlan });
+      renderPlan(repository);
+      expect(screen.getByText('Checking 87 cards · 5 graders…')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(3600));
+      expect(screen.getByText('Comparing graded prices to raw…')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(3600 * 10));
+      expect(screen.getByText("You can leave this page. Your plan will be ready when you're back.")).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows the progress line, then the headline and the GRADE rows only', async () => {
     let resolve: (value: typeof mockCollectionGradingPlan) => void = () => {};
     const getCollectionGradingPlan = jest.fn(() => new Promise<typeof mockCollectionGradingPlan>((done) => { resolve = done; }));

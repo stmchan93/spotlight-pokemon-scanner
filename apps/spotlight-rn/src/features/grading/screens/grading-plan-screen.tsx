@@ -67,6 +67,32 @@ export function progressLine(rawCardCount: number | null | undefined): string {
     : `Checking your cards · ${GRADER_COUNT} graders…`;
 }
 
+/**
+ * The loading lines, in order; the last one stays. Leaving is safe: the server
+ * finishes the plan and keeps it for the day, so coming back shows it at once.
+ */
+export function progressLines(rawCardCount: number | null | undefined): string[] {
+  return [
+    progressLine(rawCardCount),
+    'Comparing graded prices to raw…',
+    'Adding grading fees and shipping…',
+    'Big collections can take up to a minute.',
+    "You can leave this page. Your plan will be ready when you're back.",
+  ];
+}
+
+const PROGRESS_STEP_MS = 3500;
+
+function GradingProgress({ rawCardCount }: { rawCardCount: number | null | undefined }) {
+  const lines = progressLines(rawCardCount);
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setStep((index) => Math.min(index + 1, lines.length - 1)), PROGRESS_STEP_MS);
+    return () => clearInterval(timer);
+  }, [lines.length]);
+  return <AssistantThinkingIndicator label={lines[step]} testID="grading-plan-progress" />;
+}
+
 /** "+$310 at a 9" — the net at the row's break-even grade. */
 export function rowNetLine(row: CollectionGradingPlanRow): { text: string; positive: boolean } | null {
   const grade = row.breakEvenGrade;
@@ -206,7 +232,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
         />
       ) : null}
       {state.kind === 'loading' ? (
-        <AssistantThinkingIndicator label={progressLine(rawCardCount)} testID="grading-plan-progress" />
+        <GradingProgress rawCardCount={rawCardCount} />
       ) : null}
       {state.kind === 'error' ? (
         <StateCard
