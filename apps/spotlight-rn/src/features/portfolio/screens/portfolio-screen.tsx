@@ -603,6 +603,9 @@ export function PortfolioScreen({
   // Y offset of the search row within the page header chrome, captured on
   // layout so focusing the field can scroll it into a keyboard-safe position.
   const searchRowYRef = useRef(0);
+  // Height of the profile tab bar, which stays pinned (under the toolbar) once
+  // the page scrolls: the focused search row has to land BELOW it.
+  const tabBarHeightRef = useRef(0);
   // The collection search input, so the top-bar search bubble can scroll the
   // row into view and drop the keyboard open on it.
   const searchInputRef = useRef<TextInput>(null);
@@ -1293,14 +1296,17 @@ export function PortfolioScreen({
 
   // The search row lives inside the Collection page's own list header, which
   // starts below the pinned chrome — so its content offset is that chrome's
-  // height plus the row's measured y within the page header.
+  // height plus the row's measured y within the page header. Scrolled, the
+  // toolbar and the profile tab bar stay PINNED over the top of the list, so
+  // the row has to land below them (content y - offset = screen y under the
+  // automatic inset). Aiming at the list's top edge parked the field under the
+  // tab bar, so you could not see what you typed.
   const handleSearchFocus = useCallback(() => {
-    const offset = Math.max(
-      chromePaddingRef.current + searchRowYRef.current - SEARCH_FOCUS_TOP_GAP,
-      0,
-    );
+    const rowContentY = chromePaddingRef.current + searchRowYRef.current;
+    const pinnedBottom = insets.top + HOME_HEADER_ROW_HEIGHT + tabBarHeightRef.current;
+    const offset = Math.max(rowContentY - pinnedBottom - SEARCH_FOCUS_TOP_GAP, 0);
     scrollRef.current?.scrollToOffset({ offset, animated: true });
-  }, []);
+  }, [insets.top]);
 
   // The horizontal page-tab swipe stands down while the collection filter field
   // has focus — the keyboard is up and the user is typing, not paging. Read from
@@ -1559,6 +1565,9 @@ export function PortfolioScreen({
     // edge (pinnedBlock's negative margin), so the corners notch into the
     // cover; pinned they sit white-on-white under the toolbar backdrop.
     <View
+      onLayout={(event) => {
+        tabBarHeightRef.current = event.nativeEvent.layout.height;
+      }}
       style={{
         backgroundColor: theme.colors.gray0,
         borderCurve: 'continuous',
