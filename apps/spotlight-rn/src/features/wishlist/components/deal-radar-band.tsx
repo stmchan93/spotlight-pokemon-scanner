@@ -15,6 +15,7 @@ import {
   IconButton,
   SectionHeader,
   SurfaceCard,
+  TargetStatePill,
   Text,
   iconButtonDefaultGlyphSize,
   layout,
@@ -31,6 +32,7 @@ import {
   buildDealPriceLines,
   buildDiscountLabel,
   buildTierLabel,
+  buildTargetHitLabel,
 } from '@/features/wishlist/deal-radar';
 
 export type DealRadarBandProps = {
@@ -169,7 +171,9 @@ function DealRadarRow({
   const artSource = card ? getCardImageSource(card, 'small') : alert.imageUrl ? { uri: alert.imageUrl } : undefined;
   const headline = buildDealHeadline(alert, currencyCode);
   const { listPrice, shippingSuffix, watchLine } = buildDealPriceLines(alert, currencyCode);
-  const discountLabel = buildDiscountLabel(alert);
+  // A target hit claims no percent; it names the target it reached.
+  const targetHitLabel = buildTargetHitLabel(alert, currencyCode);
+  const discountLabel = targetHitLabel ? null : buildDiscountLabel(alert);
   const tierLabel = buildTierLabel(alert);
   const printing = (alert.variantKey ?? '').trim() || null;
   const alertId = alert.id;
@@ -285,8 +289,11 @@ function DealRadarRow({
                   {shippingSuffix ? ` ${shippingSuffix}` : null}
                 </Text>
               </View>
-              {discountLabel || tierLabel ? (
+              {discountLabel || tierLabel || targetHitLabel ? (
                 <View style={styles.chips}>
+                  {targetHitLabel ? (
+                    <TargetStatePill label={targetHitLabel} state="hit" testID={`wishlist-deal-target-${alert.id}`} />
+                  ) : null}
                   {discountLabel ? (
                     // A discount only exists when it is > 0, so this is the green tone.
                     <DeltaPill

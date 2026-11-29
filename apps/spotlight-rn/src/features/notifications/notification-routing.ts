@@ -66,8 +66,11 @@ export function parseNotificationRoute(data: unknown): NotificationRoute | null 
   }
   const record = data as Record<string, unknown>;
   const cardId = readString(record.cardId);
+  // A MARKET target crossing lives in its own table, not deal_alerts: never
+  // stamp anything it carries as a deal tap.
+  const isMarketTarget = readString(record.type) === 'target_hit' && readString(record.source) === 'market';
   return {
-    alertId: readString(record.alertId),
+    alertId: isMarketTarget ? null : readString(record.alertId),
     cardId,
     url: withoutHiddenMarketPage(
       normalizeNotificationUrl(record.url) ?? DEAL_NOTIFICATION_FALLBACK_URL,
@@ -88,10 +91,11 @@ function withoutHiddenMarketPage(url: string, cardId: string | null): string {
   return cardId ? `/cards/${encodeURIComponent(cardId)}` : FEED_MARKET_FALLBACK_URL;
 }
 
-export type PushOpenedKind = 'price_move' | 'weekly_summary' | 'deal' | 'other';
+export type PushOpenedKind = 'price_move' | 'weekly_summary' | 'deal' | 'target_hit' | 'other';
 
 const PUSH_KIND_BY_DATA_TYPE: Record<string, PushOpenedKind> = {
   deal_alert: 'deal',
+  target_hit: 'target_hit',
   price_move: 'price_move',
   weekly_summary: 'weekly_summary',
 };

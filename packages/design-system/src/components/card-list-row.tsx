@@ -1,8 +1,9 @@
+import type { ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BoxIso } from 'iconoir-react-native';
 
 import { useSpotlightTheme } from '../theme';
-import { borderWidths, layout, textStyles } from '../tokens';
+import { borderWidths, layout, spacing, textStyles } from '../tokens';
 import { AppText } from './app-text';
 import { PriceSparkline } from './price-sparkline';
 import { SelectionCheckCircle } from './selection-check-circle';
@@ -66,6 +67,13 @@ export type CardListRowProps = {
   trendChangeAmount?: number | null;
   /** Reference price drawn as a dashed line across the sparkline. */
   sparkBaseline?: number | null;
+  /** Target price drawn as a solid line across the sparkline (watchlist). */
+  sparkTarget?: number | null;
+  /**
+   * Full-width content under the row (watchlist target distance). The row's
+   * padding and rules wrap it; absent → layout identical to before.
+   */
+  footer?: ReactNode;
   /** Words after the percent, e.g. "since added" → "+18.00% since added". */
   trendSuffix?: string | null;
   quantity: number;
@@ -158,6 +166,8 @@ export function CardListRow({
   sparkPoints,
   sparkTrendPct,
   sparkBaseline,
+  sparkTarget,
+  footer,
   trendChangeAmount,
   trendSuffix,
   quantity,
@@ -231,7 +241,7 @@ export function CardListRow({
         onLongPress,
         delayLongPress,
         style: ({ pressed }: { pressed: boolean }) => [
-          styles.row,
+          footer ? styles.rowStacked : styles.row,
           {
             backgroundColor: theme.colors.gray0,
             ...borderStyle,
@@ -242,7 +252,7 @@ export function CardListRow({
       }
     : {
         style: [
-          styles.row,
+          footer ? styles.rowStacked : styles.row,
           {
             backgroundColor: theme.colors.gray0,
             ...borderStyle,
@@ -251,8 +261,8 @@ export function CardListRow({
         testID,
       };
 
-  return (
-    <Container {...containerProps}>
+  const body = (
+    <>
       {selectable ? (
         <View
           style={styles.selectLeading}
@@ -391,6 +401,7 @@ export function CardListRow({
           <PriceSparkline
             baseline={sparkBaseline}
             points={sparkPoints ?? []}
+            target={sparkTarget}
             testID={testID ? `${testID}-sparkline` : undefined}
             trendPct={sparkTrendPct}
           />
@@ -427,6 +438,19 @@ export function CardListRow({
           </View>
         ) : null}
       </View>
+    </>
+  );
+
+  return (
+    <Container {...containerProps}>
+      {footer ? (
+        <>
+          <View style={styles.rowInner}>{body}</View>
+          <View style={styles.footer} testID={testID ? `${testID}-footer` : undefined}>
+            {footer}
+          </View>
+        </>
+      ) : body}
     </Container>
   );
 }
@@ -479,6 +503,23 @@ const styles = StyleSheet.create({
     minHeight: 72,
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  // With a footer the row stacks: the usual row on top, the footer under it.
+  rowStacked: {
+    borderBottomWidth: borderWidths.containerRule,
+    flexDirection: 'column',
+    gap: spacing.xs,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  rowInner: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 48,
+  },
+  footer: {
+    alignSelf: 'stretch',
   },
   slabThumbnail: {
     height: SLAB_THUMBNAIL_HEIGHT,

@@ -24,6 +24,11 @@ export type PriceSparklineProps = {
    * as a dashed line and included in the vertical range so it stays in frame.
    */
   baseline?: number | null;
+  /**
+   * Optional target price (watchlist), drawn as a solid horizontal line and
+   * included in the vertical range. Independent of `baseline`; both can show.
+   */
+  target?: number | null;
   testID?: string;
 };
 
@@ -36,8 +41,12 @@ type Plotted = { x: number; y: number };
 
 type Scale = { min: number; range: number; usableHeight: number };
 
-function scaleFor(values: number[], height: number, baseline?: number | null): Scale {
-  const bounded = typeof baseline === 'number' && Number.isFinite(baseline) ? [...values, baseline] : values;
+function isFiniteNumber(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function scaleFor(values: number[], height: number, references: Array<number | null | undefined>): Scale {
+  const bounded = [...values, ...references.filter(isFiniteNumber)];
   const min = Math.min(...bounded);
   return {
     min,
@@ -95,16 +104,19 @@ export function PriceSparkline({
   height = DEFAULT_HEIGHT,
   backgroundColor = colors.gray0,
   baseline,
+  target,
   testID,
 }: PriceSparklineProps) {
   const theme = useSpotlightTheme();
   const gradientId = useId();
 
-  const scale = points.length > 0 ? scaleFor(points, height, baseline) : null;
+  const scale = points.length > 0 ? scaleFor(points, height, [baseline, target]) : null;
   const plotted = scale ? plotPoints(points, width, height, scale) : [];
-  const baselineY = scale && typeof baseline === 'number' && Number.isFinite(baseline) && scale.range > 0
-    ? PADDING_Y + (1 - (baseline - scale.min) / scale.range) * scale.usableHeight
-    : null;
+  const yFor = (value: number | null | undefined) => (scale && isFiniteNumber(value) && scale.range > 0
+    ? PADDING_Y + (1 - (value - scale.min) / scale.range) * scale.usableHeight
+    : null);
+  const baselineY = yFor(baseline);
+  const targetY = yFor(target);
   // A flat series is "no change", not "up": green on a $0.00 move read as a gain.
   const isFlat = points.length > 0 && points.every((point) => point === points[0]);
   const pct = trendPct ?? 0;
@@ -136,6 +148,14 @@ export function PriceSparkline({
             strokeDasharray="2 2"
             strokeWidth={1}
             testID={testID ? `${testID}-baseline` : undefined}
+          />
+        ) : null}
+        {targetY !== null ? (
+          <Path
+            d={`M 0 ${targetY} L ${width} ${targetY}`}
+            stroke={theme.colors.targetLine}
+            strokeWidth={1}
+            testID={testID ? `${testID}-target` : undefined}
           />
         ) : null}
         <Path

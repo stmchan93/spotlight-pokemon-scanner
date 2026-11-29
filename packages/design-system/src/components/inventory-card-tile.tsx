@@ -1,5 +1,5 @@
 import { ArrowUpRightSquare, BoxIso, Star, StarSolid } from 'iconoir-react-native';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Image,
   Pressable,
@@ -63,6 +63,8 @@ export type InventoryCardTileProps = {
    * belonging to the row rather than to the card.
    */
   footnote?: string | null;
+  /** Content under the footnote, full tile width (watchlist target chip). */
+  footer?: ReactNode;
   /**
    * Numeric market price backing `priceLabel`. Used ONLY for the penny guard:
    * when present and < $1 the trend line is suppressed entirely (a −50% on a
@@ -219,6 +221,7 @@ export function InventoryCardTile({
   quantity = 1,
   priceLabel,
   footnote = null,
+  footer,
   marketPrice,
   trendChangePercent,
   trendChangeAmount,
@@ -561,6 +564,10 @@ export function InventoryCardTile({
             >
               {footnote.trim()}
             </AppText>
+          ) : null}
+
+          {footer ? (
+            <View testID={testID ? `${testID}-footer` : undefined}>{footer}</View>
           ) : null}
 
           {liveOnEbay ? (

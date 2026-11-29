@@ -38,6 +38,7 @@ export * from './components/price-position-bar';
 export * from './components/price-sparkline';
 export * from './components/price-text';
 export * from './components/progress-bar';
+export * from './components/target-progress';
 export * from './components/quantity-stepper';
 export * from './components/radio-dot';
 export * from './components/rank-badge';

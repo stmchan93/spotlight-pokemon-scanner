@@ -774,7 +774,9 @@ describe('Watchlist deal radar', () => {
       await waitFor(() => {
         expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
       });
-      expect(await screen.findByText(/Target \$40\.00/)).toBeTruthy();
+      // The row's distance footer: $46 market vs a $40 target.
+      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('Target $40');
+      expect(screen.getByTestId('wishlist-row-charizard-distance-label')).toHaveTextContent('$6 away · 13%');
     });
 
     it('clears a target by sending null', async () => {
@@ -819,7 +821,7 @@ describe('Watchlist deal radar', () => {
       expect(screen.getByTestId('wishlist-target-sheet')).toBeTruthy();
     });
 
-    it('puts a set target on its own footnote line, not on the condition line', async () => {
+    it('puts a set target in the distance footer, not on the condition or footnote line', async () => {
       const { repository } = buildRepository({
         favorites: [buildFavoriteEntry({
           cardId: 'charizard',
@@ -830,8 +832,8 @@ describe('Watchlist deal radar', () => {
       });
       renderScreen(repository);
 
-      const footnote = await screen.findByTestId('wishlist-row-charizard-footnote');
-      expect(footnote).toHaveTextContent('Target $40.00');
+      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('Target $40');
+      expect(screen.queryByTestId('wishlist-row-charizard-footnote')).toBeNull();
       // The condition line says only what lane the price resolved on. It used
       // to carry both as "Near Mint · Target $40.00", which read as one claim
       // about the copy instead of two unrelated facts.
@@ -862,8 +864,8 @@ describe('Watchlist deal radar', () => {
       expect(mocks.setCardFavoriteTarget).toHaveBeenCalledWith('charizard', 4000, { variant: null });
       // The tile shows the target it just set — otherwise card view would be
       // write-only for targets.
-      const footnote = await screen.findByTestId('wishlist-grid-tile-charizard-footnote');
-      expect(footnote).toHaveTextContent('Target $40.00');
+      expect(await screen.findByTestId('wishlist-grid-tile-charizard-state')).toHaveTextContent('Watching');
+      expect(screen.getByTestId('wishlist-grid-tile-charizard-distance-label')).toHaveTextContent('$6 away · 13%');
     });
 
     it('suppresses BOTH long-press entry points in multi-select edit mode', async () => {

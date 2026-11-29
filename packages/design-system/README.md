@@ -555,6 +555,13 @@ Current API concepts:
 - optional `sparkBaseline` — a reference price drawn dashed across the
   sparkline (the Watchlist's price-when-watched); `testID` suffix
   `-sparkline-baseline`
+- optional `sparkTarget` — the Watchlist target price, drawn as a solid
+  `targetLine` rule across the sparkline (with or without the baseline);
+  `testID` suffix `-sparkline-target`
+- optional `footer` (ReactNode) — full-width content stacked UNDER the row
+  inside its padding and rules (the Watchlist's distance-to-target block). The
+  row then lays out as a column: the usual row on top, `spacing.xs`, the
+  footer (`testID` suffix `-footer`). Absent → layout identical to before
 - optional `trendSuffix` — words after the percent (`"+18.10% since
   added"`), set in the condition line's `label` type (13 Medium) in the
   percent's color. A suffixed label hangs left from the price column's bottom edge
@@ -659,6 +666,8 @@ Current API concepts:
 - `bordered={false}` renders the "plain" tile for full-bleed ruled grids where
   the container draws the dividers (both card views)
 - optional `liveOnEbay` footer with `onOpenListing`
+- optional `footer` (ReactNode) — full tile width under the footnote (the
+  Watchlist's compact target chip + distance); `testID` suffix `-footer`
 - `onPress`, optional `onLongPress` + `delayLongPress`
 
 ### ListPaginationFooter
@@ -693,6 +702,8 @@ Current API concepts:
   size so rows stay aligned)
 - optional `baseline` — reference price drawn as a gray400 dashed line and
   included in the vertical range so it stays in frame
+- optional `target` — a target price drawn as a solid `targetLine` (gray700)
+  1pt rule, also kept in frame; independent of `baseline` (`-target` testID)
 - optional `trendPct` — percent change across the series; `>= 0` tints
   `green400`, `< 0` tints `red400` (defaults to green when omitted)
 - optional `width`/`height` — defaults 62×22 (the list-row size)
@@ -1055,6 +1066,27 @@ purpose — position is context, not a buy/sell signal, and the copy never predi
 - `lowLabel` / `highLabel` — preformatted prices under the track ends (md only)
 - `size`: `'md'` (default: captionMedium label, 6pt track, 14pt marker, end prices) | `'sm'` (overline label, 4pt track, 10pt marker — rail tiles)
 - one accessible element; `accessibilityLabel` reads "label. Low …. High …. detail"; test ids `${testID}-label|-detail|-track|-marker|-low|-high`
+
+### TargetDistanceBar / TargetStatePill
+
+File: `src/components/target-progress.tsx`
+
+Watchlist price targets: "how close am I to my price?". State colors come from
+the `target*` tokens — `far` gray (`targetFar` / `targetFarSurface`), `close`
+amber (`targetClose` / `targetCloseSurface`, within 10%), `hit` green
+(`targetHit` / `targetHitSurface`); `targetStatePalette(colors, state)` returns
+`{ fill, surface, text }` for callers that color their own copy.
+
+- `TargetDistanceBar` — `fraction` 0..1 (0 = price when watched, 1 = target;
+  clamped, NaN → 0 via `clampTargetFraction`) and `state`. A 4pt gray200 pill
+  track filled in the state color up to a 10pt dot (white 2pt ring) at today's
+  price, with a 2×10 gray600 tick marking the target at the right end. The dot
+  rides a rail inset by half a dot so it never overhangs. Test ids
+  `${testID}-track|-fill|-dot|-target`; optional `accessibilityLabel`
+- `TargetStatePill` — compact `chipLabel` chip (radius `xs`, 6/2 padding) in
+  the state's text color on its surface: "At target", "Close", "Watching"
+- Neither component knows copy or money; the app composes the distance line
+  ("$6 away · 13%"), momentum and listing chip around them
 
 ### ProgressBar
 

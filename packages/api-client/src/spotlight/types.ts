@@ -2294,7 +2294,46 @@ export type CardFavoriteEntry = {
    * same column.
    */
   targetPriceCents?: number | null;
+  /**
+   * Server read of the target (docs/watchlist-price-targets-plan-2026-11-28.md).
+   * DOLLARS, unlike `targetPriceCents`. undefined = older server: the client
+   * derives state/distance itself and has no momentum, listing or suggestions.
+   */
+  target?: WatchTarget | null;
 } & PrintingImageFields;
+
+/** `none` = no target set (the entry still carries suggestions). */
+export type WatchTargetState = 'hit' | 'close' | 'far' | 'none';
+
+/** Server-owned vocabulary; an unknown kind still renders with a generic label. */
+export type WatchTargetSuggestionKind = 'low_30d' | 'under_market_10' | (string & {});
+
+export type WatchTargetSuggestion = {
+  kind: WatchTargetSuggestionKind;
+  priceUsd: number;
+};
+
+export type WatchTargetListing = {
+  priceUsd: number;
+  url: string;
+  source: string;
+  seenAt: string | null;
+};
+
+export type WatchTarget = {
+  state: WatchTargetState;
+  /** What reached the target: the market price or a live listing. */
+  hitBy: 'market' | 'listing' | null;
+  /** market price - target; >= 0 = still above. null when there is no price. */
+  distanceUsd: number | null;
+  distancePct: number | null;
+  /** Price when watched — the bar's left end. */
+  startPriceUsd: number | null;
+  /** Change in distance over 30 days; negative = closer. */
+  momentum30dUsd: number | null;
+  suggestions: WatchTargetSuggestion[];
+  cheapestListing: WatchTargetListing | null;
+};
 
 export type CardFavoritesQuery = {
   limit?: number;

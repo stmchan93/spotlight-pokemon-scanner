@@ -32,6 +32,8 @@ import {
   PillButton,
   PricePositionBar,
   ProgressBar,
+  TargetDistanceBar,
+  TargetStatePill,
   QuantityStepper,
   ScreenHeader,
   SearchEntryPill,
@@ -244,6 +246,16 @@ export function DesignSystemCatalogScreen({
               testID="catalog-price-position-bar"
             />
             <PricePositionBar label="Near its recent low" percentile={8} size="sm" testID="catalog-price-position-bar-sm" />
+            {(['far', 'close', 'hit'] as const).map((state, index) => (
+              <View key={state} style={{ gap: theme.spacing.xxs }}>
+                <TargetStatePill
+                  label={state === 'hit' ? 'At target' : state === 'close' ? 'Close' : 'Watching'}
+                  state={state}
+                  testID={`catalog-target-pill-${state}`}
+                />
+                <TargetDistanceBar fraction={[0.3, 0.8, 1][index]} state={state} testID={`catalog-target-bar-${state}`} />
+              </View>
+            ))}
             <QuantityStepper
               formatValue={(value) => `QTY: ${value}`}
               onChange={() => undefined}

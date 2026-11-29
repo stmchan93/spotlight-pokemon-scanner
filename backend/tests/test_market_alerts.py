@@ -353,7 +353,7 @@ class OwnerScopingTests(MarketAlertsTestCase):
             ma.get_alert_prefs(self.connection, "alice"),
             {
                 "priceMovesEnabled": True, "weeklySummaryEnabled": True, "dealAlertsEnabled": True,
-                "milestoneAlertsEnabled": True, "timezone": None,
+                "milestoneAlertsEnabled": True, "targetHitsEnabled": True, "timezone": None,
             },
         )
         ma.set_alert_prefs(self.connection, "alice", {"weeklySummaryEnabled": False, "timezone": "Asia/Tokyo"})

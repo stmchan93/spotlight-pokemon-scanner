@@ -193,8 +193,10 @@ describe('WishlistScreen', () => {
 
     // The list is virtualized (FlatList): the first window of rows mounts up
     // front and the rest stream in on scroll. The data is no longer sliced
-    // behind a "View More" gate.
-    expect(screen.getByTestId('wishlist-row-page-9')).toBeTruthy();
+    // behind a "View More" gate. (The "No target" section header is the
+    // window's first item.)
+    expect(screen.getByTestId('wishlist-section-none')).toBeTruthy();
+    expect(screen.getByTestId('wishlist-row-page-8')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-list-pagination')).toBeNull();
     expect(screen.queryByTestId('wishlist-list-pagination-view-more')).toBeNull();
   });

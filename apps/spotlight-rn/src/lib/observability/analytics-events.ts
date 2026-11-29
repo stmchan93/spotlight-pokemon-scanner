@@ -12,7 +12,11 @@ export const AnalyticsEvent = {
   watchlistItemAdded: 'watchlist_item_added',
   watchlistItemRemoved: 'watchlist_item_removed',
   watchlistBulkAdded: 'watchlist_bulk_added',
+  // watch_target_set carries `source` (surface) and, from the Watchlist,
+  // `target_source` (row_prompt | suggestion | sheet).
   watchTargetSet: 'watch_target_set',
+  // The row's cheapest-listing chip: `listing_source`, `state`, `surface` (list | grid).
+  watchlistTargetListingOpened: 'watchlist_target_listing_opened',
 
   // Feed / discovery surfaces.
   metaGroupOpened: 'meta_group_opened',

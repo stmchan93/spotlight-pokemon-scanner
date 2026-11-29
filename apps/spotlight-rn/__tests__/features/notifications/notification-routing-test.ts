@@ -53,6 +53,20 @@ describe('parseNotificationRoute', () => {
     });
   });
 
+  it('routes a MARKET target push to the watchlist without a deal tap to stamp', () => {
+    const data = {
+      type: 'target_hit',
+      url: '/wishlist',
+      cardId: 'sm7-1',
+      targetAlertId: 'mt-1',
+      source: 'market',
+    };
+    expect(parseNotificationRoute(data)).toEqual({ alertId: null, cardId: 'sm7-1', url: '/wishlist' });
+    // Even a stray alertId is not a deal_alerts id on a market crossing.
+    expect(parseNotificationRoute({ ...data, alertId: 'mt-1' })?.alertId).toBeNull();
+    expect(pushOpenedAnalyticsProps(data)).toEqual({ kind: 'target_hit' });
+  });
+
   it('returns null when there is no data object at all', () => {
     expect(parseNotificationRoute(undefined)).toBeNull();
     expect(parseNotificationRoute(null)).toBeNull();

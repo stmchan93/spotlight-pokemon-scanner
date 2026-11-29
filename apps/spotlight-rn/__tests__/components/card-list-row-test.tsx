@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { Text } from 'react-native';
 
 import { CardListRow, SpotlightThemeProvider } from '@spotlight/design-system';
 
@@ -277,5 +278,19 @@ describe('CardListRow', () => {
 
     renderRow({ sparkPoints: [] });
     expect(screen.queryByTestId('row-sparkline')).toBeNull();
+  });
+
+  it('stacks a footer under the row, keeping the row content', () => {
+    renderRow({ footer: <Text testID="custom-footer">$6 away</Text> });
+    expect(screen.getByTestId('row-footer')).toBeTruthy();
+    expect(screen.getByTestId('custom-footer')).toBeTruthy();
+    expect(screen.getByText('Charizard ex')).toBeTruthy();
+    expect(screen.getByText('$129,198.30')).toBeTruthy();
+  });
+
+  it('draws a target line on the sparkline beside the dashed baseline', () => {
+    renderRow({ sparkBaseline: 10, sparkPoints: [10, 12, 11], sparkTarget: 8 });
+    expect(screen.getByTestId('row-sparkline-target')).toBeTruthy();
+    expect(screen.getByTestId('row-sparkline-baseline')).toBeTruthy();
   });
 });

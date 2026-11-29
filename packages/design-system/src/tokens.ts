@@ -87,6 +87,17 @@ export const colors = {
   deltaUpText: '#1E7A3C',
   deltaDownSurface: '#FFE9E9',
   deltaDownText: '#B22416',
+  // Watchlist target states (TargetDistanceBar / TargetStatePill): far = gray,
+  // close = amber (within 10%), hit = green. Text colors pass AA on white and
+  // on their own surface.
+  targetFar: '#717171',
+  targetFarSurface: '#F2F2F2',
+  targetClose: '#9A5B00',
+  targetCloseSurface: '#FFF1D6',
+  targetHit: '#1E7A3C',
+  targetHitSurface: '#E2F4E8',
+  // The target price drawn across a row sparkline (solid, vs the gray dashed baseline).
+  targetLine: '#4A4A4A',
   // Blue ramp from Figma (Color/blue/100 + Color/blue/500). Used for the
   // "traded" transaction badge; 100 = pale fill, 400 = saturated text/icon.
   blue100: '#ADCFFF',

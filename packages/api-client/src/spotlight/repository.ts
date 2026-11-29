@@ -116,6 +116,9 @@ import type {
   CardShowModeResult,
   CardFavoriteEntry,
   CardFavoriteRecord,
+  WatchTarget,
+  WatchTargetState,
+  WatchTargetSuggestion,
   CardLikeRecord,
   CardFavoritesQuery,
   CardDetailLoadOptions,
@@ -2035,6 +2038,55 @@ function normalizeDealLiquidityTier(value: unknown): DealLiquidityTier {
   return DEAL_LIQUIDITY_TIERS.includes(tier as DealLiquidityTier)
     ? (tier as DealLiquidityTier)
     : 'often';
+}
+
+const WATCH_TARGET_STATES: readonly WatchTargetState[] = ['hit', 'close', 'far', 'none'];
+
+/**
+ * The favorites row's `target` read. undefined = the field is absent (older
+ * server) so callers fall back to client math; a malformed object degrades to
+ * the same undefined rather than a half-trusted read.
+ */
+export function normalizeWatchTarget(value: unknown): WatchTarget | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const state = normalizeString(value.state)?.toLowerCase() as WatchTargetState | undefined;
+  if (!state || !WATCH_TARGET_STATES.includes(state)) {
+    return undefined;
+  }
+  const hitBy = value.hitBy === 'market' || value.hitBy === 'listing' ? value.hitBy : null;
+  const suggestions: WatchTargetSuggestion[] = Array.isArray(value.suggestions)
+    ? value.suggestions.flatMap((item) => {
+        if (!isRecord(item)) {
+          return [];
+        }
+        const kind = normalizeString(item.kind);
+        const priceUsd = normalizeNumber(item.priceUsd);
+        return kind && priceUsd !== null && priceUsd > 0 ? [{ kind, priceUsd }] : [];
+      })
+    : [];
+  const listing = isRecord(value.cheapestListing) ? value.cheapestListing : null;
+  const listingPrice = listing ? normalizeNumber(listing.priceUsd) : null;
+  const listingUrl = listing ? normalizeString(listing.url) : null;
+  return {
+    state,
+    hitBy,
+    distanceUsd: normalizeNumber(value.distanceUsd),
+    distancePct: normalizeNumber(value.distancePct),
+    startPriceUsd: normalizeNumber(value.startPriceUsd),
+    momentum30dUsd: normalizeNumber(value.momentum30dUsd),
+    suggestions,
+    // A listing nobody can open is not shown.
+    cheapestListing: listing && listingPrice !== null && listingPrice > 0 && listingUrl
+      ? {
+          priceUsd: listingPrice,
+          url: listingUrl,
+          source: normalizeString(listing.source) ?? 'ebay',
+          seenAt: normalizeString(listing.seenAt) ?? null,
+        }
+      : null,
+  };
 }
 
 /** The watch's list key: one row per (card, printing); '' = main printing. */
@@ -8666,6 +8718,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         );
         const conditionCopy = mapDeckCondition(normalizeString(entry.condition));
         const watchVariant = normalizeWatchVariant(entry.watchVariant);
+        const target = normalizeWatchTarget(entry.target);
         return {
           cardId,
           watchVariant,
@@ -8701,6 +8754,8 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           sinceAddedBaselinePrice: normalizeNumber(entry.sinceAddedBaselinePrice) ?? null,
           // USD CENTS (the rest of this row is dollars). null = no target set.
           targetPriceCents: normalizeCentsOrNull(entry.targetPriceCents),
+          // Absent on older servers; the row derives what it can client-side.
+          ...(target ? { target } : {}),
           ...normalizePrintingImageFields(entry),
         };
       })

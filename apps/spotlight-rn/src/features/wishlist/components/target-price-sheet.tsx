@@ -16,23 +16,32 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CardFavoriteEntry } from '@spotlight/api-client';
 import {
   Button,
+  PillButton,
   Text,
   TextField,
   radii,
+  spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
 import { getCardImageSource } from '@/lib/card-images';
 import { centsToCurrency, parseTargetPriceCents } from '@/features/wishlist/deal-radar';
+import { suggestionCents, targetSuggestionLabel } from '@/features/wishlist/watch-target';
 
 /** What a submit did, so the sheet can say the right thing. */
 export type TargetPriceSubmitResult = 'saved' | 'not_found' | 'error';
 
+/** How the price was chosen: typed and saved, or a one-tap suggestion. */
+export type TargetPriceSubmitMethod = 'sheet' | 'suggestion';
+
 type TargetPriceSheetProps = {
   entry: CardFavoriteEntry | null;
   onClose: () => void;
-  onSubmit: (targetPriceCents: number | null) => Promise<TargetPriceSubmitResult>;
+  onSubmit: (
+    targetPriceCents: number | null,
+    method: TargetPriceSubmitMethod,
+  ) => Promise<TargetPriceSubmitResult>;
   /**
    * `afterWatch` is the prompt shown right after a card is watched: the
    * secondary action dismisses instead of clearing.
@@ -147,6 +156,8 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
     ? centsToCurrency(Math.round(sheetEntry.marketPrice * 100), currencyCode)
     : null;
 
+  const suggestions = sheetEntry.target?.suggestions ?? [];
+
   const submit = async (rawText: string) => {
     const parsed = parseTargetPriceCents(rawText);
     if (afterWatch && parsed === null) {
@@ -157,9 +168,13 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
       setMessage('Enter a price above zero, or clear the field to turn the target off.');
       return;
     }
+    await save(parsed, 'sheet');
+  };
+
+  const save = async (parsed: number | null, method: TargetPriceSubmitMethod) => {
     setPending(true);
     setMessage(null);
-    const result = await onSubmit(parsed);
+    const result = await onSubmit(parsed, method);
     setPending(false);
     if (result === 'saved') {
       onClose();
@@ -264,6 +279,25 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
               testID="wishlist-target-input"
               value={priceText}
             />
+
+            {suggestions.length > 0 ? (
+              // One tap saves: the suggestion IS the price.
+              <View style={styles.suggestions} testID="wishlist-target-suggestions">
+                {suggestions.map((suggestion) => (
+                  <PillButton
+                    accessibilityLabel={`Set target to ${targetSuggestionLabel(suggestion)}`}
+                    key={suggestion.kind}
+                    label={targetSuggestionLabel(suggestion)}
+                    onPress={pending ? undefined : () => {
+                      setPriceText((suggestionCents(suggestion) / 100).toFixed(2));
+                      void save(suggestionCents(suggestion), 'suggestion');
+                    }}
+                    testID={`wishlist-target-suggestion-${suggestion.kind}`}
+                    tone="option"
+                  />
+                ))}
+              </View>
+            ) : null}
 
             {message ? (
               <Text
@@ -375,6 +409,11 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.sheet,
     overflow: 'hidden',
     paddingTop: 10,
+  },
+  suggestions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xxs,
   },
   title: {
     paddingBottom: 4,

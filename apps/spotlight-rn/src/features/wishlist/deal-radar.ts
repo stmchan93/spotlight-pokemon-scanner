@@ -46,6 +46,18 @@ export function isDealAlertLive(alert: DealAlert, now: number = Date.now()): boo
 }
 
 /**
+ * "At your $40 target" for a LISTING `target_hit` (baselineCents = the
+ * target, no percent). Market crossings never reach the deal feed.
+ */
+export function buildTargetHitLabel(alert: DealAlert, currencyCode = 'USD'): string | null {
+  if (alert.kind !== 'target_hit') {
+    return null;
+  }
+  const target = alert.baselineCents > 0 ? compactCurrency(alert.baselineCents, currencyCode) : null;
+  return target ? `At your ${target} target` : 'At your target';
+}
+
+/**
  * Which number the baseline is. Older alerts carry no source; one whose
  * baseline equals the market can still be called the market.
  */
@@ -123,6 +135,13 @@ export function buildDealPriceLines(alert: DealAlert, currencyCode = 'USD'): Dea
       : null;
     return { listPrice, shippingSuffix, watchLine: usual ? `Lowest we've seen · usually ${usual}+` : "Lowest we've seen" };
   }
+  if (alert.kind === 'target_hit') {
+    // The chip names the target; this line gives the market for context.
+    const market = alert.marketCents != null && alert.marketCents > 0
+      ? centsToCurrency(alert.marketCents, currencyCode)
+      : null;
+    return { listPrice, shippingSuffix, watchLine: market ? `Market Price: ${market}` : null };
+  }
   const watchCents = alert.baselineCents > 0 ? alert.baselineCents : alert.marketCents;
   const watch = watchCents != null && watchCents > 0 ? centsToCurrency(watchCents, currencyCode) : null;
   return { listPrice, shippingSuffix, watchLine: watch ? `Watch Price: ${watch}` : null };
@@ -180,6 +199,12 @@ export function buildDealShareMessage(
     .filter((part) => part.length > 0)
     .join(' · ');
   const subject = title.length > 0 ? title : 'A card on my watchlist';
+
+  if (alert.kind === 'target_hit') {
+    const target = alert.baselineCents > 0 ? centsToCurrency(alert.baselineCents, currencyCode) : null;
+    const line = `${subject} just listed at ${total} — ${target ? `at or under my ${target} target` : 'at my target'}.`;
+    return alert.url ? `${line}\n\n${alert.url}` : line;
+  }
 
   if (alert.kind === 'new_low') {
     const usual = alert.lowestSeenCents != null

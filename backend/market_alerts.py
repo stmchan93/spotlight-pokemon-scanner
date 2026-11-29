@@ -67,6 +67,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import expo_push
 import watch_printings
+import watch_targets
 from catalog_tools import _table_columns
 from feed_prices import RawPrice, _resolve, latest_price_date, raw_price_changes
 from market_movers import DEFAULT_MAX_CHANGE_PCT, _as_float, _DailyRow, _jpy_usd_rate
@@ -103,11 +104,15 @@ KIND_PRICE_MOVE = "price_move"
 KIND_WEEKLY_SUMMARY = "weekly_summary"
 KIND_DEAL = "deal"
 KIND_MILESTONE = "milestone"
-ALL_KINDS = (KIND_PRICE_MOVE, KIND_WEEKLY_SUMMARY, KIND_DEAL, KIND_MILESTONE)
+# Market price crossed a watch's target (watch_targets.py). The LISTING twin is
+# a deal_alerts row of kind "target_hit" and travels as a KIND_DEAL push.
+KIND_TARGET_HIT = "target_hit"
+ALL_KINDS = (KIND_PRICE_MOVE, KIND_WEEKLY_SUMMARY, KIND_DEAL, KIND_MILESTONE, KIND_TARGET_HIT)
 
 DATA_TYPE_PRICE_MOVE = "price_move"
 DATA_TYPE_WEEKLY_SUMMARY = "weekly_summary"
 DATA_TYPE_MILESTONE = "collection_milestone"
+DATA_TYPE_TARGET_HIT = "target_hit"
 
 MILESTONES_USD = (
     100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000,
@@ -282,6 +287,9 @@ DEFAULT_PREFS = {
     "weeklySummaryEnabled": True,
     "dealAlertsEnabled": True,
     "milestoneAlertsEnabled": True,
+    # The deal lane's `target_hits_enabled` column (set via the deal prefs
+    # endpoint). Read here, not exposed by public_prefs.
+    "targetHitsEnabled": True,
 }
 
 
@@ -300,6 +308,7 @@ def _prefs_from_row(row: Mapping[str, Any] | None) -> dict[str, Any]:
         "weeklySummaryEnabled": _flag("weekly_summary_enabled"),
         "dealAlertsEnabled": _flag("deal_alerts_enabled"),
         "milestoneAlertsEnabled": _flag("milestone_alerts_enabled"),
+        "targetHitsEnabled": _flag("target_hits_enabled"),
         "timezone": row["timezone"] if "timezone" in keys else None,
     }
 
@@ -616,6 +625,14 @@ def build_deal_push(deals: Sequence[PendingDeal], seed: str = "") -> PlannedPush
     name = _name(lead.card_name, "A watched card")
     if lead.kind == KIND_NEW_LOW:
         headline, body = new_low_copy(lead, seed)
+    elif lead.kind == KIND_TARGET_HIT:
+        # baseline_cents IS the user's target on a listing target_hit.
+        price = _usd(lead.total_cents / 100)
+        target = f" Your target: {_usd(lead.baseline_cents / 100)}." if lead.baseline_cents else ""
+        headline, body = _pick_pair((
+            (f"{name} hit your target \U0001F3AF", f"{price} on eBay right now.{target}"),
+            (f"Target reached: {name} \U0001F3AF", f"Listed at {price} on eBay.{target}"),
+        ), seed)
     else:
         price = _usd(lead.total_cents / 100)
         # Say what the percent is under: the baseline is min(market, recent
@@ -708,6 +725,43 @@ def build_milestone_push(crossing: MilestoneCrossing | None) -> PlannedPush | No
     return PlannedPush(KIND_MILESTONE, title, body, data, MARKET_CHANNEL_ID, milestone_usd=crossing.milestone_usd)
 
 
+def build_target_push(
+    hits: Sequence[watch_targets.PendingTargetHit], seed: str = ""
+) -> PlannedPush | None:
+    """Market price at/under the user's target. One push for every crossing
+    pending today; the lead is the one furthest under its target."""
+    if not hits:
+        return None
+    ranked = sorted(
+        hits, key=lambda h: (h.market_cents - h.target_cents, h.alert_id)
+    )
+    lead = ranked[0]
+    name = _name(lead.card_name, "A watched card")
+    label = f"{name} · {lead.variant_key}" if lead.variant_key else name
+    price = _usd(lead.market_cents / 100)
+    target = _usd(lead.target_cents / 100)
+    title, body = _pick_pair((
+        (f"{label} hit your target \U0001F3AF", f"Market price is {price} (your target: {target})."),
+        (f"Your target price is here \U0001F3AF", f"{label} is at {price}, at or under your {target} target."),
+    ), seed)
+    if len(ranked) > 1:
+        more = len(ranked) - 1
+        body += f" Plus {more} more card{'s' if more > 1 else ''} at target."
+    data = {
+        "type": DATA_TYPE_TARGET_HIT,
+        "url": WATCHLIST_DEEP_LINK,
+        # Not a deal_alerts id: the app stamps `alertId` as a deal tap.
+        "targetAlertId": lead.alert_id,
+        "cardId": lead.card_id,
+        "source": watch_targets.HIT_BY_MARKET,
+    }
+    return PlannedPush(
+        KIND_TARGET_HIT, title, body, data, expo_push.DEAL_CHANNEL_ID,
+        tuple(h.card_id for h in ranked), tuple(h.alert_id for h in ranked),
+        image_card_id=lead.card_id,
+    )
+
+
 @dataclass
 class OwnerPlanInput:
     prefs: Mapping[str, Any]
@@ -718,6 +772,7 @@ class OwnerPlanInput:
     moves: Sequence[PriceMove] = ()
     weekly: WeeklySummary | None = None
     milestone: MilestoneCrossing | None = None
+    targets: Sequence[watch_targets.PendingTargetHit] = ()
 
 
 def plan_push(item: OwnerPlanInput, kinds: Iterable[str] = ALL_KINDS) -> PlannedPush | None:
@@ -738,6 +793,16 @@ def plan_push(item: OwnerPlanInput, kinds: Iterable[str] = ALL_KINDS) -> Planned
         return None
     if KIND_DEAL in allowed and item.prefs.get("dealAlertsEnabled", True) and item.deals:
         return build_deal_push(item.deals, seed=item.local.date().isoformat())
+    # After deals (a listing can sell; a market price will still be there
+    # tomorrow). Both watchlist toggles must allow it: the app's only switch
+    # for watchlist pushes is "Deals".
+    if (
+        KIND_TARGET_HIT in allowed
+        and item.prefs.get("targetHitsEnabled", True)
+        and item.prefs.get("dealAlertsEnabled", True)
+        and item.targets
+    ):
+        return build_target_push(item.targets, seed=item.local.date().isoformat())
     if KIND_MILESTONE in allowed and item.prefs.get("milestoneAlertsEnabled", True) and item.milestone:
         return build_milestone_push(item.milestone)
     if KIND_PRICE_MOVE in allowed and item.prefs.get("priceMovesEnabled", True) and item.moves:
@@ -1198,6 +1263,8 @@ def _claim(
                 "UPDATE deal_alerts SET push_sent_at = ? WHERE id = ? AND owner_user_id = ? AND push_sent_at IS NULL",
                 (stamp, alert_id, owner),
             )
+    if plan.kind == KIND_TARGET_HIT:
+        watch_targets.mark_pushed(connection, owner, plan.deal_alert_ids, stamp)
     if plan.kind == KIND_PRICE_MOVE:
         for key, price in plan.move_prices.items():
             card_id, variant_key = key if isinstance(key, tuple) else (key, "")
@@ -1372,9 +1439,16 @@ def run_market_alerts(
                 and deal_pushes_this_week(connection, owner, local_date) < DEAL_WEEKLY_CAP
             ):
                 item.deals = pending_deals(connection, owner, now_utc)
+                if not prefs.get("targetHitsEnabled", True):
+                    item.deals = [d for d in item.deals if d.kind != KIND_TARGET_HIT]
+            if (
+                KIND_TARGET_HIT in kinds and prefs["dealAlertsEnabled"]
+                and prefs.get("targetHitsEnabled", True) and not item.deals
+            ):
+                item.targets = watch_targets.pending_target_hits(connection, owner, now_utc)
             if (
                 KIND_MILESTONE in kinds and collection_value is not None
-                and prefs["milestoneAlertsEnabled"] and not item.deals
+                and prefs["milestoneAlertsEnabled"] and not item.deals and not item.targets
             ):
                 item.milestone = milestone_for_owner(
                     connection, owner, value_fn=collection_value, zone=zone,
@@ -1382,7 +1456,7 @@ def run_market_alerts(
                 )
             if (
                 KIND_PRICE_MOVE in kinds and prefs["priceMovesEnabled"]
-                and not item.deals and not item.milestone
+                and not item.deals and not item.targets and not item.milestone
                 and not price_move_pushed_recently(connection, owner, local_date)
             ):
                 item.moves = price_moves_for_owner(

@@ -79,6 +79,18 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     sinceAddedChangeAmount: -140.5,
     sinceAddedChangePercent: -11.33,
     sinceWatchedPoints: [1240.5, 1225, 1210, 1180.25, 1165, 1150, 1120, 1100],
+    // Close: within 10% of the target, moving toward it.
+    targetPriceCents: 105000,
+    target: {
+      state: 'close',
+      hitBy: null,
+      distanceUsd: 50,
+      distancePct: 4.5,
+      startPriceUsd: 1240.5,
+      momentum30dUsd: -60,
+      suggestions: [],
+      cheapestListing: null,
+    },
   },
   // Since-watched shapes: a climb above the watched price, and a near-flat
   // wobble around it.
@@ -88,6 +100,23 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     sinceAddedChangeAmount: 1.9,
     sinceAddedChangePercent: 18.1,
     sinceWatchedPoints: [10.5, 10.2, 9.9, 10.4, 11.1, 11.6, 12.0, 12.4],
+    // Far: moving away, with a live listing to tap.
+    targetPriceCents: 900,
+    target: {
+      state: 'far',
+      hitBy: null,
+      distanceUsd: 3.4,
+      distancePct: 27.4,
+      startPriceUsd: 10.5,
+      momentum30dUsd: 1.9,
+      suggestions: [],
+      cheapestListing: {
+        priceUsd: 11.25,
+        url: 'https://www.ebay.com/itm/000000000000',
+        source: 'ebay',
+        seenAt: '2026-04-21T18:00:00.000Z',
+      },
+    },
   },
   'xyp-111|Holofoil': {
     marketPrice: 37.54,
@@ -95,6 +124,36 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     sinceAddedChangeAmount: 0.34,
     sinceAddedChangePercent: 0.91,
     sinceWatchedPoints: [37.2, 36.8, 37.9, 36.9, 37.3, 37.1, 37.54],
+    // Hit by the market price.
+    targetPriceCents: 4000,
+    target: {
+      state: 'hit',
+      hitBy: 'market',
+      distanceUsd: -2.46,
+      distancePct: -6.6,
+      startPriceUsd: 37.2,
+      momentum30dUsd: 0.34,
+      suggestions: [],
+      cheapestListing: null,
+    },
+  },
+  // No target: the "Set a target" prompt with one-tap suggestions.
+  'xyp-111|Reverse Holofoil': {
+    marketPrice: 4.2,
+    targetPriceCents: null,
+    target: {
+      state: 'none',
+      hitBy: null,
+      distanceUsd: null,
+      distancePct: null,
+      startPriceUsd: null,
+      momentum30dUsd: null,
+      suggestions: [
+        { kind: 'low_30d', priceUsd: 3.6 },
+        { kind: 'under_market_10', priceUsd: 3.78 },
+      ],
+      cheapestListing: null,
+    },
   },
 };
 

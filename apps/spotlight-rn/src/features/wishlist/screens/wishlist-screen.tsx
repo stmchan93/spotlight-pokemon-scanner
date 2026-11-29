@@ -25,6 +25,8 @@ import {
   type CardFavoriteEntry,
   type DealAlert,
   type RarityFilterBucket,
+  type WatchTargetState,
+  type WatchTargetSuggestion,
 } from '@spotlight/api-client';
 import {
   CardListRow,
@@ -32,6 +34,7 @@ import {
   InventoryCardTile,
   PillButton,
   SearchField,
+  SectionHeader,
   StateCard,
   Text,
   cardGrid,
@@ -68,9 +71,23 @@ import { DealRadarBand } from '@/features/wishlist/components/deal-radar-band';
 import { WatchlistEmptyState } from '@/features/wishlist/components/watchlist-empty-state';
 import {
   TargetPriceSheet,
+  type TargetPriceSubmitMethod,
   type TargetPriceSubmitResult,
 } from '@/features/wishlist/components/target-price-sheet';
-import { buildDealShareMessage, centsToCurrency, isDealAlertLive } from '@/features/wishlist/deal-radar';
+import {
+  WatchTargetRowFooter,
+  WatchTargetTileFooter,
+} from '@/features/wishlist/components/watch-target-footer';
+import { buildDealShareMessage, isDealAlertLive } from '@/features/wishlist/deal-radar';
+import {
+  TARGET_SECTION_ORDER,
+  TARGET_SECTION_TITLES,
+  resolveWatchTarget,
+  suggestionCents,
+  targetSummaryLine,
+  type ResolvedWatchTarget,
+  type TargetCounts,
+} from '@/features/wishlist/watch-target';
 import { useDealAlerts } from '@/features/wishlist/use-deal-alerts';
 import {
   AnalyticsEvent,
@@ -100,6 +117,14 @@ import { useAppServices } from '@/providers/app-providers';
 // graded copies.
 
 type WishlistFilterKey = 'all' | 'az' | 'price' | 'owned' | 'unowned' | RarityFilterBucket;
+
+/** How a target was set, for `watch_target_set.target_source`. */
+type TargetSource = 'row_prompt' | 'suggestion' | 'sheet';
+
+/** An explicit sort (A-Z, Price) is a flat list; everything else groups by target state. */
+function isSortFilterKey(key: WishlistFilterKey): boolean {
+  return key === 'az' || key === 'price';
+}
 type WishlistViewMode = 'grid' | 'list';
 
 function isRarityFilterKey(key: WishlistFilterKey): key is RarityFilterBucket {
@@ -110,6 +135,7 @@ function isRarityFilterKey(key: WishlistFilterKey): key is RarityFilterBucket {
 // view renders up to two tiles per ruled row (or a single boxed tile when the
 // wishlist has exactly one card).
 type WishlistRow =
+  | { kind: 'section'; key: string; state: WatchTargetState; count: number }
   | { kind: 'list'; key: string; entry: CardFavoriteEntry; firstInSection: boolean }
   | { kind: 'grid'; key: string; rowEntries: CardFavoriteEntry[]; rowIndex: number }
   | { kind: 'grid-single'; key: string; entry: CardFavoriteEntry };
@@ -268,6 +294,12 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const [dealShareBody, setDealShareBody] = useState<string | null>(null);
   // The card whose target price is being edited, or null when the sheet is shut.
   const [targetEntry, setTargetEntry] = useState<CardFavoriteEntry | null>(null);
+  // Which affordance opened the sheet: the no-target prompt, or an edit.
+  const [targetSheetOrigin, setTargetSheetOrigin] = useState<'row_prompt' | 'sheet'>('sheet');
+  const openTargetSheet = useCallback((entry: CardFavoriteEntry, origin: 'row_prompt' | 'sheet' = 'sheet') => {
+    setTargetSheetOrigin(origin);
+    setTargetEntry(entry);
+  }, []);
   // Rows live in the shared watchlist store so watches toggled on other screens
   // (card page, scanner tray, Collection) land here without a refetch.
   const watchlistSnapshot = useSyncExternalStore(watchlistStore.subscribe, watchlistStore.getSnapshot);
@@ -529,16 +561,14 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     passed through for the sheet to say and the watchlist is re-synced to drop
     the row that is already gone server-side.
   */
-  const handleSubmitTarget = useCallback(async (
+  const saveTarget = useCallback(async (
+    target: CardFavoriteEntry,
     targetPriceCents: number | null,
+    targetSource: TargetSource,
   ): Promise<TargetPriceSubmitResult> => {
-    const cardId = targetEntry?.cardId;
-    if (!cardId) {
-      return 'error';
-    }
-    const watchKey = targetEntry.watchKey;
+    const { cardId, watchKey } = target;
     const result = await spotlightRepository.setCardFavoriteTarget(cardId, targetPriceCents, {
-      variant: targetEntry.watchVariant,
+      variant: target.watchVariant,
     });
     if (result.status === 'not_watchlisted') {
       void loadFavorites();
@@ -549,8 +579,11 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     }
     capturePostHogEvent(AnalyticsEvent.watchTargetSet, {
       source: 'watchlist',
+      // `source` is the surface across the app; this is the affordance used.
+      target_source: targetSource,
       cleared: targetPriceCents === null,
     });
+    // The row re-derives its state from the new target right away.
     setFavorites((current) => current.map((entry) => (
       entry.watchKey === watchKey
         ? { ...entry, targetPriceCents: result.target.targetPriceCents }
@@ -558,7 +591,43 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     )));
     void refreshDealAlerts();
     return 'saved';
-  }, [loadFavorites, refreshDealAlerts, setFavorites, spotlightRepository, targetEntry]);
+  }, [loadFavorites, refreshDealAlerts, setFavorites, spotlightRepository]);
+
+  const handleSubmitTarget = useCallback(async (
+    targetPriceCents: number | null,
+    method: TargetPriceSubmitMethod,
+  ): Promise<TargetPriceSubmitResult> => {
+    if (!targetEntry) {
+      return 'error';
+    }
+    const targetSource: TargetSource = method === 'suggestion' ? 'suggestion' : targetSheetOrigin;
+    return saveTarget(targetEntry, targetPriceCents, targetSource);
+  }, [saveTarget, targetEntry, targetSheetOrigin]);
+
+  // A row suggestion chip saves in one tap; a failure opens the sheet to say why.
+  const handlePickSuggestion = useCallback((entry: CardFavoriteEntry, suggestion: WatchTargetSuggestion) => {
+    void saveTarget(entry, suggestionCents(suggestion), 'suggestion').then((result) => {
+      if (result !== 'saved' && result !== 'not_found') {
+        openTargetSheet(entry, 'row_prompt');
+      }
+    });
+  }, [openTargetSheet, saveTarget]);
+
+  // Same open path as a deal: hand the URL to the OS browser / eBay app.
+  const handleOpenTargetListing = useCallback((target: ResolvedWatchTarget, surface: 'list' | 'grid') => {
+    const listing = target.listing;
+    if (!listing) {
+      return;
+    }
+    capturePostHogEvent(AnalyticsEvent.watchlistTargetListingOpened, {
+      listing_source: listing.source,
+      state: target.state,
+      surface,
+    });
+    void Linking.openURL(listing.url).catch(() => {
+      // A dead listing URL is the marketplace's problem, not a screen error.
+    });
+  }, []);
 
   const visibleEntries = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -589,6 +658,24 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     }
     return entries;
   }, [activeFilter, favorites, query]);
+
+  // One target read per watch, shared by grouping, the summary and the rows.
+  const targetsByKey = useMemo(() => {
+    const byKey = new Map<string, ResolvedWatchTarget>();
+    for (const entry of favorites) {
+      byKey.set(entry.watchKey, resolveWatchTarget(entry));
+    }
+    return byKey;
+  }, [favorites]);
+
+  const targetCounts = useMemo<TargetCounts>(() => {
+    const counts: TargetCounts = { hit: 0, close: 0, far: 0, none: 0 };
+    targetsByKey.forEach((target) => {
+      counts[target.state] += 1;
+    });
+    return counts;
+  }, [targetsByKey]);
+  const summaryLine = targetSummaryLine(targetCounts);
 
   const handleOpenDetail = useCallback((entry: CardFavoriteEntry) => {
     // Favorites carry no owned slab → warm the default raw lane + hero image.
@@ -744,31 +831,76 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   // chrome rides along as the list header, and the wishlist renders row-by-row
   // (one card per row in list view, two tiles per ruled row in card view) so
   // large wishlists stay smooth without a "View More" gate.
+  // Sections (At target · Close · Watching · No target) keep the filtered
+  // order inside each; an explicit A-Z / Price sort stays one flat list.
+  const sections = useMemo(() => {
+    if (isSortFilterKey(activeFilter)) {
+      return [{ state: null, entries: visibleEntries }];
+    }
+    return TARGET_SECTION_ORDER
+      .map((state) => ({
+        state,
+        entries: visibleEntries.filter((entry) => (targetsByKey.get(entry.watchKey)?.state ?? 'none') === state),
+      }))
+      .filter((section) => section.entries.length > 0);
+  }, [activeFilter, targetsByKey, visibleEntries]);
+
   const listData = useMemo<WishlistRow[]>(() => {
     if (!hasContent) {
       return [];
     }
-    if (viewMode === 'list') {
-      return visibleEntries.map((entry, index) => ({
-        kind: 'list',
-        key: entry.watchKey,
-        entry,
-        firstInSection: index === 0,
-      }));
-    }
-    if (visibleEntries.length === 1) {
+    if (viewMode === 'grid' && visibleEntries.length === 1) {
       return [{ kind: 'grid-single', key: visibleEntries[0].watchKey, entry: visibleEntries[0] }];
     }
-    return chunkWishlistGridRows(visibleEntries).map((rowEntries, rowIndex) => ({
-      kind: 'grid',
-      key: rowEntries[0]?.watchKey ?? `wishlist-grid-row-${rowIndex}`,
-      rowEntries,
-      rowIndex,
-    }));
-  }, [hasContent, viewMode, visibleEntries]);
+    const rows: WishlistRow[] = [];
+    for (const section of sections) {
+      if (section.state) {
+        rows.push({
+          kind: 'section',
+          key: `wishlist-section-${section.state}`,
+          state: section.state,
+          count: section.entries.length,
+        });
+      }
+      if (viewMode === 'list') {
+        section.entries.forEach((entry, index) => {
+          rows.push({ kind: 'list', key: entry.watchKey, entry, firstInSection: index === 0 });
+        });
+      } else {
+        chunkWishlistGridRows(section.entries).forEach((rowEntries, rowIndex) => {
+          rows.push({
+            kind: 'grid',
+            key: rowEntries[0]?.watchKey ?? `wishlist-grid-row-${section.state ?? 'all'}-${rowIndex}`,
+            rowEntries,
+            rowIndex,
+          });
+        });
+      }
+    }
+    return rows;
+  }, [hasContent, sections, viewMode, visibleEntries]);
+
+  const targetActions = useMemo<TargetActions>(() => ({
+    onEditTarget: openTargetSheet,
+    onOpenListing: handleOpenTargetListing,
+    onPickSuggestion: handlePickSuggestion,
+    targetsByKey,
+  }), [handleOpenTargetListing, handlePickSuggestion, openTargetSheet, targetsByKey]);
 
   const renderItem = useCallback(
     ({ item }: { item: WishlistRow }) => {
+      if (item.kind === 'section') {
+        return (
+          <View style={[styles.sectionHeader, { paddingHorizontal: theme.layout.pageGutter }]}>
+            <SectionHeader
+              countText={String(item.count)}
+              size="compact"
+              testID={`wishlist-section-${item.state}`}
+              title={TARGET_SECTION_TITLES[item.state]}
+            />
+          </View>
+        );
+      }
       if (item.kind === 'list') {
         return (
           <WishlistListRow
@@ -776,9 +908,9 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
             entry={item.entry}
             firstInSection={item.firstInSection}
             onDelete={handleRemoveEntry}
-            onEditTarget={setTargetEntry}
             onPress={handlePressEntry}
             selected={editMode && selectedIds.has(item.entry.watchKey)}
+            targetActions={targetActions}
             theme={theme}
           />
         );
@@ -788,9 +920,9 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           <WishlistGridSingleRow
             editMode={editMode}
             entry={item.entry}
-            onEditTarget={setTargetEntry}
             onPress={handlePressEntry}
             selectedIds={selectedIds}
+            targetActions={targetActions}
             theme={theme}
           />
         );
@@ -799,16 +931,16 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         <WishlistGridRow
           editMode={editMode}
           isFirstRow={item.rowIndex === 0}
-          onEditTarget={setTargetEntry}
           onPress={handlePressEntry}
           rowEntries={item.rowEntries}
           rowIndex={item.rowIndex}
           selectedIds={selectedIds}
+          targetActions={targetActions}
           theme={theme}
         />
       );
     },
-    [editMode, handlePressEntry, handleRemoveEntry, selectedIds, theme],
+    [editMode, handlePressEntry, handleRemoveEntry, selectedIds, targetActions, theme],
   );
 
   // The top bar FLOATS over the list (its bubbles pin, its title leaves); the
@@ -940,6 +1072,19 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           title="Couldn't refresh your watchlist"
           variant="muted"
         />
+      ) : null}
+
+      {summaryLine && hasContent ? (
+        <Text
+          style={[
+            theme.typography.caption,
+            styles.summaryLine,
+            { color: theme.colors.gray600, paddingHorizontal: theme.layout.pageGutter },
+          ]}
+          testID="wishlist-target-summary"
+        >
+          {summaryLine}
+        </Text>
       ) : null}
 
       <View style={styles.listTopSpacer} />
@@ -1153,15 +1298,27 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   );
 }
 
+/** Target wiring shared by list rows and grid tiles. */
+type TargetActions = {
+  /** Long-press / distance tap → sheet; the "Set a target" prompt passes `row_prompt`. */
+  onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
+  onOpenListing: (target: ResolvedWatchTarget, surface: 'list' | 'grid') => void;
+  onPickSuggestion: (entry: CardFavoriteEntry, suggestion: WatchTargetSuggestion) => void;
+  targetsByKey: ReadonlyMap<string, ResolvedWatchTarget>;
+};
+
+function targetFor(actions: TargetActions, entry: CardFavoriteEntry): ResolvedWatchTarget {
+  return actions.targetsByKey.get(entry.watchKey) ?? resolveWatchTarget(entry);
+}
+
 type WishlistListRowProps = {
   editMode?: boolean;
   entry: CardFavoriteEntry;
   firstInSection: boolean;
   onDelete: (entry: CardFavoriteEntry) => void;
-  /** Long-press opens the target-price sheet for this card. */
-  onEditTarget: (entry: CardFavoriteEntry) => void;
   onPress: (entry: CardFavoriteEntry) => void;
   selected?: boolean;
+  targetActions: TargetActions;
   theme: ReturnType<typeof useSpotlightTheme>;
 };
 
@@ -1170,28 +1327,22 @@ function WishlistListRow({
   entry,
   firstInSection,
   onDelete,
-  onEditTarget,
   onPress,
   selected = false,
+  targetActions,
   theme,
 }: WishlistListRowProps) {
+  const target = targetFor(targetActions, entry);
+  const onEditTarget = targetActions.onEditTarget;
   const swipeableRef = useRef<Swipeable>(null);
   // Whether the swipe-to-delete rail is currently revealed. Drives the gesture
   // activation range below so closed rows never claim rightward pans.
   const [deleteRailOpen, setDeleteRailOpen] = useState(false);
 
-  // A set target is a fact about the WATCH, not about the copy, so it rides
-  // `CardListRow`'s `footnote` slot under number · set. It used to be appended
-  // to the condition/grade line ("Near Mint · Target $40.00"), which read as
-  // one claim about the copy instead of two unrelated ones.
-  const targetCents = entry.targetPriceCents;
-  const targetLabel = targetCents != null && targetCents > 0
-    ? `Target ${centsToCurrency(targetCents, entry.currencyCode ?? 'USD')}`
-    : null;
+  // The target lives in the row's footer (distance bar), not on a meta line.
   // A withheld (stale / untrusted) price shows "—"; the footnote says why.
-  const footnote = [targetLabel, entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null]
-    .filter(Boolean)
-    .join(' · ') || null;
+  const footnote = entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null;
+  const rowTestID = `wishlist-row-${rowTestKey(entry)}`;
   const priceLaneLabel = entry.slabContext?.grader
     ? [entry.slabContext.grader, entry.slabContext.grade].filter(Boolean).join(' ')
     : entry.conditionLabel ?? (entry.marketPrice != null ? 'Near Mint' : null);
@@ -1206,6 +1357,16 @@ function WishlistListRow({
       delayLongPress={350}
       firstInSection={firstInSection}
       footnote={footnote}
+      footer={(
+        <WatchTargetRowFooter
+          interactive={!editMode}
+          onEditTarget={() => onEditTarget(entry, target.state === 'none' ? 'row_prompt' : 'sheet')}
+          onOpenListing={() => targetActions.onOpenListing(target, 'list')}
+          onPickSuggestion={(suggestion) => targetActions.onPickSuggestion(entry, suggestion)}
+          target={target}
+          testID={rowTestID}
+        />
+      )}
       textPreset="collection"
       // Condition/grade line per Figma 4173:82045 ("PSA 10" / "Near Mint").
       // The line labels the lane the row's PRICE resolved on: graded copies
@@ -1233,8 +1394,9 @@ function WishlistListRow({
       // date with the watched-at price dashed across it.
       sparkBaseline={WATCHLIST_TREND_ACCESS === 'full' && showTrend ? entry.sinceAddedBaselinePrice ?? null : null}
       sparkPoints={WATCHLIST_TREND_ACCESS === 'full' && showTrend ? entry.sinceWatchedPoints ?? undefined : undefined}
+      sparkTarget={target.targetUsd}
       sparkTrendPct={entry.sinceAddedChangePercent ?? null}
-      testID={`wishlist-row-${rowTestKey(entry)}`}
+      testID={rowTestID}
       trendChangeAmount={WATCHLIST_TREND_ACCESS === 'hidden' || !showTrend ? null : entry.sinceAddedChangeAmount ?? null}
       trendSuffix={SINCE_WATCHED_SUFFIX}
     />
@@ -1303,9 +1465,8 @@ type WishlistGridRowProps = {
   isFirstRow: boolean;
   editMode?: boolean;
   selectedIds?: Set<string>;
-  /** Long-press opens the target-price sheet, same as the list row. */
-  onEditTarget: (entry: CardFavoriteEntry) => void;
   onPress: (entry: CardFavoriteEntry) => void;
+  targetActions: TargetActions;
   theme: ReturnType<typeof useSpotlightTheme>;
 };
 
@@ -1315,8 +1476,8 @@ function WishlistGridRow({
   isFirstRow,
   editMode = false,
   selectedIds,
-  onEditTarget,
   onPress,
+  targetActions,
   theme,
 }: WishlistGridRowProps) {
   return (
@@ -1337,10 +1498,10 @@ function WishlistGridRow({
               <WishlistGridTile
                 editMode={editMode}
                 entry={entry}
-                onEditTarget={() => onEditTarget(entry)}
                 onPress={() => onPress(entry)}
                 selectable={editMode}
                 selected={editMode && !!selectedIds?.has(entry.watchKey)}
+                targetActions={targetActions}
               />
             ) : null}
           </View>
@@ -1354,9 +1515,8 @@ type WishlistGridSingleRowProps = {
   entry: CardFavoriteEntry;
   editMode?: boolean;
   selectedIds?: Set<string>;
-  /** Long-press opens the target-price sheet, same as the list row. */
-  onEditTarget: (entry: CardFavoriteEntry) => void;
   onPress: (entry: CardFavoriteEntry) => void;
+  targetActions: TargetActions;
   theme: ReturnType<typeof useSpotlightTheme>;
 };
 
@@ -1365,8 +1525,8 @@ function WishlistGridSingleRow({
   entry,
   editMode = false,
   selectedIds,
-  onEditTarget,
   onPress,
+  targetActions,
   theme,
 }: WishlistGridSingleRowProps) {
   return (
@@ -1375,10 +1535,10 @@ function WishlistGridSingleRow({
         <WishlistGridTile
           editMode={editMode}
           entry={entry}
-          onEditTarget={() => onEditTarget(entry)}
           onPress={() => onPress(entry)}
           selectable={editMode}
           selected={editMode && !!selectedIds?.has(entry.watchKey)}
+          targetActions={targetActions}
         />
       </View>
       <View style={styles.gridCell} />
@@ -1389,41 +1549,45 @@ function WishlistGridSingleRow({
 type WishlistGridTileProps = {
   editMode?: boolean;
   entry: CardFavoriteEntry;
-  onEditTarget: () => void;
   onPress: () => void;
   selectable?: boolean;
   selected?: boolean;
+  targetActions: TargetActions;
 };
 
 function WishlistGridTile({
   editMode = false,
   entry,
-  onEditTarget,
   onPress,
   selectable = false,
   selected = false,
+  targetActions,
 }: WishlistGridTileProps) {
+  const target = targetFor(targetActions, entry);
+  const onEditTarget = () => targetActions.onEditTarget(entry, target.state === 'none' ? 'row_prompt' : 'sheet');
+  const tileTestID = `wishlist-grid-tile-${rowTestKey(entry)}`;
   // Same shared tile + prop mapping as the Collection card view
   // (CollectionTileSlot in collection-masonry-grid.tsx). Wishlist has no
   // owned-quantity concept → hide the quantity readout; the star is hidden to
   // match Collection's card view; the print variant line shows the WATCHED
   // printing (null for a main-printing watch, as before).
   const tileKind = entry.slabContext ? 'slab' : 'raw';
-  // Same target copy the list row shows, in the tile's own footnote slot —
-  // otherwise a target set from card view would be invisible in card view.
-  const targetCents = entry.targetPriceCents;
-  const targetLabel = targetCents != null && targetCents > 0
-    ? `Target ${centsToCurrency(targetCents, entry.currencyCode ?? 'USD')}`
-    : null;
+  // The target shows as the compact chip in the tile's footer.
   // A withheld (stale / untrusted) price shows "—"; the footnote says why.
-  const footnote = [targetLabel, entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null]
-    .filter(Boolean)
-    .join(' · ') || null;
+  const footnote = entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null;
   const showTrend = hasWatchTrend(entry);
   return (
     <InventoryCardTile
       bordered={false}
       footnote={footnote}
+      footer={(
+        <WatchTargetTileFooter
+          interactive={!editMode}
+          onEditTarget={onEditTarget}
+          target={target}
+          testID={tileTestID}
+        />
+      )}
       textPreset="collection"
       imageUrl={getCardImageUrl(entry, 'small')}
       name={entry.name}
@@ -1460,7 +1624,7 @@ function WishlistGridTile({
       delayLongPress={350}
       onLongPress={editMode ? undefined : onEditTarget}
       onPress={onPress}
-      testID={`wishlist-grid-tile-${rowTestKey(entry)}`}
+      testID={tileTestID}
     />
   );
 }
@@ -1499,6 +1663,13 @@ const styles = StyleSheet.create({
   // removed listContainer marginTop with the list's own paddingTop.
   listTopSpacer: {
     height: 16,
+  },
+  sectionHeader: {
+    paddingBottom: spacing.xxs,
+    paddingTop: spacing.sm,
+  },
+  summaryLine: {
+    marginTop: spacing.xs,
   },
   errorCard: {
     marginTop: 16,

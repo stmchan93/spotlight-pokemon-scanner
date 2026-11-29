@@ -227,6 +227,7 @@ import booth_admin
 import spotlight_events_admin
 import spotlight_event_vendors_admin
 import watch_signals
+import watch_targets
 import watchlist_suggestions
 import youtube_feed
 from anthropic_adapter import identify_pokemon_lookalike
@@ -2129,6 +2130,19 @@ def _apply_access_gate_schema_patch(connection: sqlite3.Connection) -> None:
         pass
 
 
+WATCH_EBAY_BUDGET_CAP_ENV = "SPOTLIGHT_WATCH_EBAY_DAILY_BUDGET_CAP"
+
+
+def _watch_ebay_budget_env_cap() -> int | None:
+    """This environment's share of the shared eBay quota, or None (no cap)."""
+    raw = str(os.environ.get(WATCH_EBAY_BUDGET_CAP_ENV) or "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 def _env_flag(name: str, *, default: bool = False) -> bool:
     raw_value = os.environ.get(name)
     if raw_value is None:
@@ -2561,6 +2575,8 @@ class SpotlightScanService:
             _apply_card_favorites_schema_patch(bootstrap_connection)
             _apply_watch_deal_radar_schema_patch(bootstrap_connection)
             _apply_watch_printings_schema_patch(bootstrap_connection)
+            # Two small, empty-at-birth tables (market-price target alerts).
+            watch_targets.ensure_schema(bootstrap_connection)
             _apply_card_likes_schema_patch(bootstrap_connection)
             _apply_sale_payment_schema_patch(bootstrap_connection)
             _apply_collections_redesign_schema_patch(bootstrap_connection)
@@ -2648,6 +2664,8 @@ class SpotlightScanService:
         self._market_movers_lock = threading.Lock()
         # Daily price-lows job (price_lows.py) runs on the ops prewarm hook only.
         self._price_lows_lock = threading.Lock()
+        # Watchlist market-price target alerts (watch_targets.py), same hook.
+        self._target_alerts_lock = threading.Lock()
         # Market Analytics (market_analytics.py): job on the same hook right after
         # price_lows; requests read the stored payload. (game, window) -> (version,
         # payload); `you` per (owner, window) on price + dashboard tokens.
@@ -3884,6 +3902,11 @@ class SpotlightScanService:
             connection or self.connection, WATCH_BUDGET_SETTING_KEY
         )
         budget = self._setting_int(payload.get("dailyBudget"), DEFAULT_WATCH_DAILY_BUDGET)
+        # Staging and production share ONE eBay app (one 5k/day quota) but each
+        # box only counts its own calls, so each env file caps its share.
+        env_cap = _watch_ebay_budget_env_cap()
+        if env_cap is not None:
+            budget = min(budget, env_cap)
         reserve = self._setting_int(
             payload.get("onDemandReserve"), DEFAULT_WATCH_ON_DEMAND_RESERVE, minimum=0
         )
@@ -25128,6 +25151,7 @@ class SpotlightScanService:
         *,
         reduced_reads: bool = False,
         lane_scoped: bool = False,
+        values_out: dict[str, list[float]] | None = None,
     ) -> dict[str, tuple[list[float], float | None]]:
         """Resolve per-row 30-day mini sparklines for a list page in ONE batched
         history read (`price_history_rows_for_cards_batched` — two indexed
@@ -25169,6 +25193,10 @@ class SpotlightScanService:
                     values.append(float(value))
             if len(values) < 2:
                 continue
+            if values_out is not None:
+                # The full (un-thinned) series: the watchlist target's 30-day
+                # low and change read it; downsampling can skip the low day.
+                values_out[str(key)] = values
             points = self._downsample_sparkline(values, target=SINCE_ADDED_SPARK_POINTS)
             first_value, last_value = points[0], points[-1]
             trend_pct = (
@@ -25367,14 +25395,77 @@ class SpotlightScanService:
         return result
 
     def refresh_market_signals(self, *, source: str = "ops") -> dict[str, Any]:
-        """price_lows first (breakingOut reads its new-highs table), then Market Analytics."""
+        """price_lows first (breakingOut reads its new-highs table), then Market
+        Analytics, then the watchlist's market-price target alerts (they only
+        need the day's new prices)."""
         lows = self.refresh_price_lows(source=source)
         analytics = self.refresh_market_analytics(source=source)
         return {
             "priceLows": lows,
             "marketAnalytics": analytics,
             "searchPriceIndex": self.refresh_search_price_index(source=source),
+            "targetAlerts": self.run_target_price_alerts(source=source),
         }
+
+    def run_target_price_alerts(
+        self,
+        *,
+        source: str = "ops",
+        dry_run: bool = False,
+        now: datetime | None = None,
+        transport: Any | None = None,
+    ) -> dict[str, Any]:
+        """Market crossed a watch's target -> one alert per crossing, pushed
+        through the market-alerts limiter (watch_targets has the dedupe rule).
+        Runs on the post-sync hook; gated on WATCH_TARGET_ALERTS_ENABLED and the
+        watch_deal_radar kill switch. Own connection, never raises."""
+        started_at = perf_counter()
+        result: dict[str, Any] = {
+            "event": "watch_target_alerts", "source": source, "dryRun": bool(dry_run)
+        }
+        if not watch_targets.is_enabled():
+            result["outcome"] = "disabled_env"
+            self._emit_structured_log(result)
+            return result
+        if not self.watch_deal_radar_enabled():
+            result["outcome"] = "disabled_flag"
+            self._emit_structured_log(result)
+            return result
+        if not self._target_alerts_lock.acquire(blocking=False):
+            result["outcome"] = "already_running"
+            self._emit_structured_log(result)
+            return result
+        connection = None
+        try:
+            connection = self._new_connection()
+            moment = now or datetime.now(timezone.utc)
+            result.update(
+                watch_targets.run_market_target_alerts(connection, now=moment, dry_run=dry_run)
+            )
+            if not dry_run and result.get("alerts") and market_alerts.is_enabled():
+                # Same limiter as deals (1 push/day, quiet hours); anything it
+                # holds back is retried by the hourly market-alerts job.
+                push = market_alerts.run_market_alerts(
+                    connection,
+                    now=moment,
+                    kinds=(market_alerts.KIND_TARGET_HIT,),
+                    transport=transport,
+                    check_receipts=False,
+                )
+                result["push"] = {
+                    "sent": push.get("sent"), "skipped": push.get("skipped"),
+                }
+            result["outcome"] = "ok"
+        except Exception:  # noqa: BLE001 - best-effort job
+            traceback.print_exc()
+            result["outcome"] = "error"
+        finally:
+            if connection is not None:
+                connection.close()
+            self._target_alerts_lock.release()
+        result["elapsedMs"] = round((perf_counter() - started_at) * 1000.0, 1)
+        self._emit_structured_log(result)
+        return result
 
     def refresh_market_analytics(self, *, source: str = "ops") -> dict[str, Any]:
         """Recompute the market_analytics tables when their inputs changed (no-op
@@ -26265,6 +26356,9 @@ class SpotlightScanService:
     ) -> tuple[dict[str, Any], str]:
         try:
             version = self._deck_entries_version_token(owner_user_id)
+            # The row's `target.cheapestListing` reads deal_alerts: a new,
+            # dismissed, expired or ended listing must invalidate too.
+            version = f"{version}|{watch_targets.listing_fingerprint(self.connection, owner_user_id)}"
         except Exception:  # noqa: BLE001 - cache bookkeeping must never break the wishlist
             traceback.print_exc()
             version = None
@@ -26424,6 +26518,8 @@ class SpotlightScanService:
         quality_cutoff = _price_quality_cutoff()
 
         entries: list[dict[str, Any]] = []
+        # The target bar's left end: the price when watched, on the row's lane.
+        target_start_by_key: dict[str, float | None] = {}
         # Day change is resolved after the loop, in bulk: (entry, kwargs) pairs.
         day_change_jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
         # 30-day row sparklines: one batched history request per favorite
@@ -26556,6 +26652,9 @@ class SpotlightScanService:
                 )
             )
 
+            target_start_by_key[entry_key] = (
+                float(baseline_price) if baseline_price is not None else None
+            )
             if printing_points:
                 printing_series[entry_key] = printing_points
             elif price_status is None and len(spark_requests) < SINCE_ADDED_SPARK_MAX_CONTEXTS:
@@ -26627,8 +26726,11 @@ class SpotlightScanService:
 
         # Rows past the spark budget (or with no resolvable history) keep null
         # spark fields — the sinceAdded fields above are never truncated.
+        spark_values_by_key: dict[str, list[float]] = {}
         spark_by_key = (
-            self._sparklines_for_requests(spark_requests, reduced_reads=True)
+            self._sparklines_for_requests(
+                spark_requests, reduced_reads=True, values_out=spark_values_by_key
+            )
             if include_series
             else {}
         )
@@ -26637,20 +26739,44 @@ class SpotlightScanService:
             if include_series
             else {}
         )
+        # Watchlist price targets (docs/watchlist-price-targets-plan-2026-11-28.md):
+        # stored data only — the listing is the deal radar's own validated row.
+        listings_by_watch = watch_targets.listings_by_watch(self.connection, owner_user_id)
         for entry in entries:
             key = str(entry.get("watchKey") or "")
             spark = spark_by_key.get(key)
             entry["sparkPoints"] = spark[0] if spark else None
             entry["sparkTrendPct"] = spark[1] if spark else None
             entry["sinceWatchedPoints"] = since_watched_by_key.get(key)
+            series_30d = spark_values_by_key.get(key)
             if key in printing_series:
                 entry.update(
                     self._printing_watch_series_fields(
                         printing_series[key], since=entry.get("sinceAddedBaselineDate")
                     )
                 )
+                series_30d = self._printing_watch_30d_values(printing_series[key])
+            card_id, _, variant_key = key.partition("|")
+            entry["target"] = watch_targets.build_target(
+                target_cents=entry.get("targetPriceCents"),
+                market_usd=entry.get("marketPrice"),
+                start_usd=target_start_by_key.get(key),
+                series=series_30d,
+                listings=listings_by_watch.get((card_id, variant_key)),
+            )
 
         return {"entries": entries, "limit": safe_limit, "offset": safe_offset}
+
+    @staticmethod
+    def _printing_watch_30d_values(points: tuple[Any, ...]) -> list[float]:
+        """A printing watch's trailing 30 days of market, oldest->newest
+        (anchored on its newest cell, like its sparkline)."""
+        priced = [(p.price_date, p.market_cents / 100.0) for p in points if p.market_cents]
+        if not priced:
+            return []
+        newest = date.fromisoformat(priced[-1][0][:10])
+        floor = (newest - timedelta(days=SINCE_ADDED_SPARK_DAYS)).isoformat()
+        return [value for day, value in priced if day >= floor]
 
     @classmethod
     def _printing_watch_series_fields(
@@ -30414,6 +30540,22 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 daemon=True,
             ).start()
             self._write_json(HTTPStatus.OK, {"status": "started"})
+            return
+
+        if parsed.path == "/api/v1/ops/run-target-alerts":
+            # Manual run of the post-sync target-alert pass (rollout checks).
+            # Synchronous: it reads stored prices only, no provider calls.
+            query = parse_qs(parsed.query)
+            expected_token = str(os.environ.get("SPOTLIGHT_OPS_REFRESH_TOKEN") or "").strip()
+            provided_token = query.get("token", [""])[0].strip()
+            if expected_token and provided_token != expected_token:
+                self._write_json(HTTPStatus.UNAUTHORIZED, {"error": "invalid ops token"})
+                return
+            dry_run = query.get("dryRun", ["0"])[0].lower() in {"1", "true", "yes"}
+            self._write_json(
+                HTTPStatus.OK,
+                self.service.run_target_price_alerts(source="ops", dry_run=dry_run),
+            )
             return
 
         if parsed.path == "/api/v1/me/ai-settings":

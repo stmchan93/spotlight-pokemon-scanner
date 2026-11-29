@@ -831,12 +831,75 @@ def evaluate_watch_listing(
     """A % deal when it is one; otherwise a new_low when it is one. Only
     server-built baselines (with a liquidity read) are eligible for new_low."""
     result = evaluate_under_added(candidate, baseline, prior_alerts=prior_alerts, now=now)
-    if result.passed or baseline.liquidity is None:
+    if result.passed:
         return result
     if result.rejected_by in {"language_fence", "same_source", "too_good_floor", "rearm"}:
         return result
-    new_low = evaluate_new_low(candidate, baseline, prior_alerts=prior_alerts, now=now)
-    return new_low if new_low.passed else result
+    if baseline.liquidity is not None:
+        new_low = evaluate_new_low(candidate, baseline, prior_alerts=prior_alerts, now=now)
+        if new_low.passed:
+            return new_low
+    target = evaluate_target_listing(candidate, baseline, prior_alerts=prior_alerts, now=now)
+    return target if target.passed else result
+
+
+def evaluate_target_listing(
+    candidate: ListingCandidate,
+    baseline: WatchBaseline,
+    *,
+    prior_alerts: Sequence[PriorAlert] = (),
+    now: datetime | None = None,
+) -> GuardrailResult:
+    """A listing at/under the user's OWN target (kind ``target_hit``). The
+    user named the price, so there is no % or liquidity bar; the card fences,
+    the floor, the too-good suppression and re-arm still apply. Skipped while
+    the market itself is at/under the target: the market-price target alert
+    (watch_targets) already said so, and every listing would qualify."""
+    target = baseline.target_price_cents
+    if target is None or int(target) <= 0:
+        return GuardrailResult(False, "no_target")
+    if not passes_language_fence(baseline.language, lane=baseline.lane):
+        return GuardrailResult(False, "language_fence")
+    total = candidate.total_cents
+    if not passes_price_floor(total):
+        return GuardrailResult(False, "price_floor")
+    if str(candidate.currency_code or "USD").strip().upper() != "USD":
+        return GuardrailResult(False, "same_source")
+    if total > int(target):
+        return GuardrailResult(False, "above_target")
+    market = baseline.current_market_cents
+    if market is not None and int(market) <= int(target):
+        return GuardrailResult(False, "market_at_target")
+    if market and not passes_too_good_floor(discount_pct(total, int(market))):
+        return GuardrailResult(False, "too_good_floor")
+    if not rearm_allows(candidate, prior_alerts, now=now, variant_key=baseline.variant_key):
+        return GuardrailResult(False, "rearm")
+    liquidity = baseline.liquidity
+    return GuardrailResult(
+        True,
+        None,
+        DealSignal(
+            kind=KIND_TARGET_HIT,
+            owner_user_id=baseline.owner_user_id,
+            card_id=baseline.card_id,
+            listing_id=candidate.listing_id,
+            url=candidate.url,
+            total_cents=total,
+            # The app's "Watch Price" line: the user's target.
+            baseline_cents=int(target),
+            market_cents=int(market) if market else None,
+            added_cents=baseline.added_market_cents,
+            discount_pct=None,
+            savings_cents=int(target) - total,
+            is_auction=candidate.is_auction,
+            ends_at=candidate.ends_at,
+            verification_tier=candidate.verification_tier,
+            variant_key=baseline.variant_key,
+            tier=liquidity.tier if liquidity is not None else None,
+            tier_label=liquidity.label if liquidity is not None else None,
+            price_cents=candidate.price_cents,
+        ),
+    )
 
 
 def evaluate_watch_batch(
