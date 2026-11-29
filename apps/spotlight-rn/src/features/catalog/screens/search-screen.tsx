@@ -72,11 +72,11 @@ import { resultsCountLabel, singlesSourceSets } from '@/features/catalog/search-
 import { sortNewestFirst } from '@/features/catalog/set-progress';
 import { EventListCard } from '@/features/events/components/event-list-card';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
+import { matchesEventToggles, useEventToggles } from '@/features/events/event-toggles';
 import { useSavedEvents } from '@/features/events/saved-events-store';
 import { useHotCards } from '@/features/meta-feed/hooks/use-meta-feed';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import { PeopleSearchResults } from '@/features/profile/components/people-search-results';
-import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
 
@@ -89,7 +89,7 @@ const RESULTS_TABS = [
   { label: 'Sealed', value: 'sealed' },
 ] as const;
 
-const PLACEHOLDER = 'Search cards, collectors';
+const PLACEHOLDER = 'Search cards, collectors, and events';
 const LANDING_TILE_COUNT = 4;
 const SUGGESTION_LIMIT = 8;
 const MATCHING_SETS_PREVIEW = 3;
@@ -120,6 +120,20 @@ function eventMatches(event: SpotlightEvent, needle: string): boolean {
   return [event.title, event.shortTitle, event.venue, event.city, event.address].some((field) =>
     normalizeForMatch(field ?? '').includes(needle),
   );
+}
+
+/** The EVENTS results' empty card for each SAVED / PAST EVENTS combination. */
+function eventsEmptyState(savedOnly: boolean, pastOnly: boolean, prefix: string) {
+  if (savedOnly && pastOnly) {
+    return { testID: `${prefix}-saved-past-empty`, title: 'No saved past shows', message: 'None of your saved shows that match have wrapped.' };
+  }
+  if (savedOnly) {
+    return { testID: `${prefix}-saved-empty`, title: 'No saved shows match', message: 'Tap the heart on a show to save it.' };
+  }
+  if (pastOnly) {
+    return { testID: `${prefix}-past-empty`, title: 'No past shows match', message: 'Turn off PAST EVENTS to see upcoming shows.' };
+  }
+  return { testID: `${prefix}-empty`, title: 'No matching shows', message: 'Try a city or venue name.' };
 }
 
 /** LANDING → FOCUSED (empty field) → TYPING (suggestions) → RESULTS. */
@@ -203,7 +217,8 @@ export function SearchScreen({
   const recent = useRecentSearches();
   const trending = useTrendingSearches(gameOrNull);
   const { savedIds, toggle: toggleSavedEvent } = useSavedEvents();
-  const { isGuest } = useGuestGate();
+  // EVENTS results: the Events page's SAVED / PAST EVENTS chips (hidden for guests).
+  const { isGuest, savedOnly, pastOnly, toggleSaved, togglePast } = useEventToggles();
 
   // RESULTS: cards (plain or smart); SEALED, COLLECTORS and EVENTS mount on first visit.
   // The rarity only applies to a submitted query, so the landing never searches.
@@ -260,6 +275,11 @@ export function SearchScreen({
     const hits = events.filter((event) => eventMatches(event, needle));
     return [...hits.filter((event) => isUpcoming(event, today)), ...hits.filter((event) => !isUpcoming(event, today))];
   }, [events, submitted, today]);
+  // Both chips off keeps every match (upcoming first), as before the chips.
+  const shownEvents = useMemo(
+    () => matchingEvents.filter((event) => matchesEventToggles(event, { savedOnly, pastOnly }, savedIds, 'all')),
+    [matchingEvents, pastOnly, savedIds, savedOnly],
+  );
   const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: phase === 'landing' });
   const hotCards = (hot.data?.items ?? []).slice(0, LANDING_TILE_COUNT);
   const sealedRail = useSealedRail(scope, phase === 'landing');
@@ -875,20 +895,34 @@ export function SearchScreen({
       ) : null}
       {visited.has('events') ? (
         <View style={[styles.body, tab === 'events' ? null : styles.hidden]} testID={`${testID}-events`}>
-          {matchingEvents.length > 0 ? (
+          {isGuest ? null : (
+            <View style={styles.eventChips} testID={`${testID}-events-filters`}>
+              <PillButton
+                label="SAVED"
+                labelRole="caption"
+                onPress={toggleSaved}
+                selected={savedOnly}
+                testID={`${testID}-events-filter-saved`}
+                tone="filled"
+              />
+              <PillButton
+                label="PAST EVENTS"
+                labelRole="caption"
+                onPress={togglePast}
+                selected={pastOnly}
+                testID={`${testID}-events-filter-past`}
+                tone="filled"
+              />
+            </View>
+          )}
+          {shownEvents.length > 0 ? (
             <ScrollView contentContainerStyle={[styles.eventList, { paddingBottom: insets.bottom + 120 }]}>
-              {matchingEvents.map((event) => (
+              {shownEvents.map((event) => (
                 <View key={event.id}>{renderEventCard(event)}</View>
               ))}
             </ScrollView>
           ) : (
-            <StateCard
-              centered
-              message="Try a city or venue name."
-              style={styles.stateCard}
-              testID={`${testID}-events-empty`}
-              title="No matching shows"
-            />
+            <StateCard centered style={styles.stateCard} {...eventsEmptyState(savedOnly, pastOnly, `${testID}-events`)} />
           )}
         </View>
       ) : null}
@@ -1000,6 +1034,13 @@ const styles = StyleSheet.create({
   },
   chipRows: {
     gap: spacing.xxs,
+  },
+  // SAVED / PAST EVENTS, spaced like the Events page's chip row.
+  eventChips: {
+    flexDirection: 'row',
+    gap: spacing.xxs,
+    paddingHorizontal: layout.pageGutter,
+    paddingTop: spacing.md,
   },
   eventList: {
     gap: spacing.xs,

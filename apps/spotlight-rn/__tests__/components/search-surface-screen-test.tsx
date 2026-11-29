@@ -6,6 +6,7 @@ import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
 import { resetSessionSearchFilters } from '@/features/catalog/search-filters';
 import { SearchSurface } from '@/features/catalog/search-surface';
+import { resetSavedEventsForTests } from '@/features/events/saved-events-store';
 import { searchUsers } from '@/features/profile/profile-service';
 import * as authProvider from '@/providers/auth-provider';
 
@@ -116,6 +117,7 @@ describe('Search', () => {
     expect(screen.queryByTestId('search-tabs')).toBeNull();
     // Figma 6769:10710: SCAN top-left, the filter button beside it on the toolbar.
     expect(screen.getByTestId('search-scan')).toBeTruthy();
+    expect(screen.getByTestId('search-field').props.placeholder).toBe('SEARCH CARDS, COLLECTORS, AND EVENTS');
     expect(screen.getByTestId('search-filter')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('event-card-future-show'));
@@ -488,5 +490,109 @@ describe('Search', () => {
 
     expect(await screen.findByTestId('event-card-future-show', {}, WAIT)).toBeTruthy();
     expect(screen.queryByTestId('event-card-future-show-save')).toBeNull();
+  });
+});
+
+describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
+  const PAST_SHOW = makeEvent({
+    id: 'past-show',
+    shortTitle: 'Spotlight Reno Classic',
+    city: 'Reno, NV',
+    startDate: '2020-03-01',
+    endDate: '2020-03-02',
+    status: 'past',
+  });
+  const OTHER_SHOW = makeEvent({ id: 'other-show', shortTitle: 'Spotlight Reno Fall', city: 'Reno, NV', startDate: '2099-09-01', endDate: '2099-09-02' });
+
+  const shownIds = () =>
+    ['future-show', 'other-show', 'past-show'].filter((id) => screen.queryByTestId(`event-card-${id}`) != null);
+
+  async function openEvents() {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({
+      items: [SHOW, OTHER_SHOW, PAST_SHOW],
+    });
+    renderWithProviders(<SearchSurface initialQuery="reno" initialTab="events" mode="tab" />);
+    await screen.findByTestId('event-card-past-show', {}, WAIT);
+  }
+
+  beforeEach(() => {
+    (searchUsers as jest.Mock).mockResolvedValue([]);
+    resetSavedEventsForTests();
+  });
+
+  afterEach(() => {
+    act(() => resetSessionSearchFilters());
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  it('both off keeps every match, upcoming first (the old behavior)', async () => {
+    await openEvents();
+    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
+    const order = screen
+      .getAllByTestId(/^event-card-(future|other|past)-show$/)
+      .map((node) => node.props.testID);
+    expect(order).toEqual(['event-card-future-show', 'event-card-other-show', 'event-card-past-show']);
+    expect(screen.getByTestId('search-events-filter-saved')).toBeTruthy();
+    expect(screen.getByTestId('search-events-filter-past')).toBeTruthy();
+  });
+
+  it('PAST EVENTS keeps past shows only; toggling off restores', async () => {
+    await openEvents();
+    fireEvent.press(screen.getByTestId('search-events-filter-past'));
+    expect(shownIds()).toEqual(['past-show']);
+    fireEvent.press(screen.getByTestId('search-events-filter-past'));
+    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
+  });
+
+  it('SAVED keeps saved shows; empty until a heart is tapped', async () => {
+    await openEvents();
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    expect(shownIds()).toEqual([]);
+    expect(screen.getByTestId('search-events-saved-empty')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    fireEvent.press(screen.getByTestId('event-card-other-show-save'));
+    fireEvent.press(screen.getByTestId('event-card-past-show-save'));
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    expect(shownIds()).toEqual(['other-show', 'past-show']);
+
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
+  });
+
+  it('both on = saved past shows, with its own empty state', async () => {
+    await openEvents();
+    fireEvent.press(screen.getByTestId('event-card-future-show-save'));
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    fireEvent.press(screen.getByTestId('search-events-filter-past'));
+    expect(shownIds()).toEqual([]);
+    expect(screen.getByTestId('search-events-saved-past-empty')).toBeTruthy();
+
+    // SAVED off, PAST on: heart the past show, then SAVED back on.
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    expect(shownIds()).toEqual(['past-show']);
+    fireEvent.press(screen.getByTestId('event-card-past-show-save'));
+    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
+    expect(shownIds()).toEqual(['past-show']);
+  });
+
+  it('PAST EVENTS with nothing past shows its empty state', async () => {
+    mockCatalog();
+    renderWithProviders(<SearchSurface initialQuery="reno" initialTab="events" mode="tab" />);
+    await screen.findByTestId('event-card-future-show', {}, WAIT);
+    fireEvent.press(screen.getByTestId('search-events-filter-past'));
+    expect(screen.getByTestId('search-events-past-empty')).toBeTruthy();
+  });
+
+  it('guests get no chips', async () => {
+    const realUseAuth = authProvider.useAuth;
+    jest.spyOn(authProvider, 'useAuth').mockImplementation(() => ({ ...realUseAuth(), currentUser: null, isGuest: true }));
+    await openEvents();
+    expect(screen.queryByTestId('search-events-filters')).toBeNull();
+    expect(screen.queryByTestId('search-events-filter-saved')).toBeNull();
+    expect(screen.queryByTestId('search-events-filter-past')).toBeNull();
+    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
   });
 });

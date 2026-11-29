@@ -15,10 +15,10 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
-import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { EventFilterSheet, type EventFilterOption } from '@/features/events/components/event-filter-sheet';
 import { EventListCard } from '@/features/events/components/event-list-card';
 import { eventRegion, eventRegions, formatEventDateRange } from '@/features/events/event-format';
+import { matchesEventToggles, useEventToggles } from '@/features/events/event-toggles';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { useSavedEvents } from '@/features/events/saved-events-store';
 import { tabBarBottomFadeHeight } from '@/lib/tab-bar-insets';
@@ -51,22 +51,15 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
   const router = useRouter();
   const { events, failed, refresh } = useSpotlightEvents();
   const { isSaved, savedIds, toggle } = useSavedEvents();
-  const { isGuest } = useGuestGate();
+  const { isGuest, savedOnly, pastOnly, toggleSaved, togglePast } = useEventToggles();
   const [region, setRegion] = useState<string>(ALL);
   const [date, setDate] = useState<string>(ALL);
-  const [savedOnlyChoice, setSavedOnly] = useState(false);
-  const savedOnly = !isGuest && savedOnlyChoice;
-  const [pastOnlyChoice, setPastOnly] = useState(false);
-  const pastOnly = !isGuest && pastOnlyChoice;
   const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   // Upcoming or past, then saved: the pool the dropdowns pick from.
   const pool = useMemo(
-    () =>
-      events.filter(
-        (event) => (pastOnly ? event.status === 'past' : event.status !== 'past') && (!savedOnly || savedIds.has(event.id)),
-      ),
+    () => events.filter((event) => matchesEventToggles(event, { savedOnly, pastOnly }, savedIds, 'upcoming')),
     [events, pastOnly, savedIds, savedOnly],
   );
   // Locations come from the whole feed, so the list doesn't change under the chip.
@@ -225,7 +218,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
               <PillButton
                 label="SAVED"
                 labelRole="caption"
-                onPress={() => setSavedOnly((value) => !value)}
+                onPress={toggleSaved}
                 selected={savedOnly}
                 testID={`${testID}-filter-saved`}
                 tone="filled"
@@ -233,7 +226,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
               <PillButton
                 label="PAST EVENTS"
                 labelRole="caption"
-                onPress={() => setPastOnly((value) => !value)}
+                onPress={togglePast}
                 selected={pastOnly}
                 testID={`${testID}-filter-past`}
                 tone="filled"
