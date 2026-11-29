@@ -17,7 +17,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import Any, Callable
 
 import grading_analysis
-from grading_analysis import OUTCOME_GRADES, NoGradingData, PsaFees, normalize_grade
+from grading_analysis import ALL_GRADES, OUTCOME_GRADES, NoGradingData, PsaFees, normalize_grade
 
 # --- Tunable verdict rules (docs/grading-agent-plan-2026-11-29.md "Rules") -------------
 # GRADE needs the break-even grade at or below this.
@@ -131,8 +131,11 @@ def evaluate_grader(
     """One grader's numbers for one card; None when it has no priced 10/9/8/7.
 
     profit(g) = graded price(g) - fee(tier) - shipping - raw NM price (the raw value you
-    give up). Every card is treated the same (owned or not) in v1."""
-    priced = {g: float(p) for g, p in prices.items() if g in OUTCOME_GRADES and p is not None and float(p) > 0}
+    give up). Every card is treated the same (owned or not) in v1. ``outcomes`` lists every
+    priced whole grade 10..1 (the app's grade picker); the verdict, tier and break-even
+    still read only the 10/9/8/7 ``profits``."""
+    every = {g: float(p) for g, p in prices.items() if g in ALL_GRADES and p is not None and float(p) > 0}
+    priced = {g: p for g, p in every.items() if g in OUTCOME_GRADES}
     if not priced:
         return None
     value = declared_value(priced)
@@ -142,11 +145,12 @@ def evaluate_grader(
     raw = _money(raw_price_usd)
     outcomes = []
     profits: dict[str, float] = {}
-    for grade in OUTCOME_GRADES:
-        if grade in priced:
-            net = _money(priced[grade] - fee - ship - raw)
-            profits[grade] = net
-            outcomes.append({"grade": grade, "priceUsd": _money(priced[grade]), "netUsd": net})
+    for grade in ALL_GRADES:
+        if grade in every:
+            net = _money(every[grade] - fee - ship - raw)
+            if grade in OUTCOME_GRADES:
+                profits[grade] = net
+            outcomes.append({"grade": grade, "priceUsd": _money(every[grade]), "netUsd": net})
     be = break_even_grade(profits, raw)
     hoped = hoped_grade(priced)
     cap = chosen.get("valueCapUsd")
@@ -328,7 +332,8 @@ def evaluate_card(
     # The trend of the grade the verdict relies on (break-even, else the 10, else the best priced).
     trends = (grader_trends or {}).get(best["grader"]) or {}
     trend_grade = next(
-        (g for g in (best["breakEvenGrade"], "10", *(o["grade"] for o in best["outcomes"])) if g and trends.get(g) is not None),
+        (g for g in (best["breakEvenGrade"], "10", *(o["grade"] for o in best["outcomes"]))
+         if g in OUTCOME_GRADES and trends.get(g) is not None),
         None,
     )
     trend = trends.get(trend_grade) if trend_grade else None
@@ -582,7 +587,8 @@ def _card_facts(plan: dict[str, Any], card: dict[str, Any] | None) -> dict[str, 
         },
         "verdict": {k: plan["verdict"].get(k) for k in ("action", "headline", "grader", "tier", "breakEvenGrade", "fallbackFromPsa")},
         "rawNearMintPriceUsd": plan["rawPriceUsd"],
-        "outcomesAtBestGrader": plan["outcomes"],
+        # The verdict grades only: the 1-6 picker rows don't change what the AI should say.
+        "outcomesAtBestGrader": [o for o in plan["outcomes"] if o["grade"] in OUTCOME_GRADES],
         "graders": [
             {k: g[k] for k in ("grader", "tierLabel", "feeUsd", "shippingUsd", "waitText", "netAt10Usd", "netAt9Usd", "breakEvenGrade")}
             for g in plan["graders"]

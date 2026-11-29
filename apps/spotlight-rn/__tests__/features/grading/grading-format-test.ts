@@ -13,7 +13,7 @@ import {
   planCounts,
   planHeadline,
 } from '@/features/grading/grading-format';
-import { bestGraderReason, gradingMath, mathTitle } from '@/features/grading/components/grading-plan-card-view';
+import { bestGraderReason, gradingMath, mathGrades, mathTitle } from '@/features/grading/components/grading-plan-card-view';
 import { progressLine, rowHeadline } from '@/features/grading/screens/grading-plan-screen';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
@@ -147,10 +147,23 @@ describe('grading math', () => {
     expect(gradingMath(noTen, '10')).toBeNull();
   });
 
-  it('titles the receipt "At least a 9" only when the verdict is to grade', () => {
-    expect(mathTitle(mockCardGradingPlanGrade, '9')).toBe('At least a 9');
-    expect(mathTitle(mockCardGradingPlanGrade, '8')).toBe('At least an 8');
-    expect(mathTitle(mockCardGradingPlanSellRaw, '9')).toBe("If it's a 9");
+  it('titles the receipt by grader and grade', () => {
+    expect(mathTitle('PSA', '8')).toBe("If it's a PSA 8");
+    expect(mathTitle(null, '8')).toBe("If it's an 8");
+    expect(mathTitle(null, '9')).toBe("If it's a 9");
+  });
+
+  it('offers every priced grade for the star grader, only 10 and 9 for the others', () => {
+    expect(mathGrades(mockCardGradingPlanGrade, 'PSA')).toEqual(['10', '9', '8', '7', '6', '5']);
+    expect(mathGrades(mockCardGradingPlanGrade, 'CGC')).toEqual(['10', '9']);
+    const noTen = {
+      ...mockCardGradingPlanGrade,
+      graders: mockCardGradingPlanGrade.graders.map((item) => ({ ...item, netAt10Usd: item.grader === 'TAG' ? null : item.netAt10Usd })),
+    };
+    expect(mathGrades(noTen, 'TAG')).toEqual(['9']);
+    // Low grades come from the star grader's own outcomes.
+    expect(gradingMath(mockCardGradingPlanGrade, '6')).toMatchObject({ grade: '6', netUsd: -570 });
+    expect(gradingMath(mockCardGradingPlanGrade, '6', 'CGC')).toBeNull();
   });
 });
 

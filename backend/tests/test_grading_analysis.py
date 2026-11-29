@@ -124,6 +124,19 @@ class FeeFileTests(FeeFixtureMixin, unittest.TestCase):
         self.assertNotIn("Value", [t["name"] for t in fees.tiers])
 
 
+class NormalizeGradeTests(unittest.TestCase):
+    def test_whole_grades_one_to_ten_only(self) -> None:
+        self.assertEqual(grading_analysis.normalize_grade("10.0"), "10")
+        self.assertEqual(grading_analysis.normalize_grade(6), "6")
+        self.assertEqual(grading_analysis.normalize_grade("1"), "1")
+        for junk in ("9.5", "0", "11", "", None, "PSA"):
+            self.assertIsNone(grading_analysis.normalize_grade(junk))
+
+    def test_sheet_still_uses_only_the_verdict_grades(self) -> None:
+        analysis = _analysis(100.0, {"10": 800.0, "9": 300.0, "6": 120.0})
+        self.assertEqual([o["grade"] for o in analysis["outcomes"]], ["10", "9"])
+
+
 class TierSelectionTests(FeeFixtureMixin, unittest.TestCase):
     def test_cap_boundaries(self) -> None:
         fees = _fees()

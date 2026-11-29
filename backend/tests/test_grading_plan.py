@@ -166,6 +166,43 @@ class VerdictRuleTests(unittest.TestCase):
         self.assertEqual(grading_plan.trend_pct([100.0] * 13 + [80.0]), -20.0)
 
 
+class AllGradeOutcomesTests(unittest.TestCase):
+    PRICES = {"PSA": {"10": 800.0, "9": 300.0, "8": 150.0, "6": 120.0, "3": 95.0, "9.5": 999.0}}
+
+    def test_outcomes_list_every_priced_whole_grade_best_first_with_the_same_net(self) -> None:
+        best = _eval(100.0, self.PRICES)["best"]
+        self.assertEqual([o["grade"] for o in best["outcomes"]], ["10", "9", "8", "6", "3"])
+        cost = best["feeUsd"] + best["shippingUsd"]
+        for outcome in best["outcomes"]:
+            self.assertAlmostEqual(outcome["netUsd"], round(outcome["priceUsd"] - cost - 100.0, 2))
+
+    def test_verdict_rules_ignore_the_extra_grades(self) -> None:
+        verdict_only = _eval(100.0, {"PSA": {g: p for g, p in self.PRICES["PSA"].items() if g in ("10", "9", "8")}})
+        every = _eval(100.0, self.PRICES)
+        self.assertEqual(set(every["best"]["profits"]), {"10", "9", "8"})
+        for key in ("breakEvenGrade", "hopedGrade", "expectedNetUsd", "declaredValueUsd", "tier", "action"):
+            self.assertEqual(every["best"][key], verdict_only["best"][key], key)
+        self.assertEqual(every["action"], verdict_only["action"])
+
+    def test_a_falling_low_grade_never_triggers_hold(self) -> None:
+        # Only a grade-3 trend: not a grade the verdict relies on.
+        e = _eval(100.0, self.PRICES, {"PSA": {"3": -40.0}})
+        self.assertEqual(e["action"], "grade")
+        self.assertIsNone(e["trendGrade"])
+
+    def test_only_low_grades_is_still_no_plan(self) -> None:
+        with self.assertRaises(NoGradingData):
+            _eval(100.0, {"PSA": {"6": 400.0, "5": 300.0}})
+
+    def test_card_payload_carries_them_but_the_ai_facts_do_not(self) -> None:
+        e = _eval(100.0, self.PRICES)
+        plan = grading_plan.build_card_plan(card_id="c1", variant=None, card_eval=e, sales_by_grade_90d=None,
+                                            fees_as_of=None, prices_as_of=None, as_of="x")
+        self.assertEqual([o["grade"] for o in plan["outcomes"]], ["10", "9", "8", "6", "3"])
+        facts = grading_plan._card_facts(plan, {"name": "Pikachu"})
+        self.assertEqual([o["grade"] for o in facts["outcomesAtBestGrader"]], ["10", "9", "8"])
+
+
 class CardPlanPayloadTests(unittest.TestCase):
     def test_contract_shape(self) -> None:
         e = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 500.0}})

@@ -110,15 +110,27 @@ describe('GradingCardScreen', () => {
     // $1,500 − $1,120 − $60 − $10 = +$310: the lines add up to the server's net.
     expect(screen.getByTestId('grading-plan-card-math-shipping')).toHaveTextContent('Shipping−$10');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$310');
-    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent('At least a 9');
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent("If it's a PSA 9");
     expect(screen.queryByTestId('grading-plan-card-facts-toggle')).toBeNull();
-    // The 10 sits under it, collapsed to its total until "Show math".
-    expect(screen.getByTestId('grading-plan-card-math10')).toHaveTextContent(/If it's a 10/);
-    expect(screen.getByTestId('grading-plan-card-math10-total')).toHaveTextContent('You make+$2,300');
-    expect(screen.queryByTestId('grading-plan-card-math10-graded')).toBeNull();
-    fireEvent.press(screen.getByTestId('grading-plan-card-math10-toggle'));
-    expect(screen.getByTestId('grading-plan-card-math10-graded')).toHaveTextContent('PSA 10 sells for$3,500');
-    expect(screen.getByTestId('grading-plan-card-math10-toggle')).toHaveTextContent('Hide math');
+    // One receipt, a grade picker on the break-even 9; the separate 10 box is gone.
+    expect(screen.queryByTestId('grading-plan-card-math10')).toBeNull();
+    expect(screen.getByTestId('grading-plan-card-math-grade-9').props.accessibilityState).toMatchObject({ selected: true });
+    // Only priced grades get a chip.
+    for (const grade of ['10', '9', '8', '7', '6', '5']) {
+      expect(screen.getByTestId(`grading-plan-card-math-grade-${grade}`)).toBeTruthy();
+    }
+    for (const grade of ['4', '3', '2', '1']) {
+      expect(screen.queryByTestId(`grading-plan-card-math-grade-${grade}`)).toBeNull();
+    }
+    fireEvent.press(screen.getByTestId('grading-plan-card-math-grade-10'));
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent("If it's a PSA 10");
+    expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('PSA 10 sells for$3,500');
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$2,300');
+    fireEvent.press(screen.getByTestId('grading-plan-card-math-grade-6'));
+    expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('PSA 6 sells for$620');
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You lose−$570');
+    // The bars stay on the verdict grades.
+    expect(screen.queryByTestId('grading-plan-card-outcome-6')).toBeNull();
     expect(screen.getByTestId('grading-plan-card-outcome-10-net')).toHaveTextContent('+$2,300');
     expect(screen.getByTestId('grading-plan-card-outcome-8-net')).toHaveTextContent('−$210');
     // PSA wins outright: no hint, no fallback note.
@@ -140,13 +152,18 @@ describe('GradingCardScreen', () => {
     // Tapping a grader switches the math to its own numbers.
     fireEvent.press(screen.getByTestId('grading-plan-card-grader-CGC'));
     expect(screen.getByTestId('grading-plan-card-grader-CGC').props.accessibilityState).toMatchObject({ selected: true });
-    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent('At least a 9 · CGC');
+    // CGC only has 9 and 10 nets: the PSA 6 pick falls back to its 9, and only 10 | 9 are offered.
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent("If it's a CGC 9");
+    expect(screen.queryByTestId('grading-plan-card-math-grade-8')).toBeNull();
+    expect(screen.getByTestId('grading-plan-card-math-grade-10')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-card-math-fee')).toHaveTextContent('Grading fee (Standard)−$55');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$120');
-    expect(screen.getByTestId('grading-plan-card-math10-total')).toHaveTextContent('You make+$1,480');
+    fireEvent.press(screen.getByTestId('grading-plan-card-math-grade-10'));
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$1,480');
+    fireEvent.press(screen.getByTestId('grading-plan-card-math-grade-9'));
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'card' });
     fireEvent.press(screen.getByTestId('grading-plan-card-grader-PSA'));
-    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent(/^At least a 9$/);
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent("If it's a PSA 9");
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$310');
     expect(within(screen.getByTestId('grading-plan-card-market')).getByText('Graded price up 6% over 3 months')).toBeTruthy();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_plan_opened', { source: 'card' });
@@ -167,7 +184,7 @@ describe('GradingCardScreen', () => {
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You lose−$26');
   });
 
-  it('says "No PSA 10 sales yet" instead of hiding the 10', async () => {
+  it('leaves a grade with no sales off the picker', async () => {
     const { repository } = gradingRepository({
       getCardGradingPlan: async () => ({
         ...mockCardGradingPlanGrade,
@@ -175,8 +192,9 @@ describe('GradingCardScreen', () => {
       }),
     });
     renderCard(repository);
-    expect(await screen.findByTestId('grading-plan-card-math10-none')).toHaveTextContent('No PSA 10 sales yet');
-    expect(screen.queryByTestId('grading-plan-card-math10-toggle')).toBeNull();
+    expect(await screen.findByTestId('grading-plan-card-math-grade-9')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-card-math-grade-10')).toBeNull();
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent("If it's a PSA 9");
   });
 
   it('opens the card page when the card at the top is tapped', async () => {

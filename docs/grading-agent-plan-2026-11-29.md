@@ -50,7 +50,7 @@ collection only to set `owned`):
   "verdict": { "action": "grade"|"sell_raw"|"hold"|"skip", "grader": "PSA", "tier": "value",
                "headline": "Grade it at PSA", "reason": "2–3 sentences", "breakEvenGrade": "9",
                "source": "ai"|"rules" },
-  "outcomes": [{ "grade": "10", "priceUsd": 3500.0, "netUsd": 2300.0 }, ...],   // best grader
+  "outcomes": [{ "grade": "10", "priceUsd": 3500.0, "netUsd": 2300.0 }, ...],   // best grader, every priced whole grade 10..1
   "graders": [{ "grader": "PSA", "tier": "value", "tierLabel": "Value", "feeUsd": 39.99,
                 "waitText": "~90–100 business days", "netAt10Usd": 2300.0, "netAt9Usd": 310.0,
                 "best": true }],
@@ -90,7 +90,9 @@ Tests: `backend/tests/test_grading_plan.py`, `backend/tests/test_grading_submiss
 
 Rules as built (constants at the top of `grading_plan.py`):
 - Graders: PSA, CGC, BGS, SGC, TAG — each only where the fee file has it AND the card has USD rows for it
-  (`card_price_trends(mode=graded)`, same rows as the card page; half grades ignored; outcomes 10/9/8/7).
+  (`card_price_trends(mode=graded)`, same rows as the card page; half grades ignored). The verdict, tier,
+  break-even, HOLD trend and AI facts use only 10/9/8/7; the card's `outcomes` also list every other
+  priced whole grade down to 1 (same net formula, same tier) for the app's "How we got this" grade picker.
 - Tier per grader: cheapest open tier whose cap covers the declared value (the grader's 10 price, else
   its best priced grade). Open single-card tiers come from `tiers` AND `other_tiers`; tiers with
   `min_cards > 1` (CGC Bulk, TAG Value/Base) are submission-only. CGC Unlimited = $300 + 1% of value.

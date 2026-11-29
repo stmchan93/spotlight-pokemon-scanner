@@ -15,6 +15,7 @@ import {
 } from '@spotlight/design-system';
 
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
+import { FilterChipRow, type FilterChipItem } from '@/components/filter-chip-row';
 import { alternativeHint, shortDate, signedUsd, usd } from '@/features/grading/grading-format';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -171,11 +172,23 @@ export function gradingMath(plan: CardGradingPlan, grade?: string, grader?: stri
   return { grader: name, grade: at, lines, netUsd };
 }
 
-/** "At least a 9" when the verdict is to grade; otherwise just the grade it shows. */
-export function mathTitle(plan: CardGradingPlan, grade: string): string {
-  const article = grade === '8' ? 'an' : 'a';
-  const atLeast = (plan.verdict.action === 'grade' || plan.verdict.action === 'hold') && grade !== '10';
-  return atLeast ? `At least ${article} ${grade}` : `If it's ${article} ${grade}`;
+/** "If it's a PSA 8" (no grader: "If it's an 8"). */
+export function mathTitle(grader: string | null, grade: string): string {
+  return grader ? `If it's a ${grader} ${grade}` : `If it's ${grade === '8' ? 'an' : 'a'} ${grade}`;
+}
+
+/**
+ * The grades the picker offers for `grader`, best first: every priced grade for
+ * the ★ grader (its outcomes), only the 9 and 10 nets for the others.
+ */
+export function mathGrades(plan: CardGradingPlan, grader: string | null): string[] {
+  const star = recommendedGrader(plan);
+  const entry = grader && grader !== star?.grader ? plan.graders.find((item) => item.grader === grader) : null;
+  if (!entry) {
+    return plan.outcomes.map((item) => item.grade);
+  }
+  return [entry.netAt10Usd != null ? '10' : null, entry.netAt9Usd != null ? '9' : null]
+    .filter((grade): grade is string => grade != null);
 }
 
 function MathTotal({ netUsd, testID }: { netUsd: number; testID: string }) {
@@ -208,63 +221,59 @@ function MathLines({ lines, testID }: { lines: GradingMathLine[]; testID: string
   );
 }
 
-/** Stacked receipts: the verdict's grade in full, then the 10 collapsed to its total. */
+/** One receipt with a grade picker; missing grades are left off the picker. */
 function GradingMath({ plan, grader, testID }: { plan: CardGradingPlan; grader: string | null; testID: string }) {
   const theme = useSpotlightTheme();
-  const [tenOpen, setTenOpen] = useState(false);
-  const math = gradingMath(plan, undefined, grader);
+  const [picked, setPicked] = useState<string | null>(null);
+  const grades = mathGrades(plan, grader);
+  const fallback = gradingMath(plan, undefined, grader)?.grade ?? grades[0];
+  // A pick the current grader can't show (switching to a 9/10-only grader) falls back.
+  const grade = picked && grades.includes(picked) ? picked : fallback;
+  const math = grade ? gradingMath(plan, grade, grader) : null;
   if (!math) {
     return null;
   }
-  const ten = math.grade === '10' ? null : gradingMath(plan, '10', grader);
-  // Name the grader once the user picks one other than ★.
-  const suffix = grader && grader !== recommendedGrader(plan)?.grader ? ` · ${grader}` : '';
-  const titleStyle = [theme.typography.captionMedium, { color: theme.colors.gray700 }];
+  const chips: FilterChipItem<string>[] = grades.map((item) => ({
+    key: item,
+    label: item,
+    accessibilityLabel: `${math.grader ? `${math.grader} ` : ''}${item}`,
+  }));
   return (
     <View style={styles.section} testID={`${testID}-math`}>
       <SectionHeader size="compact" title="How we got this" />
+      {chips.length > 1 ? (
+        <FilterChipRow
+          activeKey={math.grade}
+          inset={theme.layout.pageGutter}
+          items={chips}
+          onChange={setPicked}
+          style={{ marginHorizontal: -theme.layout.pageGutter }}
+          testID={`${testID}-math-grade`}
+        />
+      ) : null}
       <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]}>
-        <Text style={titleStyle} testID={`${testID}-math-title`}>{`${mathTitle(plan, math.grade)}${suffix}`}</Text>
+        <Text style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]} testID={`${testID}-math-title`}>
+          {mathTitle(math.grader, math.grade)}
+        </Text>
         <MathLines lines={math.lines} testID={`${testID}-math`} />
         <MathTotal netUsd={math.netUsd} testID={`${testID}-math-total`} />
       </View>
-      {math.grade === '10' ? null : (
-        <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]} testID={`${testID}-math10`}>
-          <Text style={titleStyle}>{`If it's a 10${suffix}`}</Text>
-          {ten ? (
-            <>
-              {tenOpen ? <MathLines lines={ten.lines} testID={`${testID}-math10`} /> : null}
-              <MathTotal netUsd={ten.netUsd} testID={`${testID}-math10-total`} />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded: tenOpen }}
-                onPress={() => setTenOpen((open) => !open)}
-                testID={`${testID}-math10-toggle`}
-              >
-                <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-                  {tenOpen ? 'Hide math' : 'Show math'}
-                </Text>
-              </Pressable>
-            </>
-          ) : (
-            <Text style={[theme.typography.body, { color: theme.colors.gray600 }]} testID={`${testID}-math10-none`}>
-              {`No ${math.grader ? `${math.grader} ` : ''}10 sales yet`}
-            </Text>
-          )}
-        </View>
-      )}
     </View>
   );
 }
 
+// The bars show the grades the verdict weighs (10 to 7); the picker above reaches the rest.
+const BAR_MIN_GRADE = 7;
+
 function OutcomeBars({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
   const theme = useSpotlightTheme();
   const best = plan.graders.find((item) => item.best)?.grader ?? plan.verdict.grader;
-  const max = Math.max(...plan.outcomes.map((item) => Math.abs(item.netUsd)), 1);
+  const outcomes = plan.outcomes.filter((item) => Number(item.grade) >= BAR_MIN_GRADE);
+  const max = Math.max(...outcomes.map((item) => Math.abs(item.netUsd)), 1);
   return (
     <View style={styles.section} testID={`${testID}-outcomes`}>
       <SectionHeader size="compact" title="If it comes back…" />
-      {plan.outcomes.map((outcome) => {
+      {outcomes.map((outcome) => {
         const positive = outcome.netUsd >= 0;
         const color = positive ? theme.colors.green500 : theme.colors.red500;
         return (

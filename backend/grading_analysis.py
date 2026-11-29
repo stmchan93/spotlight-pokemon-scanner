@@ -23,7 +23,10 @@ SUPPORTED_GRADERS = ("PSA",)
 # Graders the multi-grader plan compares (docs/grading-agent-plan-2026-11-29.md); a grader
 # shows for a card only when the fee file has it AND we hold its graded prices.
 PLAN_GRADERS = ("PSA", "CGC", "BGS", "SGC", "TAG")
+# The grades the verdict rules and the "Worth grading?" sheet use.
 OUTCOME_GRADES = ("10", "9", "8", "7")
+# Every whole PSA-style grade, best first: the per-card plan's grade picker shows them all.
+ALL_GRADES = tuple(str(grade) for grade in range(10, 0, -1))
 
 # Fees are read from backend/data/grading_fees.json, the single, hand-updated source
 # of truth (also used by mcp_server/grading_fees.py). Missing or invalid -> 204.
@@ -312,7 +315,9 @@ def package_shipping_usd(fees: PsaFees, card_count: int, declared_total_usd: flo
 
 
 def normalize_grade(grade: Any) -> str | None:
-    """'10' / '10.0' / 10 -> '10'; half grades and junk -> None."""
+    """'10' / '10.0' / 10 -> '10' (whole grades 1-10); half grades and junk -> None.
+
+    Callers that only want the verdict grades filter on OUTCOME_GRADES themselves."""
     try:
         value = float(str(grade).strip())
     except (TypeError, ValueError):
@@ -320,7 +325,7 @@ def normalize_grade(grade: Any) -> str | None:
     if not value.is_integer():
         return None
     key = str(int(value))
-    return key if key in OUTCOME_GRADES else None
+    return key if key in ALL_GRADES else None
 
 
 def _money(value: float) -> float:

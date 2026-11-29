@@ -31,6 +31,9 @@ export const mockCardGradingPlanGrade: CardGradingPlan = {
     { grade: '9', priceUsd: 1500, netUsd: 310 },
     { grade: '8', priceUsd: 980, netUsd: -210 },
     { grade: '7', priceUsd: 760, netUsd: -430 },
+    // Below the verdict grades: only the app's grade picker shows these (no PSA 8.5/6.5 etc.).
+    { grade: '6', priceUsd: 620, netUsd: -570 },
+    { grade: '5', priceUsd: 480, netUsd: -710 },
   ],
   graders: [
     { grader: 'PSA', tier: 'standard', tierLabel: 'Standard', feeUsd: 59.99, shippingUsd: 10.01, waitText: '~90–100 business days', netAt10Usd: 2300, netAt9Usd: 310, best: true, sales90d: 17, waitBusinessDays: 100 },
