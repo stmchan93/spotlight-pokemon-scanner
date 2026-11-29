@@ -6,7 +6,7 @@ import type { ResolvedWatchTarget } from '@/features/wishlist/watch-target';
 import { useAppServices } from '@/providers/app-providers';
 
 /*
-  The one-time "Hit target 🎯" moment on a Watchlist row.
+  The one-time "Hit target" moment on a Watchlist row.
 
   On device we keep, per session owner, the watch keys the user has already SEEN
   at target. A watch at target that is not in that set gets the moment (and one

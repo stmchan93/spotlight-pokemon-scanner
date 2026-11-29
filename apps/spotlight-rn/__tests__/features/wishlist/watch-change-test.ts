@@ -65,10 +65,10 @@ describe('watch-change', () => {
     expect(watchPillContent('price', watched, target)).toEqual({ text: '$49.00', tone: 'up', accessibilityLabel: '$49.00' });
     expect(watchPillContent('change7d', watched, target)).toMatchObject({ text: '−2.00%', tone: 'down' });
     expect(watchPillContent('change30d', watched, target)).toMatchObject({ text: '+5.00%', tone: 'up' });
-    expect(watchPillContent('toTarget', watched, target)).toMatchObject({ text: '−$9 🎯', accessibilityLabel: '$9 to target' });
+    expect(watchPillContent('toTarget', watched, target)).toMatchObject({ text: '−$9', accessibilityLabel: '$9 to target' });
 
     const hit = entry({ marketPrice: 38, targetPriceCents: 4000 });
-    expect(watchPillContent('toTarget', hit, resolveWatchTarget(hit))).toMatchObject({ text: '🎯 Hit', tone: 'up' });
+    expect(watchPillContent('toTarget', hit, resolveWatchTarget(hit))).toMatchObject({ text: 'Hit', tone: 'up' });
     const plain = entry();
     expect(watchPillContent('toTarget', plain, resolveWatchTarget(plain))).toMatchObject({ text: '—', tone: 'neutral' });
     expect(watchPillContent('change7d', plain, resolveWatchTarget(plain))).toMatchObject({ text: '—', tone: 'neutral' });
@@ -77,9 +77,9 @@ describe('watch-change', () => {
   });
 
   it('writes the target line only for a watch with a target', () => {
-    expect(watchTargetLine(resolveWatchTarget(entry({ targetPriceCents: 4000 })))).toBe('🎯 $40');
-    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: 39, targetPriceCents: 4000 })))).toBe('🎯 At target');
-    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: null, targetPriceCents: 4000 })))).toBe('🎯 $40');
+    expect(watchTargetLine(resolveWatchTarget(entry({ targetPriceCents: 4000 })))).toBe('Target $40');
+    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: 39, targetPriceCents: 4000 })))).toBe('At target');
+    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: null, targetPriceCents: 4000 })))).toBe('Target $40');
     expect(watchTargetLine(resolveWatchTarget(entry()))).toBeNull();
   });
 });

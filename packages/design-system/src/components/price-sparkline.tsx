@@ -4,7 +4,8 @@ import { View, StyleSheet } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import { useSpotlightTheme } from '../theme';
-import { colors } from '../tokens';
+import { colors, radii, spacing } from '../tokens';
+import { AppText } from './app-text';
 
 export type PriceSparklineProps = {
   /** Market-price series, oldest → newest. */
@@ -33,9 +34,11 @@ export type PriceSparklineProps = {
    * Optional generic horizontal reference (e.g. a watchlist target), always
    * kept in the vertical range — padded ~10% on both ends so it never rides
    * the chart's edge. `dashed` draws a 3-2 dash; `color` defaults to the
-   * `targetLine` token; `marker` adds a filled dot at its right end. A flat
-   * series with a reference sits mid-chart with no fill. testID suffixes
-   * `-reference`, `-reference-marker`.
+   * `targetLine` token; `label` puts a filled price tag (e.g. "$40") at its
+   * right end, clamped inside the chart; else `marker` adds a filled dot
+   * there. A flat series with a reference sits mid-chart with no fill.
+   * testID suffixes `-reference`, `-reference-marker`, `-reference-label`
+   * (text: `-reference-label-text`).
    */
   referenceLine?: SparklineReferenceLine | null;
   testID?: string;
@@ -46,6 +49,8 @@ export type SparklineReferenceLine = {
   dashed?: boolean;
   color?: string;
   marker?: boolean;
+  /** Short text for a trading-chart price tag at the right end (replaces `marker`). */
+  label?: string | null;
 };
 
 const DEFAULT_WIDTH = 62;
@@ -54,6 +59,7 @@ const DEFAULT_HEIGHT = 22;
 const PADDING_Y = 2;
 const REFERENCE_STROKE = 1.5;
 const REFERENCE_MARKER_RADIUS = 2.5;
+export const SPARKLINE_REFERENCE_LABEL_HEIGHT = 16;
 // Share of the value span added above and below when a reference is drawn.
 const REFERENCE_RANGE_PAD = 0.1;
 // Floor for a flat series' half-span, as a share of its price, so it isn't squashed onto the line.
@@ -180,6 +186,16 @@ export function PriceSparkline({
   const linePath = buildLinePath(plotted);
   // A flat line with a reference reads as calm "no change", not a gray block.
   const areaPath = isFlat && referenceY !== null ? null : buildAreaPath(plotted, height);
+  const referenceColor = referenceLine?.color ?? theme.colors.targetLine;
+  const referenceLabel = referenceY !== null ? referenceLine?.label?.trim() || null : null;
+  const showMarker = referenceY !== null && !referenceLabel && Boolean(referenceLine?.marker);
+  // Centred on the line, clamped so it never clips at the top or bottom.
+  const labelTop = referenceY === null
+    ? 0
+    : Math.min(
+      Math.max(referenceY - SPARKLINE_REFERENCE_LABEL_HEIGHT / 2, 0),
+      Math.max(height - SPARKLINE_REFERENCE_LABEL_HEIGHT, 0),
+    );
 
   return (
     <View style={[styles.container, { width, height, backgroundColor }]} testID={testID}>
@@ -210,8 +226,8 @@ export function PriceSparkline({
         ) : null}
         {referenceY !== null && referenceLine ? (
           <Path
-            d={`M 0 ${referenceY} L ${referenceLine.marker ? width - REFERENCE_MARKER_RADIUS * 2 : width} ${referenceY}`}
-            stroke={referenceLine.color ?? theme.colors.targetLine}
+            d={`M 0 ${referenceY} L ${showMarker ? width - REFERENCE_MARKER_RADIUS * 2 : width} ${referenceY}`}
+            stroke={referenceColor}
             strokeDasharray={referenceLine.dashed ? '3 2' : undefined}
             strokeWidth={REFERENCE_STROKE}
             testID={testID ? `${testID}-reference` : undefined}
@@ -225,16 +241,36 @@ export function PriceSparkline({
           strokeLinejoin="round"
           strokeWidth={1.5}
         />
-        {referenceY !== null && referenceLine?.marker ? (
+        {showMarker && referenceY !== null ? (
           <Circle
             cx={width - REFERENCE_MARKER_RADIUS}
             cy={referenceY}
-            fill={referenceLine.color ?? theme.colors.targetLine}
+            fill={referenceColor}
             r={REFERENCE_MARKER_RADIUS}
             testID={testID ? `${testID}-reference-marker` : undefined}
           />
         ) : null}
       </Svg>
+      {referenceLabel ? (
+        // Decorative: the host row speaks the value.
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+          style={[styles.referenceLabel, { backgroundColor: referenceColor, top: labelTop }]}
+          testID={testID ? `${testID}-reference-label` : undefined}
+        >
+          <AppText
+            maxFontSizeMultiplier={1}
+            numberOfLines={1}
+            style={{ color: theme.colors.gray0 }}
+            testID={testID ? `${testID}-reference-label-text` : undefined}
+            variant="captionStrong"
+          >
+            {referenceLabel}
+          </AppText>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -243,4 +279,14 @@ const styles = StyleSheet.create({
   // Keep the box reserved even while the SVG paints, so rows stay aligned.
   // The fill itself comes from the `backgroundColor` prop.
   container: {},
+  referenceLabel: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.xs,
+    height: SPARKLINE_REFERENCE_LABEL_HEIGHT,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xxxs,
+    position: 'absolute',
+    right: 0,
+  },
 });

@@ -702,12 +702,18 @@ Current API concepts:
 - optional `target` — a target price drawn as a solid `targetLine` (gray700)
   1pt rule, also kept in frame; independent of `baseline` (`-target` testID)
 - optional `referenceLine` — generic horizontal reference,
-  `{ value: number; dashed?: boolean; color?: string }`. Always included in the
+  `{ value: number; dashed?: boolean; color?: string; marker?: boolean; label?: string }`. Always included in the
   vertical range, so the line is in frame even when the series never reaches
   it (a series sitting exactly on it centres the line). 1pt; `dashed` draws a
   `3 2` dash; `color` defaults to the `targetLine` token — pass a token color.
   Drawn under the price line. `-reference` testID. Prefer this to `target` in
-  new code
+  new code. Right-end adornments: `label?: string` draws a trading-chart price
+  tag — a 16pt filled rect (radius `xs`, `xxxs` side padding) in the line's
+  color with white `captionStrong` text, vertically centred on the line and
+  clamped inside the chart so it never clips, right-aligned at the chart edge
+  (it covers the line's end; decorative, hidden from accessibility —
+  `-reference-label` / `-reference-label-text` testIDs). Without a label,
+  `marker?: boolean` draws a small filled dot instead (`-reference-marker`)
 - optional `trendPct` — percent change across the series; `>= 0` tints
   `green400`, `< 0` tints `red400` (defaults to green when omitted)
 - optional `width`/`height` — defaults 62×22 (the list-row size)
@@ -1099,7 +1105,9 @@ amber (`targetClose` / `targetCloseSurface`, within 10%), `hit` green
 - Watchlist list rows (`WatchlistRow`, app-side) use `TargetProgressRing` beside
   the target price and draw the target as a dashed `referenceLine` on their own
   wide sparkline; `TargetStatePill` is still the deal band's "At your $40
-  target" chip and the row's one-time "Hit target 🎯" badge
+  target" chip. The row shows the target as a `label`ed `referenceLine` tag
+  ("$40") on its chart and a "Target $40" caption under its price pill (no
+  emoji anywhere on the row)
 
 ### ProgressBar
 

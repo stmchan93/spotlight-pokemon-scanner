@@ -133,13 +133,13 @@ export function watchPillContent(
         return { text: DASH, tone: 'neutral', accessibilityLabel: 'No target' };
       }
       if (target.state === 'hit') {
-        return { text: '🎯 Hit', tone: 'up', accessibilityLabel: 'At target' };
+        return { text: 'Hit', tone: 'up', accessibilityLabel: 'At target' };
       }
       if (target.distanceUsd === null || target.distanceUsd <= 0) {
         return { text: DASH, tone: 'neutral', accessibilityLabel: 'No price yet' };
       }
       const amount = formatTargetUsd(target.distanceUsd);
-      return { text: `−${amount} 🎯`, tone: windowTone, accessibilityLabel: `${amount} to target` };
+      return { text: `−${amount}`, tone: windowTone, accessibilityLabel: `${amount} to target` };
     }
     case 'price':
     default: {
@@ -153,16 +153,17 @@ export function watchPillContent(
 }
 
 /**
- * Column 1's third line, only for a watch with a target: "🎯 $40", or
- * "🎯 At target" when hit. The chart draws the target; the distance lives in
- * the pill's To-target mode and the row's spoken label. null without a target.
+ * The caption under the row's price pill, only for a watch with a target:
+ * "Target $40", or "At target" / "Listing at target" when hit. The distance
+ * lives in the pill's To-target mode and the row's spoken label. null without
+ * a target.
  */
 export function watchTargetLine(target: ResolvedWatchTarget): string | null {
   if (target.state === 'none' || target.targetUsd === null) {
     return null;
   }
   if (target.state === 'hit') {
-    return target.hitBy === 'listing' ? '🎯 Listing at target' : '🎯 At target';
+    return target.hitBy === 'listing' ? 'Listing at target' : 'At target';
   }
-  return `🎯 ${formatTargetUsd(target.targetUsd)}`;
+  return `Target ${formatTargetUsd(target.targetUsd)}`;
 }

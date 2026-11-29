@@ -169,15 +169,25 @@ describe('Watchlist price targets', () => {
     expect(rows).toEqual(['wishlist-row-far', 'wishlist-row-none', 'wishlist-row-close', 'wishlist-row-hit']);
   });
 
-  it('puts name, number · set and the target line in the card column, the price in the pill', async () => {
+  it('puts only name and number · set in the card column, the price and target caption in the pill column', async () => {
     setup();
 
     await screen.findByTestId('wishlist-row-far-target-label');
     expect(screen.getByTestId('wishlist-row-far-price').props.accessibilityLabel).toBe('$52.00');
-    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent(/^🎯 \$46$/);
-    expect(screen.getByTestId('wishlist-row-close-target-label')).toHaveTextContent(/^🎯 \$45$/);
-    // The hit row's third line is its one-time moment on a first view.
-    expect(screen.getByTestId('wishlist-row-hit-hit-moment')).toHaveTextContent('Hit target 🎯');
+    // H2: "Target $46" right under the pill, gray.
+    const pillColumn = screen.getByTestId('wishlist-row-far-col-pill');
+    expect(within(pillColumn).getByTestId('wishlist-row-far-target-label')).toHaveTextContent(/^Target \$46$/);
+    expect(StyleSheet.flatten(screen.getByTestId('wishlist-row-far-target-label').props.style).color).toBe(colors.gray600);
+    expect(screen.getByTestId('wishlist-row-close-target-label')).toHaveTextContent(/^Target \$45$/);
+    // No third line in the card column.
+    const cardColumn = screen.getByTestId('wishlist-row-far-col-card');
+    expect(within(cardColumn).queryByTestId('wishlist-row-far-target-label')).toBeNull();
+    expect(within(cardColumn).queryByText(/\$46/)).toBeNull();
+    // The hit row's caption is its one-time moment on a first view.
+    expect(within(screen.getByTestId('wishlist-row-hit-col-pill')).getByTestId('wishlist-row-hit-hit-moment'))
+      .toHaveTextContent(/^Hit target$/);
+    // No 🎯 anywhere on any row.
+    expect(screen.queryAllByText(/🎯/, { includeHiddenElements: true })).toHaveLength(0);
     // The ring and the "+ Target" prompt left the row (G2).
     expect(screen.queryByTestId('wishlist-row-far-ring', { includeHiddenElements: true })).toBeNull();
     // Momentum and the cheapest listing live on the card page, not the row.
@@ -189,9 +199,11 @@ describe('Watchlist price targets', () => {
     expect(screen.queryByText(/NEAR MINT/)).toBeNull();
   });
 
-  it('badges only a hit watch\'s pill with 🎯', async () => {
+  it('badges only a hit watch\'s pill with a filled green dot', async () => {
     setup();
-    expect(await screen.findByTestId('wishlist-row-hit-pill-hit-badge')).toBeTruthy();
+    const badge = await screen.findByTestId('wishlist-row-hit-pill-hit-badge');
+    expect(StyleSheet.flatten(badge.props.style).backgroundColor).toBe(colors.targetHit);
+    expect(within(badge).queryAllByText(/./, { includeHiddenElements: true })).toHaveLength(0);
     expect(screen.queryByTestId('wishlist-row-far-pill-hit-badge')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-none-pill-hit-badge')).toBeNull();
   });
@@ -205,7 +217,7 @@ describe('Watchlist price targets', () => {
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
-    expect(await screen.findByTestId('wishlist-row-old-target-label')).toHaveTextContent(/^🎯 \$46$/);
+    expect(await screen.findByTestId('wishlist-row-old-target-label')).toHaveTextContent(/^Target \$46$/);
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
   });
@@ -285,7 +297,7 @@ describe('Watchlist price targets', () => {
         }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-listing-target-label')).toHaveTextContent('🎯 Listing at target');
+    expect(await screen.findByTestId('wishlist-row-listing-target-label')).toHaveTextContent(/^Listing at target$/);
     expect(screen.queryByTestId('wishlist-row-listing-listing')).toBeNull();
   });
 
@@ -314,12 +326,18 @@ describe('Watchlist price targets', () => {
     expect(Number(y1)).toBeCloseTo(38.67, 1);
     expect(Number(y2)).toBe(Number(y1));
     expect(Number(y1)).toBeLessThan(42);
-    // The line stops short of the right-end marker dot.
-    expect(Number(x2)).toBe(265);
-    const marker = screen.UNSAFE_getAllByProps({ testID: 'wishlist-row-spark-sparkline-reference-marker' })
-      .find((node) => typeof node.props.fill === 'string');
-    expect(marker?.props.fill).toBe(colors.targetLine);
-    expect(Number(marker.props.cx)).toBeCloseTo(267.5);
+    // H1b: the line runs to the edge under a "$40" price tag (no end dot).
+    expect(Number(x2)).toBe(270);
+    expect(screen.queryByTestId('wishlist-row-spark-sparkline-reference-marker')).toBeNull();
+    const tag = screen.getByTestId('wishlist-row-spark-sparkline-reference-label', { includeHiddenElements: true });
+    const tagStyle = StyleSheet.flatten(tag.props.style);
+    expect(tagStyle.backgroundColor).toBe(colors.targetLine);
+    expect(tagStyle.right).toBe(0);
+    // Centred on y≈38.67 would overflow the 44pt chart; clamped to 44 - 16.
+    expect(tagStyle.top).toBe(28);
+    const tagText = screen.getByTestId('wishlist-row-spark-sparkline-reference-label-text', { includeHiddenElements: true });
+    expect(tagText).toHaveTextContent(/^\$40$/);
+    expect(StyleSheet.flatten(tagText.props.style).color).toBe(colors.gray0);
     // The watched-at baseline left the row with the since-watched change.
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-baseline')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-target')).toBeNull();
@@ -358,6 +376,8 @@ describe('Watchlist price targets', () => {
     });
     expect(await screen.findByTestId('wishlist-row-plain-sparkline')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-row-plain-sparkline-reference')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-plain-sparkline-reference-label', { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-plain-target-label')).toBeNull();
   });
 
   it('has no grid view and no view toggle — list only', async () => {
@@ -411,7 +431,7 @@ describe('Watchlist price targets', () => {
 
     it('shows once with a success haptic, then never again for the same owner', async () => {
       setup();
-      expect(await screen.findByTestId('wishlist-row-hit-hit-moment')).toHaveTextContent('Hit target 🎯');
+      expect(await screen.findByTestId('wishlist-row-hit-hit-moment')).toHaveTextContent(/^Hit target$/);
       expect(Haptics.notificationAsync).toHaveBeenCalledWith(Haptics.NotificationFeedbackType.Success);
       expect(screen.queryByTestId('wishlist-row-close-hit-moment')).toBeNull();
       await waitFor(() => expect(JSON.parse(mockStorage[OWNER_KEY] ?? '[]')).toEqual(['hit|']));
@@ -424,6 +444,10 @@ describe('Watchlist price targets', () => {
       await act(async () => {});
       expect(screen.queryByTestId('wishlist-row-hit-hit-moment')).toBeNull();
       expect(Haptics.notificationAsync).not.toHaveBeenCalled();
+      // After the moment, the caption settles to a green "At target".
+      const settled = screen.getByTestId('wishlist-row-hit-target-label');
+      expect(settled).toHaveTextContent(/^At target$/);
+      expect(StyleSheet.flatten(settled.props.style).color).toBe(colors.targetHit);
     });
 
     it('a hit seen by ANOTHER owner still shows for this one', async () => {
@@ -444,7 +468,7 @@ describe('Watchlist price targets', () => {
         target: target({ state: 'far' }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-unpriced-target-label')).toHaveTextContent(/^🎯 \$40$/);
+    expect(await screen.findByTestId('wishlist-row-unpriced-target-label')).toHaveTextContent(/^Target \$40$/);
     // No price → a neutral gray pill with a dash.
     expect(screen.getByTestId('wishlist-row-unpriced-price')).toHaveTextContent('—');
     expect(pillBorder('wishlist-row-unpriced-pill')).toBe(colors.gray500);
@@ -580,8 +604,8 @@ describe('Watchlist price targets', () => {
 
       await press('wishlist-row-flat-pill');
       expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('TO TARGET');
-      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent('−$6 🎯');
-      expect(screen.getByTestId('wishlist-row-down-pill-text')).toHaveTextContent('🎯 Hit');
+      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent(/^−\$6$/);
+      expect(screen.getByTestId('wishlist-row-down-pill-text')).toHaveTextContent(/^Hit$/);
       expect(screen.getByTestId('wishlist-row-flat-pill-text')).toHaveTextContent('—');
 
       await press('wishlist-row-up-pill');

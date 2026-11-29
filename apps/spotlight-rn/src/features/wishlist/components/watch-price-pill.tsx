@@ -21,7 +21,7 @@ import type { WatchPillTone } from '@/features/wishlist/watch-change';
 
 export const WATCH_PRICE_PILL_HEIGHT = 32;
 export const WATCH_PRICE_PILL_WIDTH = 84;
-const BADGE_SIZE = 18;
+const BADGE_SIZE = 10;
 const PILL_PADDING_X = spacing.xxxs;
 const TEXT_BOX_WIDTH = WATCH_PRICE_PILL_WIDTH - PILL_PADDING_X * 2 - borderWidths.containerRule * 2;
 const BASE_FONT_SIZE = textStyles.bodyStrong.fontSize;
@@ -35,10 +35,6 @@ function glyphEm(char: string): number {
   }
   if (char === ' ') {
     return 0.3;
-  }
-  // Emoji (surrogate pairs are measured per half, so half each).
-  if (char.charCodeAt(0) >= 0xd800 && char.charCodeAt(0) <= 0xdfff) {
-    return 0.6;
   }
   return 0.64;
 }
@@ -62,7 +58,7 @@ export type WatchPricePillProps = {
   tone: WatchPillTone;
   /** Roll the digits (price mode), instead of plain text. */
   rolling?: boolean;
-  /** 🎯 on the top-right corner: this watch is at its target. */
+  /** A filled `targetHit` dot on the top-right corner: this watch is at its target. */
   hitBadge?: boolean;
   disabled?: boolean;
   onPress?: () => void;
@@ -127,11 +123,9 @@ export function WatchPricePill({
       {hitBadge ? (
         <View
           pointerEvents="none"
-          style={[styles.badge, { backgroundColor: theme.colors.gray0, borderColor: theme.colors.targetHit }]}
+          style={[styles.badge, { backgroundColor: theme.colors.targetHit, borderColor: theme.colors.gray0 }]}
           testID={`${testID}-hit-badge`}
-        >
-          <AppText style={styles.badgeGlyph} variant="captionTiny">🎯</AppText>
-        </View>
+        />
       ) : null}
     </Pressable>
   );
@@ -142,16 +136,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderCurve: 'continuous',
     borderRadius: radii.pill,
+    // White ring separates the dot from the pill's own border.
     borderWidth: borderWidths.containerRule,
     height: BADGE_SIZE,
-    justifyContent: 'center',
     position: 'absolute',
-    right: -BADGE_SIZE / 3,
-    top: -BADGE_SIZE / 2,
+    right: -BADGE_SIZE / 2 + borderWidths.containerRule,
+    top: -BADGE_SIZE / 2 + borderWidths.containerRule,
     width: BADGE_SIZE,
-  },
-  badgeGlyph: {
-    textAlign: 'center',
   },
   pill: {
     alignItems: 'center',

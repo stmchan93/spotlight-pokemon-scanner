@@ -24,7 +24,11 @@ import {
 } from '@spotlight/design-system';
 
 import { getCardImageUrl } from '@/lib/card-images';
-import { WATCH_PRICE_PILL_WIDTH, WatchPricePill } from '@/features/wishlist/components/watch-price-pill';
+import {
+  WATCH_PRICE_PILL_HEIGHT,
+  WATCH_PRICE_PILL_WIDTH,
+  WatchPricePill,
+} from '@/features/wishlist/components/watch-price-pill';
 import {
   formatChangePct,
   watchPillContent,
@@ -44,14 +48,17 @@ import {
   takes most of the width, the chart the rest, and the pill a fixed width so
   pills align down the list.
 
-    [thumb] name           ╱╲  ╱‾╲  ●    ┌────────┐
+    [thumb] name           ╱╲  ╱‾╲       ┌────────┐
             #111 · set    ╱‾  ╲╱  ╲_    │ $37.54 │
-            🎯 $40       - - - - - -     └────────┘
+                         - - - - -[$40]  └────────┘
+                                          Target $40
 
-  The third line (and the purple dashed target line on the chart) only with a target.
+  With a target, both treatments show while the owner picks one (2026-11-29):
+  the purple dashed line ends in a "$40" tag on the chart (H1b), and a
+  "Target $40" caption sits under the pill (H2). No emoji on the row.
 */
 
-export const HIT_MOMENT_LABEL = 'Hit target 🎯';
+export const HIT_MOMENT_LABEL = 'Hit target';
 
 /** Gap between the columns (the header uses it too, so labels align). */
 export const WATCHLIST_COLUMN_GAP = spacing.xxs;
@@ -232,7 +239,7 @@ function WatchlistRowInner({
         </View>
       ) : null}
 
-      {/* Column 1: thumb + name / number · set / target. */}
+      {/* Column 1: thumb + name / number · set. */}
       <View style={[styles.column, styles.cardColumn]} testID={`${testID}-col-card`}>
         {thumbnail}
         <View style={styles.copy}>
@@ -244,32 +251,6 @@ function WatchlistRowInner({
               {meta}
             </AppText>
           ) : null}
-          {hitMoment ? (
-            <AppText
-              color="targetHit"
-              numberOfLines={1}
-              testID={`${testID}-hit-moment`}
-              variant="overlineMedium"
-            >
-              {HIT_MOMENT_LABEL}
-            </AppText>
-          ) : targetLine ? (
-            <Pressable
-              disabled={editMode}
-              hitSlop={8}
-              onPress={() => onEditTarget('sheet')}
-              testID={`${testID}-distance`}
-            >
-              <AppText
-                color={isHit ? 'targetHit' : 'gray600'}
-                numberOfLines={1}
-                testID={`${testID}-target-label`}
-                variant={isHit ? 'overlineMedium' : 'overline'}
-              >
-                {targetLine}
-              </AppText>
-            </Pressable>
-          ) : null}
         </View>
       </View>
 
@@ -280,7 +261,7 @@ function WatchlistRowInner({
             height={SPARK_HEIGHT}
             points={sparkPoints ?? []}
             referenceLine={hasTarget && target.targetUsd !== null
-              ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine, marker: true }
+              ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine, label: targetText }
               : null}
             testID={`${testID}-sparkline`}
             trendPct={windowPct}
@@ -289,7 +270,7 @@ function WatchlistRowInner({
         ) : null}
       </View>
 
-      {/* Column 3: the fixed-width outlined pill; tap flips every row's mode. */}
+      {/* Column 3: the fixed-width outlined pill (tap flips every row's mode), target caption under it. */}
       <View
         pointerEvents={editMode ? 'none' : 'box-none'}
         style={styles.pillColumn}
@@ -306,6 +287,37 @@ function WatchlistRowInner({
           textTestID={pillMode === 'price' ? `${testID}-price` : `${testID}-pill-text`}
           tone={pill.tone}
         />
+        {/* Out of flow, so pills stay centred and aligned with or without one. */}
+        {hitMoment || targetLine ? (
+          <View pointerEvents="box-none" style={styles.pillCaption}>
+            {hitMoment ? (
+              <AppText
+                color="targetHit"
+                numberOfLines={1}
+                testID={`${testID}-hit-moment`}
+                variant="captionTinyMedium"
+              >
+                {HIT_MOMENT_LABEL}
+              </AppText>
+            ) : (
+              <Pressable
+                disabled={editMode}
+                hitSlop={8}
+                onPress={() => onEditTarget('sheet')}
+                testID={`${testID}-distance`}
+              >
+                <AppText
+                  color={isHit ? 'targetHit' : 'gray600'}
+                  numberOfLines={1}
+                  testID={`${testID}-target-label`}
+                  variant={isHit ? 'captionTinyMedium' : 'captionTiny'}
+                >
+                  {targetLine}
+                </AppText>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -352,6 +364,13 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     justifyContent: 'center',
     width: WATCHLIST_PILL_COLUMN_WIDTH,
+  },
+  // The column hugs the pill, so this sits just under it, right-aligned.
+  pillCaption: {
+    alignItems: 'flex-end',
+    position: 'absolute',
+    right: 0,
+    top: WATCH_PRICE_PILL_HEIGHT + spacing.xxxs / 2,
   },
   placeholder: {
     alignItems: 'center',
