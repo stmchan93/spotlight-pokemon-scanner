@@ -24,10 +24,6 @@ from grading_analysis import OUTCOME_GRADES, NoGradingData, PsaFees, normalize_g
 GRADE_MAX_BREAK_EVEN = 9
 # Below this best-case profit the bucket is "skip" (not worth the wait for pocket change).
 MIN_PROFIT_USD = 10.0
-# A lower grade "roughly breaks even" when it loses no more than this; losing more is
-# "meaningful" (the SELL RAW line). max(floor, pct of the raw price).
-NEAR_EVEN_FLOOR_USD = 5.0
-NEAR_EVEN_PCT_OF_RAW = 0.02
 # HOLD: the graded price we rely on fell faster than this per month over the last ~90 days.
 HOLD_MONTHLY_DROP_PCT = 5.0
 # A trend needs at least this many daily points to count (fewer -> trend unknown, no HOLD).
@@ -80,10 +76,6 @@ def _signed_usd(value: float) -> str:
     return ("+" if value >= 0 else "−") + _usd(value)
 
 
-def near_even_usd(raw_price_usd: float) -> float:
-    return max(NEAR_EVEN_FLOOR_USD, NEAR_EVEN_PCT_OF_RAW * float(raw_price_usd))
-
-
 def declared_value(prices: dict[str, float]) -> float:
     """Graders price by declared value; the 10 is the ceiling (else the best priced grade)."""
     return prices.get("10", max(prices.values()))
@@ -100,21 +92,16 @@ def hoped_grade(prices: dict[str, float]) -> str | None:
 
 
 def break_even_grade(profits: dict[str, float], raw_price_usd: float) -> str | None:
-    """Lowest grade that still pays, walking down from the best priced grade.
+    """Lowest grade that still makes money, walking down from the best priced grade.
 
-    The best priced grade must make money; each grade below it counts while it loses no
-    more than ``near_even_usd`` (roughly even). Stops at the first grade that loses more."""
-    tolerance = near_even_usd(raw_price_usd)
+    Any loss stops the walk (owner, 2026-11-29): a card that loses even a little at a 9
+    needs a 10, so it lands in SELL RAW rather than GRADE."""
+    del raw_price_usd  # kept for callers; no "roughly even" tolerance any more
     result: str | None = None
     for grade in OUTCOME_GRADES:
         if grade not in profits:
             continue
-        if result is None:
-            if profits[grade] <= 0:
-                return None
-            result = grade
-            continue
-        if profits[grade] < -tolerance:
+        if profits[grade] <= 0:
             break
         result = grade
     return result

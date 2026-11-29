@@ -33,7 +33,7 @@ describe('plan helpers', () => {
 
   it('shows the net at the break-even grade', () => {
     expect(rowNetLine(mockCollectionGradingPlan.groups.grade[0])).toEqual({ text: '+$120 at a 9', positive: true });
-    expect(rowNetLine(mockCollectionGradingPlan.groups.sell_raw[0])).toEqual({ text: '+$42 at a 10', positive: true });
+    expect(rowNetLine(mockCollectionGradingPlan.groups.sell_raw[1])).toEqual({ text: '+$42 at a 10', positive: true });
   });
 
   it('caps the progress count at 150', () => {
@@ -61,12 +61,12 @@ describe('v1.1 PSA-first helpers', () => {
   it('counts groups from the summary, else group lengths', () => {
     expect(planCounts({ ...mockCollectionGradingPlan, summary: { gradeCount: 23, sellRawCount: 4, holdCount: 2, skipCount: 120, expectedProfitUsd: 4900, grader: 'PSA' } }))
       .toEqual({ grade: 23, sell_raw: 4, hold: 2, skip: 120 });
-    expect(planCounts({ ...mockCollectionGradingPlan, summary: null })).toEqual({ grade: 5, sell_raw: 1, hold: 1, skip: 2 });
+    expect(planCounts({ ...mockCollectionGradingPlan, summary: null })).toEqual({ grade: 4, sell_raw: 2, hold: 1, skip: 2 });
   });
 
   it('builds the headline from the summary when the server sent none', () => {
-    expect(planHeadline({ ...mockCollectionGradingPlan, headline: '' })).toBe('5 cards worth grading at PSA · about +$458');
-    expect(planHeadline({ ...mockCollectionGradingPlanBestValue, headline: '' })).toBe('5 cards worth grading · about +$618');
+    expect(planHeadline({ ...mockCollectionGradingPlan, headline: '' })).toBe('4 cards worth grading at PSA · about +$462');
+    expect(planHeadline({ ...mockCollectionGradingPlanBestValue, headline: '' })).toBe('4 cards worth grading · about +$622');
   });
 
   it('mock numbers add up: headline = Σ GRADE nets at a 9 − shipping', () => {

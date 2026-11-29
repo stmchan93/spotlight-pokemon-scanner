@@ -233,14 +233,14 @@ describe('GradingPlanScreen', () => {
     await waitFor(() => expect(getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'psa' }));
 
     await act(async () => resolve(mockCollectionGradingPlan));
-    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('5 cards worth grading at PSA · about +$458'));
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('4 cards worth grading at PSA · about +$462'));
     expect(screen.getByTestId('grading-plan-group-grade')).toBeTruthy();
     for (const row of mockCollectionGradingPlan.groups.grade) {
       expect(screen.getByTestId(`grading-plan-row-${row.cardId}`)).toBeTruthy();
     }
     expect(screen.queryByTestId('grading-plan-row-sm7-1')).toBeNull();
     expect(screen.queryByTestId('grading-plan-row-mcdonalds25-16')).toBeNull();
-    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_plan_generated', { checked_count: 87, grade_count: 5, prefer: 'psa' });
+    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_plan_generated', { checked_count: 87, grade_count: 4, prefer: 'psa' });
 
     fireEvent.press(screen.getByTestId('grading-plan-row-sv2-232'));
     expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'sv2-232', action: 'grade' }));
@@ -250,8 +250,8 @@ describe('GradingPlanScreen', () => {
     const { repository } = gradingRepository();
     const { onOpenCard } = renderPlan(repository);
     expect(await screen.findByTestId('grading-plan-chip')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 5');
-    expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 1');
+    expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 4');
+    expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 2');
     expect(screen.getByTestId('grading-plan-chip-hold')).toHaveTextContent('HOLD 1');
     expect(screen.getByTestId('grading-plan-chip-skip')).toHaveTextContent('SKIP 2');
     expect(screen.getByTestId('grading-plan-chip-grade').props.accessibilityState).toMatchObject({ selected: true });
@@ -295,7 +295,7 @@ describe('GradingPlanScreen', () => {
   it('switches to Best value: refetches with prefer, remembers it, and logs it', async () => {
     const { repository, spies } = gradingRepository();
     renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(/^5 cards worth grading at PSA/);
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(/^4 cards worth grading at PSA/);
     expect(spies.getCollectionGradingPlan).toHaveBeenCalledTimes(1);
     expect(spies.getCollectionGradingPlan).toHaveBeenLastCalledWith({ prefer: 'psa' });
 
@@ -324,7 +324,7 @@ describe('GradingPlanScreen', () => {
     renderPlan(repository);
     expect(await screen.findByTestId('grading-plan-chip-skip')).toHaveTextContent('SKIP 2');
     // Older-server headline: the package's profit.
-    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('Grade 5 cards → about +$342 after fees'));
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('Grade 4 cards → about +$342 after fees'));
   });
 
   it('says plainly when nothing is worth grading', async () => {

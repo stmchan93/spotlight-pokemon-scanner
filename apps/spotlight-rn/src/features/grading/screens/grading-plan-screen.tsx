@@ -88,9 +88,9 @@ function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () 
       style={({ pressed }) => [styles.row, { borderBottomColor: theme.colors.gray200, opacity: pressed ? 0.7 : 1 }]}
       testID={`grading-plan-row-${row.cardId}`}
     >
-      <CardThumbnail size="sm" source={row.imageUrl ? { uri: row.imageUrl } : null} />
+      <CardThumbnail size="md" source={row.imageUrl ? { uri: row.imageUrl } : null} />
       <View style={styles.rowCopy}>
-        <Text numberOfLines={1} style={[theme.typography.label, { color: theme.colors.gray900 }]}>{row.name}</Text>
+        <Text numberOfLines={1} style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>{row.name}</Text>
         <Text numberOfLines={1} style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
           {[row.setName, row.number ? `#${row.number.replace(/^#/, '')}` : null, row.grader].filter(Boolean).join(' · ')}
         </Text>
@@ -267,8 +267,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderBottomWidth: borderWidths.ruleSnapped,
     flexDirection: 'row',
-    gap: spacing.xs,
-    paddingVertical: spacing.xxs,
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
   },
   rowCopy: {
     flex: 1,

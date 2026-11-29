@@ -133,10 +133,10 @@ class VerdictRuleTests(unittest.TestCase):
         self.assertEqual(e["action"], "sell_raw")
         self.assertEqual(e["best"]["breakEvenGrade"], "10")
 
-    def test_nine_roughly_even_counts_as_break_even(self) -> None:
-        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 187.0}})  # 9 -> -3, within $5
-        self.assertEqual(e["action"], "grade")
-        self.assertEqual(e["best"]["breakEvenGrade"], "9")
+    def test_any_loss_at_a_nine_means_sell_raw(self) -> None:
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 187.0}})  # 9 -> -3: only a 10 pays
+        self.assertEqual(e["action"], "sell_raw")
+        self.assertEqual(e["best"]["breakEvenGrade"], "10")
 
     def test_skip_when_nothing_pays_or_only_pocket_change(self) -> None:
         self.assertEqual(_eval(100.0, {"PSA": {"10": 150.0}})["action"], "skip")
