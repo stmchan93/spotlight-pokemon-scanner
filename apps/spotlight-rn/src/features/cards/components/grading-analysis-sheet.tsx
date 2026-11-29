@@ -15,7 +15,6 @@ import {
   SheetHeader,
   SheetSurface,
   Text,
-  Toast,
   borderWidths,
   radii,
   layout,
@@ -293,12 +292,7 @@ export function GradingAnalysisSheet({
   }, [load, visible]);
 
   const plan = state.kind === 'plan' ? state.plan : null;
-  const planActions = useGradingCardActions(
-    plan,
-    { cardName, setName, cardNumber, game },
-    onClose,
-    visible && plan != null,
-  );
+  const planActions = useGradingCardActions(plan, { cardName, setName, cardNumber, game }, onClose);
   const planShown = visible && plan != null;
   useEffect(() => {
     if (planShown) {
@@ -356,9 +350,6 @@ export function GradingAnalysisSheet({
       case 'plan':
         return (
           <GradingPlanCardView
-            addState={planActions.addState}
-            canSubmit={planActions.canSubmit}
-            onAddToSubmission={() => { void planActions.add(); }}
             onAskWhy={planActions.askWhy}
             plan={state.plan}
             testID={`${testID}-plan`}
@@ -460,15 +451,6 @@ export function GradingAnalysisSheet({
           />
           )}
         </ScrollView>
-        <Toast
-          actionAccessibilityLabel="View submission"
-          message="Added · View submission"
-          onDismiss={planActions.dismissToast}
-          onPress={planActions.viewSubmission}
-          style={styles.toast}
-          testID={`${testID}-toast`}
-          visible={planActions.toastVisible}
-        />
       </SheetSurface>
     </Modal>
   );
@@ -531,12 +513,6 @@ const styles = StyleSheet.create({
   },
   sheetTall: {
     maxHeight: '90%',
-  },
-  toast: {
-    bottom: spacing.xxxl,
-    left: spacing.sm,
-    position: 'absolute',
-    right: spacing.sm,
   },
   calculatingStep: {
     alignSelf: 'center',

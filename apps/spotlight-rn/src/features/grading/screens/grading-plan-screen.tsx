@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import {
   GRADING_ACTIONS,
@@ -9,19 +9,16 @@ import {
   type GradingPrefer,
 } from '@spotlight/api-client';
 import {
-  Button,
   CardThumbnail,
-  PillButton,
-  SectionHeader,
   SegmentedControl,
   StateCard,
-  SurfaceCard,
   Text,
   borderWidths,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { FilterChipRow, type FilterChipItem } from '@/components/filter-chip-row';
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
 import {
@@ -32,11 +29,10 @@ import {
   keepMoneyTogether,
   planHeadline,
   signedUsd,
-  startWithLine,
   usd,
 } from '@/features/grading/grading-format';
+import { useGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { useGradingPrefer } from '@/features/grading/grading-prefer-store';
-import { useGradingSubmissions } from '@/features/grading/grading-submission-store';
 import type { GradingPlanSource } from '@/features/grading/screens/grading-card-screen';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -48,7 +44,6 @@ type GradingPlanScreenProps = {
   rawCardCount?: number | null;
   onClose: () => void;
   onOpenCard: (row: CollectionGradingPlanRow) => void;
-  onReviewSubmission: () => void;
 };
 
 type State =
@@ -126,18 +121,14 @@ function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () 
   );
 }
 
-export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard, onReviewSubmission }: GradingPlanScreenProps) {
+export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }: GradingPlanScreenProps) {
   const theme = useSpotlightTheme();
   const { spotlightRepository } = useAppServices();
-  const submissions = useGradingSubmissions({ autoLoad: true });
+  const { markUnsupported } = useGradingPlanAvailability();
   const [state, setState] = useState<State>({ kind: 'loading' });
-  const [skipOpen, setSkipOpen] = useState(false);
-  const [reviewState, setReviewState] = useState<'idle' | 'busy' | 'error'>('idle');
+  const [filter, setFilter] = useState<GradingAction>('grade');
   const requestRef = useRef(0);
-  const { markUnsupported } = submissions;
   const [prefer, setPrefer, preferLoaded] = useGradingPrefer();
-  const scrollRef = useRef<ScrollView>(null);
-  const groupOffsets = useRef<Partial<Record<GradingAction, number>>>({});
 
   const load = useCallback(() => {
     // Wait for the stored switch so a saved "Best value" doesn't cost a PSA run first.
@@ -145,7 +136,6 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard, o
       return;
     }
     const request = ++requestRef.current;
-    groupOffsets.current = {};
     setState({ kind: 'loading' });
     spotlightRepository
       .getCollectionGradingPlan({ prefer })
@@ -182,55 +172,29 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard, o
   }, []);
 
   const plan = state.kind === 'ready' ? state.plan : null;
-  const gradeRows = useMemo(() => plan?.groups.grade ?? [], [plan]);
-  const counts = useMemo(() => (plan ? planCounts(plan) : null), [plan]);
-  const startWith = plan && gradeRows.length > 0 ? startWithLine(plan) : null;
+  const chips = useMemo<FilterChipItem<GradingAction>[]>(() => {
+    if (!plan) {
+      return [];
+    }
+    const counts = planCounts(plan);
+    return GRADING_ACTIONS.map((action) => ({
+      key: action,
+      label: `${PLAN_CHIP_LABELS[action]} ${counts[action]}`,
+      accessibilityLabel: `${GRADING_GROUP_TITLES[action]}, ${counts[action]} card${counts[action] === 1 ? '' : 's'}`,
+    }));
+  }, [plan]);
+  const rows = plan ? plan.groups[filter] : [];
 
   const changePrefer = useCallback((next: GradingPrefer) => {
     if (next === prefer) {
       return;
     }
     capturePostHogEvent(AnalyticsEvent.gradingGraderPrefChanged, { prefer: next });
-    setReviewState('idle');
     setPrefer(next);
   }, [prefer, setPrefer]);
 
-  const scrollToGroup = useCallback((action: GradingAction) => {
-    // Counts can include rows the server didn't list; nothing to scroll to then.
-    if (!plan || plan.groups[action].length === 0) {
-      return;
-    }
-    if (action === 'skip') {
-      setSkipOpen(true);
-    }
-    const y = groupOffsets.current[action];
-    if (y != null) {
-      scrollRef.current?.scrollTo({ y: Math.max(0, y - spacing.sm), animated: true });
-    }
-  }, [plan]);
-
-  const review = useCallback(async () => {
-    const suggested = plan?.suggestedSubmission;
-    if (!suggested) {
-      return;
-    }
-    const ids = new Set(suggested.cardIds);
-    const cards = gradeRows.filter((row) => ids.has(row.cardId)).map((row) => ({ cardId: row.cardId, variant: row.variant }));
-    if (cards.length === 0) {
-      return;
-    }
-    setReviewState('busy');
-    try {
-      await submissions.addCards(suggested.grader, suggested.tier, cards);
-      setReviewState('idle');
-      onReviewSubmission();
-    } catch {
-      setReviewState('error');
-    }
-  }, [gradeRows, onReviewSubmission, plan, submissions]);
-
   return (
-    <GradingScreenChrome onClose={onClose} scrollRef={scrollRef} testID="grading-plan-screen" title="Plan my grading">
+    <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title="Plan my grading">
       {state.kind !== 'unavailable' ? (
         <SegmentedControl
           items={PREFER_ITEMS}
@@ -267,71 +231,25 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard, o
             <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
               {keepMoneyTogether(planHeadline(plan))}
             </Text>
-            {counts && planGradeCount(plan) > 0 ? (
-              <View style={styles.chips} testID="grading-plan-chips">
-                {GRADING_ACTIONS.map((action) => (
-                  <PillButton
-                    accessibilityLabel={`${PLAN_CHIP_LABELS[action]} ${counts[action]}, show the group`}
-                    key={action}
-                    label={`${PLAN_CHIP_LABELS[action]} ${counts[action]}`}
-                    labelRole="caption"
-                    onPress={() => scrollToGroup(action)}
-                    size="sm"
-                    testID={`grading-plan-chip-${action}`}
-                    tone="filled"
-                  />
-                ))}
-              </View>
-            ) : null}
+            {/* Bleeds to the screen edges so the rail scrolls like the Collection's. */}
+            <FilterChipRow
+              activeKey={filter}
+              inset={theme.layout.pageGutter}
+              items={chips}
+              onChange={setFilter}
+              style={{ marginHorizontal: -theme.layout.pageGutter }}
+              testID="grading-plan-chip"
+            />
           </View>
-          {startWith ? (
-            <SurfaceCard style={styles.startWith} testID="grading-plan-start-with" variant="muted">
-              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>Start with</Text>
-              <Text style={[theme.typography.label, { color: theme.colors.gray900 }]} testID="grading-plan-start-with-line">
-                {startWith}
+          <View style={styles.group} testID={`grading-plan-group-${filter}`}>
+            {rows.length > 0 ? (
+              rows.map((row) => <PlanRow key={`${row.cardId}|${row.variant ?? ''}`} onPress={() => onOpenCard(row)} row={row} />)
+            ) : (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-group-empty">
+                No cards in this group.
               </Text>
-              <Button
-                disabled={reviewState === 'busy'}
-                label={reviewState === 'busy' ? 'Adding…' : 'Review submission →'}
-                labelStyleVariant="label"
-                onPress={() => { void review(); }}
-                shape="rounded"
-                testID="grading-plan-review"
-              />
-              {reviewState === 'error' ? (
-                <Text style={[theme.typography.caption, { color: theme.colors.dangerStrong }]} testID="grading-plan-review-error">
-                  Couldn’t start the submission. Try again.
-                </Text>
-              ) : null}
-            </SurfaceCard>
-          ) : null}
-          {GRADING_ACTIONS.map((action: GradingAction) => {
-            const rows = plan.groups[action];
-            if (rows.length === 0) {
-              return null;
-            }
-            const collapsible = action === 'skip';
-            const open = !collapsible || skipOpen;
-            return (
-              <View
-                key={action}
-                onLayout={(event) => { groupOffsets.current[action] = event.nativeEvent.layout.y; }}
-                style={styles.group}
-                testID={`grading-plan-group-${action}`}
-              >
-                <SectionHeader
-                  countText={String(rows.length)}
-                  expanded={collapsible ? skipOpen : undefined}
-                  onPress={collapsible ? () => setSkipOpen((value) => !value) : undefined}
-                  size="compact"
-                  testID={`grading-plan-group-${action}-header`}
-                  title={GRADING_GROUP_TITLES[action]}
-                  uppercase
-                />
-                {open ? rows.map((row) => <PlanRow key={`${row.cardId}|${row.variant ?? ''}`} onPress={() => onOpenCard(row)} row={row} />) : null}
-              </View>
-            );
-          })}
+            )}
+          </View>
         </>
       ) : null}
     </GradingScreenChrome>
@@ -339,11 +257,6 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard, o
 }
 
 const styles = StyleSheet.create({
-  chips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xxs,
-  },
   group: {
     gap: spacing.xxxs,
   },
@@ -364,8 +277,5 @@ const styles = StyleSheet.create({
   rowRight: {
     alignItems: 'flex-end',
     gap: spacing.xxxs,
-  },
-  startWith: {
-    gap: spacing.xxs,
   },
 });

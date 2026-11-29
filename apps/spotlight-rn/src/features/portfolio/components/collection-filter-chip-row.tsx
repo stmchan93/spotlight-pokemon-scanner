@@ -1,4 +1,3 @@
-import { ScrollView, StyleSheet, View } from 'react-native';
 import { ArrowDown, ArrowUp, Heart } from 'iconoir-react-native';
 
 import {
@@ -9,7 +8,9 @@ import {
   RARITY_FILTER_BUCKETS,
   type RarityFilterBucket,
 } from '@spotlight/api-client';
-import { PillButton, useSpotlightTheme } from '@spotlight/design-system';
+import { useSpotlightTheme } from '@spotlight/design-system';
+
+import { FilterChipRow, type FilterChipItem } from '@/components/filter-chip-row';
 
 /**
  * A per-game filter key, e.g. `game:onepiece`. Namespaced rather than using the
@@ -124,55 +125,31 @@ export function CollectionFilterChipRow({
     ...COLLECTION_FILTER_ORDER.slice(rarityStart),
   ];
 
-  return (
-    <ScrollView
-      contentContainerStyle={styles.scrollContent}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      testID={testID}
-    >
-      <View style={styles.chipRow}>
-        {keys.map((key) => {
-          const isActive = activeFilter === key;
-          const glyphColor = isActive ? theme.colors.gray0 : theme.colors.gray900;
-          const SortArrow = isActive && sortDirection === 'asc' ? ArrowUp : ArrowDown;
+  const items: FilterChipItem<CollectionFilterKey>[] = keys.map((key) => {
+    const glyphColor = (selected: boolean) => (selected ? theme.colors.gray0 : theme.colors.gray900);
+    return {
+      key,
+      label: chipLabel(key),
+      leading: key === 'favorites'
+        ? (selected) => <Heart color={glyphColor(selected)} height={16} width={16} />
+        : undefined,
+      trailing: isDirectionalSortKey(key)
+        ? (selected) => {
+          const SortArrow = selected && sortDirection === 'asc' ? ArrowUp : ArrowDown;
           return (
-            <PillButton
-              key={key}
-              label={chipLabel(key)}
-              labelRole="caption"
-              leading={key === 'favorites' ? (
-                <Heart color={glyphColor} height={16} width={16} />
-              ) : undefined}
-              onPress={() => onFilterChange(key)}
-              selected={isActive}
-              testID={`${testID}-${key}`}
-              tone="filter"
-              trailing={isDirectionalSortKey(key) ? (
-                <SortArrow
-                  color={glyphColor}
-                  height={SORT_ARROW_SIZE}
-                  testID={`sort-arrow-${key}-${isActive ? sortDirection : 'desc'}`}
-                  width={SORT_ARROW_SIZE}
-                />
-              ) : undefined}
-              uppercase
+            <SortArrow
+              color={glyphColor(selected)}
+              height={SORT_ARROW_SIZE}
+              testID={`sort-arrow-${key}-${selected ? sortDirection : 'desc'}`}
+              width={SORT_ARROW_SIZE}
             />
           );
-        })}
-      </View>
-    </ScrollView>
-  );
+        }
+        : undefined,
+    };
+  });
+
+  return <FilterChipRow activeKey={activeFilter} items={items} onChange={onFilterChange} testID={testID} />;
 }
 
 const SORT_ARROW_SIZE = 12;
-
-const styles = StyleSheet.create({
-  scrollContent: {
-    paddingHorizontal: 16,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-});

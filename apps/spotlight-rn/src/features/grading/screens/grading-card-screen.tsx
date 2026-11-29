@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { CardGame, CardGradingPlan } from '@spotlight/api-client';
-import { CardThumbnail, StateCard, Text, Toast, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import { CardThumbnail, StateCard, Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
@@ -129,17 +129,6 @@ export function GradingCardScreen({
     <GradingScreenChrome
       glyph={glyph}
       onClose={onClose}
-      overlay={(
-        <Toast
-          message="Added · View submission"
-          onDismiss={actions.dismissToast}
-          onPress={actions.viewSubmission}
-          actionAccessibilityLabel="View submission"
-          style={styles.toast}
-          testID="grading-card-toast"
-          visible={actions.toastVisible}
-        />
-      )}
       testID="grading-card-screen"
       title="Should I grade this?"
     >
@@ -183,9 +172,6 @@ export function GradingCardScreen({
       ) : null}
       {plan ? (
         <GradingPlanCardView
-          addState={actions.addState}
-          canSubmit={actions.canSubmit}
-          onAddToSubmission={() => { void actions.add(); }}
           analyticsSource={fromPlan ? 'plan' : 'card'}
           onAskWhy={actions.askWhy}
           plan={plan}
@@ -204,12 +190,6 @@ const styles = StyleSheet.create({
   summaryCopy: {
     flex: 1,
     gap: spacing.xxxs,
-  },
-  toast: {
-    bottom: spacing.xxxl,
-    left: spacing.sm,
-    position: 'absolute',
-    right: spacing.sm,
   },
   unavailable: {
     gap: spacing.xxs,

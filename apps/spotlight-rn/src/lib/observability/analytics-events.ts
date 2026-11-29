@@ -34,12 +34,9 @@ export const AnalyticsEvent = {
   gradingAnalysisResult: 'grading_analysis_result',
   gradingAnalysisAskEkalight: 'grading_analysis_ask_ekalight',
   // Grading agent (docs/grading-agent-plan-2026-11-29.md): plan opened {source:
-  // card | collection | chat}; generated {checked_count, grade_count};
-  // submission updated {action}; sent {count, grader}.
+  // card | collection | chat}; generated {checked_count, grade_count}.
   gradingPlanOpened: 'grading_plan_opened',
   gradingPlanGenerated: 'grading_plan_generated',
-  gradingSubmissionUpdated: 'grading_submission_updated',
-  gradingSubmissionSent: 'grading_submission_sent',
   // v1.1 PSA-first: compare opened {source: card | plan}; alternative hint
   // tapped {grader, kind}; plan switch changed {prefer: psa | best}.
   gradingCompareOpened: 'grading_compare_opened',

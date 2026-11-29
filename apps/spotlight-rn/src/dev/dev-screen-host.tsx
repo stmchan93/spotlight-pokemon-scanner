@@ -28,10 +28,9 @@ import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-
 import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-detail-screen';
 import { EventDetailScreen } from '@/features/events/screens/event-detail-screen';
 import { EventsScreen } from '@/features/events/screens/events-screen';
-import { resetGradingSubmissionStore } from '@/features/grading/grading-submission-store';
+import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
-import { GradingSubmissionScreen } from '@/features/grading/screens/grading-submission-screen';
 import { InsightsScreen } from '@/features/insights/screens/insights-screen';
 import { InventoryBrowserScreen } from '@/features/inventory/screens/inventory-browser-screen';
 import { ComingUpBlock } from '@/features/meta-feed/components/coming-up-block';
@@ -313,7 +312,7 @@ const devScreens: Record<string, () => ReactElement> = {
   // track, straddling the fill edge, fully on the fill, and both ends.
   'progress-bar': () => <DevProgressBarScreen />,
   // Grading agent (docs/grading-agent-plan-2026-11-29.md): card view per
-  // verdict, the collection plan, and a draft + sent submission.
+  // verdict and the collection plan.
   'grading-card': () => (
     <GradingCardScreen
       cardId="sv2-232"
@@ -352,9 +351,8 @@ const devScreens: Record<string, () => ReactElement> = {
     />
   ),
   'grading-plan': () => (
-    <GradingPlanScreen onClose={noop} onOpenCard={noop} onReviewSubmission={noop} rawCardCount={87} source="collection" />
+    <GradingPlanScreen onClose={noop} onOpenCard={noop} rawCardCount={87} source="collection" />
   ),
-  'grading-submission': () => <GradingSubmissionScreen onClose={noop} />,
 };
 
 const DEV_PROGRESS_VALUES = [0, 0.08, 0.45, 0.5, 0.92, 1];
@@ -593,7 +591,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
     return () => {
       cancelled = true;
       clearCardDetailCache();
-      resetGradingSubmissionStore();
+      resetGradingPlanAvailability();
       setDevFeedItemsOverride(null);
       setSocialOverridesInstalled(false);
       if (screen === 'feed' || screen === 'feed-empty' || screen === 'search-results-collectors') {

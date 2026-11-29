@@ -19,14 +19,8 @@ import { alternativeHint, shortDate, signedUsd, usd } from '@/features/grading/g
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
-export type AddToSubmissionState = 'idle' | 'busy' | 'added' | 'error';
-
 type GradingPlanCardViewProps = {
   plan: CardGradingPlan;
-  /** Hidden for guests and on servers without submissions. */
-  canSubmit: boolean;
-  addState: AddToSubmissionState;
-  onAddToSubmission: () => void;
   onAskWhy: () => void;
   /** Analytics: opened from the collection plan, or a card surface. */
   analyticsSource?: 'card' | 'plan';
@@ -287,19 +281,9 @@ function Checklist({ items, testID }: { items: string[]; testID: string }) {
   );
 }
 
-const ADD_LABELS: Record<AddToSubmissionState, string> = {
-  idle: 'Add to submission',
-  busy: 'Adding…',
-  added: 'In submission',
-  error: 'Try again',
-};
-
 /** "Should I grade this?": verdict, outcomes, graders, market, checklist, actions. */
 export function GradingPlanCardView({
   plan,
-  canSubmit,
-  addState,
-  onAddToSubmission,
   onAskWhy,
   analyticsSource = 'card',
   testID = 'grading-plan-card',
@@ -336,34 +320,15 @@ export function GradingPlanCardView({
       <CompareGraders onToggle={toggleCompare} open={compareOpen} plan={plan} testID={testID} />
       <Market plan={plan} testID={testID} />
       <Checklist items={plan.checklist} testID={testID} />
-      <View style={styles.actions}>
-        {canSubmit ? (
-          <Button
-            disabled={addState === 'busy' || addState === 'added'}
-            label={ADD_LABELS[addState]}
-            labelStyleVariant="label"
-            onPress={onAddToSubmission}
-            shape="rounded"
-            style={styles.action}
-            testID={`${testID}-add`}
-          />
-        ) : null}
-        <Button
-          label="Ask why?"
-          labelStyleVariant="label"
-          leadingAccessory={<EkalightAiFlare size={18} />}
-          onPress={onAskWhy}
-          shape="rounded"
-          style={styles.action}
-          testID={`${testID}-ask`}
-          variant="outline"
-        />
-      </View>
-      {addState === 'error' ? (
-        <Text style={[theme.typography.caption, { color: theme.colors.dangerStrong }]} testID={`${testID}-add-error`}>
-          Couldn’t add it to your submission. Check your connection and try again.
-        </Text>
-      ) : null}
+      <Button
+        label="Ask why?"
+        labelStyleVariant="label"
+        leadingAccessory={<EkalightAiFlare size={18} />}
+        onPress={onAskWhy}
+        shape="rounded"
+        testID={`${testID}-ask`}
+        variant="outline"
+      />
       <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-footnote`}>
         {`Estimates from recent sales, never a predicted grade${feesAsOf ? ` · fees as of ${feesAsOf}` : ''}`}
       </Text>
@@ -372,13 +337,6 @@ export function GradingPlanCardView({
 }
 
 const styles = StyleSheet.create({
-  action: {
-    flex: 1,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: spacing.xxs,
-  },
   barFill: {
     borderCurve: 'continuous',
     borderRadius: radii.xs,

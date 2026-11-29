@@ -102,8 +102,6 @@ type CollectionGridRowProps = {
   selectedIds?: Set<string>;
   /** False hides the owned-quantity count (a watchlist holds no copies). */
   showQuantity?: boolean;
-  /** Extra tile footnote (e.g. "At PSA · sent Nov 4"); the price-withheld note wins. */
-  footnoteFor?: (entry: InventoryCardEntry) => string | null;
   testID?: string;
 };
 
@@ -123,7 +121,6 @@ export function CollectionGridRow({
   editMode = false,
   selectedIds,
   showQuantity = true,
-  footnoteFor,
   testID = 'collection-masonry-grid',
 }: CollectionGridRowProps) {
   return (
@@ -153,7 +150,6 @@ export function CollectionGridRow({
                 selectable={editMode}
                 selected={editMode ? !!selectedIds?.has(entry.id) : selectedEntryId === entry.id}
                 showQuantity={showQuantity}
-                footnote={footnoteFor?.(entry) ?? null}
                 testIDPrefix={`${testID}-tile`}
               />
             ) : null}
@@ -175,8 +171,6 @@ type CollectionGridSingleRowProps = {
   selectedIds?: Set<string>;
   /** False hides the owned-quantity count (a watchlist holds no copies). */
   showQuantity?: boolean;
-  /** Extra tile footnote (e.g. "At PSA · sent Nov 4"); the price-withheld note wins. */
-  footnoteFor?: (entry: InventoryCardEntry) => string | null;
   testID?: string;
 };
 
@@ -196,7 +190,6 @@ type CollectionTileSlotProps = {
   selectable?: boolean;
   selected?: boolean;
   showQuantity?: boolean;
-  footnote?: string | null;
   testIDPrefix: string;
 };
 
@@ -208,7 +201,6 @@ function CollectionTileSlot({
   selectable,
   selected,
   showQuantity = true,
-  footnote = null,
   testIDPrefix,
 }: CollectionTileSlotProps) {
   const tileKind = entry.kind === 'graded' ? 'slab' : 'raw';
@@ -243,7 +235,7 @@ function CollectionTileSlot({
       showQuantity={showQuantity}
       priceLabel={entry.hasMarketPrice ? formatOptionalCurrency(entry.marketPrice, entry.currencyCode) : null}
       // A withheld (stale / untrusted) price: the tile shows "—" and says why.
-      footnote={entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : footnote}
+      footnote={entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null}
       // Numeric price feeds the tile's penny guard (sub-$1 → no trend line).
       marketPrice={entry.hasMarketPrice ? entry.marketPrice : null}
       // Arrow + "since added" percent under the price; no sparkline in card view.

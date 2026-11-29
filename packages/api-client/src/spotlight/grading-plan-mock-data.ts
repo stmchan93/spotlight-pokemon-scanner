@@ -2,7 +2,6 @@ import type {
   CardGradingPlan,
   CollectionGradingPlan,
   CollectionGradingPlanRow,
-  GradingSubmission,
 } from './types';
 
 /* Deterministic grading-agent fixtures (dev screens + tests). USD only. */
@@ -240,37 +239,4 @@ export const mockCollectionGradingPlanBestValue: CollectionGradingPlan = {
     waitText: '~50–70 business days',
     hopedGrade: '9',
   },
-};
-
-export const mockGradingSubmissionDraft: GradingSubmission = {
-  id: 'sub-draft-1',
-  status: 'draft',
-  grader: 'CGC',
-  tier: 'standard',
-  createdAt: '2026-11-29T18:00:00.000Z',
-  sentAt: null,
-  items: [
-    { cardId: 'sv2-232', variant: 'Holofoil', name: 'Mega Dragonite', setName: 'Paldea Evolved', number: '232/193', imageUrl: `${cdn}/sv2/232.png`, rawPriceUsd: 1120, grader: 'CGC', tier: 'standard', feeUsd: 55, expectedNetUsd: 120 },
-    { cardId: 'swshp-SWSH176', variant: null, name: 'Hoopa V', setName: 'Sword & Shield Promo', number: 'SWSH176', imageUrl: `${cdn}/swshp/SWSH176.png`, rawPriceUsd: 64, grader: 'CGC', tier: 'standard', feeUsd: 55, expectedNetUsd: 35 },
-    { cardId: 'xyp-111', variant: 'Holofoil', name: 'Celebi', setName: 'XY Black Star Promos', number: 'XY111', imageUrl: `${cdn}/xyp/XY111.png`, rawPriceUsd: 38, grader: 'PSA', tier: 'standard', feeUsd: 59.99, expectedNetUsd: 22 },
-  ],
-  totals: { feesUsd: 169.99, shippingUsd: 25, expectedProfitUsd: 152 },
-  warnings: [
-    { kind: 'mixed_graders', message: 'This list mixes CGC and PSA. Each grader needs its own package and shipping.' },
-    { kind: 'missing_graded_sales', message: 'Celebi has few PSA sales; its expected profit is a rough estimate.' },
-  ],
-};
-
-export const mockGradingSubmissionSent: GradingSubmission = {
-  id: 'sub-sent-1',
-  status: 'sent',
-  grader: 'PSA',
-  tier: 'standard',
-  createdAt: '2026-11-02T18:00:00.000Z',
-  sentAt: '2026-11-04T18:00:00.000Z',
-  items: [
-    { cardId: 'mcdonalds25-21', variant: null, name: 'Oshawott', setName: "McDonald's Collection 2025", number: '21/25', imageUrl: `${cdn}/mcd25/21.png`, rawPriceUsd: 14, grader: 'PSA', tier: 'standard', feeUsd: 59.99, expectedNetUsd: 12 },
-  ],
-  totals: { feesUsd: 59.99, shippingUsd: 25, expectedProfitUsd: 12 },
-  warnings: [],
 };

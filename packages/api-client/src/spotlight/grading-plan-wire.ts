@@ -10,12 +10,6 @@ import {
   type CollectionGradingPlanSummary,
   type GradingAction,
   type GradingPrefer,
-  type GradingSubmission,
-  type GradingSubmissionCreate,
-  type GradingSubmissionItem,
-  type GradingSubmissionItemInput,
-  type GradingSubmissionPatch,
-  type GradingSubmissionWarning,
 } from './types';
 
 /*
@@ -313,92 +307,5 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
         hopedGrade: str(suggestedRaw.hopedGrade),
       }
       : null,
-  };
-}
-
-function submissionItem(value: unknown, fallbackGrader: string, fallbackTier: string): GradingSubmissionItem | null {
-  const raw = asRecord(value);
-  const cardId = str(raw.cardId);
-  if (!cardId) {
-    return null;
-  }
-  return {
-    cardId,
-    variant: str(raw.variant),
-    name: str(raw.name) ?? cardId,
-    setName: str(raw.setName),
-    number: str(raw.number) ?? str(raw.cardNumber),
-    imageUrl: str(raw.imageUrl),
-    rawPriceUsd: numOrNull(raw.rawPriceUsd),
-    grader: str(raw.grader) ?? fallbackGrader,
-    tier: str(raw.tier) ?? fallbackTier,
-    tierLabel: str(raw.tierLabel),
-    feeUsd: numOrNull(raw.feeUsd),
-    expectedNetUsd: numOrNull(raw.expectedNetUsd),
-    hopedGrade: str(raw.hopedGrade),
-  };
-}
-
-function warning(value: unknown): GradingSubmissionWarning | null {
-  const raw = asRecord(value);
-  const message = str(raw.message);
-  return message ? { kind: str(raw.kind) ?? 'other', message } : null;
-}
-
-export function parseGradingSubmission(value: unknown): GradingSubmission | null {
-  const raw = asRecord(value);
-  const id = str(raw.id);
-  if (!id) {
-    return null;
-  }
-  const grader = str(raw.grader) ?? 'PSA';
-  const tier = str(raw.tier) ?? '';
-  const totals = asRecord(raw.totals);
-  return {
-    id,
-    status: raw.status === 'sent' ? 'sent' : 'draft',
-    grader,
-    tier,
-    createdAt: str(raw.createdAt),
-    sentAt: str(raw.sentAt),
-    items: asArray(raw.items)
-      .map((item) => submissionItem(item, grader, tier))
-      .filter((item): item is GradingSubmissionItem => item != null),
-    totals: {
-      feesUsd: numOrNull(totals.feesUsd),
-      shippingUsd: numOrNull(totals.shippingUsd),
-      expectedProfitUsd: numOrNull(totals.expectedProfitUsd),
-      cardCount: numOrNull(totals.cardCount),
-      hopedGrade: str(totals.hopedGrade),
-    },
-    warnings: asArray(raw.warnings).map(warning).filter((item): item is GradingSubmissionWarning => item != null),
-  };
-}
-
-/** `{ submissions: [...] }` or a bare list. */
-export function parseGradingSubmissionList(value: unknown): GradingSubmission[] {
-  const list = Array.isArray(value) ? value : asArray(asRecord(value).submissions);
-  return list.map(parseGradingSubmission).filter((item): item is GradingSubmission => item != null);
-}
-
-function itemInputBody(item: GradingSubmissionItemInput) {
-  return {
-    cardId: item.cardId,
-    variant: item.variant ?? null,
-    ...(item.grader ? { grader: item.grader } : {}),
-    ...(item.tier ? { tier: item.tier } : {}),
-  };
-}
-
-export function buildGradingSubmissionCreateBody(input: GradingSubmissionCreate) {
-  return { grader: input.grader, tier: input.tier, items: input.items.map(itemInputBody) };
-}
-
-export function buildGradingSubmissionPatchBody(patch: GradingSubmissionPatch) {
-  return {
-    ...(patch.items ? { items: patch.items.map(itemInputBody) } : {}),
-    ...(patch.grader ? { grader: patch.grader } : {}),
-    ...(patch.tier ? { tier: patch.tier } : {}),
-    ...(patch.status ? { status: patch.status } : {}),
   };
 }

@@ -1,16 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { keepMoneyTogether } from '@/features/grading/grading-format';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { ScrollView } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 
 import {
   MockSpotlightRepository,
   mockCollectionGradingPlan,
   mockCollectionGradingPlanBestValue,
-  mockGradingSubmissionDraft,
-  mockGradingSubmissionSent,
   type SpotlightRepository,
 } from '@spotlight/api-client';
 import {
@@ -19,18 +15,16 @@ import {
   clearGradingAnalysisCache,
 } from '@/features/cards/components/grading-analysis-sheet';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
+import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { gradingPreferStorageKey, resetGradingPreferForTests } from '@/features/grading/grading-prefer-store';
-import { resetGradingSubmissionStore, useGradingSubmissions } from '@/features/grading/grading-submission-store';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
-import { GradingSubmissionScreen } from '@/features/grading/screens/grading-submission-screen';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
 jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
-jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn(async () => true) }));
 
 const push = jest.fn();
 
@@ -42,20 +36,12 @@ jest.spyOn(AsyncStorage, 'setItem').mockImplementation(async (key: string, value
 });
 
 /** The stock mock with the grading agent on, behind the test wrapper. */
-function gradingRepository(
-  overrides: Partial<SpotlightRepository> = {},
-  seed: Parameters<MockSpotlightRepository['seedGradingSubmissions']>[0] = [],
-) {
+function gradingRepository(overrides: Partial<SpotlightRepository> = {}) {
   const base = new MockSpotlightRepository();
   base.gradingAgentEnabled = true;
-  base.seedGradingSubmissions(seed);
   const spies = {
     getCardGradingPlan: jest.fn((query: Parameters<SpotlightRepository['getCardGradingPlan']>[0]) => base.getCardGradingPlan(query)),
     getCollectionGradingPlan: jest.fn((query?: Parameters<SpotlightRepository['getCollectionGradingPlan']>[0]) => base.getCollectionGradingPlan(query)),
-    listGradingSubmissions: jest.fn(() => base.listGradingSubmissions()),
-    createGradingSubmission: jest.fn((input: Parameters<SpotlightRepository['createGradingSubmission']>[0]) => base.createGradingSubmission(input)),
-    updateGradingSubmission: jest.fn((id: string, patch: Parameters<SpotlightRepository['updateGradingSubmission']>[1]) => base.updateGradingSubmission(id, patch)),
-    deleteGradingSubmission: jest.fn((id: string) => base.deleteGradingSubmission(id)),
   };
   return { repository: createTestSpotlightRepository({ ...spies, ...overrides }), spies };
 }
@@ -84,7 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   mockStorage = {};
   resetGradingPreferForTests();
-  resetGradingSubmissionStore();
+  resetGradingPlanAvailability();
   clearGradingAnalysisCache();
   jest.clearAllMocks();
 });
@@ -156,21 +142,6 @@ describe('GradingCardScreen', () => {
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'plan' });
   });
 
-  it('adds the card to a new draft at the verdict grader and offers the submission', async () => {
-    const { repository, spies } = gradingRepository();
-    renderCard(repository);
-    fireEvent.press(await screen.findByTestId('grading-plan-card-add'));
-
-    await waitFor(() => expect(spies.createGradingSubmission).toHaveBeenCalledWith({
-      grader: 'PSA', tier: 'standard', items: [{ cardId: 'sv2-232', variant: 'Holofoil' }],
-    }));
-    expect(await screen.findByText('In submission')).toBeTruthy();
-    expect(screen.getByText('Added · View submission')).toBeTruthy();
-    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_submission_updated', { action: 'create', count: 1 });
-    fireEvent.press(screen.getByLabelText('View submission'));
-    expect(push).toHaveBeenCalledWith('/grading/submission');
-  });
-
   it('opens chat with the card loaded and a starter question', async () => {
     renderCard(gradingRepository().repository);
     fireEvent.press(await screen.findByTestId('grading-plan-card-ask'));
@@ -180,11 +151,11 @@ describe('GradingCardScreen', () => {
     expect(href.params.prompt).toContain('Why grade my Mega Dragonite (Paldea Evolved 232/193) at PSA?');
   });
 
-  it('hides Add to submission when the server has no submissions route', async () => {
-    const { repository } = gradingRepository({ listGradingSubmissions: async () => null });
-    renderCard(repository);
+  it('has no submission controls', async () => {
+    renderCard(gradingRepository().repository);
     expect(await screen.findByTestId('grading-plan-card-ask')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByTestId('grading-plan-card-add')).not.toBeOnTheScreen());
+    expect(screen.queryByTestId('grading-plan-card-add')).toBeNull();
+    expect(screen.queryByText(/submission/i)).toBeNull();
   });
 
   it('says so when there is no plan, and retries after an error', async () => {
@@ -240,21 +211,19 @@ describe('card page sheet', () => {
 describe('GradingPlanScreen', () => {
   function renderPlan(repository: SpotlightRepository) {
     const onOpenCard = jest.fn();
-    const onReviewSubmission = jest.fn();
     renderWithProviders(
       <GradingPlanScreen
         onClose={jest.fn()}
         onOpenCard={onOpenCard}
-        onReviewSubmission={onReviewSubmission}
         rawCardCount={87}
         source="collection"
       />,
       { spotlightRepository: repository },
     );
-    return { onOpenCard, onReviewSubmission };
+    return { onOpenCard };
   }
 
-  it('shows the progress line, then the headline and groups with NOT WORTH IT collapsed', async () => {
+  it('shows the progress line, then the headline and the GRADE rows only', async () => {
     let resolve: (value: typeof mockCollectionGradingPlan) => void = () => {};
     const getCollectionGradingPlan = jest.fn(() => new Promise<typeof mockCollectionGradingPlan>((done) => { resolve = done; }));
     const { repository } = gradingRepository({ getCollectionGradingPlan });
@@ -265,71 +234,56 @@ describe('GradingPlanScreen', () => {
 
     await act(async () => resolve(mockCollectionGradingPlan));
     expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('5 cards worth grading at PSA · about +$458'));
-    expect(screen.getByText('GRADE')).toBeTruthy();
-    expect(screen.getByText('SELL RAW INSTEAD')).toBeTruthy();
-    expect(screen.getByText('HOLD')).toBeTruthy();
-    expect(screen.getByText('NOT WORTH IT')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-row-sv2-232')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-group-grade')).toBeTruthy();
+    for (const row of mockCollectionGradingPlan.groups.grade) {
+      expect(screen.getByTestId(`grading-plan-row-${row.cardId}`)).toBeTruthy();
+    }
+    expect(screen.queryByTestId('grading-plan-row-sm7-1')).toBeNull();
     expect(screen.queryByTestId('grading-plan-row-mcdonalds25-16')).toBeNull();
-    fireEvent.press(screen.getByTestId('grading-plan-group-skip-header'));
-    expect(screen.getByTestId('grading-plan-row-mcdonalds25-16')).toBeTruthy();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_plan_generated', { checked_count: 87, grade_count: 5, prefer: 'psa' });
 
-    fireEvent.press(screen.getByTestId('grading-plan-row-sm7-1'));
-    expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'sm7-1', action: 'sell_raw' }));
+    fireEvent.press(screen.getByTestId('grading-plan-row-sv2-232'));
+    expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'sv2-232', action: 'grade' }));
   });
 
-  it('shows "Start with" and builds that package on Review submission', async () => {
-    const { repository, spies } = gradingRepository();
-    const { onReviewSubmission } = renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-start-with-line')).toHaveTextContent('3 cards at PSA Standard → +$342');
-    // The package is smaller than the GRADE group.
-    expect(mockCollectionGradingPlan.groups.grade).toHaveLength(5);
-    fireEvent.press(screen.getByTestId('grading-plan-review'));
-    await waitFor(() => expect(onReviewSubmission).toHaveBeenCalled());
-    expect(spies.createGradingSubmission).toHaveBeenCalledWith({
-      grader: 'PSA',
-      tier: 'standard',
-      items: [
-        { cardId: 'swsh7-215', variant: 'Holofoil' },
-        { cardId: 'swshp-SWSH176', variant: null },
-        { cardId: 'xyp-111', variant: 'Holofoil' },
-      ],
-    });
-  });
-
-  it('hides "Start with" when there is no suggested package', async () => {
-    const { repository } = gradingRepository({
-      getCollectionGradingPlan: async () => ({ ...mockCollectionGradingPlan, suggestedSubmission: null }),
-    });
-    renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-headline')).toBeTruthy();
+  it('filters by the summary chips, single-select, Grade by default', async () => {
+    const { repository } = gradingRepository();
+    const { onOpenCard } = renderPlan(repository);
+    expect(await screen.findByTestId('grading-plan-chip')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 5');
+    expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 1');
+    expect(screen.getByTestId('grading-plan-chip-hold')).toHaveTextContent('HOLD 1');
+    expect(screen.getByTestId('grading-plan-chip-skip')).toHaveTextContent('SKIP 2');
+    expect(screen.getByTestId('grading-plan-chip-grade').props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.queryByTestId('grading-plan-start-with')).toBeNull();
     expect(screen.queryByTestId('grading-plan-review')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
+    expect(screen.getByTestId('grading-plan-chip-sell_raw').props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByTestId('grading-plan-chip-grade').props.accessibilityState).toMatchObject({ selected: false });
+    expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-row-sv2-232')).toBeNull();
+    fireEvent.press(screen.getByTestId('grading-plan-row-sm7-1'));
+    expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'sm7-1', action: 'sell_raw' }));
+
+    // Skip lists right away: no collapsed section any more.
+    fireEvent.press(screen.getByTestId('grading-plan-chip-skip'));
+    expect(screen.getByTestId('grading-plan-row-mcdonalds25-16')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-row-sm7-1')).toBeNull();
   });
 
-  it('shows summary chips that scroll to their group (Skip expands)', async () => {
-    const scrollTo = jest.spyOn(ScrollView.prototype as unknown as { scrollTo: () => void }, 'scrollTo').mockImplementation(() => {});
-    try {
-      renderPlan(gradingRepository().repository);
-      expect(await screen.findByTestId('grading-plan-chips')).toBeTruthy();
-      expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('Grade 5');
-      expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('Sell raw 1');
-      expect(screen.getByTestId('grading-plan-chip-hold')).toHaveTextContent('Hold 1');
-      expect(screen.getByTestId('grading-plan-chip-skip')).toHaveTextContent('Skip 2');
-
-      fireEvent(screen.getByTestId('grading-plan-group-hold'), 'layout', { nativeEvent: { layout: { x: 0, y: 640, width: 300, height: 80 } } });
-      fireEvent(screen.getByTestId('grading-plan-group-skip'), 'layout', { nativeEvent: { layout: { x: 0, y: 900, width: 300, height: 40 } } });
-      fireEvent.press(screen.getByTestId('grading-plan-chip-hold'));
-      expect(scrollTo).toHaveBeenLastCalledWith({ y: 640 - 16, animated: true });
-
-      expect(screen.queryByTestId('grading-plan-row-mcdonalds25-16')).toBeNull();
-      fireEvent.press(screen.getByTestId('grading-plan-chip-skip'));
-      expect(screen.getByTestId('grading-plan-row-mcdonalds25-16')).toBeTruthy();
-      expect(scrollTo).toHaveBeenLastCalledWith({ y: 900 - 16, animated: true });
-    } finally {
-      scrollTo.mockRestore();
-    }
+  it('keeps an empty group\'s chip at 0 and says the group is empty', async () => {
+    const { repository } = gradingRepository({
+      getCollectionGradingPlan: async () => ({
+        ...mockCollectionGradingPlan,
+        groups: { ...mockCollectionGradingPlan.groups, hold: [] },
+        summary: { ...mockCollectionGradingPlan.summary!, holdCount: 0 },
+      }),
+    });
+    renderPlan(repository);
+    expect(await screen.findByTestId('grading-plan-chip-hold')).toHaveTextContent('HOLD 0');
+    fireEvent.press(screen.getByTestId('grading-plan-chip-hold'));
+    expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
   });
 
   it('shows a row\'s alternative line in PSA mode', async () => {
@@ -348,7 +302,6 @@ describe('GradingPlanScreen', () => {
     fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
     await waitFor(() => expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlanBestValue.headline)));
     expect(spies.getCollectionGradingPlan).toHaveBeenLastCalledWith({ prefer: 'best' });
-    expect(screen.getByTestId('grading-plan-start-with-line')).toHaveTextContent('1 card at CGC Standard → +$470');
     expect(screen.queryByTestId('grading-plan-row-swsh7-215-alternative')).toBeNull();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_grader_pref_changed', { prefer: 'best' });
     expect(mockStorage[gradingPreferStorageKey('anonymous')]).toBe('best');
@@ -369,7 +322,7 @@ describe('GradingPlanScreen', () => {
       getCollectionGradingPlan: async () => ({ ...mockCollectionGradingPlan, summary: null, headline: '' }),
     });
     renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-chip-skip')).toHaveTextContent('Skip 2');
+    expect(await screen.findByTestId('grading-plan-chip-skip')).toHaveTextContent('SKIP 2');
     // Older-server headline: the package's profit.
     expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('Grade 5 cards → about +$342 after fees'));
   });
@@ -386,7 +339,10 @@ describe('GradingPlanScreen', () => {
     });
     renderPlan(repository);
     expect(await screen.findByText('Nothing worth grading right now. We checked 87 cards.')).toBeTruthy();
-    expect(screen.queryByTestId('grading-plan-review')).toBeNull();
+    expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 0');
+    expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
+    expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
   });
 
   it('shows not-available on an older server', async () => {
@@ -396,92 +352,36 @@ describe('GradingPlanScreen', () => {
   });
 });
 
-describe('GradingSubmissionScreen', () => {
-  function renderSubmission(seed = [mockGradingSubmissionDraft, mockGradingSubmissionSent]) {
-    const result = gradingRepository({}, seed);
-    renderWithProviders(<GradingSubmissionScreen onClose={jest.fn()} />, { spotlightRepository: result.repository });
-    return result;
-  }
-
-  it('shows totals, warnings and the sent badge', async () => {
-    renderSubmission();
-    expect(await screen.findByTestId('grading-submission-draft')).toBeTruthy();
-    expect(screen.getByTestId('grading-submission-total-fees')).toHaveTextContent('Fees · 3 cards$170');
-    expect(screen.getByTestId('grading-submission-total-profit')).toHaveTextContent('Expected profit if all get a 9+$152');
-    expect(screen.getByTestId('grading-submission-warning-mixed_graders')).toBeTruthy();
-    expect(screen.getByTestId('grading-submission-warning-missing_graded_sales')).toBeTruthy();
-    expect(screen.getByTestId('grading-submission-item-mcdonalds25-21|-badge')).toHaveTextContent('At PSA · sent Nov 4');
-  });
-
-  it('changes a grader, removes a card, copies and marks sent', async () => {
-    const { spies } = renderSubmission();
-    fireEvent.press(await screen.findByTestId('grading-submission-item-xyp-111|Holofoil-picker'));
-    fireEvent.press(screen.getByTestId('grading-submission-item-xyp-111|Holofoil-grader-CGC'));
-    await waitFor(() => expect(spies.updateGradingSubmission).toHaveBeenCalledWith('sub-draft-1', {
-      items: [
-        { cardId: 'sv2-232', variant: 'Holofoil', grader: 'CGC', tier: 'standard' },
-        { cardId: 'swshp-SWSH176', variant: null, grader: 'CGC', tier: 'standard' },
-        { cardId: 'xyp-111', variant: 'Holofoil', grader: 'CGC', tier: 'economy' },
-      ],
-    }));
-    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_submission_updated', { action: 'change_grader' });
-    // One grader now: the mock drops the mixed-graders warning.
-    await waitFor(() => expect(screen.queryByTestId('grading-submission-warning-mixed_graders')).not.toBeOnTheScreen());
-
-    // Controls stay disabled until the change settles.
-    await waitFor(() => expect(screen.getByTestId('grading-submission-mark-sent')).toBeEnabled());
-    fireEvent.press(screen.getByTestId('grading-submission-item-swshp-SWSH176|-remove'));
-    await waitFor(() => expect(screen.queryByTestId('grading-submission-item-swshp-SWSH176|')).not.toBeOnTheScreen());
-
-    await waitFor(() => expect(screen.getByTestId('grading-submission-mark-sent')).toBeEnabled());
-    fireEvent.press(screen.getByTestId('grading-submission-copy'));
-    await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledWith(
-      'Mega Dragonite · Paldea Evolved · #232/193 · CGC Standard\nCelebi · XY Black Star Promos · #XY111 · CGC Economy',
-    ));
-
-    fireEvent.press(screen.getByTestId('grading-submission-mark-sent'));
-    await waitFor(() => expect(screen.queryByTestId('grading-submission-draft')).not.toBeOnTheScreen());
-    expect(capturePostHogEvent).toHaveBeenCalledWith('grading_submission_sent', { count: 2, grader: 'CGC' });
-  });
-
-  it('shows the empty state', async () => {
-    renderSubmission([]);
-    expect(await screen.findByTestId('grading-submission-empty')).toBeTruthy();
-  });
-});
-
 describe('Collection grading actions', () => {
-  function Harness({ rawCardCount }: { rawCardCount: number }) {
-    const submissions = useGradingSubmissions({ autoLoad: true });
-    return (
-      <GradingCollectionActions
-        onOpenPlan={jest.fn()}
-        onOpenSubmission={jest.fn()}
-        rawCardCount={rawCardCount}
-        submissions={submissions}
-      />
-    );
+  function renderActions(rawCardCount: number) {
+    const onOpenPlan = jest.fn();
+    renderWithProviders(<GradingCollectionActions onOpenPlan={onOpenPlan} rawCardCount={rawCardCount} />);
+    return { onOpenPlan };
   }
 
-  it('shows the Plan button and the Submission pill while a submission exists', async () => {
-    const { repository } = gradingRepository({}, [mockGradingSubmissionDraft]);
-    renderWithProviders(<Harness rawCardCount={5} />, { spotlightRepository: repository });
-    expect(await screen.findByTestId('collection-plan-grading')).toBeTruthy();
-    expect(screen.getByText('Submission · 3')).toBeTruthy();
+  it('shows Plan my grading with raw cards, and no Submission pill', () => {
+    const { onOpenPlan } = renderActions(5);
+    fireEvent.press(screen.getByTestId('collection-plan-grading'));
+    expect(onOpenPlan).toHaveBeenCalled();
+    expect(screen.queryByTestId('collection-submission-pill')).toBeNull();
   });
 
-  it('hides the pill with no submission and the Plan button with no raw cards', async () => {
-    const { repository, spies } = gradingRepository();
-    renderWithProviders(<Harness rawCardCount={0} />, { spotlightRepository: repository });
-    await waitFor(() => expect(spies.listGradingSubmissions).toHaveBeenCalled());
+  it('hides with no raw cards', () => {
+    renderActions(0);
     expect(screen.queryByTestId('collection-grading-actions')).toBeNull();
   });
 
-  it('hides everything on an older server (404)', async () => {
-    const listGradingSubmissions = jest.fn(async () => null);
-    const { repository } = gradingRepository({ listGradingSubmissions });
-    renderWithProviders(<Harness rawCardCount={5} />, { spotlightRepository: repository });
-    await waitFor(() => expect(listGradingSubmissions).toHaveBeenCalled());
+  it('hides once the plan endpoint 404s', async () => {
+    const { repository } = gradingRepository({ getCollectionGradingPlan: async () => null });
+    renderWithProviders(
+      <>
+        <GradingCollectionActions onOpenPlan={jest.fn()} rawCardCount={5} />
+        <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} source="collection" />
+      </>,
+      { spotlightRepository: repository },
+    );
+    expect(screen.getByTestId('collection-plan-grading')).toBeTruthy();
+    expect(await screen.findByTestId('grading-plan-unavailable')).toBeTruthy();
     expect(screen.queryByTestId('collection-plan-grading')).toBeNull();
   });
 });

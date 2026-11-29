@@ -4058,68 +4058,6 @@ export type CollectionGradingPlan = {
   } | null;
 };
 
-export type GradingSubmissionStatus = 'draft' | 'sent';
-
-export type GradingSubmissionItem = {
-  cardId: string;
-  variant: string | null;
-  name: string;
-  /** Not in the v1 contract; read when the server sends them. */
-  setName: string | null;
-  number: string | null;
-  imageUrl: string | null;
-  rawPriceUsd: number | null;
-  grader: string;
-  tier: string;
-  tierLabel?: string | null;
-  feeUsd: number | null;
-  expectedNetUsd: number | null;
-  /** The grade expected profit assumes (the server uses 9). */
-  hopedGrade?: string | null;
-};
-
-export type GradingSubmissionWarning = { kind: string; message: string };
-
-export type GradingSubmission = {
-  id: string;
-  status: GradingSubmissionStatus;
-  grader: string;
-  tier: string;
-  createdAt: string | null;
-  sentAt: string | null;
-  items: GradingSubmissionItem[];
-  totals: {
-    feesUsd: number | null;
-    shippingUsd: number | null;
-    expectedProfitUsd: number | null;
-    cardCount?: number | null;
-    /** The grade expected profit assumes (the server uses 9). */
-    hopedGrade?: string | null;
-  };
-  warnings: GradingSubmissionWarning[];
-};
-
-/** Per-item grader/tier override the submission's. */
-export type GradingSubmissionItemInput = {
-  cardId: string;
-  variant: string | null;
-  grader?: string | null;
-  tier?: string | null;
-};
-
-export type GradingSubmissionCreate = {
-  grader: string;
-  tier: string;
-  items: GradingSubmissionItemInput[];
-};
-
-export type GradingSubmissionPatch = {
-  items?: GradingSubmissionItemInput[];
-  grader?: string;
-  tier?: string;
-  status?: 'sent';
-};
-
 /*
   Natural-language search (POST /api/v1/assistant/search). `search` = the
   server turned the text into a filter and ran it; `question` = advice the chat

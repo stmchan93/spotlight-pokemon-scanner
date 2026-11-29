@@ -2,8 +2,6 @@ import { HttpSpotlightRepository } from '../../../../packages/api-client/src/spo
 import {
   parseCardGradingPlanPayload,
   parseCollectionGradingPlanPayload,
-  parseGradingSubmission,
-  parseGradingSubmissionList,
 } from '../../../../packages/api-client/src/spotlight/grading-plan-wire';
 
 function jsonResponse(status: number, body?: unknown) {
@@ -147,21 +145,6 @@ describe('grading plan wire', () => {
     expect(plan?.groups.hold).toEqual([]);
     expect(plan?.suggestedSubmission).toMatchObject({ grader: 'CGC', tier: 'standard', cardIds: ['a'], expectedProfitUsd: 640 });
   });
-
-  it('parses submissions with per-item fallbacks', () => {
-    const submission = parseGradingSubmission({
-      id: 's1', status: 'sent', grader: 'PSA', tier: 'standard', sentAt: '2026-11-04T00:00:00Z',
-      items: [{ cardId: 'a', name: 'A', feeUsd: 59.99 }, { cardId: 'b', grader: 'CGC', tier: 'economy' }, {}],
-      totals: { feesUsd: 79.99 },
-      warnings: [{ kind: 'mixed_graders', message: 'Mixed' }, { kind: 'x' }],
-    });
-    expect(submission?.items).toHaveLength(2);
-    expect(submission?.items[0]).toMatchObject({ grader: 'PSA', tier: 'standard', feeUsd: 59.99, setName: null });
-    expect(submission?.items[1]).toMatchObject({ grader: 'CGC', tier: 'economy', name: 'b' });
-    expect(submission?.totals).toEqual({ feesUsd: 79.99, shippingUsd: null, expectedProfitUsd: null, cardCount: null, hopedGrade: null });
-    expect(submission?.warnings).toEqual([{ kind: 'mixed_graders', message: 'Mixed' }]);
-    expect(parseGradingSubmissionList({ submissions: [{ id: 'x' }, { nope: 1 }] }).map((item) => item.id)).toEqual(['x']);
-  });
 });
 
 describe('HttpSpotlightRepository grading plan routes', () => {
@@ -204,31 +187,5 @@ describe('HttpSpotlightRepository grading plan routes', () => {
     expect(plan?.checkedCount).toBe(0);
     expect(fetchMock.mock.calls[0][0]).toBe('http://example.test/api/v1/collection/grading-plan');
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', body: '{}' });
-  });
-
-  it('lists submissions (null on 404) and sends create/patch/delete', async () => {
-    const submission = { id: 's 1', status: 'draft', grader: 'CGC', tier: 'standard', items: [] };
-    const fetchMock = mockFetch(
-      jsonResponse(404),
-      jsonResponse(200, { submissions: [submission] }),
-      jsonResponse(200, submission),
-      jsonResponse(200, { ...submission, status: 'sent' }),
-      jsonResponse(200, { deleted: true }),
-    );
-    const repository = new HttpSpotlightRepository('http://example.test');
-    expect(await repository.listGradingSubmissions()).toBeNull();
-    expect(await repository.listGradingSubmissions()).toHaveLength(1);
-    await repository.createGradingSubmission({ grader: 'CGC', tier: 'standard', items: [{ cardId: 'a', variant: null }] });
-    const sent = await repository.updateGradingSubmission('s 1', { status: 'sent' });
-    expect(sent.status).toBe('sent');
-    await repository.deleteGradingSubmission('s 1');
-
-    const calls = fetchMock.mock.calls;
-    expect(calls[2][0]).toBe('http://example.test/api/v1/grading-submissions');
-    expect(JSON.parse(String(calls[2][1].body))).toEqual({ grader: 'CGC', tier: 'standard', items: [{ cardId: 'a', variant: null }] });
-    expect(calls[3][0]).toBe('http://example.test/api/v1/grading-submissions/s%201');
-    expect(calls[3][1]).toMatchObject({ method: 'PATCH' });
-    expect(JSON.parse(String(calls[3][1].body))).toEqual({ status: 'sent' });
-    expect(calls[4][1]).toMatchObject({ method: 'DELETE' });
   });
 });

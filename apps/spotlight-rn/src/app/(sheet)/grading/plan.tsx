@@ -1,7 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
-import { GRADING_SUBMISSION_HREF } from '@/features/grading/use-grading-card-actions';
 
 function first(value: string | string[] | undefined) {
   return (Array.isArray(value) ? value[0] : value) ?? '';
@@ -29,7 +28,6 @@ export default function GradingPlanRoute() {
           },
         } as never);
       }}
-      onReviewSubmission={() => router.push(GRADING_SUBMISSION_HREF)}
       rawCardCount={Number.isFinite(count) && count > 0 ? count : null}
       source={first(params.source) === 'chat' ? 'chat' : 'collection'}
     />

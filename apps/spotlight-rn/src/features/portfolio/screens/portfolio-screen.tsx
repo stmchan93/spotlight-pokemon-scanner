@@ -130,8 +130,6 @@ import { MasterSetPage } from '@/features/portfolio/components/master-set-page';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAuth } from '@/providers/auth-provider';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
-import { sentBadgeFor } from '@/features/grading/grading-format';
-import { useGradingSubmissions } from '@/features/grading/grading-submission-store';
 
 const GRID_TEST_ID = 'collection-masonry-grid';
 
@@ -526,19 +524,11 @@ export function PortfolioScreen({
   }, []);
 
   const model = usePortfolioScreenModel({ isCollectionScopeResolved, refetchOnForeground: true });
-  // Grading agent: Plan button + Submission pill + "At PSA · sent" row notes (signed-in only).
+  // Grading agent: "Plan my grading" (signed-in, non-guest only).
   const gradingSignedIn = Boolean(currentUser) && !auth.isGuest;
-  const gradingSubmissions = useGradingSubmissions({ autoLoad: gradingSignedIn });
   const rawCardCount = useMemo(
     () => model.dashboard.inventoryItems.filter((entry) => entry.kind === 'raw').length,
     [model.dashboard.inventoryItems],
-  );
-  const gradingSubmissionList = gradingSubmissions.submissions;
-  const gradingFootnoteFor = useCallback(
-    (entry: InventoryCardEntry) => (entry.kind === 'raw' && gradingSubmissionList.length > 0
-      ? sentBadgeFor(gradingSubmissionList, entry.cardId, entry.variantName ?? null)
-      : null),
-    [gradingSubmissionList],
   );
   const [isCollectionPickerVisible, setIsCollectionPickerVisible] = useState(false);
   const [collectionPendingDelete, setCollectionPendingDelete] = useState<Collection | null>(null);
@@ -1423,7 +1413,6 @@ export function PortfolioScreen({
             delayLongPress={CARD_LONG_PRESS_MS}
             entry={item.entry}
             firstInSection={item.firstInSection}
-            footnote={gradingFootnoteFor(item.entry)}
             onLongPress={handleLongPressEntry}
             onPress={handlePressEntry}
             selectable={editMode}
@@ -1436,7 +1425,6 @@ export function PortfolioScreen({
           <CollectionGridSingleRow
             delayLongPress={CARD_LONG_PRESS_MS}
             entry={item.entry}
-            footnoteFor={gradingFootnoteFor}
             onLongPressEntry={handleLongPressEntry}
             onPressEntry={handlePressEntry}
             editMode={editMode}
@@ -1448,7 +1436,6 @@ export function PortfolioScreen({
       return (
         <CollectionGridRow
           delayLongPress={CARD_LONG_PRESS_MS}
-          footnoteFor={gradingFootnoteFor}
           isLastRow={item.isLastRow}
           onLongPressEntry={handleLongPressEntry}
           onPressEntry={handlePressEntry}
@@ -1462,7 +1449,6 @@ export function PortfolioScreen({
     },
     [
       editMode,
-      gradingFootnoteFor,
       handleLongPressEntry,
       handlePressEntry,
       selectedIds,
@@ -1689,9 +1675,7 @@ export function PortfolioScreen({
             <View style={styles.gradingActionsWrap}>
               <GradingCollectionActions
                 onOpenPlan={() => router.push({ pathname: '/grading/plan', params: { source: 'collection', count: String(rawCardCount) } } as never)}
-                onOpenSubmission={() => router.push('/grading/submission' as never)}
                 rawCardCount={rawCardCount}
-                submissions={gradingSubmissions}
               />
             </View>
           ) : null}

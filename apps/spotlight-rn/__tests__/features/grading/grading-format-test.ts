@@ -2,85 +2,19 @@ import {
   mockCardGradingPlanAlternative,
   mockCollectionGradingPlan,
   mockCollectionGradingPlanBestValue,
-  mockGradingSubmissionDraft,
-  mockGradingSubmissionSent,
 } from '../../../../../packages/api-client/src/spotlight/grading-plan-mock-data';
-import type { GradingSubmission } from '../../../../../packages/api-client/src/spotlight/types';
 import {
-  activeSubmission,
   alternativeHint,
   askWhyPrompt,
   businessDaysAsWeeks,
   planCounts,
   planHeadline,
-  sentBadgeFor,
-  submissionCopyText,
-  submissionPillLabel,
-  submissionTotals,
-  submissionWarnings,
-  startWithLine,
-  tierLabel,
 } from '@/features/grading/grading-format';
 import { progressLine, rowNetLine } from '@/features/grading/screens/grading-plan-screen';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
 
-const bare: GradingSubmission = {
-  ...mockGradingSubmissionDraft,
-  totals: { feesUsd: null, shippingUsd: null, expectedProfitUsd: null },
-  warnings: [],
-};
-
-describe('submission totals and warnings', () => {
-  it('prefers server totals', () => {
-    expect(submissionTotals(mockGradingSubmissionDraft)).toEqual({
-      count: 3, hopedGrade: '9', feesUsd: 169.99, shippingUsd: 25, expectedProfitUsd: 152,
-    });
-  });
-
-  it('sums items when the server sent no totals', () => {
-    const totals = submissionTotals(bare);
-    expect(totals.feesUsd).toBeCloseTo(169.99);
-    expect(totals.shippingUsd).toBe(0);
-    expect(totals.expectedProfitUsd).toBe(177);
-  });
-
-  it('adds a mixed-graders warning only when the server did not', () => {
-    expect(submissionWarnings(bare).map((warning) => warning.kind)).toEqual(['mixed_graders']);
-    expect(submissionWarnings(mockGradingSubmissionDraft).filter((warning) => warning.kind === 'mixed_graders')).toHaveLength(1);
-    expect(submissionWarnings(mockGradingSubmissionSent)).toEqual([]);
-  });
-});
-
-describe('submission pill and sent badge', () => {
-  it('shows the draft count, else the newest sent one, else nothing', () => {
-    expect(submissionPillLabel([mockGradingSubmissionSent, mockGradingSubmissionDraft])).toBe('Submission · 3');
-    expect(submissionPillLabel([mockGradingSubmissionSent])).toBe('Submission · 1');
-    expect(submissionPillLabel([])).toBeNull();
-    expect(activeSubmission([{ ...mockGradingSubmissionDraft, items: [] }])).toBeNull();
-  });
-
-  it('badges only cards in a sent submission', () => {
-    const list = [mockGradingSubmissionDraft, mockGradingSubmissionSent];
-    expect(sentBadgeFor(list, 'mcdonalds25-21', null)).toBe('At PSA · sent Nov 4');
-    expect(sentBadgeFor(list, 'sv2-232', 'Holofoil')).toBeNull();
-  });
-});
-
-describe('copy list and labels', () => {
-  it('writes one line per card: name · set · number · grader tier', () => {
-    expect(submissionCopyText(mockGradingSubmissionDraft).split('\n')).toEqual([
-      'Mega Dragonite · Paldea Evolved · #232/193 · CGC Standard',
-      'Hoopa V · Sword & Shield Promo · #SWSH176 · CGC Standard',
-      'Celebi · XY Black Star Promos · #XY111 · PSA Standard',
-    ]);
-  });
-
-  it('labels known and unknown tiers', () => {
-    expect(tierLabel('SGC', 'standard_1500')).toBe('Standard');
-    expect(tierLabel('PSA', 'value_bulk')).toBe('Value bulk');
-  });
-
+describe('Ask why?', () => {
   it('phrases the Ask why? question by verdict', () => {
     expect(askWhyPrompt('grade', 'Charizard', 'Base 4/102', 'PSA')).toBe(
       'Why grade my Charizard (Base 4/102) at PSA? What should I check before sending it?',
@@ -135,18 +69,8 @@ describe('v1.1 PSA-first helpers', () => {
     expect(planHeadline({ ...mockCollectionGradingPlanBestValue, headline: '' })).toBe('5 cards worth grading · about +$618');
   });
 
-  it('describes the start-with package', () => {
-    expect(startWithLine(mockCollectionGradingPlan)).toBe('3 cards at PSA Standard → +$342');
-    expect(startWithLine(mockCollectionGradingPlanBestValue)).toBe('1 card at CGC Standard → +$470');
-    expect(startWithLine({ ...mockCollectionGradingPlan, suggestedSubmission: null })).toBeNull();
-  });
-
-  it('mock numbers add up: headline = Σ GRADE nets at a 9 − shipping; start-with is a smaller package', () => {
+  it('mock numbers add up: headline = Σ GRADE nets at a 9 − shipping', () => {
     const nets = mockCollectionGradingPlan.groups.grade.reduce((sum, row) => sum + (row.netAt9Usd ?? 0), 0);
     expect(nets - 25).toBe(mockCollectionGradingPlan.summary?.expectedProfitUsd);
-    const ids = new Set(mockCollectionGradingPlan.suggestedSubmission?.cardIds);
-    const packageNets = mockCollectionGradingPlan.groups.grade.filter((row) => ids.has(row.cardId)).reduce((sum, row) => sum + (row.netAt9Usd ?? 0), 0);
-    expect(packageNets - 25).toBe(mockCollectionGradingPlan.suggestedSubmission?.expectedProfitUsd);
-    expect(ids.size).toBeLessThan(mockCollectionGradingPlan.groups.grade.length);
   });
 });
