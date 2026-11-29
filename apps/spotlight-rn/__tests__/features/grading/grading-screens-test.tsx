@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { keepMoneyTogether } from '@/features/grading/grading-format';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { ScrollView } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -263,7 +264,7 @@ describe('GradingPlanScreen', () => {
     await waitFor(() => expect(getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'psa' }));
 
     await act(async () => resolve(mockCollectionGradingPlan));
-    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent('5 cards worth grading at PSA · about +$458');
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('5 cards worth grading at PSA · about +$458'));
     expect(screen.getByText('GRADE')).toBeTruthy();
     expect(screen.getByText('SELL RAW INSTEAD')).toBeTruthy();
     expect(screen.getByText('HOLD')).toBeTruthy();
@@ -345,7 +346,7 @@ describe('GradingPlanScreen', () => {
     expect(spies.getCollectionGradingPlan).toHaveBeenLastCalledWith({ prefer: 'psa' });
 
     fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
-    await waitFor(() => expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(mockCollectionGradingPlanBestValue.headline));
+    await waitFor(() => expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlanBestValue.headline)));
     expect(spies.getCollectionGradingPlan).toHaveBeenLastCalledWith({ prefer: 'best' });
     expect(screen.getByTestId('grading-plan-start-with-line')).toHaveTextContent('1 card at CGC Standard → +$470');
     expect(screen.queryByTestId('grading-plan-row-swsh7-215-alternative')).toBeNull();
@@ -357,7 +358,7 @@ describe('GradingPlanScreen', () => {
     mockStorage[gradingPreferStorageKey('anonymous')] = 'best';
     const { repository, spies } = gradingRepository();
     renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(mockCollectionGradingPlanBestValue.headline);
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlanBestValue.headline));
     expect(spies.getCollectionGradingPlan).toHaveBeenCalledTimes(1);
     expect(spies.getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'best' });
     expect(screen.getByTestId('grading-plan-prefer-best').props.accessibilityState).toMatchObject({ selected: true });
@@ -370,7 +371,7 @@ describe('GradingPlanScreen', () => {
     renderPlan(repository);
     expect(await screen.findByTestId('grading-plan-chip-skip')).toHaveTextContent('Skip 2');
     // Older-server headline: the package's profit.
-    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent('Grade 5 cards → about +$342 after fees');
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('Grade 5 cards → about +$342 after fees'));
   });
 
   it('says plainly when nothing is worth grading', async () => {

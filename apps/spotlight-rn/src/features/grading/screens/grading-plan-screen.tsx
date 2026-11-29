@@ -29,6 +29,7 @@ import {
   PLAN_CHIP_LABELS,
   planCounts,
   planGradeCount,
+  keepMoneyTogether,
   planHeadline,
   signedUsd,
   startWithLine,
@@ -264,7 +265,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard, o
         <>
           <View style={styles.headline} testID="grading-plan-ready">
             <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
-              {planHeadline(plan)}
+              {keepMoneyTogether(planHeadline(plan))}
             </Text>
             {counts && planGradeCount(plan) > 0 ? (
               <View style={styles.chips} testID="grading-plan-chips">

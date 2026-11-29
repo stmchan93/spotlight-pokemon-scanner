@@ -249,6 +249,11 @@ export function planGradeCount(plan: CollectionGradingPlan): number {
 }
 
 /** Honest headline about the whole GRADE group: the server's, else a plain fallback. */
+/** Keeps a sign glued to its amount ("+$458") so the headline never wraps between them. */
+export function keepMoneyTogether(text: string): string {
+  return text.replace(/([+\u2212-])\$/g, '$1\u2060$');
+}
+
 export function planHeadline(plan: CollectionGradingPlan): string {
   const count = planGradeCount(plan);
   // No GRADE rows means nothing to act on, whatever the summary says.
