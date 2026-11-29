@@ -264,10 +264,15 @@ describe('portfolioLineYDomain', () => {
     expect(max).toBeGreaterThan(429100);
   });
 
-  it('keeps a few-dollar wiggle on a flat collection small (1% floor)', () => {
-    const { min, max } = portfolioLineYDomain([1730, 1729, 1731, 1730]);
-    expect(max - min).toBeCloseTo(1731 * LINE_MIN_SPAN_RATIO, 5);
-    expect((1731 - 1729) / (max - min)).toBeLessThan(0.15);
+  it('fits even a tiny move to the chart (Robinhood-style)', () => {
+    const month = [425498, 425470, 425510, 425480, 425440];
+    const { min, max } = portfolioLineYDomain(month);
+    expect((425510 - 425440) / (max - min)).toBeGreaterThan(0.75);
+  });
+
+  it('never collapses a perfectly flat series to zero height', () => {
+    const { min, max } = portfolioLineYDomain([425440, 425440]);
+    expect(max - min).toBeCloseTo(425440 * LINE_MIN_SPAN_RATIO, 5);
   });
 
   it('still fills the chart for a large move, with headroom', () => {
