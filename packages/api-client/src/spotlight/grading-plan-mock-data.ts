@@ -33,9 +33,9 @@ export const mockCardGradingPlanGrade: CardGradingPlan = {
     { grade: '7', priceUsd: 760, netUsd: -430 },
   ],
   graders: [
-    { grader: 'PSA', tier: 'standard', tierLabel: 'Standard', feeUsd: 59.99, waitText: '~90–100 business days', netAt10Usd: 2300, netAt9Usd: 310, best: true, sales90d: 17, waitBusinessDays: 100 },
-    { grader: 'CGC', tier: 'standard', tierLabel: 'Standard', feeUsd: 55, waitText: '~10 business days', netAt10Usd: 1480, netAt9Usd: 120, best: false, sales90d: 5, waitBusinessDays: 10 },
-    { grader: 'TAG', tier: 'priority', tierLabel: 'Priority', feeUsd: 79.95, waitText: '~30 business days', netAt10Usd: 900, netAt9Usd: -60, best: false, sales90d: 1, waitBusinessDays: 30 },
+    { grader: 'PSA', tier: 'standard', tierLabel: 'Standard', feeUsd: 59.99, shippingUsd: 10.01, waitText: '~90–100 business days', netAt10Usd: 2300, netAt9Usd: 310, best: true, sales90d: 17, waitBusinessDays: 100 },
+    { grader: 'CGC', tier: 'standard', tierLabel: 'Standard', feeUsd: 55, shippingUsd: 10, waitText: '~10 business days', netAt10Usd: 1480, netAt9Usd: 120, best: false, sales90d: 5, waitBusinessDays: 10 },
+    { grader: 'TAG', tier: 'priority', tierLabel: 'Priority', feeUsd: 79.95, shippingUsd: 10, waitText: '~30 business days', netAt10Usd: 900, netAt9Usd: -60, best: false, sales90d: 1, waitBusinessDays: 30 },
   ],
   market: { trend90dPct: 6, salesByGrade90d: [{ grade: '10', count: 6 }, { grade: '9', count: 11 }, { grade: '8', count: 4 }], gapRatio10: 3.1, grader: 'PSA' },
   checklist: [
@@ -73,7 +73,7 @@ export const mockCardGradingPlanSellRaw: CardGradingPlan = {
     { grade: '8', priceUsd: 38, netUsd: -40 },
   ],
   graders: [
-    { grader: 'CGC', tier: 'economy', tierLabel: 'Economy', feeUsd: 20, waitText: '~90 business days', netAt10Usd: 42, netAt9Usd: -26, best: true, sales90d: 5, waitBusinessDays: 90 },
+    { grader: 'CGC', tier: 'economy', tierLabel: 'Economy', feeUsd: 20, shippingUsd: 10, waitText: '~90 business days', netAt10Usd: 42, netAt9Usd: -26, best: true, sales90d: 5, waitBusinessDays: 90 },
   ],
   market: { trend90dPct: -2, salesByGrade90d: [{ grade: '10', count: 3 }, { grade: '9', count: 2 }], gapRatio10: 2.5, grader: 'CGC' },
   checklist: ['Print lines across the art box', 'Edge wear on the bottom border'],
@@ -110,8 +110,8 @@ export const mockCardGradingPlanAlternative: CardGradingPlan = {
     { grade: '7', priceUsd: 400, netUsd: -105 },
   ],
   graders: [
-    { grader: 'PSA', tier: 'standard', tierLabel: 'Standard', feeUsd: 59.99, waitText: '~90–100 business days', netAt10Usd: 1295, netAt9Usd: 310, best: true, sales90d: 14, waitBusinessDays: 100 },
-    { grader: 'CGC', tier: 'standard', tierLabel: 'Standard', feeUsd: 55, waitText: '~50–70 business days', netAt10Usd: 1240, netAt9Usd: 490, best: false, sales90d: 6, waitBusinessDays: 70 },
+    { grader: 'PSA', tier: 'standard', tierLabel: 'Standard', feeUsd: 59.99, shippingUsd: 25.01, waitText: '~90–100 business days', netAt10Usd: 1295, netAt9Usd: 310, best: true, sales90d: 14, waitBusinessDays: 100 },
+    { grader: 'CGC', tier: 'standard', tierLabel: 'Standard', feeUsd: 55, shippingUsd: 10, waitText: '~50–70 business days', netAt10Usd: 1240, netAt9Usd: 490, best: false, sales90d: 6, waitBusinessDays: 70 },
   ],
   market: { trend90dPct: 3, salesByGrade90d: [{ grade: '10', count: 4 }, { grade: '9', count: 9 }], gapRatio10: 4.3, grader: 'PSA' },
   checklist: ['Surface scratches across the moon', 'Top-edge silvering', 'Centering against the left border'],

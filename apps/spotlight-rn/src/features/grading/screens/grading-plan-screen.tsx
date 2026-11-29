@@ -38,7 +38,7 @@ import {
   rememberGradingPlanJob,
   rememberedGradingPlanJob,
 } from '@/features/grading/grading-plan-jobs';
-import { useGradingPrefer } from '@/features/grading/grading-prefer-store';
+import { DEFAULT_GRADING_PREFER, setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
 import type { GradingPlanSource } from '@/features/grading/screens/grading-card-screen';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -111,20 +111,51 @@ function GradingProgress({ rawCardCount }: { rawCardCount: number | null | undef
   return <AssistantThinkingIndicator label={lines[step]} testID="grading-plan-progress" />;
 }
 
-/** "+$310 at a 9" — the net at the row's break-even grade. */
-export function rowNetLine(row: CollectionGradingPlanRow): { text: string; positive: boolean } | null {
-  const grade = row.breakEvenGrade;
-  const net = grade === '9' ? row.netAt9Usd : grade === '10' ? row.netAt10Usd : row.netAt9Usd ?? row.netAt10Usd;
+export type RowHeadline = {
+  /** The one big number: the gain for GRADE rows, the raw price for SELL RAW rows. */
+  value: string;
+  kind: 'gain' | 'loss' | 'raw';
+  caption: string | null;
+};
+
+/**
+ * GRADE: "+$310" / "if it's a PSA 9" (the net at the break-even grade).
+ * SELL RAW: "$48" / "grading loses $26" (the loss at a 9).
+ */
+export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
+  if (row.action === 'sell_raw') {
+    if (row.rawPriceUsd == null) {
+      return null;
+    }
+    const loss = row.netAt9Usd != null && row.netAt9Usd < 0 ? row.netAt9Usd : null;
+    return { value: usd(row.rawPriceUsd), kind: 'raw', caption: loss != null ? `grading loses ${usd(-loss)}` : null };
+  }
+  if (row.action === 'skip') {
+    return null;
+  }
+  const grade = row.breakEvenGrade === '9' || row.breakEvenGrade === '10'
+    ? row.breakEvenGrade
+    : row.netAt9Usd != null ? '9' : '10';
+  const net = grade === '9' ? row.netAt9Usd : row.netAt10Usd;
   if (net == null) {
     return null;
   }
-  const at = grade === '9' || grade === '10' ? grade : row.netAt9Usd != null ? '9' : '10';
-  return { text: `${signedUsd(net)} at a ${at}`, positive: net >= 0 };
+  return {
+    value: signedUsd(net),
+    kind: net >= 0 ? 'gain' : 'loss',
+    caption: `if it's a ${row.grader ? `${row.grader} ` : ''}${grade}`,
+  };
 }
 
 function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () => void }) {
   const theme = useSpotlightTheme();
-  const net = row.action === 'skip' ? null : rowNetLine(row);
+  const headline = rowHeadline(row);
+  const headlineColor = headline?.kind === 'gain'
+    ? theme.colors.green500
+    : headline?.kind === 'loss' ? theme.colors.red500 : theme.colors.gray900;
+  const captionColor = headline?.kind === 'raw' ? theme.colors.red500 : theme.colors.gray600;
+  // SELL RAW rows already lead with the raw price.
+  const rawLine = row.rawPriceUsd != null && headline?.kind !== 'raw' ? `Raw ${usd(row.rawPriceUsd)}` : null;
   return (
     <Pressable
       accessibilityRole="button"
@@ -132,35 +163,40 @@ function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () 
       style={({ pressed }) => [styles.row, { borderBottomColor: theme.colors.gray200, opacity: pressed ? 0.7 : 1 }]}
       testID={`grading-plan-row-${row.cardId}`}
     >
-      <CardThumbnail size="md" source={row.imageUrl ? { uri: row.imageUrl } : null} />
+      <CardThumbnail size="lg" source={row.imageUrl ? { uri: row.imageUrl } : null} />
       <View style={styles.rowCopy}>
-        <Text numberOfLines={1} style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>{row.name}</Text>
+        <Text numberOfLines={2} style={[theme.typography.titleSmall, { color: theme.colors.gray900 }]}>{row.name}</Text>
         <Text numberOfLines={1} style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-          {[row.setName, row.number ? `#${row.number.replace(/^#/, '')}` : null, row.grader].filter(Boolean).join(' · ')}
+          {[row.setName, row.number ? `#${row.number.replace(/^#/, '')}` : null].filter(Boolean).join(' · ')}
         </Text>
-        {row.reason ? (
-          <Text numberOfLines={2} style={[theme.typography.caption, { color: theme.colors.gray700 }]}>{row.reason}</Text>
+        {rawLine ? (
+          <Text
+            style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]}
+            testID={`grading-plan-row-${row.cardId}-raw`}
+          >
+            {rawLine}
+          </Text>
         ) : null}
-        {row.alternativeLine ? (
+      </View>
+      {headline ? (
+        <View style={styles.rowRight}>
           <Text
             numberOfLines={1}
-            style={[theme.typography.overline, { color: theme.colors.gray600 }]}
-            testID={`grading-plan-row-${row.cardId}-alternative`}
+            style={[theme.typography.titleLarge, { color: headlineColor }]}
+            testID={`grading-plan-row-${row.cardId}-value`}
           >
-            {row.alternativeLine}
+            {headline.value}
           </Text>
-        ) : null}
-      </View>
-      <View style={styles.rowRight}>
-        {row.rawPriceUsd != null ? (
-          <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{usd(row.rawPriceUsd)}</Text>
-        ) : null}
-        {net ? (
-          <Text style={[theme.typography.caption, { color: net.positive ? theme.colors.green500 : theme.colors.red500 }]}>
-            {net.text}
-          </Text>
-        ) : null}
-      </View>
+          {headline.caption ? (
+            <Text
+              style={[theme.typography.overline, { color: captionColor }]}
+              testID={`grading-plan-row-${row.cardId}-caption`}
+            >
+              {headline.caption}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -173,13 +209,13 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const [filter, setFilter] = useState<GradingAction>('grade');
   const requestRef = useRef(0);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [prefer, setPrefer, preferLoaded] = useGradingPrefer();
+  // Every open starts on PSA; Best Value Grader is a per-visit choice.
+  const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
+  useEffect(() => {
+    setPlanGradingPrefer(prefer);
+  }, [prefer]);
 
   const load = useCallback(() => {
-    // Wait for the stored switch so a saved "Best value" doesn't cost a PSA run first.
-    if (!preferLoaded) {
-      return;
-    }
     const request = ++requestRef.current;
     const live = () => request === requestRef.current;
     if (pollTimerRef.current) {
@@ -277,7 +313,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
         setState({ kind: 'error' });
       }
     });
-  }, [markUnsupported, prefer, preferLoaded, sessionOwnerKey, spotlightRepository]);
+  }, [markUnsupported, prefer, sessionOwnerKey, spotlightRepository]);
 
   useEffect(() => {
     load();
@@ -316,7 +352,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     }
     capturePostHogEvent(AnalyticsEvent.gradingGraderPrefChanged, { prefer: next });
     setPrefer(next);
-  }, [prefer, setPrefer]);
+  }, [prefer]);
 
   return (
     <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title="Plan my grading">
@@ -403,11 +439,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: borderWidths.ruleSnapped,
     flexDirection: 'row',
     gap: spacing.sm,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.md,
   },
   rowCopy: {
     flex: 1,
-    gap: spacing.xxxs,
+    gap: spacing.xxs,
   },
   rowRight: {
     alignItems: 'flex-end',

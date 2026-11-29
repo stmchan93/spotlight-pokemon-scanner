@@ -1,10 +1,10 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { keepMoneyTogether } from '@/features/grading/grading-format';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
 import {
   MockSpotlightRepository,
+  mockCardGradingPlanGrade,
   mockCollectionGradingPlan,
   mockCollectionGradingPlanBestValue,
   type CollectionGradingPlan,
@@ -19,7 +19,7 @@ import {
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
-import { gradingPreferStorageKey, resetGradingPreferForTests } from '@/features/grading/grading-prefer-store';
+import { setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -30,13 +30,6 @@ jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn()
 jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
 
 const push = jest.fn();
-
-// On-device storage, so the plan's switch persists across mounts like a device would.
-let mockStorage: Record<string, string> = {};
-jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) => mockStorage[key] ?? null);
-jest.spyOn(AsyncStorage, 'setItem').mockImplementation(async (key: string, value: string) => {
-  mockStorage[key] = value;
-});
 
 /** The stock mock with the grading agent on, behind the test wrapper. */
 function gradingRepository(overrides: Partial<SpotlightRepository> = {}) {
@@ -97,8 +90,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mockStorage = {};
-  resetGradingPreferForTests();
+  setPlanGradingPrefer('psa');
   resetGradingPlanAvailability();
   resetGradingPlanJobs();
   clearGradingAnalysisCache();
@@ -111,9 +103,14 @@ describe('GradingCardScreen', () => {
 
     expect(await screen.findByText('Grade it at PSA')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-card-stats')).toHaveTextContent(/Needs 9\+/);
-    expect(screen.queryByTestId('grading-plan-card-facts')).toBeNull();
-    fireEvent.press(screen.getByTestId('grading-plan-card-facts-toggle'));
-    expect(screen.getByTestId('grading-plan-card-facts')).toBeTruthy();
+    // The math is on screen without a tap, in place of the facts toggle.
+    expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('PSA 9 sells for$1,500');
+    expect(screen.getByTestId('grading-plan-card-math-raw')).toHaveTextContent('Selling it raw instead−$1,120');
+    expect(screen.getByTestId('grading-plan-card-math-fee')).toHaveTextContent('Grading fee (Standard)−$60');
+    // $1,500 − $1,120 − $60 − $10 = +$310: the lines add up to the server's net.
+    expect(screen.getByTestId('grading-plan-card-math-shipping')).toHaveTextContent('Shipping−$10');
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$310');
+    expect(screen.queryByTestId('grading-plan-card-facts-toggle')).toBeNull();
     expect(screen.getByTestId('grading-plan-card-outcome-10-net')).toHaveTextContent('+$2,300');
     expect(screen.getByTestId('grading-plan-card-outcome-8-net')).toHaveTextContent('−$210');
     // PSA wins outright: no hint, no fallback note.
@@ -142,6 +139,18 @@ describe('GradingCardScreen', () => {
     expect(await screen.findByText('Sell it raw')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-card-stats')).toHaveTextContent(/Needs 10/);
     expect(screen.getByTestId('grading-plan-card-fallback')).toHaveTextContent('No PSA prices for this card — showing CGC');
+    expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('CGC 9 sells for$52');
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You lose−$26');
+  });
+
+  it('keeps the facts toggle when there is no math to show', async () => {
+    const { repository } = gradingRepository({
+      getCardGradingPlan: async () => ({ ...mockCardGradingPlanGrade, outcomes: [] }),
+    });
+    renderCard(repository);
+    fireEvent.press(await screen.findByTestId('grading-plan-card-facts-toggle'));
+    expect(screen.getByTestId('grading-plan-card-facts')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-card-math')).toBeNull();
   });
 
   it('shows the alternative hint; tapping it opens Compare graders', async () => {
@@ -160,8 +169,15 @@ describe('GradingCardScreen', () => {
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'card' });
   });
 
+  it('starts on PSA when opened from a fresh plan', async () => {
+    const { repository, spies } = gradingRepository();
+    renderCard(repository, 'swsh7-215', 'collection');
+    expect(await screen.findByText('Grade it at PSA')).toBeTruthy();
+    expect(spies.getCardGradingPlan).toHaveBeenCalledWith({ cardId: 'swsh7-215', variant: null });
+  });
+
   it('follows the plan switch when opened from the plan', async () => {
-    mockStorage[gradingPreferStorageKey('anonymous')] = 'best';
+    setPlanGradingPrefer('best');
     const { repository, spies } = gradingRepository();
     renderCard(repository, 'swsh7-215', 'collection');
     expect(await screen.findByText('Grade it at CGC')).toBeTruthy();
@@ -275,7 +291,6 @@ describe('GradingPlanScreen', () => {
     const { repository } = gradingRepository({ getCollectionGradingPlan });
     const { onOpenCard } = renderPlan(repository);
     expect(screen.getByText('Checking 87 cards · 5 graders…')).toBeTruthy();
-    // The fetch waits for the stored switch.
     await waitFor(() => expect(getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'psa' }));
 
     await act(async () => resolve(mockCollectionGradingPlan));
@@ -328,13 +343,22 @@ describe('GradingPlanScreen', () => {
     expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
   });
 
-  it('shows a row\'s alternative line in PSA mode', async () => {
+  it('leads each row with one value: the gain for GRADE, the raw price for SELL RAW', async () => {
     renderPlan(gradingRepository().repository);
-    expect(await screen.findByTestId('grading-plan-row-swsh7-215-alternative')).toHaveTextContent('CGC: +$180 more, back ~6 weeks sooner');
-    expect(screen.queryByTestId('grading-plan-row-sv2-232-alternative')).toBeNull();
+    expect(await screen.findByTestId('grading-plan-row-swsh7-215-value')).toHaveTextContent('+$310');
+    expect(screen.getByTestId('grading-plan-row-swsh7-215-caption')).toHaveTextContent("if it's a PSA 9");
+    expect(screen.getByTestId('grading-plan-row-swsh7-215-raw')).toHaveTextContent('Raw $420');
+    // The AI reason and the alternative line live on the card's own screen now.
+    expect(screen.queryByText('PSA 9s sell steadily above raw.')).toBeNull();
+    expect(screen.queryByText('CGC: +$180 more, back ~6 weeks sooner')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
+    expect(screen.getByTestId('grading-plan-row-sm7-1-value')).toHaveTextContent('$48');
+    expect(screen.getByTestId('grading-plan-row-sm7-1-caption')).toHaveTextContent('grading loses $26');
+    expect(screen.queryByTestId('grading-plan-row-sm7-1-raw')).toBeNull();
   });
 
-  it('switches to Best value: refetches with prefer, remembers it, and logs it', async () => {
+  it('switches to Best value: refetches with prefer and logs it', async () => {
     const { repository, spies } = gradingRepository();
     renderPlan(repository);
     expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(/^4 cards worth grading at PSA/);
@@ -344,19 +368,23 @@ describe('GradingPlanScreen', () => {
     fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
     await waitFor(() => expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlanBestValue.headline)));
     expect(spies.getCollectionGradingPlan).toHaveBeenLastCalledWith({ prefer: 'best' });
-    expect(screen.queryByTestId('grading-plan-row-swsh7-215-alternative')).toBeNull();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_grader_pref_changed', { prefer: 'best' });
-    expect(mockStorage[gradingPreferStorageKey('anonymous')]).toBe('best');
   });
 
-  it('opens with the remembered switch, fetching once', async () => {
-    mockStorage[gradingPreferStorageKey('anonymous')] = 'best';
-    const { repository, spies } = gradingRepository();
-    renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlanBestValue.headline));
-    expect(spies.getCollectionGradingPlan).toHaveBeenCalledTimes(1);
-    expect(spies.getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'best' });
-    expect(screen.getByTestId('grading-plan-prefer-best').props.accessibilityState).toMatchObject({ selected: true });
+  it('always reopens on PSA, even after Best Value Grader last time', async () => {
+    const first = gradingRepository();
+    renderPlan(first.repository);
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(/^4 cards worth grading at PSA/);
+    fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
+    await waitFor(() => expect(first.spies.getCollectionGradingPlan).toHaveBeenLastCalledWith({ prefer: 'best' }));
+    screen.unmount();
+
+    const second = gradingRepository();
+    renderPlan(second.repository);
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(/^4 cards worth grading at PSA/);
+    expect(second.spies.getCollectionGradingPlan).toHaveBeenCalledTimes(1);
+    expect(second.spies.getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'psa' });
+    expect(screen.getByTestId('grading-plan-prefer-psa').props.accessibilityState).toMatchObject({ selected: true });
   });
 
   it('falls back to group lengths without a summary (older server)', async () => {

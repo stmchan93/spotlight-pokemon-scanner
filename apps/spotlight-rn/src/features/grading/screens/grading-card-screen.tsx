@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import type { CardGame, CardGradingPlan } from '@spotlight/api-client';
+import type { CardGame, CardGradingPlan, GradingPrefer } from '@spotlight/api-client';
 import { CardThumbnail, StateCard, Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
 import { usd } from '@/features/grading/grading-format';
-import { useGradingPrefer } from '@/features/grading/grading-prefer-store';
+import { planGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -87,16 +87,11 @@ export function GradingCardScreen({
   const { spotlightRepository } = useAppServices();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const requestRef = useRef(0);
-  // From the plan, the card follows the plan's switch; elsewhere the server default (PSA).
+  // PSA first. From the plan, the card matches the plan's switch as it stood when tapped.
   const fromPlan = source === 'collection';
-  const [storedPrefer, , preferLoaded] = useGradingPrefer();
-  const prefer = fromPlan && storedPrefer === 'best' ? 'best' : undefined;
-  const ready = !fromPlan || preferLoaded;
+  const [prefer] = useState<GradingPrefer | undefined>(() => (fromPlan && planGradingPrefer() === 'best' ? 'best' : undefined));
 
   const load = useCallback(() => {
-    if (!ready) {
-      return;
-    }
     const request = ++requestRef.current;
     setState({ kind: 'loading' });
     spotlightRepository
@@ -111,7 +106,7 @@ export function GradingCardScreen({
           setState({ kind: 'error' });
         }
       });
-  }, [cardId, prefer, ready, spotlightRepository, variant]);
+  }, [cardId, prefer, spotlightRepository, variant]);
 
   useEffect(() => {
     load();

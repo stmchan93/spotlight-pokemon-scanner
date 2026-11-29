@@ -1,5 +1,7 @@
 import {
   mockCardGradingPlanAlternative,
+  mockCardGradingPlanGrade,
+  mockCardGradingPlanSellRaw,
   mockCollectionGradingPlan,
   mockCollectionGradingPlanBestValue,
 } from '../../../../../packages/api-client/src/spotlight/grading-plan-mock-data';
@@ -10,7 +12,8 @@ import {
   planCounts,
   planHeadline,
 } from '@/features/grading/grading-format';
-import { progressLine, rowNetLine } from '@/features/grading/screens/grading-plan-screen';
+import { gradingMath } from '@/features/grading/components/grading-plan-card-view';
+import { progressLine, rowHeadline } from '@/features/grading/screens/grading-plan-screen';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
 
@@ -31,9 +34,16 @@ describe('plan helpers', () => {
     expect(planHeadline({ ...nothing, checkedCount: 0 })).toBe('No raw cards to check yet.');
   });
 
-  it('shows the net at the break-even grade', () => {
-    expect(rowNetLine(mockCollectionGradingPlan.groups.grade[0])).toEqual({ text: '+$120 at a 9', positive: true });
-    expect(rowNetLine(mockCollectionGradingPlan.groups.sell_raw[1])).toEqual({ text: '+$42 at a 10', positive: true });
+  it('leads a GRADE row with the gain at the break-even grade', () => {
+    expect(rowHeadline(mockCollectionGradingPlan.groups.grade[0])).toEqual({ value: '+$120', kind: 'gain', caption: "if it's a PSA 9" });
+    expect(rowHeadline({ ...mockCollectionGradingPlan.groups.grade[0], grader: null, breakEvenGrade: '10' }))
+      .toEqual({ value: '+$2,010', kind: 'gain', caption: "if it's a 10" });
+  });
+
+  it('leads a SELL RAW row with the raw price and what grading loses at a 9', () => {
+    expect(rowHeadline(mockCollectionGradingPlan.groups.sell_raw[1])).toEqual({ value: '$48', kind: 'raw', caption: 'grading loses $26' });
+    expect(rowHeadline(mockCollectionGradingPlan.groups.sell_raw[0])).toEqual({ value: '$22', kind: 'raw', caption: 'grading loses $4.00' });
+    expect(rowHeadline({ ...mockCollectionGradingPlan.groups.sell_raw[0], rawPriceUsd: null })).toBeNull();
   });
 
   it('caps the progress count at 1000', () => {
@@ -73,5 +83,42 @@ describe('v1.1 PSA-first helpers', () => {
   it('mock numbers add up: headline = Σ GRADE nets at a 9 − shipping', () => {
     const nets = mockCollectionGradingPlan.groups.grade.reduce((sum, row) => sum + (row.netAt9Usd ?? 0), 0);
     expect(nets - 25).toBe(mockCollectionGradingPlan.summary?.expectedProfitUsd);
+  });
+});
+
+describe('grading math', () => {
+  it('shows the working at the break-even grade for the verdict grader', () => {
+    const withShipping = {
+      ...mockCardGradingPlanGrade,
+      graders: mockCardGradingPlanGrade.graders.map((item) => ({ ...item, shippingUsd: item.best ? 10.01 : null })),
+    };
+    expect(gradingMath(withShipping)).toEqual({
+      grade: '9',
+      netUsd: 310,
+      lines: [
+        { key: 'graded', label: 'PSA 9 sells for', value: '$1,500' },
+        { key: 'raw', label: 'Selling it raw instead', value: '−$1,120' },
+        { key: 'fee', label: 'Grading fee (Standard)', value: '−$60' },
+        { key: 'shipping', label: 'Shipping', value: '−$10' },
+      ],
+    });
+  });
+
+  it('leaves out shipping when the payload lacks it, and shows the losing 9 for SELL RAW', () => {
+    // An older server sends no shipping split: that line is left out, not guessed.
+    const noShipping = {
+      ...mockCardGradingPlanSellRaw,
+      graders: mockCardGradingPlanSellRaw.graders.map(({ shippingUsd: _shipping, ...grader }) => grader),
+    };
+    const math = gradingMath(noShipping);
+    expect(math?.grade).toBe('9');
+    expect(math?.netUsd).toBe(-26);
+    expect(math?.lines.map((line) => line.key)).toEqual(['graded', 'raw', 'fee']);
+    expect(gradingMath(mockCardGradingPlanSellRaw)?.lines.map((line) => line.key)).toEqual(['graded', 'raw', 'fee', 'shipping']);
+    expect(math?.lines[0].label).toBe('CGC 9 sells for');
+  });
+
+  it('has nothing to show without outcomes', () => {
+    expect(gradingMath({ ...mockCardGradingPlanGrade, outcomes: [] })).toBeNull();
   });
 });

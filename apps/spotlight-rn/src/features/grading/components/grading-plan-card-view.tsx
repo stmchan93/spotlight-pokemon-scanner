@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { IconBulb, IconStarFilled } from '@tabler/icons-react-native';
 
-import type { CardGradingPlan, GradingAction } from '@spotlight/api-client';
+import type { CardGradingPlan, CardGradingPlanOutcome, GradingAction } from '@spotlight/api-client';
 import {
   Button,
   Checkbox,
@@ -41,7 +41,18 @@ function useActionTone(action: GradingAction) {
   }
 }
 
-function Verdict({ plan, onAlternativePress, testID }: { plan: CardGradingPlan; onAlternativePress: () => void; testID: string }) {
+function Verdict({
+  plan,
+  showFactsToggle,
+  onAlternativePress,
+  testID,
+}: {
+  plan: CardGradingPlan;
+  /** Off when the math panel already shows the working. */
+  showFactsToggle: boolean;
+  onAlternativePress: () => void;
+  testID: string;
+}) {
   const theme = useSpotlightTheme();
   const tone = useActionTone(plan.verdict.action);
   const [showFacts, setShowFacts] = useState(false);
@@ -92,7 +103,7 @@ function Verdict({ plan, onAlternativePress, testID }: { plan: CardGradingPlan; 
           <Text style={[theme.typography.captionMedium, styles.hintText, { color: theme.colors.gray900 }]}>{hint}</Text>
         </Pressable>
       ) : null}
-      {verdict.facts.length > 0 ? (
+      {showFactsToggle && verdict.facts.length > 0 ? (
         showFacts ? (
           <View style={styles.facts} testID={`${testID}-facts`}>
             {verdict.facts.map((fact) => (
@@ -105,6 +116,71 @@ function Verdict({ plan, onAlternativePress, testID }: { plan: CardGradingPlan; 
           </Pressable>
         )
       ) : null}
+    </View>
+  );
+}
+
+/** The grade the math is shown at: where the verdict turns for GRADE, the 9 that loses for SELL RAW. */
+export function mathOutcome(plan: CardGradingPlan): CardGradingPlanOutcome | null {
+  const { outcomes, verdict } = plan;
+  const at = (grade: string | null | undefined) => (grade ? outcomes.find((item) => item.grade === grade) : undefined);
+  const pick = verdict.action === 'sell_raw'
+    ? at('9')
+    : verdict.action === 'skip' ? undefined : at(verdict.breakEvenGrade) ?? at('9');
+  return pick ?? outcomes[0] ?? null;
+}
+
+export type GradingMathLine = { key: 'graded' | 'raw' | 'fee' | 'shipping'; label: string; value: string };
+
+/** Receipt lines for the verdict's grader; a line whose number the payload lacks is left out. */
+export function gradingMath(plan: CardGradingPlan): { grade: string; lines: GradingMathLine[]; netUsd: number } | null {
+  const outcome = mathOutcome(plan);
+  if (!outcome) {
+    return null;
+  }
+  const entry = plan.graders.find((item) => item.best)
+    ?? plan.graders.find((item) => item.grader === plan.verdict.grader);
+  const grader = entry?.grader ?? plan.verdict.grader;
+  const lines: GradingMathLine[] = [
+    { key: 'graded', label: `${grader ? `${grader} ` : ''}${outcome.grade} sells for`, value: usd(outcome.priceUsd) },
+    { key: 'raw', label: 'Selling it raw instead', value: `−${usd(plan.rawPriceUsd)}` },
+  ];
+  if (entry) {
+    lines.push({ key: 'fee', label: `Grading fee (${entry.tierLabel})`, value: `−${usd(entry.feeUsd)}` });
+  }
+  if (entry?.shippingUsd != null) {
+    lines.push({ key: 'shipping', label: 'Shipping', value: `−${usd(entry.shippingUsd)}` });
+  }
+  return { grade: outcome.grade, lines, netUsd: outcome.netUsd };
+}
+
+function GradingMath({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
+  const theme = useSpotlightTheme();
+  const math = gradingMath(plan);
+  if (!math) {
+    return null;
+  }
+  const positive = math.netUsd >= 0;
+  return (
+    <View style={styles.section} testID={`${testID}-math`}>
+      <SectionHeader size="compact" title="How we got this" />
+      <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]}>
+        {math.lines.map((line) => (
+          <View key={line.key} style={styles.receiptRow} testID={`${testID}-math-${line.key}`}>
+            <Text style={[theme.typography.body, styles.receiptLabel, { color: theme.colors.gray900 }]}>{line.label}</Text>
+            <Text style={[theme.typography.body, { color: theme.colors.gray900 }]}>{line.value}</Text>
+          </View>
+        ))}
+        <View style={[styles.receiptRule, { backgroundColor: theme.colors.gray200 }]} />
+        <View style={styles.receiptRow} testID={`${testID}-math-total`}>
+          <Text style={[theme.typography.label, styles.receiptLabel, { color: theme.colors.gray900 }]}>
+            {positive ? 'You make' : 'You lose'}
+          </Text>
+          <Text style={[theme.typography.label, { color: positive ? theme.colors.green500 : theme.colors.red500 }]}>
+            {signedUsd(math.netUsd)}
+          </Text>
+        </View>
+      </View>
     </View>
   );
 }
@@ -290,6 +366,7 @@ export function GradingPlanCardView({
 }: GradingPlanCardViewProps) {
   const theme = useSpotlightTheme();
   const feesAsOf = shortDate(plan.feesAsOf);
+  const hasMath = gradingMath(plan) != null;
   const [compareOpen, setCompareOpen] = useState(false);
   const openCompare = () => {
     if (!compareOpen) {
@@ -315,7 +392,8 @@ export function GradingPlanCardView({
   };
   return (
     <View style={styles.root} testID={testID}>
-      <Verdict onAlternativePress={onAlternativePress} plan={plan} testID={testID} />
+      <Verdict onAlternativePress={onAlternativePress} plan={plan} showFactsToggle={!hasMath} testID={testID} />
+      <GradingMath plan={plan} testID={testID} />
       {plan.outcomes.length > 0 ? <OutcomeBars plan={plan} testID={testID} /> : null}
       <CompareGraders onToggle={toggleCompare} open={compareOpen} plan={plan} testID={testID} />
       <Market plan={plan} testID={testID} />
@@ -410,6 +488,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.xxxs,
+  },
+  receipt: {
+    borderCurve: 'continuous',
+    borderRadius: radii.sm,
+    gap: spacing.xxs,
+    padding: spacing.sm,
+  },
+  receiptLabel: {
+    flex: 1,
+  },
+  receiptRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  receiptRule: {
+    height: borderWidths.ruleSnapped,
   },
   root: {
     gap: spacing.lg,
