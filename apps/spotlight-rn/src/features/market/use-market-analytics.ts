@@ -32,7 +32,7 @@ export type UseMarketAnalyticsResult = {
   refresh: () => Promise<void>;
 };
 
-export function useMarketAnalytics(game: CardGame, window: MarketWindow): UseMarketAnalyticsResult {
+export function useMarketAnalytics(game: CardGame, window: MarketWindow, enabled = true): UseMarketAnalyticsResult {
   const { spotlightRepository } = useAppServices();
   const key = keyOf(game, window);
   const [, setVersion] = useState(0);
@@ -76,8 +76,10 @@ export function useMarketAnalytics(game: CardGame, window: MarketWindow): UseMar
   }, [game, key, spotlightRepository, window]);
 
   useEffect(() => {
-    void load(false);
-  }, [load]);
+    if (enabled) {
+      void load(false);
+    }
+  }, [enabled, load]);
 
   const refresh = useCallback(() => load(true), [load]);
   const data = cache.get(key)?.data ?? null;

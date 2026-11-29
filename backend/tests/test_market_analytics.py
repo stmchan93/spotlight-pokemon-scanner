@@ -350,6 +350,231 @@ class CardMoversTests(MarketAnalyticsFixture):
         self.assertIsNone(market_analytics.your_movers(self.connection, None, "pokemon"))
 
 
+class CardTrendsAndSetsTests(MarketAnalyticsFixture):
+    def test_card_trends_store_every_window_with_mover_guardrails(self) -> None:
+        self._card("long")
+        self._path("long", [(400, 30.0), (365, 30.0), (90, 20.0), (30, 40.0), (7, 50.0), (0, 60.0)])
+        self._card("cheap-then")  # under $5 a year ago: only the shorter windows count
+        self._path("cheap-then", [(400, 2.0), (365, 2.0), (90, 10.0), (0, 12.0)])
+        self._card("bulk", rarity="Common", supertype="Trainer")
+        self._path("bulk", [(400, 10.0), (0, 20.0)])
+        self.connection.commit()
+        market_analytics.refresh_market_analytics(self.connection, today=TODAY)
+        rows = {
+            (r[0], r[1]): (r[2], r[3], r[4])
+            for r in self.connection.execute(
+                "SELECT card_id, window_days, change_pct, price_usd, then_price_usd FROM market_card_trends"
+            )
+        }
+        self.assertEqual(sorted(k for k in rows if k[0] == "long"), [("long", 7), ("long", 30), ("long", 90), ("long", 365)])
+        self.assertEqual(rows[("long", 30)], (50.0, 60.0, 40.0))
+        self.assertEqual(rows[("long", 90)], (200.0, 60.0, 20.0))
+        self.assertNotIn(("cheap-then", 365), rows)
+        self.assertIn(("cheap-then", 90), rows)
+        self.assertFalse(any(k[0] == "bulk" for k in rows))
+
+    def test_old_card_keyed_trends_table_is_rebuilt(self) -> None:
+        self.connection.execute(
+            "CREATE TABLE market_card_trends (card_id TEXT PRIMARY KEY, game TEXT NOT NULL, window_days INTEGER NOT NULL, "
+            "change_pct REAL NOT NULL, price_usd REAL NOT NULL, then_price_usd REAL NOT NULL)"
+        )
+        self.connection.execute("INSERT INTO market_card_trends VALUES ('x', 'pokemon', 30, 1, 10, 9)")
+        market_analytics.ensure_schema(self.connection)
+        pk = [r[1] for r in sorted(self.connection.execute("PRAGMA table_info(market_card_trends)"), key=lambda r: r[5]) if r[5]]
+        self.assertEqual(pk, ["card_id", "window_days"])
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM market_card_trends").fetchone()[0], 0)
+        market_analytics.ensure_schema(self.connection)  # idempotent on the new shape
+        self.connection.execute("INSERT INTO market_card_trends VALUES ('x', 7, 'pokemon', 1, 10, 9, 'main_raw', 'Holofoil')")
+        market_analytics.ensure_schema(self.connection)
+        self.assertEqual(self.connection.execute("SELECT COUNT(*) FROM market_card_trends").fetchone()[0], 1)
+
+    def test_sets_rising_and_falling_rank_every_gated_set_up_to_20(self) -> None:
+        for i in range(25):
+            self._set_index(f"up{i:02d}", 3.0 + i)
+            self._set_index(f"dn{i:02d}", -3.0 - i)
+        self.connection.commit()
+        rising, falling = market_analytics._sets_rising_falling(self.connection, "pokemon", 30, {})
+        self.assertEqual(len(rising), market_analytics.SETS_EACH)
+        self.assertEqual(len(falling), market_analytics.SETS_EACH)
+        self.assertEqual(rising[0]["setId"], "up24")
+        self.assertEqual(rising[-1]["setId"], "up05")
+        self.assertEqual([t["changePct"] for t in falling[:2]], [-27.0, -26.0])
+        self.assertEqual(set(rising[0]), {"setId", "name", "logoUrl", "game", "changePct"})
+
+
+class SetPerformanceTests(MarketAnalyticsFixture):
+    def _set(self) -> None:
+        self.connection.execute(
+            "INSERT INTO expansions (id, game, name, logo_url, created_at, updated_at) "
+            "VALUES ('sv8', 'pokemon', 'Surging Sparks', 'https://logo/sv8.png', ?, ?)",
+            (utc_now(), utc_now()),
+        )
+        self._card("a", set_id="sv8")
+        self._path("a", [(100, 100.0), (90, 100.0), (0, 150.0)])  # +50%
+        self._card("b", set_id="sv8")
+        self._path("b", [(100, 50.0), (90, 50.0), (0, 40.0)])  # -20%
+        self._card("c", set_id="sv8")
+        self._path("c", [(100, 20.0), (90, 20.0), (0, 22.0)])  # +10%
+        self._card("d", set_id="sv8")
+        self._path("d", [(100, 30.0), (90, 30.0), (0, 30.0)])  # flat
+        self._card("e", set_id="sv8")
+        self._path("e", [(100, 10.0), (90, 10.0), (0, 11.0)])  # +10%
+        self._card("new", set_id="sv8")  # listed mid-window: valued now, not in the basket
+        self._path("new", [(20, 500.0), (0, 500.0)])
+        self._card("penny", set_id="sv8")  # under $5: in the basket, not in % ranks
+        self._path("penny", [(100, 1.0), (90, 1.0), (0, 3.0)])
+        self._card("box", set_id="sv8", supertype="Sealed")  # sealed: not a single
+        self._path("box", [(100, 100.0), (0, 200.0)])
+        self._card("other", set_id="sv1")
+        self._path("other", [(100, 100.0), (0, 1.0)])
+        self.connection.commit()
+
+    def test_full_set_series_basket_typical_and_movers(self) -> None:
+        self._set()
+        payload = market_analytics.set_performance(self.connection, "sv8", "90d", today=TODAY)
+        self.assertEqual(
+            {k: payload[k] for k in ("setId", "game", "window", "windowLabel", "asOf", "cardCount", "pricedCardCount")},
+            {"setId": "sv8", "game": "pokemon", "window": "90d", "windowLabel": "past 90 days", "asOf": _d(0),
+             "cardCount": 7, "pricedCardCount": 7},
+        )
+        self.assertEqual((payload["name"], payload["logoUrl"]), ("Surging Sparks", "https://logo/sv8.png"))
+        self.assertEqual(payload["fullSetValueUsd"], 756.0)  # every priced single, the new card included
+        basket_then, basket_now = 211.0, 256.0  # a+b+c+d+e+penny
+        self.assertAlmostEqual(payload["fullSetChangePct"], round((basket_now - basket_then) / basket_then * 100, 2))
+        series = payload["series"]
+        self.assertLessEqual(len(series), market_analytics.SET_PERF_SERIES_POINTS)
+        self.assertEqual(series[0], {"date": _d(90), "valueUsd": basket_then})
+        self.assertEqual(series[-1], {"date": _d(0), "valueUsd": basket_now})
+        self.assertEqual([p["date"] for p in series], sorted(p["date"] for p in series))
+        # Median of a +50, b -20, c +10, d 0, e +10 (penny under $5 is out).
+        self.assertEqual(payload["typicalChangePct"], 10.0)
+        self.assertEqual([m["cardId"] for m in payload["risers"]], ["a", "c", "e"])
+        self.assertEqual([m["cardId"] for m in payload["fallers"]], ["b"])
+        self.assertEqual(
+            set(payload["risers"][0]),
+            {"cardId", "name", "setName", "number", "imageUrl", "game", "variant", "priceUsd", "thenPriceUsd",
+             "changePct", "changeUsd"},
+        )
+
+    def test_short_window_unknown_set_and_too_few_moves(self) -> None:
+        self._set()
+        week = market_analytics.set_performance(self.connection, "sv8", "7d", today=TODAY)
+        self.assertEqual(week["series"][-1]["valueUsd"], 756.0)  # the new card was priced a week ago too
+        self.assertIsNone(market_analytics.set_performance(self.connection, "nope", "30d", today=TODAY))
+        lone = market_analytics.set_performance(self.connection, "sv1", "90d", today=TODAY)
+        self.assertIsNone(lone["typicalChangePct"])
+        self.assertEqual(lone["cardCount"], 1)
+
+    def test_route_and_service_cache(self) -> None:
+        from http import HTTPStatus
+        from server import SpotlightRequestHandler
+
+        self._set()
+        service = SpotlightScanService(self.database_path, REPO_ROOT)
+        self.addCleanup(service.connection.close)
+
+        def get(path: str):
+            handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
+            handler.path = path
+            handler.service = service
+            captured: dict = {}
+
+            def write_json(status, payload) -> None:
+                captured["status"], captured["payload"] = status, payload
+
+            handler._write_json = write_json
+            handler.do_GET()
+            return captured["status"], captured["payload"]
+
+        status, payload = get("/api/v1/market/sets/sv8/performance?window=90d")
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(payload["window"], "90d")
+        self.assertEqual(get("/api/v1/market/sets/sv8/performance")[1]["window"], "30d")
+        self.assertEqual(get("/api/v1/market/sets/nope/performance"), (HTTPStatus.NOT_FOUND, {"error": "not_found"}))
+        self.assertEqual(get("/api/v1/market/sets/sv8/performance?window=2y")[0], HTTPStatus.BAD_REQUEST)
+        with mock.patch.object(market_analytics, "set_performance") as build:
+            service.market_set_performance(set_id="sv8", window="90d")
+            build.assert_not_called()  # same price version: served from the cache
+
+
+class SetStatsV2Tests(MarketAnalyticsFixture):
+    """v2: setsRising/setsFalling carry the /performance full-set stats + spark,
+    and GET /api/v1/market/sets/summary serves the same numbers per set."""
+
+    _set = SetPerformanceTests._set
+
+    def test_rising_and_falling_tiles_carry_full_set_stats(self) -> None:
+        self._set()
+        self._set_index("sv8", 10.0, window_days=90)
+        self._set_index("sv1", -40.0, window_days=90)
+        self._set_index("gone", 5.0, window_days=90)  # no cards, no expansion row: stats stay null
+        payload = self._payload(window_days=90)
+        perf = market_analytics.set_performance(self.connection, "sv8", "90d", today=TODAY)
+        tile = next(t for t in payload["setsRising"] if t["setId"] == "sv8")
+        self.assertEqual(tile["changePct"], 10.0)  # ranking unchanged: the typical card
+        self.assertEqual(
+            {k: tile[k] for k in ("fullSetValueUsd", "fullSetChangeUsd", "fullSetChangePct", "spark")},
+            {k: perf[k] for k in ("fullSetValueUsd", "fullSetChangeUsd", "fullSetChangePct", "spark")},
+        )
+        self.assertEqual(tile["fullSetValueUsd"], 756.0)
+        self.assertEqual(tile["fullSetChangeUsd"], 45.0)  # basket 211 -> 256
+        self.assertLessEqual(len(tile["spark"]), market_analytics.SPARK_POINTS)
+        self.assertEqual((tile["spark"][0], tile["spark"][-1]), (211.0, 256.0))
+        fallen = next(t for t in payload["setsFalling"] if t["setId"] == "sv1")
+        self.assertEqual(fallen["fullSetValueUsd"], 1.0)
+        gone = next(t for t in payload["setsRising"] if t["setId"] == "gone")
+        self.assertEqual(
+            {k: gone[k] for k in ("fullSetValueUsd", "fullSetChangeUsd", "fullSetChangePct", "spark")},
+            {"fullSetValueUsd": None, "fullSetChangeUsd": None, "fullSetChangePct": None, "spark": []},
+        )
+
+    def test_batched_performances_match_one_at_a_time(self) -> None:
+        self._set()
+        both = market_analytics.set_performances(self.connection, ["sv8", "nope", "sv1"], "90d", today=TODAY)
+        self.assertEqual(sorted(both), ["sv1", "sv8"])
+        for set_id in ("sv8", "sv1"):
+            self.assertEqual(both[set_id], market_analytics.set_performance(self.connection, set_id, "90d", today=TODAY))
+
+    def test_summary_route_order_unknown_game_limits_and_cache(self) -> None:
+        from http import HTTPStatus
+        from server import SpotlightRequestHandler
+
+        self._set()
+        service = SpotlightScanService(self.database_path, REPO_ROOT)
+        self.addCleanup(service.connection.close)
+
+        def get(path: str):
+            handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
+            handler.path = path
+            handler.service = service
+            captured: dict = {}
+
+            def write_json(status, payload) -> None:
+                captured["status"], captured["payload"] = status, payload
+
+            handler._write_json = write_json
+            handler.do_GET()
+            return captured["status"], captured["payload"]
+
+        status, body = get("/api/v1/market/sets/summary?game=pokemon&window=90d&ids=sv1,nope,sv8,sv1")
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual([s["setId"] for s in body["sets"]], ["sv1", "sv8"])
+        entry = body["sets"][1]
+        self.assertEqual(set(entry), set(market_analytics.SET_SUMMARY_FIELDS))
+        perf = get("/api/v1/market/sets/sv8/performance?window=90d")[1]
+        self.assertEqual(entry, {k: perf[k] for k in market_analytics.SET_SUMMARY_FIELDS})
+        self.assertEqual(entry["typicalChangePct"], 10.0)
+        self.assertEqual(get("/api/v1/market/sets/summary?game=onepiece&window=90d&ids=sv8")[1]["sets"], [])
+        self.assertEqual(get("/api/v1/market/sets/summary?ids=")[1], {"window": "30d", "sets": []})
+        too_many = ",".join(f"s{i}" for i in range(market_analytics.SET_SUMMARY_MAX_IDS + 1))
+        self.assertEqual(get(f"/api/v1/market/sets/summary?ids={too_many}")[0], HTTPStatus.BAD_REQUEST)
+        self.assertEqual(get("/api/v1/market/sets/summary?ids=sv8&window=2y")[0], HTTPStatus.BAD_REQUEST)
+        self.assertEqual(get("/api/v1/market/sets/summary?ids=sv8&game=mtg")[0], HTTPStatus.BAD_REQUEST)
+        with mock.patch.object(market_analytics, "set_performances") as build:
+            get("/api/v1/market/sets/summary?window=90d&ids=sv8,nope")
+            build.assert_not_called()  # every id (the unknown one too) served from the cache
+
+
 class PricePositionTests(MarketAnalyticsFixture):
     def test_raw_position_over_the_covered_window(self) -> None:
         self._card("pdp")

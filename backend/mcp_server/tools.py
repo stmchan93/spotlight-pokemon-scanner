@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+import sqlite3
 import time
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -86,9 +88,20 @@ ART_PAGE_SIZE = 100
 MAX_HOLDINGS_READ = 1000
 MAX_SIMILAR = 10
 MAX_HISTORY_POINTS = 120
+logger = logging.getLogger("ekalight.mcp.tools")
 
-SEARCH_SORTS = ("relevance", "price_asc", "price_desc", "newest")
+SEARCH_SORTS = ("relevance", "price_asc", "price_desc", "newest", "change_desc", "change_asc", "change_movers")
 PRICE_SORTS = ("price_asc", "price_desc")
+# Rankings by % change over a window (market_analytics' market_card_trends:
+# >= $5 at both ends, collectible, JP on TCGplayer only). desc = gainers only,
+# asc = losers only.
+# change_movers: every card with a move, biggest gain first, biggest loss last (Market search).
+CHANGE_SORTS = ("change_desc", "change_asc", "change_movers")
+CHANGE_WINDOWS = {"7d": 7, "30d": 30, "90d": 90, "1y": 365}
+DEFAULT_CHANGE_WINDOW = "30d"
+MAX_RANKING_COUNT = 100
+CARD_TRENDS_TABLE = "market_card_trends"  # market_analytics.CARD_TRENDS_TABLE (test-pinned)
+ART_RANKING_MAX_IDS = 2000
 # Sealed hits appended to a text search when product is "any".
 SEALED_TEXT_POOL_SIZE = 50
 # find_top_graded: graded cells newer than this are "current"; else the snapshot
@@ -998,6 +1011,140 @@ class CollectionTools:
                 pool.append(card)
         return pool, capped
 
+    @staticmethod
+    def _words(text: Any) -> list[str]:
+        folded = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().casefold()
+        return re.findall(r"[a-z0-9]+", folded)
+
+    def _search_by_change(
+        self,
+        card_filter: dict[str, Any],
+        *,
+        owned: str,
+        owned_ids: set[str] | None,
+        sort: str,
+        window: str,
+        count: int | None,
+        limit: int,
+        cursor: str | None,
+        set_resolved: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """A % change ranking over market_card_trends rows (already junk-filtered
+        by the analytics job). Name text matches word prefixes ("dus" finds
+        Duskull); paging is offset-based like the catalog pool."""
+        query_hash = self._query_hash(card_filter, owned, sort, window, count)
+        offset = self._offset_from_cursor(cursor, kind="search", query_hash=query_hash)
+        days = CHANGE_WINDOWS[window]
+        rows: list[Any] = []
+        if self._has_table(CARD_TRENDS_TABLE) and card_filter.get("product") != "sealed":
+            sql = (
+                "SELECT t.card_id, t.change_pct, t.price_usd, t.then_price_usd, c.name, c.set_name, c.number, "
+                "c.artist, c.set_id, c.set_ptcgo_code, c.language, c.rarity, c.game, c.supertype, t.source, t.variant "
+                f"FROM {CARD_TRENDS_TABLE} t JOIN cards c ON c.id = t.card_id WHERE t.window_days = ?"
+            )
+            params: list[Any] = [days]
+            if sort == "change_desc":
+                sql += " AND t.change_pct > 0"
+            elif sort == "change_asc":
+                sql += " AND t.change_pct < 0"
+            if card_filter.get("game"):
+                sql += " AND t.game = ?"
+                params.append(card_filter["game"])
+            rows = self.conn.execute(sql, params).fetchall()
+        art_ids: set[str] | None = None
+        if uses_art_filters(card_filter) and rows:
+            ids, _, _ = self._art_ids(
+                card_filter, owned_card_ids=owned_ids, owned_mode=owned, sort="relevance",
+                max_ids=ART_RANKING_MAX_IDS,
+            )
+            art_ids = set(ids)
+        want_words = self._words(card_filter.get("text"))
+        meta_filter = {k: v for k, v in card_filter.items() if k != "text"}
+        items: list[tuple[float, float, str, float]] = []
+        priced_on: dict[str, tuple[str | None, str | None]] = {}
+        for row in rows:
+            card_id = str(row[0])
+            if art_ids is not None and card_id not in art_ids:
+                continue
+            if owned_ids is not None and (card_id in owned_ids) != (owned == "owned"):
+                continue
+            price_now = float(row[2])
+            if not self._matches_price(price_now, card_filter):
+                continue
+            card = {
+                "id": card_id, "name": row[4], "setName": row[5], "number": row[6], "artist": row[7],
+                "setID": row[8], "setPtcgoCode": row[9], "language": row[10], "rarity": row[11],
+                "game": row[12], "supertype": row[13],
+            }
+            if want_words:
+                # Prefix per word, so a half-typed name ("dus") still ranks Duskull.
+                have = self._words(f"{row[4] or ''} {row[5] or ''}")
+                if not all(any(word.startswith(want) for word in have) for want in want_words):
+                    continue
+            if not self._matches_card_meta(card, meta_filter):
+                continue
+            items.append((float(row[1]), price_now, card_id, float(row[3])))
+            priced_on[card_id] = (row[14], row[15])
+        if sort in ("change_desc", "change_movers"):
+            items.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        else:
+            items.sort(key=lambda item: (item[0], -item[1], item[2]))
+        total = len(items) if count is None else min(len(items), count)
+        page = items[offset : min(offset + limit, total)]
+        summaries = self._summaries([item[2] for item in page])
+        sparks = self._trend_sparks(
+            {card_id: (*priced_on[card_id], price_then, price_now) for _, price_now, card_id, price_then in page},
+            window_days=days,
+        )
+        results: list[dict[str, Any]] = []
+        for change, price_now, card_id, price_then in page:
+            summary = summaries.get(card_id)
+            if summary is None:
+                continue
+            summary["trend"] = {
+                "window": window,
+                "changePct": round(change, 2),
+                "priceThenUsd": round(price_then, 2),
+                "priceNowUsd": round(price_now, 2),
+                "spark": sparks.get(card_id, []),
+            }
+            results.append(summary)
+        next_offset = offset + limit
+        return {
+            "results": results,
+            "next_cursor": encode_cursor({"k": "search", "q": query_hash, "o": next_offset})
+            if next_offset < total
+            else None,
+            "total_estimate": total,
+            **({"set_resolved": set_resolved} if set_resolved else {}),
+        }
+
+    def _trend_sparks(
+        self, specs: dict[str, tuple[str | None, str | None, float, float]], *, window_days: int
+    ) -> dict[str, list[float]]:
+        """A ranking page's per-card window sparklines (market_analytics.card_sparks:
+        one batched history read, cached on the analytics run)."""
+        if not specs:
+            return {}
+        import market_analytics  # lazy: market_analytics imports this module's helpers lazily too
+
+        try:
+            run = market_analytics.stored_run(self.conn)
+            if run and run.get("asOf"):
+                as_of, version = str(run["asOf"])[:10], f"{run.get('version')}|{run['asOf']}"
+            else:
+                as_of = self.conn.execute("SELECT MAX(price_date) FROM card_price_history_daily").fetchone()[0]
+                if not as_of:
+                    return {}
+                as_of = str(as_of)[:10]
+                version = f"latest|{as_of}"
+            return market_analytics.card_sparks(
+                self.conn, specs, window_days=window_days, ref_date=date.fromisoformat(as_of), version=version,
+            )
+        except (sqlite3.Error, ValueError):
+            logger.exception("trend sparks failed")
+            return {}
+
     def _art_ids(
         self,
         card_filter: dict[str, Any],
@@ -1089,7 +1236,11 @@ class CollectionTools:
         sort: str = "relevance",
         limit: int | None = 20,
         cursor: str | None = None,
+        window: str = DEFAULT_CHANGE_WINDOW,
+        count: int | None = None,
     ) -> dict[str, Any]:
+        """``window`` applies to change sorts only; ``count`` caps a change
+        ranking's total ("top 50")."""
         card_filter, set_resolved = self._resolve_set(normalize_card_filter(card_filter))
         if owned not in OWNED_MODES:
             raise ToolInputError(f"owned must be one of {', '.join(OWNED_MODES)}.")
@@ -1097,6 +1248,17 @@ class CollectionTools:
             raise ToolInputError(f"sort must be one of {', '.join(SEARCH_SORTS)}.")
         limit = clamp_limit(limit, default=20, maximum=50)
         owned_ids = self._owned_card_ids(owner_user_id) if owned != "any" else None
+        if sort in CHANGE_SORTS:
+            if window not in CHANGE_WINDOWS:
+                raise ToolInputError(f"window must be one of {', '.join(CHANGE_WINDOWS)}.")
+            if count is not None and (
+                not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= MAX_RANKING_COUNT
+            ):
+                raise ToolInputError(f"count must be 1..{MAX_RANKING_COUNT}.")
+            return self._search_by_change(
+                card_filter, owned=owned, owned_ids=owned_ids, sort=sort, window=window, count=count,
+                limit=limit, cursor=cursor, set_resolved=set_resolved,
+            )
         query_hash = self._query_hash(card_filter, owned, sort)
         price_ranked = sort in PRICE_SORTS
         japanese_ok = self._price_ranked_japanese_ok(card_filter)

@@ -24,11 +24,20 @@ import {
   type CardPricePositionQuery,
   type MarketAnalyticsQuery,
   type MarketHeatmapSetQuery,
+  type MarketSetPerformanceQuery,
+  type MarketSetSearchQuery,
 } from '@spotlight/api-client';
 
-import { buildDevCardPricePosition, buildDevMarketAnalytics, buildDevMarketHeatmapSet } from './dev-market-analytics';
+import {
+  buildDevCardPricePosition,
+  buildDevMarketAnalytics,
+  buildDevMarketHeatmapSet,
+  buildDevMarketSetPerformance,
+  buildDevMarketSetSearch,
+} from './dev-market-analytics';
 
 import { devImageUriForUrl } from '@/dev/dev-fixtures';
+import { devCollectorsWithoutHoldings } from '@/dev/dev-social-data';
 
 /**
  * The repository behind dev screen routes: the stock in-memory mock (fixed
@@ -816,12 +825,116 @@ function devSimilarCards(cardId: string): SimilarCards {
   };
 }
 
+// Search results routes (`search-results`, `search-results-sealed`): every
+// content shape the grid draws — a graded price ("PSA 10"), raw NEAR MINT, an
+// owned count of 1 and of 199, and an unowned tile (no count).
+export const DEV_SEARCH_QUERY = 'Gengar';
+const devSearchCards: CatalogSearchResult[] = [
+  ['gengar-psa', 'Gengar', '193/162', 'Perfect Order', 'sm7/1', 1450.12, 'PSA 10', 1],
+  ['ludicolo', 'Ludicolo', '230', 'Promo', 'xyp/XY111', 10.56, 'NEAR MINT', 1],
+  ['dragonite', 'Light Dragonite', '193/162', 'Perfect Order', 'mcdonalds25/21', 102.34, 'NEAR MINT', 199],
+  ['ludicolo-2', 'Ludicolo', '230', 'Promo', 'sm7/2', 10.56, 'NEAR MINT', 1],
+  ['psyduck', 'Misty’s Psyduck', '193/162', 'Perfect Order', 'sm7/3', 69.56, 'NEAR MINT', 199],
+  ['palkia', 'Origin Forme Palkia', '230', 'Promo', 'sm7/4', 109.96, 'NEAR MINT', 0],
+  ['gengar-nm', 'Gengar', '271/264', 'Perfect Order', 'sm7/5', 1100, 'NEAR MINT', 1],
+  ['mickey', 'Mickey Mouse', '230', 'Promo', 'sm7/6', 16499.99, 'NEAR MINT', 1],
+].map(([id, name, cardNumber, setName, image, price, label, owned]) => ({
+  id: `dev-search-${id}`,
+  cardId: `dev-search-${id}`,
+  name: name as string,
+  cardNumber: cardNumber as string,
+  setName: setName as string,
+  imageUrl: `https://images.pokemontcg.io/${image}.png`,
+  marketPrice: price as number,
+  currencyCode: 'USD',
+  ownedQuantity: owned as number,
+  game: 'pokemon',
+  displayPrice: {
+    amountUsd: price as number,
+    label: label as string,
+    kind: label === 'PSA 10' ? 'graded' : 'raw',
+    condition: label === 'PSA 10' ? null : 'NM',
+    grader: label === 'PSA 10' ? 'PSA' : null,
+    grade: label === 'PSA 10' ? '10' : null,
+  },
+}));
+const devSearchSealed: CatalogSearchResult[] = [
+  ['593355', 'Delta Reign Booster Box', 450.12, 1],
+  ['565606', 'Surging Sparks Booster Box', 214.5, 1],
+  ['593356', 'Prismatic Evolutions Elite Trainer Box', 89.99, 0],
+  ['565607', 'Delta Reign Booster Bundle', 52.4, 2],
+  ['593357', 'Perfect Order Booster Box', 162, 1],
+  ['565608', 'Journey Together Booster Box', 175.25, 1],
+].map(([product, name, price, owned]) => ({
+  id: `dev-search-sealed-${product}`,
+  cardId: `dev-search-sealed-${product}`,
+  productKind: 'sealed',
+  sealedProductType: 'Booster Box',
+  name: name as string,
+  cardNumber: '',
+  setName: 'Scarlet & Violet',
+  imageUrl: `https://tcgplayer-cdn.tcgplayer.com/product/${product}_in_1000x1000.jpg`,
+  marketPrice: price as number,
+  currencyCode: 'USD',
+  ownedQuantity: owned as number,
+  game: 'pokemon',
+  displayPrice: { amountUsd: price as number, label: 'MARKET PRICE', kind: 'raw', condition: null, grader: null, grade: null },
+}));
+
+// Search landing / FOCUSED / TYPING: the trending chips (the mock serves none).
+const devTrendingSearches = ['Perfect Order', 'Psyduck Promo', 'Origin Forme Palkia', 'Sealed Cases', 'Charizard 151']
+  .map((query, index) => ({ query, count: 50 - index }));
+
 function withLocalImages(
   repository: SpotlightRepository,
   rawPricingMatrices: Readonly<Record<string, RawPricingMatrix>> = {},
 ): SpotlightRepository {
   return new Proxy(repository, {
     get(target, property, receiver) {
+      if (property === 'fetchTrendingSearches') {
+        return async () => devTrendingSearches;
+      }
+      // The mock's shows are past; move them a few years out so UPCOMING SHOWS draws.
+      if (property === 'fetchSpotlightEvents') {
+        return async () => {
+          const feed = await target.fetchSpotlightEvents();
+          const ahead = (date: string) => date.replace(/^\d{4}/, '2030');
+          return feed && {
+            ...feed,
+            items: feed.items.map((event) => ({
+              ...event,
+              startDate: ahead(event.startDate),
+              endDate: ahead(event.endDate),
+            })),
+          };
+        };
+      }
+      if (property === 'searchCatalogCardsPage') {
+        const original = Reflect.get(target, property, receiver) as SpotlightRepository['searchCatalogCardsPage'];
+        return async (...args: Parameters<SpotlightRepository['searchCatalogCardsPage']>) => {
+          const [query, limit = 20, offset = 0, options] = args;
+          const needle = query.trim().toLowerCase();
+          // The full query, or a prefix of it (TYPING's live suggestions for "Gen").
+          if (needle.length < 2 || !DEV_SEARCH_QUERY.toLowerCase().startsWith(needle)) {
+            return original.apply(target, args);
+          }
+          const pool = options?.kind === 'sealed'
+            ? devSearchSealed
+            : needle === DEV_SEARCH_QUERY.toLowerCase()
+              ? devSearchCards
+              : devSearchCards.filter((card) => card.name.toLowerCase().startsWith(needle));
+          return { cards: rewriteImageUrls(pool.slice(offset, offset + limit)), hasMore: false };
+        };
+      }
+      if (property === 'getProfilesTopHoldings') {
+        const original = Reflect.get(target, property, receiver) as SpotlightRepository['getProfilesTopHoldings'];
+        return async (...args: Parameters<SpotlightRepository['getProfilesTopHoldings']>) => {
+          const answers = await original.apply(target, args);
+          return rewriteImageUrls(answers.map((answer) => (
+            devCollectorsWithoutHoldings.has(answer.userId) ? { ...answer, entries: [] } : answer
+          )));
+        };
+      }
       // Served wholesale rather than derived from the mock's catalog: the mock
       // has no price history to compute movers from, and the rail needs fixed
       // numbers anyway (see devTopMovers).
@@ -836,6 +949,14 @@ function withLocalImages(
       if (property === 'getMarketHeatmapSet') {
         return async (query: MarketHeatmapSetQuery) =>
           rewriteImageUrls(buildDevMarketHeatmapSet(query.game, query.setId, query.window));
+      }
+      if (property === 'getMarketSetPerformance') {
+        return async (query: MarketSetPerformanceQuery) =>
+          rewriteImageUrls(buildDevMarketSetPerformance(query.game ?? 'pokemon', query.setId, query.window));
+      }
+      if (property === 'searchMarketSets') {
+        return async (query: MarketSetSearchQuery) =>
+          rewriteImageUrls(buildDevMarketSetSearch(query.query, query.window, query.game));
       }
       if (property === 'getCardPricePosition') {
         return async (query: CardPricePositionQuery) => buildDevCardPricePosition(query);

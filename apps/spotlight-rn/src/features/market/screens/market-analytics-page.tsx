@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type MutableRefObject, type RefObject } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Xmark } from 'iconoir-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -9,9 +10,11 @@ import {
   gameDisplayName,
   type CardGame,
   type MarketCardTile,
+  type MarketSetMove,
+  type MarketSetSearchHit,
   type MarketWindow,
 } from '@spotlight/api-client';
-import { spacing, StateCard, Text, useSpotlightTheme } from '@spotlight/design-system';
+import { SearchField, spacing, StateCard, Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import {
   AnimatedScrollView,
@@ -22,20 +25,25 @@ import {
 import type { AssistantPageExtra } from '@/features/assistant/page-context/assistant-page-context';
 import { InsightsGameSheet } from '@/features/insights/components/insights-game-sheet';
 import {
-  CardMoversSection,
   GamePickerButton,
   MarketAnalyticsSkeleton,
   MarketSectionTitle,
   WINDOW_OPTIONS,
   SectionBand,
+  SetMoversSection,
   WindowToggle,
-  YourMoversSection,
 } from '@/features/market/components/market-analytics-sections';
+import { MarketSearchResults } from '@/features/market/components/market-search-results';
+import { SetPerformanceView, type ZoomedSet } from '@/features/market/components/set-performance-view';
+import { useMarketSearch } from '@/features/market/use-market-search';
 import { UpcomingSetCard } from '@/features/market/screens/market-watch-page';
 import { useMarketAnalytics } from '@/features/market/use-market-analytics';
 import { useCalendar } from '@/features/meta-feed/hooks/use-meta-feed';
 import { useMetaFeedNavigation } from '@/features/meta-feed/hooks/use-meta-feed-navigation';
-import { useAuth } from '@/providers/auth-provider';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
+
+const CLEAR_ICON_SIZE = 16;
 
 /** The window the empty state points to when a shorter or longer one is thin. */
 const FALLBACK_WINDOW: MarketWindow = '30d';
@@ -49,19 +57,25 @@ type MarketAnalyticsPageProps = {
    */
   assistantContextRef?: MutableRefObject<AssistantPageExtra | null>;
   initialGame?: CardGame;
+  /** Dev screens: open on a query or a zoomed set. */
+  initialQuery?: string;
+  initialZoomedSet?: ZoomedSet | null;
   testID?: string;
 };
 
 /**
- * Home → MARKET ANALYTICS: a small entry point into card pages. Game + window,
- * Upcoming sets, the caller's own cards that moved, then the game's Rising and
- * Falling cards. The index chart and Set movers were cut (owner, 2026-11-24).
+ * Home → MARKET ANALYTICS: a search bar, then game + window, Upcoming sets and
+ * the game's sets rising / falling. A query swaps the overview for results
+ * ranked by movement (window toggle under the bar); a set zooms
+ * into its performance in place (back returns to where you were).
  */
 export function MarketAnalyticsPage({
   page,
   scrollRef,
   assistantContextRef,
   initialGame = DEFAULT_CARD_GAME,
+  initialQuery = '',
+  initialZoomedSet = null,
   testID = 'market-analytics-page',
 }: MarketAnalyticsPageProps) {
   const theme = useSpotlightTheme();
@@ -72,7 +86,18 @@ export function MarketAnalyticsPage({
   const [window, setWindow] = useState<MarketWindow>('30d');
   const [gameSheetOpen, setGameSheetOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const { isGuest } = useAuth();
+  const [query, setQuery] = useState(initialQuery);
+  const [zoomed, setZoomed] = useState<ZoomedSet | null>(initialZoomedSet);
+  const [zoomWindow, setZoomWindow] = useState<MarketWindow>('30d');
+  const [openingCardId, setOpeningCardId] = useState<string | null>(null);
+  const search = useMarketSearch(query, game, window);
+
+  // Double-tap guard for the card push; cleared when the tab regains focus.
+  useFocusEffect(
+    useCallback(() => {
+      setOpeningCardId(null);
+    }, []),
+  );
 
   const analytics = useMarketAnalytics(game, window);
   const calendar = useCalendar({ game });
@@ -88,9 +113,9 @@ export function MarketAnalyticsPage({
       kind: 'insights',
       label: `Market analytics · ${gameDisplayName(game)} · ${windowLabel}`,
       game,
-      params: { tab: 'market', window, set_id: null, collection: null },
+      params: { tab: 'market', window: zoomed ? zoomWindow : window, set_id: zoomed?.setId ?? null, collection: null },
     };
-  }, [assistantContextRef, game, window]);
+  }, [assistantContextRef, game, window, zoomed, zoomWindow]);
   useEffect(() => () => {
     if (assistantContextRef) {
       assistantContextRef.current = null;
@@ -103,13 +128,43 @@ export function MarketAnalyticsPage({
   }, [analytics, refreshCalendar]);
 
   const openCard = useCallback((card: MarketCardTile) => {
+    if (openingCardId === card.cardId) {
+      return;
+    }
+    setOpeningCardId(card.cardId);
     router.push({ pathname: '/cards/[cardId]', params: { cardId: card.cardId, name: card.name } });
-  }, [router]);
+  }, [openingCardId, router]);
+
+  const zoomInto = useCallback((set: ZoomedSet, source: 'top_sets' | 'search', openWindow: MarketWindow) => {
+    capturePostHogEvent(AnalyticsEvent.marketSetOpened, { source });
+    Keyboard.dismiss();
+    setZoomWindow(openWindow);
+    setZoomed(set);
+  }, []);
+  const openTopSet = useCallback((set: MarketSetMove) => {
+    zoomInto({ setId: set.setId, game: set.game, name: set.name, logoUrl: set.logoUrl }, 'top_sets', window);
+  }, [window, zoomInto]);
+  // A set from search opens in the window the text named ("evolving skies 90 days").
+  const searchWindow = search.setRanking?.window ?? search.effectiveWindow;
+  const openSearchSet = useCallback((set: MarketSetSearchHit) => {
+    zoomInto({ setId: set.setId, game: set.game, name: set.name, logoUrl: set.logoUrl }, 'search', searchWindow);
+  }, [searchWindow, zoomInto]);
+  const openRankedSet = useCallback((set: MarketSetMove) => {
+    zoomInto({ setId: set.setId, game: set.game, name: set.name, logoUrl: set.logoUrl }, 'search', searchWindow);
+  }, [searchWindow, zoomInto]);
+  const changeZoomWindow = useCallback((next: MarketWindow) => {
+    capturePostHogEvent(AnalyticsEvent.setPerformanceWindowChanged, { window: next });
+    setZoomWindow(next);
+  }, []);
+  const changeQuery = useCallback((next: string) => {
+    setQuery(next);
+    setZoomed(null);
+  }, []);
 
   const releases = (calendar.data?.items ?? []).filter((event) => event.kind === 'release');
   // No data yet (first read pending) counts as loading, not empty.
   const loading = data == null && !analytics.failed;
-  const noMovers = data != null && data.cardsRising.length === 0 && data.cardsFalling.length === 0;
+  const noSets = data != null && data.setsRising.length === 0 && data.setsFalling.length === 0;
   const fallbackLabel = WINDOW_OPTIONS.find((item) => item.value === FALLBACK_WINDOW)?.label ?? FALLBACK_WINDOW;
 
   const upcoming = releases.length > 0 ? (
@@ -152,6 +207,61 @@ export function MarketAnalyticsPage({
       scrollToOverflowEnabled={page.scrollToOverflowEnabled}
       testID={testID}
     >
+      {/* Search: results replace the overview while a query is typed. */}
+      <View style={styles.searchRow}>
+        <SearchField
+          autoCapitalize="none"
+          autoCorrect={false}
+          containerTestID={`${testID}-search`}
+          onChangeText={changeQuery}
+          onSubmitEditing={search.smart.submit}
+          placeholder="Search a card, set, or ask…"
+          returnKeyType="search"
+          size="collection"
+          surface="muted"
+          testID={`${testID}-search-input`}
+          trailing={query ? (
+            <Pressable
+              accessibilityLabel="Clear search"
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => changeQuery('')}
+              testID={`${testID}-search-clear`}
+            >
+              <Xmark color={theme.colors.gray500} height={CLEAR_ICON_SIZE} width={CLEAR_ICON_SIZE} />
+            </Pressable>
+          ) : null}
+          value={query}
+        />
+      </View>
+
+      {/* The ranking window while a query is active; a sentence's own window hides it. */}
+      {!zoomed && search.showWindowToggle ? (
+        <View style={styles.searchControls} testID={`${testID}-search-controls`}>
+          <WindowToggle onChange={setWindow} testID={`${testID}-search-window`} value={window} />
+        </View>
+      ) : null}
+
+      {zoomed ? (
+        <SetPerformanceView
+          key={`${zoomed.game}|${zoomed.setId}`}
+          onBack={() => setZoomed(null)}
+          onChangeWindow={changeZoomWindow}
+          onPressCard={openCard}
+          set={zoomed}
+          testID={`${testID}-set`}
+          window={zoomWindow}
+        />
+      ) : search.active ? (
+        <MarketSearchResults
+          onOpenCard={openCard}
+          onOpenRankedSet={openRankedSet}
+          onOpenSet={openSearchSet}
+          search={search}
+          testID={`${testID}-results`}
+        />
+      ) : (
+      <>
       {/* 0. Game + window */}
       <View style={styles.controls}>
         <GamePickerButton game={game} onPress={() => setGameSheetOpen(true)} testID={`${testID}-game`} />
@@ -176,14 +286,13 @@ export function MarketAnalyticsPage({
         />
       ) : data ? (
         <>
-          {/* 2. Your cards, then the market's */}
-          <YourMoversSection data={data} isGuest={isGuest} onPressCard={openCard} testID={`${testID}-yours`} />
-          {noMovers ? (
+          {/* 2. Sets, ranked by the typical card's move. */}
+          {noSets ? (
             <StateCard
               actionLabel={window === FALLBACK_WINDOW ? undefined : `Show ${fallbackLabel}`}
               actionTestID={`${testID}-empty-action`}
               message={window === FALLBACK_WINDOW
-                ? `Too few ${gameDisplayName(game)} cards have prices at both ends of this window.`
+                ? `Too few ${gameDisplayName(game)} sets have prices at both ends of this window.`
                 : `Try ${fallbackLabel} instead.`}
               onActionPress={window === FALLBACK_WINDOW ? undefined : () => setWindow(FALLBACK_WINDOW)}
               style={styles.stateCard}
@@ -194,19 +303,19 @@ export function MarketAnalyticsPage({
           ) : (
             // Keyed so "Show more" collapses again per game/window.
             <>
-              <CardMoversSection
+              <SetMoversSection
                 data={data}
                 direction="rising"
-                key={`rising|${game}|${window}`}
-                onPressCard={openCard}
-                testID={`${testID}-rising`}
+                key={`sets-rising|${game}|${window}`}
+                onPressSet={openTopSet}
+                testID={`${testID}-sets-rising`}
               />
-              <CardMoversSection
+              <SetMoversSection
                 data={data}
                 direction="falling"
-                key={`falling|${game}|${window}`}
-                onPressCard={openCard}
-                testID={`${testID}-falling`}
+                key={`sets-falling|${game}|${window}`}
+                onPressSet={openTopSet}
+                testID={`${testID}-sets-falling`}
               />
             </>
           )}
@@ -218,6 +327,8 @@ export function MarketAnalyticsPage({
           {`Prices as of ${data.asOf} · USD`}
         </Text>
       ) : null}
+      </>
+      )}
 
       <InsightsGameSheet
         games={CARD_GAMES}
@@ -244,6 +355,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     paddingBottom: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingTop: spacing.sm,
+  },
+  searchControls: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: spacing.sm,
+    paddingTop: spacing.sm,
+  },
+  searchRow: {
     paddingHorizontal: spacing.sm,
     paddingTop: spacing.sm,
   },

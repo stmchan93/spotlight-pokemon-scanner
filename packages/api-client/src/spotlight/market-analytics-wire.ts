@@ -16,6 +16,10 @@ import {
   type MarketIndex,
   type MarketPoint,
   type MarketSetMove,
+  type MarketSetPerformance,
+  type MarketSetStats,
+  type MarketSetSearchHit,
+  type MarketSetSearchResult,
   type MarketSetTile,
   type MarketWindow,
   type MarketYou,
@@ -65,6 +69,28 @@ export function parseMarketWindow(value: unknown, fallback: MarketWindow = '30d'
   return MARKET_WINDOWS.includes(value as MarketWindow) ? (value as MarketWindow) : fallback;
 }
 
+const MAX_SPARK_POINTS = 60;
+
+/** A sparkline's values (oldest first); non-numbers dropped, [] when absent. */
+export function parseSparkValues(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item) => numOrNull(item))
+    .filter((item): item is number => item != null)
+    .slice(-MAX_SPARK_POINTS);
+}
+
+function setStats(raw: Raw): MarketSetStats {
+  return {
+    fullSetValueUsd: numOrNull(raw.fullSetValueUsd),
+    fullSetChangeUsd: numOrNull(raw.fullSetChangeUsd),
+    fullSetChangePct: numOrNull(raw.fullSetChangePct),
+    spark: parseSparkValues(raw.spark),
+  };
+}
+
 function points(value: unknown): MarketPoint[] {
   return asArray(value)
     .map((point) => ({ date: str(point.date) ?? '', value: numOrNull(point.value) }))
@@ -112,7 +138,7 @@ function setMoves(value: unknown, fallbackGame: CardGame): MarketSetMove[] {
   return compact(asArray(value).map((raw) => {
     const tile = setTile(raw, fallbackGame);
     const changePct = numOrNull(raw.changePct);
-    return tile && changePct != null ? { ...tile, changePct } : null;
+    return tile && changePct != null ? { ...tile, ...setStats(raw), changePct } : null;
   }));
 }
 
@@ -323,4 +349,64 @@ export function parseCardPricePositionPayload(value: unknown): CardPricePosition
     return null;
   }
   return { currentUsd, lowUsd, highUsd, percentile, windowLabel: str(raw.windowLabel) ?? 'recently' };
+}
+
+/** Null when the payload has no set id to show (never throws). */
+export function parseMarketSetPerformancePayload(
+  value: unknown,
+  query: { setId: string; window: MarketWindow; game?: CardGame | null },
+): MarketSetPerformance | null {
+  if (value == null || typeof value !== 'object') {
+    return null;
+  }
+  const raw = asRecord(value);
+  const fallbackGame = game(raw.game, query.game ?? DEFAULT_CARD_GAME);
+  const setId = str(raw.setId) ?? query.setId;
+  if (!setId) {
+    return null;
+  }
+  return {
+    setId,
+    game: fallbackGame,
+    name: str(raw.name) ?? setId,
+    logoUrl: str(raw.logoUrl),
+    window: parseMarketWindow(raw.window, query.window),
+    windowLabel: str(raw.windowLabel) ?? 'recently',
+    asOf: str(raw.asOf),
+    fullSetValueUsd: numOrNull(raw.fullSetValueUsd),
+    fullSetChangePct: numOrNull(raw.fullSetChangePct),
+    typicalChangePct: numOrNull(raw.typicalChangePct),
+    pricedCardCount: num(raw.pricedCardCount),
+    cardCount: num(raw.cardCount),
+    series: asArray(raw.series)
+      .map((point) => ({ date: str(point.date) ?? '', value: numOrNull(point.valueUsd ?? point.value) }))
+      .filter((point): point is MarketPoint => point.date !== '' && point.value != null),
+    risers: cardMoves(raw.risers, fallbackGame),
+    fallers: cardMoves(raw.fallers, fallbackGame),
+  };
+}
+
+/** GET /api/v1/market/sets/search → rows with a set id; stats null when unpriced. */
+export function parseMarketSetSearchPayload(
+  value: unknown,
+  query: { game: CardGame; window: MarketWindow },
+): MarketSetSearchResult {
+  const raw = asRecord(value);
+  return {
+    window: parseMarketWindow(raw.window, query.window),
+    sets: compact(asArray(raw.sets).map((item): MarketSetSearchHit | null => {
+      const tile = setTile(item, query.game);
+      if (!tile) {
+        return null;
+      }
+      const cardCount = numOrNull(item.cardCount);
+      return {
+        ...tile,
+        ...setStats(item),
+        releaseDate: str(item.releaseDate),
+        cardCount: cardCount != null && cardCount >= 0 ? Math.round(cardCount) : null,
+        typicalChangePct: numOrNull(item.typicalChangePct),
+      };
+    })),
+  };
 }

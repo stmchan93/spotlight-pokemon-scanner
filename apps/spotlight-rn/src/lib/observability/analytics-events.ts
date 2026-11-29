@@ -95,6 +95,13 @@ export const AnalyticsEvent = {
   smartSearchPerformed: 'smart_search_performed',
   // The "Ask Ekalight" row under a question typed into search.
   smartSearchAskTapped: 'smart_search_ask_tapped',
+  // Market tab search (docs/market-analytics-sets-and-search-plan-2026-11-27.md):
+  // intent, is_ranking, window, result_count. NEVER the query text.
+  marketSearchPerformed: 'market_search_performed',
+  // A set's performance page opened from Market (`source`: top_sets | search).
+  marketSetOpened: 'market_set_opened',
+  // Set Spotlight performance window toggle (`window`: 7d | 30d | 90d | 1y).
+  setPerformanceWindowChanged: 'set_performance_window_changed',
 } as const;
 
 export type AnalyticsEventName = (typeof AnalyticsEvent)[keyof typeof AnalyticsEvent];

@@ -250,6 +250,14 @@ export function createTestSpotlightRepository(
       return overrides.getMarketHeatmapSet?.(...args)
         ?? baseRepository.getMarketHeatmapSet(...args);
     },
+    getMarketSetPerformance: (...args) => {
+      return overrides.getMarketSetPerformance?.(...args)
+        ?? baseRepository.getMarketSetPerformance(...args);
+    },
+    searchMarketSets: (...args) => {
+      return overrides.searchMarketSets?.(...args)
+        ?? baseRepository.searchMarketSets(...args);
+    },
     getCardPricePosition: (...args) => {
       return overrides.getCardPricePosition?.(...args)
         ?? baseRepository.getCardPricePosition(...args);

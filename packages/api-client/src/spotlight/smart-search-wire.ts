@@ -1,18 +1,26 @@
 // Wire helpers for natural-language search (POST /api/v1/assistant/search).
 // Tolerant like assistant-wire: anything malformed reads as intent "plain", so
 // the app falls back to its normal search.
-import type {
-  SmartSearchChip,
-  SmartSearchIntent,
-  SmartSearchInterpretation,
-  SmartSearchOwned,
-  SmartSearchRequest,
-  SmartSearchSort,
+import { parseMarketWindow, parseSparkValues } from './market-analytics-wire';
+import {
+  MARKET_WINDOWS,
+  type CatalogSearchTrend,
+  type MarketWindow,
+  type SmartSearchChangeSort,
+  type SmartSearchChip,
+  type SmartSearchIntent,
+  type SmartSearchInterpretation,
+  type SmartSearchOwned,
+  type SmartSearchRequest,
+  type SmartSearchSort,
 } from './types';
 
 const INTENTS: readonly SmartSearchIntent[] = ['search', 'question', 'plain'];
 const OWNED: readonly SmartSearchOwned[] = ['any', 'owned', 'not_owned'];
-const SORTS: readonly SmartSearchSort[] = ['relevance', 'price_asc', 'price_desc', 'newest'];
+const SORTS: readonly SmartSearchSort[] = [
+  'relevance', 'price_asc', 'price_desc', 'newest', 'change_desc', 'change_asc', 'change_movers',
+];
+const MAX_COUNT = 100;
 
 export type SmartSearchWire = {
   intent: SmartSearchIntent;
@@ -33,10 +41,47 @@ export function parseSmartSearchInterpretation(value: unknown): SmartSearchInter
   if (!raw || !filter) {
     return null;
   }
-  return {
+  const interpretation: SmartSearchInterpretation = {
     filter,
     owned: OWNED.includes(raw.owned as SmartSearchOwned) ? (raw.owned as SmartSearchOwned) : 'any',
     sort: SORTS.includes(raw.sort as SmartSearchSort) ? (raw.sort as SmartSearchSort) : 'relevance',
+  };
+  // Optional keys stay absent when missing, so the interpretation round-trips unchanged.
+  if (MARKET_WINDOWS.includes(raw.window as MarketWindow)) {
+    interpretation.window = raw.window as MarketWindow;
+  }
+  const count = typeof raw.count === 'number' ? Math.floor(raw.count) : Number.NaN;
+  if (Number.isFinite(count) && count >= 1) {
+    interpretation.count = Math.min(count, MAX_COUNT);
+  }
+  return interpretation;
+}
+
+export function isChangeSort(sort: SmartSearchSort | null | undefined): sort is SmartSearchChangeSort {
+  return sort === 'change_desc' || sort === 'change_asc' || sort === 'change_movers';
+}
+
+function finiteOrNull(value: unknown): number | null {
+  if (value == null || value === '' || typeof value === 'boolean') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** A result row's `trend`; null when absent or unusable. */
+export function parseSearchResultTrend(value: unknown): CatalogSearchTrend | null {
+  const raw = record(value);
+  const changePct = raw ? finiteOrNull(raw.changePct) : null;
+  if (!raw || changePct == null) {
+    return null;
+  }
+  return {
+    window: parseMarketWindow(raw.window),
+    changePct,
+    priceThenUsd: finiteOrNull(raw.priceThenUsd),
+    priceNowUsd: finiteOrNull(raw.priceNowUsd),
+    spark: parseSparkValues(raw.spark),
   };
 }
 
@@ -81,8 +126,16 @@ export function removeSmartSearchChip(
   if (chip.field === 'owned') {
     return { ...interpretation, owned: 'any' };
   }
-  if (chip.field === 'sort') {
-    return { ...interpretation, sort: 'relevance' };
+  if (chip.field === 'sort' || chip.field === 'count' || chip.field === 'window') {
+    const next: SmartSearchInterpretation = { ...interpretation };
+    // The window only means something for a change sort.
+    if (chip.field === 'sort') {
+      next.sort = 'relevance';
+      delete next.window;
+    } else {
+      delete next[chip.field];
+    }
+    return next;
   }
   const filter = { ...interpretation.filter };
   delete filter[chip.field];

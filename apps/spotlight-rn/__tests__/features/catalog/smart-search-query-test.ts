@@ -50,6 +50,23 @@ describe('classifySearchQuery', () => {
     expect(classifySearchQuery(query)).toBe('question');
   });
 
+  it.each([
+    'top 50 charizard gainers 90 days',
+    "what's dropping in evolving skies this month",
+    'biggest movers this week',
+    'zard losers last year',
+    'pikachu rising this year',
+  ])('%s is natural with rankings on', (query) => {
+    expect(classifySearchQuery(query, { rankings: true })).toBe('natural');
+  });
+
+  it('rankings stay off by default (Search tab) and a "?" still asks', () => {
+    expect(classifySearchQuery('top 50 charizard gainers')).toBe('plain');
+    expect(classifySearchQuery('zard losers last year')).toBe('plain');
+    expect(classifySearchQuery('are my gainers worth selling?', { rankings: true })).toBe('question');
+    expect(classifySearchQuery('rising rivals', { rankings: true })).toBe('plain');
+  });
+
   it('every placeholder example takes the smart path', () => {
     for (const example of SMART_SEARCH_EXAMPLES) {
       expect(classifySearchQuery(example)).toBe('natural');

@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import unicodedata
 import os
 import sqlite3
 import sys
@@ -97,8 +99,13 @@ BARGAIN_CANDIDATES = 200
 BREAKOUT_COUNT = 10
 BREAKOUT_HIGHS_WINDOW = 90  # price_highs window table read
 
-SETS_EACH = 5
+SETS_EACH = 20  # setsRising / setsFalling (the app shows 5, "Show more" to 20)
 CARD_MOVERS_EACH = 20  # cardsRising / cardsFalling
+# Per-card moves for every window (the card-mover guardrails), keyed
+# (card_id, window_days): catalog search sort=trending reads the 30-day rows,
+# smart-search change sorts read the asked window.
+TRENDS_WINDOW_DAYS = 30
+CARD_TRENDS_TABLE = "market_card_trends"
 MOVERS_MIN_PRICE_USD = 5.0  # both ends of the window: keeps penny-card % swings out
 GRADING_COUNT = 10
 GRADING_FEE_ENV = "MARKET_GRADING_FEE_USD"
@@ -106,7 +113,11 @@ DEFAULT_GRADING_FEE_USD = 30.0
 
 STALE_REFRESH_MIN_INTERVAL_S = 900.0
 # Bump when the stored payload's shape changes: the next read recomputes.
-PAYLOAD_SCHEMA = 2
+# 3: the run also writes market_card_trends (catalog search sort=trending).
+# 4: setsRising/setsFalling up to 20; market_card_trends holds every window.
+# 5: setsRising/setsFalling carry full-set value/change + spark; trends carry source/variant.
+# 6: set tiles fall back to the Scrydex logo for sets missing from expansions.
+PAYLOAD_SCHEMA = 6
 
 # Card-page price position.
 POSITION_WINDOWS = (365, 90, 30)
@@ -172,6 +183,7 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
         )
         """
     )
+    _ensure_card_trends_schema(connection)
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS market_analytics_runs (
@@ -182,6 +194,37 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
             elapsed_ms REAL NOT NULL
         )
         """
+    )
+
+
+def _ensure_card_trends_schema(connection: sqlite3.Connection) -> None:
+    """Derived table: an older shape (keyed only by card_id, or without the
+    priced source / printing) is dropped and rebuilt; the next analytics run
+    refills it."""
+    if _table_exists(connection, CARD_TRENDS_TABLE):
+        info = list(connection.execute(f"PRAGMA table_info({CARD_TRENDS_TABLE})"))
+        pk = [row[1] for row in sorted((r for r in info if r[5]), key=lambda r: r[5])]
+        if pk != ["card_id", "window_days"] or not {"source", "variant"} <= {r[1] for r in info}:
+            connection.execute(f"DROP TABLE {CARD_TRENDS_TABLE}")
+    connection.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {CARD_TRENDS_TABLE} (
+            card_id TEXT NOT NULL,
+            window_days INTEGER NOT NULL,
+            game TEXT NOT NULL,
+            change_pct REAL NOT NULL,
+            price_usd REAL NOT NULL,
+            then_price_usd REAL NOT NULL,
+            source TEXT,
+            variant TEXT,
+            PRIMARY KEY (card_id, window_days)
+        )
+        """
+    )
+    # Small (guardrail-passing singles x 4 windows): rankings read one window.
+    connection.execute(
+        f"CREATE INDEX IF NOT EXISTS idx_{CARD_TRENDS_TABLE}_window "
+        f"ON {CARD_TRENDS_TABLE} (window_days, change_pct)"
     )
 
 
@@ -260,7 +303,9 @@ class _Priced:
         return None if then is None else _pct(self.price, then)
 
 
-def _load_cards(connection: sqlite3.Connection, card_ids: list[str] | None = None) -> dict[str, _Card]:
+def _load_cards(
+    connection: sqlite3.Connection, card_ids: list[str] | None = None, *, set_id: str | None = None
+) -> dict[str, _Card]:
     game_col = "game" if "game" in _table_columns(connection, "cards") else "'pokemon'"
     sql = (
         f"SELECT id, {game_col}, name, set_id, set_name, number, rarity, supertype, "
@@ -270,6 +315,9 @@ def _load_cards(connection: sqlite3.Connection, card_ids: list[str] | None = Non
     if card_ids is not None:
         sql += f" WHERE id IN ({','.join('?' for _ in card_ids)})"
         params = list(card_ids)
+    elif set_id is not None:
+        sql += " WHERE set_id = ?"
+        params = [set_id]
     out: dict[str, _Card] = {}
     for row in connection.execute(sql, params):
         out[str(row[0])] = _Card(
@@ -366,7 +414,10 @@ def card_tile(card: _Card, variant: str | None = None) -> dict[str, Any]:
 
 def _set_tile(set_id: str, name: str | None, game: str, expansions: dict[str, dict[str, Any]]) -> dict[str, Any]:
     exp = expansions.get(set_id) or {}
-    return {"setId": set_id, "name": name or exp.get("name") or set_id, "logoUrl": exp.get("logoUrl"), "game": game}
+    from set_spotlight import _fallback_logo_url  # local: avoids an import cycle
+
+    logo = exp.get("logoUrl") or _fallback_logo_url(set_id, game)
+    return {"setId": set_id, "name": name or exp.get("name") or set_id, "logoUrl": logo, "game": game}
 
 
 def _distinct_key(card: _Card) -> str:
@@ -402,35 +453,50 @@ def empty_payload(game: str, window: str, *, window_label_text: str = NEUTRAL_WI
 # --- sections ------------------------------------------------------------------
 
 
-def _series_sum_sparkline(
+def _series_sum_daily(
     basket: list[_Priced],
     series: dict[str, list[tuple[str, float]]],
     *,
     window_days: int,
     ref_date: date,
 ) -> list[dict[str, Any]]:
-    """Daily basket value (each card's last known price carried forward, its
-    window-start price before its first point), downsampled."""
+    """Daily basket value over the window (each card's last known price carried
+    forward, its window-start price before its first point); the first point is
+    the basket's then value, the last its now value."""
     then_end = ref_date - timedelta(days=window_days)
+    then_iso = then_end.isoformat()
     days = [(then_end + timedelta(days=i)).isoformat() for i in range(window_days + 1)]
-    cursors = {item.card.card_id: 0 for item in basket}
-    current = {item.card.card_id: item.then[window_days] for item in basket}
+    # Each card's point changes become (day -> delta) steps on a running total.
+    steps: dict[str, float] = defaultdict(float)
+    total = 0.0
+    for item in basket:
+        value = item.then[window_days]
+        total += value
+        for point_date, point_value in series.get(item.card.card_id) or []:
+            if point_date <= then_iso or point_date > days[-1]:
+                continue
+            steps[point_date] += point_value - value
+            value = point_value
     out: list[dict[str, Any]] = []
     for day in days:
-        for item in basket:
-            card_id = item.card.card_id
-            points = series.get(card_id) or []
-            index = cursors[card_id]
-            while index < len(points) and points[index][0] <= day:
-                if points[index][0] > then_end.isoformat():
-                    current[card_id] = points[index][1]
-                index += 1
-            cursors[card_id] = index
-        out.append({"date": day, "value": round(sum(current.values()), 2)})
+        total += steps.get(day, 0.0)
+        out.append({"date": day, "value": round(total, 2)})
     if out:
         out[0]["value"] = round(sum(item.then[window_days] for item in basket), 2)
         out[-1]["value"] = round(sum(item.price for item in basket), 2)
-    return downsample(out)
+    return out
+
+
+def _series_sum_sparkline(
+    basket: list[_Priced],
+    series: dict[str, list[tuple[str, float]]],
+    *,
+    window_days: int,
+    ref_date: date,
+    target: int = SPARK_POINTS,
+) -> list[dict[str, Any]]:
+    """``_series_sum_daily``, downsampled."""
+    return downsample(_series_sum_daily(basket, series, window_days=window_days, ref_date=ref_date), target)
 
 
 def _pulse(
@@ -662,18 +728,29 @@ def _breaking_out(
     return out
 
 
-def _card_movers(singles: list[_Priced], *, window_days: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Biggest single-card % moves over the window, CARD_MOVERS_EACH each way."""
+def _mover_change(item: _Priced, window_days: int) -> float | None:
+    """The card-mover % change over the window, or None when the guardrails
+    (min price at both ends, JP main-lane only, collectible) withhold it. Shared
+    by cardsRising/cardsFalling and the per-card trends table (search sort)."""
+    then = item.then.get(window_days)
+    if then is None or item.price < MOVERS_MIN_PRICE_USD or then < MOVERS_MIN_PRICE_USD:
+        return None
+    if item.card.japanese and item.source != SOURCE_MAIN_RAW:
+        return None
+    if not item.card.collectible():
+        return None
+    return _pct(item.price, then)
+
+
+def _card_movers(
+    singles: list[_Priced], *, window_days: int, each: int = CARD_MOVERS_EACH
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Biggest single-card % moves over the window, ``each`` each way."""
     moves: list[tuple[float, _Priced]] = []
     for item in singles:
-        then = item.then.get(window_days)
-        if then is None or item.price < MOVERS_MIN_PRICE_USD or then < MOVERS_MIN_PRICE_USD:
-            continue
-        if item.card.japanese and item.source != SOURCE_MAIN_RAW:
-            continue
-        if not item.card.collectible():
-            continue
-        moves.append((_pct(item.price, then), item))
+        change = _mover_change(item, window_days)
+        if change is not None:
+            moves.append((change, item))
 
     def pick(ranked: list[tuple[float, _Priced]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -693,7 +770,7 @@ def _card_movers(singles: list[_Priced], *, window_days: int) -> tuple[list[dict
                     "changeUsd": round(item.price - then, 2),
                 }
             )
-            if len(out) >= CARD_MOVERS_EACH:
+            if len(out) >= each:
                 break
         return out
 
@@ -705,12 +782,14 @@ def _card_movers(singles: list[_Priced], *, window_days: int) -> tuple[list[dict
 def _sets_rising_falling(
     connection: sqlite3.Connection, game: str, window_days: int, expansions: dict[str, dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Market Watch set baskets (get_market_trends' source), 5 each way."""
+    """Market Watch set baskets (get_market_trends' source), SETS_EACH each
+    way, ranked by the basket change. Every gated set is read (the payload
+    builder caps KIND_SETS at Market Watch's top 3) and ranked here."""
     if not _table_exists(connection, "meta_pulse_runs"):
         return [], []
     payload = meta_pulse.build_meta_pulse_payload(
         connection, game=game, window_days=window_days, lane=meta_pulse.LANE_RAW,
-        kind=meta_pulse.KIND_SETS, max_groups_per_direction=SETS_EACH, top_cards_limit=0,
+        kind=meta_pulse.KIND_SETS, max_groups_per_direction=None, top_cards_limit=0,
     )
     rising: list[dict[str, Any]] = []
     falling: list[dict[str, Any]] = []
@@ -725,9 +804,29 @@ def _sets_rising_falling(
             continue
         tile = {**_set_tile(set_id, group.get("label"), game, expansions), "changePct": round(float(change), 2)}
         (rising if change >= 0 else falling).append(tile)
-    rising.sort(key=lambda t: -t["changePct"])
-    falling.sort(key=lambda t: t["changePct"])
+    rising.sort(key=lambda t: (-t["changePct"], t["setId"]))
+    falling.sort(key=lambda t: (t["changePct"], t["setId"]))
     return rising[:SETS_EACH], falling[:SETS_EACH]
+
+
+def _attach_set_stats(
+    connection: sqlite3.Connection,
+    tiles: list[dict[str, Any]],
+    window: str,
+    *,
+    today: date,
+    bounds: tuple[str | None, str | None],
+) -> None:
+    """setsRising/setsFalling tiles gain the /performance full-set value,
+    change and spark (one batched set_performances read per game + window).
+    Ranking stays the typical card's ``changePct``."""
+    stats = set_performances(connection, [tile["setId"] for tile in tiles], window, today=today, bounds=bounds)
+    for tile in tiles:
+        perf = stats.get(tile["setId"]) or {}
+        tile["fullSetValueUsd"] = perf.get("fullSetValueUsd")
+        tile["fullSetChangeUsd"] = perf.get("fullSetChangeUsd")
+        tile["fullSetChangePct"] = perf.get("fullSetChangePct")
+        tile["spark"] = list(perf.get("spark") or [])
 
 
 def _grading(
@@ -852,8 +951,13 @@ def compute_market_analytics(
     *,
     today: date | None = None,
     games: tuple[str, ...] = SUPPORTED_GAMES,
+    card_trends: dict[tuple[str, int], tuple[str, float, float, float, str, str | None]] | None = None,
 ) -> tuple[str | None, dict[tuple[str, int], dict[str, Any]], dict[tuple[str, int], dict[str, dict[str, Any]]]]:
-    """(as_of, {(game, window_days): payload}, {(game, window_days): {set_id: set payload}})."""
+    """(as_of, {(game, window_days): payload}, {(game, window_days): {set_id: set payload}}).
+
+    ``card_trends`` (optional out-param) is filled with every single's move in
+    every window that passes the card-mover guardrails:
+    {(card_id, window_days): (game, change_pct, price_usd, then_price_usd, source, variant)}."""
     today = today or datetime.now(timezone.utc).date()
     row = connection.execute("SELECT MIN(price_date), MAX(price_date) FROM card_price_history_daily").fetchone()
     payloads: dict[tuple[str, int], dict[str, Any]] = {}
@@ -920,12 +1024,23 @@ def compute_market_analytics(
 
     for game in games:
         singles = [item for item in priced.values() if item.card.game == game and not item.card.sealed]
+        if card_trends is not None:
+            for item in singles:
+                for days in WINDOWS.values():
+                    change = _mover_change(item, days)
+                    if change is not None:
+                        card_trends[(item.card.card_id, days)] = (
+                            game, change, item.price, item.then[days], item.source, item.variant,
+                        )
         liquid = [item for item in singles if item.price >= LIQUID_MIN_USD and item.card.collectible()]
         game_priced = {item.card.card_id: item for item in singles}
         grading = _grading(connection, game, game_priced, fee_usd=fee, today=today)
         for window, days in WINDOWS.items():
             heatmap, set_payloads = _heatmap_and_sets(singles, window_days=days, expansions=expansions)
             rising, falling = _sets_rising_falling(connection, game, days, expansions)
+            _attach_set_stats(
+                connection, [*rising, *falling], window, today=today, bounds=(history_start, as_of),
+            )
             cards_rising, cards_falling = _card_movers(singles, window_days=days)
             payload = empty_payload(game, window, window_label_text=labels[days], as_of=as_of)
             pulse = _pulse(connection, liquid, window_days=days, ref_date=ref_date)
@@ -962,10 +1077,21 @@ def write_market_analytics(
     sets: dict[tuple[str, int], dict[str, dict[str, Any]]],
     version: str,
     elapsed_ms: float,
+    card_trends: dict[tuple[str, int], tuple[str, float, float, float, str, str | None]] | None = None,
 ) -> None:
-    """Atomic swap of every stored payload."""
+    """Atomic swap of every stored payload (and the per-card trends, when given)."""
     ensure_schema(connection)
     with connection:
+        if card_trends is not None:
+            connection.execute(f"DELETE FROM {CARD_TRENDS_TABLE}")
+            connection.executemany(
+                f"INSERT INTO {CARD_TRENDS_TABLE} (card_id, game, window_days, change_pct, price_usd, then_price_usd, "
+                "source, variant) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (card_id, game, days, round(change, 4), round(price, 2), round(then, 2), source, variant)
+                    for (card_id, days), (game, change, price, then, source, variant) in card_trends.items()
+                ],
+            )
         connection.execute("DELETE FROM market_analytics")
         connection.execute("DELETE FROM market_analytics_sets")
         connection.executemany(
@@ -1009,9 +1135,13 @@ def refresh_market_analytics(
         report["skipped"] = True
         return report
     started = time.perf_counter()
-    as_of, payloads, sets = compute_market_analytics(connection, today=today)
+    card_trends: dict[tuple[str, int], tuple[str, float, float, float, str, str | None]] = {}
+    as_of, payloads, sets = compute_market_analytics(connection, today=today, card_trends=card_trends)
     elapsed_ms = (time.perf_counter() - started) * 1000.0
-    write_market_analytics(connection, as_of=as_of, payloads=payloads, sets=sets, version=version, elapsed_ms=elapsed_ms)
+    write_market_analytics(
+        connection, as_of=as_of, payloads=payloads, sets=sets, version=version, elapsed_ms=elapsed_ms,
+        card_trends=card_trends,
+    )
     report.update({"asOf": as_of, "payloads": len(payloads), "elapsedMs": round(elapsed_ms, 1)})
     return report
 
@@ -1036,6 +1166,400 @@ def read_set_payload(connection: sqlite3.Connection, game: str, window_days: int
         (game, window_days, set_id),
     ).fetchone()
     return json.loads(row[0]) if row is not None else None
+
+
+# --- set performance (Set Spotlight's Performance block) ----------------------------
+#
+# GET /api/v1/market/sets/{setId}/performance, GET /api/v1/market/sets/summary
+# and the setsRising/setsFalling stats in the analytics run all come from
+# ``set_performances``: batched reads of card_price_history_daily (the sets'
+# card ids x the window, one chunked IN query), with the analytics job's pricing
+# rules: one USD source per card, the same printing at both ends,
+# price_quality, the card-mover guardrails for % ranks.
+
+SET_PERF_SERIES_POINTS = 60
+SET_PERF_MOVERS_EACH = 10
+SET_PERF_MIN_TYPICAL_CARDS = 5  # fewer guardrail-passing moves: no "typical card"
+SET_SUMMARY_FIELDS = (
+    "setId", "game", "name", "logoUrl", "fullSetValueUsd", "fullSetChangeUsd", "fullSetChangePct",
+    "typicalChangePct", "spark",
+)
+SET_SUMMARY_MAX_IDS = 20
+_SET_PERF_SQL_CHUNK = 500
+_SET_PERF_GROUP_CARDS = 2000
+
+
+def _sets_meta(connection: sqlite3.Connection, set_ids: list[str]) -> dict[str, dict[str, Any]]:
+    if not set_ids or not _table_exists(connection, "expansions"):
+        return {}
+    game_col = "game" if "game" in _table_columns(connection, "expansions") else "'pokemon'"
+    out: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(set_ids), _SET_PERF_SQL_CHUNK):
+        chunk = set_ids[offset : offset + _SET_PERF_SQL_CHUNK]
+        for row in connection.execute(
+            f"SELECT id, name, logo_url, {game_col} FROM expansions WHERE id IN ({','.join('?' for _ in chunk)})",
+            chunk,
+        ):
+            out[str(row[0])] = {"name": row[1], "logoUrl": row[2] or None, "game": str(row[3] or "pokemon")}
+    return out
+
+
+def _sets_cards(connection: sqlite3.Connection, set_ids: list[str]) -> dict[str, dict[str, _Card]]:
+    """set_id -> {card_id: card} (idx_cards_set_id reads)."""
+    out: dict[str, dict[str, _Card]] = {set_id: {} for set_id in set_ids}
+    for set_id in set_ids:
+        for card_id, card in _load_cards(connection, set_id=set_id).items():
+            out[set_id][card_id] = card
+    return out
+
+
+# One history row as read for set performance / card sparks: (price_date,
+# currency, default_raw, main_raw, main_variant). Plain tuples: a batched read
+# is millions of rows, a _DailyRow is built only for the two window ends.
+_HistRow = tuple[str, str, Any, Any, Any]
+
+
+def _set_history(
+    connection: sqlite3.Connection, card_ids: list[str], *, start: str, end: str
+) -> dict[str, list[_HistRow]]:
+    """card_id -> daily rows in [start, end], oldest first (per-card index reads)."""
+    columns = _table_columns(connection, "card_price_history_daily")
+    main_col = "main_raw_market_price" if "main_raw_market_price" in columns else "NULL"
+    variant_col = "main_raw_variant" if "main_raw_variant" in columns else "NULL"
+    out: dict[str, list[_HistRow]] = defaultdict(list)
+    for offset in range(0, len(card_ids), _SET_PERF_SQL_CHUNK):
+        chunk = card_ids[offset : offset + _SET_PERF_SQL_CHUNK]
+        for card_id, price_date, currency, default_raw, main_raw, variant in connection.execute(
+            "SELECT card_id, substr(price_date, 1, 10), upper(COALESCE(display_currency_code, 'USD')), "
+            f"default_raw_market_price, {main_col}, {variant_col} FROM card_price_history_daily "
+            f"WHERE card_id IN ({','.join('?' for _ in chunk)}) AND price_date BETWEEN ? AND ? "
+            "ORDER BY card_id, price_date",
+            (*chunk, start, end),
+        ):
+            out[card_id].append((price_date, currency, default_raw, main_raw, variant))
+    return out
+
+
+def _daily_row(card_id: str, row: _HistRow) -> _DailyRow:
+    return _DailyRow(
+        card_id=card_id, price_date=row[0], currency=row[1],
+        default_raw=_as_float(row[2]), main_raw=_as_float(row[3]), main_variant=row[4],
+    )
+
+
+def _newest(card_id: str, rows: list[_HistRow], start: str, end: str) -> tuple[_DailyRow | None, _DailyRow | None]:
+    """(newest row, newest row with a main-lane price) dated within [start, end]."""
+    newest = newest_main = None
+    for row in reversed(rows):
+        if row[0] > end:
+            continue
+        if row[0] < start:
+            break
+        if newest is None:
+            newest = row
+        if _as_float(row[3]) is not None:
+            newest_main = row
+            break
+    return (
+        _daily_row(card_id, newest) if newest is not None else None,
+        _daily_row(card_id, newest_main) if newest_main is not None else None,
+    )
+
+
+def _card_points(rows: list[_HistRow], item: _Priced, *, after: str) -> list[tuple[str, float]]:
+    """The card's USD points after ``after`` on its priced source / printing."""
+    points: list[tuple[str, float]] = []
+    main = item.source == SOURCE_MAIN_RAW
+    for price_date, currency, default_raw, main_raw, variant in rows:
+        if price_date <= after:
+            continue
+        if main:
+            value = _as_float(main_raw) if variant == item.variant else None
+        else:
+            value = _as_float(default_raw) if currency == "USD" else None
+        if value is not None:
+            points.append((price_date, value))
+    return market_index.drop_spikes(points, MAX_STEP_MULTIPLE)
+
+
+def _history_bounds(connection: sqlite3.Connection) -> tuple[str | None, str | None]:
+    # Separate MIN / MAX: together in one SELECT they skip the date index (full scan).
+    low = connection.execute("SELECT MIN(price_date) FROM card_price_history_daily").fetchone()[0]
+    high = connection.execute("SELECT MAX(price_date) FROM card_price_history_daily").fetchone()[0]
+    return (str(low)[:10] if low else None), (str(high)[:10] if high else None)
+
+
+def set_performances(
+    connection: sqlite3.Connection,
+    set_ids: list[str],
+    window: str,
+    *,
+    today: date | None = None,
+    bounds: tuple[str | None, str | None] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """set_id -> the set's full-value series and moves over the window; unknown
+    sets are left out. One batched history read for every set asked.
+    See docs/market-analytics-sets-and-search-plan-2026-11-27.md."""
+    days = WINDOWS[window]
+    today = today or datetime.now(timezone.utc).date()
+    set_ids = list(dict.fromkeys(str(set_id) for set_id in set_ids if set_id))
+    metas = _sets_meta(connection, set_ids)
+    cards_by_set = _sets_cards(connection, set_ids)
+    payloads: dict[str, dict[str, Any]] = {}
+    singles: dict[str, dict[str, _Card]] = {}
+    for set_id in set_ids:
+        meta = metas.get(set_id)
+        all_cards = cards_by_set.get(set_id) or {}
+        if meta is None and not all_cards:
+            continue
+        cards = {card_id: card for card_id, card in all_cards.items() if not card.sealed}
+        first_card = next(iter(cards.values()), None) or next(iter(all_cards.values()), None)
+        game = (meta or {}).get("game") or (first_card.game if first_card else "pokemon")
+        name = (meta or {}).get("name") or (first_card.set_name if first_card else None) or set_id
+        logo = (meta or {}).get("logoUrl")
+        if logo is None:
+            from set_spotlight import _fallback_logo_url
+
+            logo = _fallback_logo_url(set_id, game)
+        payloads[set_id] = {
+            "setId": set_id, "game": game, "name": name, "logoUrl": logo,
+            "window": window, "windowLabel": NEUTRAL_WINDOW, "asOf": None,
+            "fullSetValueUsd": None, "fullSetChangeUsd": None, "fullSetChangePct": None, "typicalChangePct": None,
+            "pricedCardCount": 0, "cardCount": len(cards),
+            "series": [], "spark": [], "risers": [], "fallers": [],
+        }
+        singles[set_id] = cards
+    history_start, history_end = bounds if bounds is not None else _history_bounds(connection)
+    if not history_end or not any(singles.values()):
+        return payloads
+    ref_date = date.fromisoformat(history_end)
+    label = window_label(days, history_start=history_start, ref_date=ref_date)
+    for payload in payloads.values():
+        payload["asOf"] = ref_date.isoformat()
+        payload["windowLabel"] = label
+
+    then_end = ref_date - timedelta(days=days)
+    then_start = then_end - timedelta(days=THEN_TOLERANCE_DAYS.get(days, 7))
+    now_start = (ref_date - timedelta(days=NOW_TOLERANCE_DAYS)).isoformat()
+    # Sets in groups of <= _SET_PERF_GROUP_CARDS cards: one batched read per
+    # group keeps the rows held in memory bounded (a 1y read is ~370 rows a card).
+    group: dict[str, dict[str, _Card]] = {}
+    group_cards = 0
+    for set_id, cards in singles.items():
+        if group and group_cards + len(cards) > _SET_PERF_GROUP_CARDS:
+            _fill_set_performances(
+                connection, payloads, group, days=days, today=today, ref_date=ref_date,
+                then_start=then_start, then_end=then_end, now_start=now_start,
+            )
+            group, group_cards = {}, 0
+        group[set_id] = cards
+        group_cards += len(cards)
+    if group:
+        _fill_set_performances(
+            connection, payloads, group, days=days, today=today, ref_date=ref_date,
+            then_start=then_start, then_end=then_end, now_start=now_start,
+        )
+    return payloads
+
+
+def _fill_set_performances(
+    connection: sqlite3.Connection,
+    payloads: dict[str, dict[str, Any]],
+    singles: dict[str, dict[str, _Card]],
+    *,
+    days: int,
+    today: date,
+    ref_date: date,
+    then_start: date,
+    then_end: date,
+    now_start: str,
+) -> None:
+    every_card = sorted({card_id for cards in singles.values() for card_id in cards})
+    history = _set_history(connection, every_card, start=then_start.isoformat(), end=ref_date.isoformat())
+
+    priced_all: dict[str, _Priced] = {}
+    ends: dict[str, tuple[_DailyRow | None, _DailyRow | None]] = {}
+    for cards in singles.values():
+        for card_id, card in cards.items():
+            rows = history.get(card_id) or []
+            now_row, now_main = _newest(card_id, rows, now_start, ref_date.isoformat())
+            if now_main is not None:
+                item = _Priced(card, SOURCE_MAIN_RAW, now_main.main_variant, now_main.main_raw, now_main.price_date, {})
+            elif now_row is not None and not card.japanese and now_row.currency == "USD" and now_row.default_raw is not None:
+                item = _Priced(card, SOURCE_DEFAULT_RAW, None, now_row.default_raw, now_row.price_date, {})
+            else:
+                continue
+            priced_all[card_id] = item
+            ends[card_id] = (now_row, now_main)
+    trusted = _quality_ok(connection, priced_all, today=today) if priced_all else set()
+
+    for set_id, cards in singles.items():
+        payload = payloads[set_id]
+        priced = {
+            card_id: priced_all[card_id] for card_id in cards
+            if card_id in priced_all and card_id in trusted and priced_all[card_id].price > 0
+        }
+        payload["pricedCardCount"] = len(priced)
+        if not priced:
+            continue
+        payload["fullSetValueUsd"] = round(sum(item.price for item in priced.values()), 2)
+        for card_id, item in priced.items():
+            now_row, now_main = ends[card_id]
+            then_row, then_main = _newest(
+                card_id, history.get(card_id) or [], then_start.isoformat(), then_end.isoformat()
+            )
+            pair = _usd_pair(
+                then_main=then_main, now_main=now_main, then_row=then_row, now_row=now_row,
+                japanese=item.card.japanese,
+            )
+            if pair is None:
+                continue
+            _, then_price, now_price = pair
+            if then_price <= 0 or now_price <= 0:
+                continue
+            if max(then_price, now_price) / min(then_price, now_price) > MAX_PAIR_MULTIPLE:
+                continue
+            item.then[days] = then_price
+
+        # Basket = cards priced at the window start: a card listed mid-window is
+        # not a jump in the set's value.
+        basket = sorted((item for item in priced.values() if days in item.then), key=lambda item: item.card.card_id)
+        if basket:
+            value_then = sum(item.then[days] for item in basket)
+            value_now = sum(item.price for item in basket)
+            payload["fullSetChangeUsd"] = round(value_now - value_then, 2)
+            payload["fullSetChangePct"] = round(_pct(value_now, value_then), 2) if value_then > 0 else None
+            series = {
+                item.card.card_id: _card_points(history.get(item.card.card_id) or [], item, after=then_end.isoformat())
+                for item in basket
+            }
+            daily = _series_sum_daily(basket, series, window_days=days, ref_date=ref_date)
+            payload["series"] = [
+                {"date": point["date"], "valueUsd": point["value"]}
+                for point in downsample(daily, SET_PERF_SERIES_POINTS)
+            ]
+            payload["spark"] = [point["value"] for point in downsample(daily, SPARK_POINTS)]
+
+        moves = sorted(change for item in basket if (change := _mover_change(item, days)) is not None)
+        if len(moves) >= SET_PERF_MIN_TYPICAL_CARDS:
+            middle = len(moves) // 2
+            median = moves[middle] if len(moves) % 2 else (moves[middle - 1] + moves[middle]) / 2.0
+            payload["typicalChangePct"] = round(median, 2)
+        payload["risers"], payload["fallers"] = _card_movers(basket, window_days=days, each=SET_PERF_MOVERS_EACH)
+
+
+def set_performance(
+    connection: sqlite3.Connection, set_id: str, window: str, *, today: date | None = None
+) -> dict[str, Any] | None:
+    """One set's ``set_performances`` payload, or None for an unknown set."""
+    return set_performances(connection, [set_id], window, today=today).get(set_id)
+
+
+def set_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    """The /sets/summary entry (and setsRising/setsFalling's stats) of a set_performances payload."""
+    return {field: payload.get(field) for field in SET_SUMMARY_FIELDS}
+
+
+# --- set search (Market tab) ------------------------------------------------------
+
+SET_SEARCH_LIMIT = 20
+
+
+def _set_key(text: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower())
+
+
+def set_catalog(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every set that has cards, named from the cards themselves: staging's frozen
+    expansions table lacks older sets (Sandstorm) that the rankings still carry."""
+    expansions: dict[str, tuple[Any, ...]] = {}
+    if _table_exists(connection, "expansions"):
+        for row in connection.execute("SELECT id, name, logo_url, release_date FROM expansions"):
+            expansions[str(row[0])] = row
+    game_col = "game" if "game" in _table_columns(connection, "cards") else "'pokemon'"
+    out: list[dict[str, Any]] = []
+    for game, set_id, set_name, count in connection.execute(
+        f"SELECT {game_col}, set_id, MAX(set_name), COUNT(*) FROM cards "
+        "WHERE set_id IS NOT NULL AND set_id != '' GROUP BY 1, 2"
+    ):
+        exp = expansions.get(str(set_id))
+        name = (exp[1] if exp else None) or set_name or str(set_id)
+        out.append({
+            "setId": str(set_id),
+            "game": str(game or "pokemon"),
+            "name": name,
+            "logoUrl": _set_tile(str(set_id), name, str(game or "pokemon"),
+                                 {str(set_id): {"logoUrl": exp[2]}} if exp else {})["logoUrl"],
+            "releaseDate": exp[3] if exp else None,
+            "cardCount": int(count),
+            "_key": _set_key(name),
+        })
+    return out
+
+
+def match_sets(catalog: list[dict[str, Any]], query: str, *, game: str | None, limit: int = SET_SEARCH_LIMIT) -> list[dict[str, Any]]:
+    """Name matches (whole text, else every word) — the asked game first, then
+    names that START with the text, then newest."""
+    whole = _set_key(query)
+    words = [_set_key(word) for word in query.split() if _set_key(word)]
+    if len(whole) < 2:
+        return []
+    hits = [
+        entry for entry in catalog
+        if whole in entry["_key"] or (words and all(word in entry["_key"] for word in words))
+    ]
+    hits.sort(key=lambda entry: entry["name"])
+    hits.sort(key=lambda entry: entry["releaseDate"] or "", reverse=True)  # newest first, undated last
+    hits.sort(key=lambda entry: (game is not None and entry["game"] != game, not entry["_key"].startswith(whole)))
+    return [{k: v for k, v in entry.items() if k != "_key"} for entry in hits[:limit]]
+
+
+# --- per-card sparklines (smart-search change rankings) --------------------------
+
+_CARD_SPARK_CACHE: dict[tuple[str, str, int], list[float]] = {}
+_CARD_SPARK_CACHE_MAX = 20000
+
+
+def card_sparks(
+    connection: sqlite3.Connection,
+    specs: dict[str, tuple[str | None, str | None, float, float]],
+    *,
+    window_days: int,
+    ref_date: date,
+    version: str,
+) -> dict[str, list[float]]:
+    """card_id -> the card's price over the window (<= SPARK_POINTS, oldest
+    first) on the source / printing its change was measured on. ``specs``:
+    card_id -> (source, main variant, then price, now price) from
+    market_card_trends; the line starts at then and ends at now. One batched
+    history read for the uncached cards; cached on ``version`` (the run's
+    version token + as-of)."""
+    out: dict[str, list[float]] = {}
+    missing: dict[str, tuple[str | None, str | None, float, float]] = {}
+    for card_id, spec in specs.items():
+        hit = _CARD_SPARK_CACHE.get((version, card_id, window_days))
+        if hit is not None:
+            out[card_id] = list(hit)
+        else:
+            missing[card_id] = spec
+    if not missing:
+        return out
+    then_end = ref_date - timedelta(days=window_days)
+    rows = _set_history(connection, sorted(missing), start=then_end.isoformat(), end=ref_date.isoformat())
+    if len(_CARD_SPARK_CACHE) + len(missing) > _CARD_SPARK_CACHE_MAX:
+        _CARD_SPARK_CACHE.clear()
+    for card_id, (source, variant, then_price, now_price) in missing.items():
+        card = _Card(card_id, "", "", None, None, None, None, None, None, None)
+        item = _Priced(
+            card, source or SOURCE_DEFAULT_RAW, variant, float(now_price), ref_date.isoformat(),
+            {window_days: float(then_price)},
+        )
+        points = _card_points(rows.get(card_id) or [], item, after=then_end.isoformat())
+        daily = _series_sum_daily([item], {card_id: points}, window_days=window_days, ref_date=ref_date)
+        spark = [point["value"] for point in downsample(daily, SPARK_POINTS)]
+        _CARD_SPARK_CACHE[(version, card_id, window_days)] = spark
+        out[card_id] = list(spark)
+    return out
 
 
 # --- card-page price position ----------------------------------------------------

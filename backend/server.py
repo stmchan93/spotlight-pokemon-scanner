@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections import OrderedDict
 import copy
 import hashlib
 import json
@@ -136,6 +137,9 @@ from catalog_tools import (
     normalize_game,
     SUPPORTED_GAMES,
     search_cards,
+    _manual_search_parse_query,
+    _normalized_alias_text,
+    manual_search_rarity_labels,
     search_cards_local,
     search_cards_local_collector_only,
     search_cards_local_collector_set,
@@ -193,7 +197,13 @@ from ebay_comps import (
 # Module imports (not `from`): the watchlist wiring touches a wide slice of both
 # and the qualified names keep the seam visible at every call site.
 import ebay_listings
-from sealed_products import is_sealed_card, sealed_set_index, search_sealed_products
+from sealed_products import (
+    is_sealed_card,
+    sealed_set_index,
+    search_sealed_products,
+    search_sealed_products_filtered,
+)
+import search_price_index
 from expansion_eras import classify_expansions, parse_payload as parse_expansion_payload
 from expansion_visibility import filter_browse_expansions
 from expansion_dedupe import EMPTY_PAIRING, ExpansionPairing, build_expansion_pairing
@@ -2207,6 +2217,7 @@ MARKET_MOVERS_WINDOW_DAYS_ENV = "MARKET_MOVERS_WINDOW_DAYS"
 META_PULSE_ENABLED_ENV = "META_PULSE_ENABLED"
 HOT_CARDS_ENABLED_ENV = "HOT_CARDS_ENABLED"
 SET_SPOTLIGHT_ENABLED_ENV = "SET_SPOTLIGHT_ENABLED"
+SET_CATALOG_TTL_SECONDS = 3600.0
 NEWS_FEED_ENABLED_ENV = "NEWS_FEED_ENABLED"
 CALENDAR_ENABLED_ENV = "CALENDAR_ENABLED"
 # Search landing "Trending searches" (search_trends.py): POST events + GET chips.
@@ -2220,6 +2231,7 @@ META_EXPOSURE_CACHE_MAX_ENTRIES = 2048
 # Set pages other than this week's pick are built on demand from history reads.
 SET_SPOTLIGHT_CACHE_TTL_SECONDS = 3600.0
 SET_SPOTLIGHT_CACHE_MAX_ENTRIES = 256
+SET_PERFORMANCE_CACHE_MAX_ENTRIES = 512
 # Sets-list totals (cardCount/setValue) recompute at least this often even when
 # the pricing version token holds still.
 EXPANSION_TOTALS_CACHE_TTL_SECONDS = 2 * 60 * 60
@@ -2640,6 +2652,12 @@ class SpotlightScanService:
         # price_lows; requests read the stored payload. (game, window) -> (version,
         # payload); `you` per (owner, window) on price + dashboard tokens.
         self._market_analytics_lock = threading.Lock()
+        # Catalog search price facets (search_price_index.py): built on the same
+        # ops hook after Market Analytics (it reads market_card_trends), or
+        # kicked in the background by a filtered search that sees a stale run.
+        self._search_price_index_lock = threading.Lock()
+        self._search_price_index_kicked_at = float("-inf")
+        self._search_price_index_checked_at = float("-inf")
         self._market_analytics_cache: dict[tuple[str, int], tuple[str, dict[str, Any]]] = {}
         self._market_analytics_you_cache: dict[tuple[str, str], tuple[str, dict[str, Any] | None]] = {}
         self._market_analytics_kicked_at = 0.0
@@ -2655,6 +2673,9 @@ class SpotlightScanService:
         self._meta_exposure_cache: dict[tuple[str, str, int], tuple[str, float, dict[str, Any]]] = {}
         self._hot_cards_cache: dict[str, tuple[str, dict[str, Any]]] = {}
         self._set_spotlight_cache: dict[str, tuple[str, float, dict[str, Any]]] = {}
+        self._set_catalog_cache: tuple[float, list[dict[str, Any]]] | None = None
+        # Set performance: (set_id, window) -> (price version|day, payload or None).
+        self._set_performance_cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any] | None]] = OrderedDict()
         # Sets list totals per game: (version token, computed-at monotonic, totals).
         # Sets list totals + per-card USD price per game:
         # (version token, computed-at monotonic, set totals, {card_id: usd}).
@@ -15067,12 +15088,26 @@ class SpotlightScanService:
         offset: int = 0,
         rarity_bucket_filter: str | None = None,
         kind: str = "cards",
+        filters: search_price_index.SearchFilters | None = None,
     ) -> dict[str, Any]:
         # No default: the HTTP handler owns "absent means Pokémon". A default
         # here would put that decision in two places, and the service layer is
         # the wrong one — it cannot see whether the client sent a lane or not.
         # `None` is that handler's OTHER decision (`?game=all`): every game.
         offset = max(0, int(offset or 0))
+        if filters is not None and filters.active:
+            # games / sort / price range / condition (docs/catalog-search-filters-2026-11-25.md).
+            # Absent filter params never reach here: that request stays on the
+            # path below, byte-for-byte (plus the additive displayPrice).
+            return self._filtered_search(
+                query,
+                game=game,
+                limit=limit,
+                offset=offset,
+                rarity_bucket_filter=rarity_bucket_filter,
+                kind=kind,
+                filters=filters,
+            )
         if kind == "sealed":
             # Sealed product: its own small name/set search (sealed_products.py).
             raw = search_sealed_products(
@@ -15105,6 +15140,11 @@ class SpotlightScanService:
             has_more = len(raw) > limit
             results = raw[:limit]
         self.hydrate_search_results(results, game=game, kind=kind)
+        # Additive: the tile's price as {amountUsd, label, ...}; from the same
+        # `pricing` summary the result already carries.
+        for card in results:
+            if isinstance(card, dict):
+                card["displayPrice"] = self._search_display_from_pricing(card, kind=kind)
         payload: dict[str, Any] = {"results": results, "hasMore": has_more}
         # Typo-corrected retry fired: surface what was actually searched.
         # Additive field — clients ignore unknown keys.
@@ -15112,6 +15152,241 @@ class SpotlightScanService:
         if corrected_query:
             payload["correctedQuery"] = corrected_query
         return payload
+
+    # ------------------------------------------------------------------
+    # Filtered catalog search (games / sort / price range / condition).
+    # Contract: docs/catalog-search-filters-2026-11-25.md.
+    # ------------------------------------------------------------------
+    _SEARCH_PRICE_INDEX_KICK_INTERVAL_S = 900.0
+    _SEARCH_PRICE_INDEX_CHECK_INTERVAL_S = 60.0
+
+    @staticmethod
+    def _sealed_display_price(amount: float | None) -> dict[str, Any] | None:
+        if amount is None:
+            return None
+        return {
+            "amountUsd": round(float(amount), 2),
+            "label": "MARKET PRICE",
+            "kind": "raw",
+            "condition": None,
+            "grader": None,
+            "grade": None,
+        }
+
+    def _search_display_from_pricing(self, card: dict[str, Any], *, kind: str) -> dict[str, Any] | None:
+        facet = search_price_index.main_facet_from_pricing(card.get("pricing"))
+        if kind == "sealed":
+            return self._sealed_display_price(facet.amount_usd)
+        return facet.display()
+
+    def _search_main_pricing(self, card_id: str) -> dict[str, Any] | None:
+        """The exact summary hydrate_search_results attaches as `pricing`."""
+        return self._display_pricing_summary_for_context(card_id, pricing_context=self._raw_pricing_context())
+
+    def refresh_search_price_index(self, *, source: str = "ops", force: bool = False) -> dict[str, Any]:
+        """Rebuild the search price facets when prices moved (no-op otherwise).
+        Own connection, never raises, never runs at startup."""
+        started_at = perf_counter()
+        result: dict[str, Any] = {"event": "search_price_index_refresh", "source": source}
+        if not self._search_price_index_lock.acquire(blocking=False):
+            result["outcome"] = "already_running"
+            self._emit_structured_log(result)
+            return result
+        connection = None
+        try:
+            connection = self._new_connection()
+            result.update(
+                search_price_index.refresh_search_price_index(
+                    connection, main_pricing=self._search_main_pricing, force=force
+                )
+            )
+            result["outcome"] = "ok"
+        except Exception:  # noqa: BLE001 - best-effort job
+            traceback.print_exc()
+            result["outcome"] = "error"
+        finally:
+            if connection is not None:
+                connection.close()
+            self._search_price_index_lock.release()
+        result["elapsedMs"] = round((perf_counter() - started_at) * 1000.0, 1)
+        self._emit_structured_log(result)
+        return result
+
+    def _search_price_index_run(self) -> dict[str, Any] | None:
+        """The live stored run; kicks a background rebuild (rate-limited) when
+        it is missing or older than the price data. Requests keep serving it."""
+        run = search_price_index.stored_run(self.connection)
+        now = monotonic()
+        if now - self._search_price_index_checked_at >= self._SEARCH_PRICE_INDEX_CHECK_INTERVAL_S or run is None:
+            self._search_price_index_checked_at = now
+            try:
+                current = search_price_index.version_token(self.connection)
+            except sqlite3.Error:
+                current = None
+            stale = run is None or (current is not None and run["version"] != current)
+            if stale and now - self._search_price_index_kicked_at >= self._SEARCH_PRICE_INDEX_KICK_INTERVAL_S:
+                self._search_price_index_kicked_at = now
+                threading.Thread(
+                    target=self.refresh_search_price_index,
+                    kwargs={"source": "stale_read"},
+                    name="search-price-index-refresh-stale",
+                    daemon=True,
+                ).start()
+        return run
+
+    def _search_facets(self, card_ids: list[str], lane: str) -> dict[str, list[search_price_index.Facet]]:
+        """Facets of one lane for a bounded id list: the stored index when built,
+        else computed live (first deploy, tests)."""
+        run = self._search_price_index_run()
+        if run is not None:
+            return search_price_index.stored_facets(self.connection, run["table"], card_ids, lane)
+        live = search_price_index.compute_facets(self.connection, card_ids, main_pricing=self._search_main_pricing)
+        return {card_id: [f for f in facets if f.lane == lane] for card_id, facets in live.items()}
+
+    def _filtered_search(
+        self,
+        query: str,
+        *,
+        game: str | None,
+        limit: int,
+        offset: int,
+        rarity_bucket_filter: str | None,
+        kind: str,
+        filters: search_price_index.SearchFilters,
+    ) -> dict[str, Any]:
+        limit = max(1, min(int(limit), 200))
+        games = filters.games or ((game,) if game is not None else tuple(SUPPORTED_GAMES))
+        if kind == "sealed":
+            sealed_games = filters.games or ((game,) if game is not None else None)
+            cards, prices = search_sealed_products_filtered(
+                self.connection, query, games=sealed_games, price_min=filters.price_min,
+                price_max=filters.price_max, sort=filters.sort, limit=limit + 1, offset=offset,
+            )
+            results = cards[:limit]
+            self.hydrate_search_results(results, game=game, kind=kind)
+            for card in results:
+                card["displayPrice"] = self._sealed_display_price(prices.get(str(card.get("id") or "")))
+            return {"results": results, "hasMore": len(cards) > limit}
+
+        structured_filters, search_text = _manual_search_parse_query(query)
+        if not _normalized_alias_text(search_text):
+            rarity_clauses = tuple(structured_filters.get("rarity", ()))
+            if rarity_bucket_filter:
+                rarity_clauses += (str(rarity_bucket_filter).strip().lower(),)
+            return self._filtered_browse(filters, games=games, rarity_clauses=rarity_clauses, limit=limit, offset=offset)
+
+        corrected_query: str | None = None
+        pools: list[list[dict[str, Any]]] = []
+        for candidate_game in games:
+            found = search_cards(
+                self.connection,
+                query,
+                limit=limit + 1,
+                game=candidate_game,
+                pool_ceiling=_MANUAL_SEARCH_POOL_CEILING,
+                rarity_bucket_filter=rarity_bucket_filter,
+                full_pool=True,
+            )
+            corrected_query = corrected_query or getattr(found, "corrected_query", None)
+            if found:
+                pools.append(list(found))
+        # Same round-robin as _search_every_game, so relevance order matches it.
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for rank in range(max((len(pool) for pool in pools), default=0)):
+            for pool in pools:
+                if rank < len(pool):
+                    card_id = str(pool[rank].get("id") or "")
+                    if card_id and card_id not in seen:
+                        seen.add(card_id)
+                        merged.append(pool[rank])
+
+        # The tile's live `pricing` is the displayed price whenever the main
+        # lane is neither filtered nor sorted on: identical to the unfiltered
+        # response. Otherwise one source (the facets) both filters and displays.
+        live_main = (
+            filters.lane == search_price_index.LANE_MAIN
+            and filters.price_min is None
+            and filters.price_max is None
+            and filters.sort not in (search_price_index.SORT_PRICE_ASC, search_price_index.SORT_PRICE_DESC)
+        )
+        ids = [str(card.get("id") or "") for card in merged]
+        facets = {} if live_main else self._search_facets(ids, filters.lane)
+        ranked: list[search_price_index._Ranked] = []
+        for card in merged:
+            card_id = str(card.get("id") or "")
+            if live_main:
+                pick = search_price_index.Facet(search_price_index.LANE_MAIN, None)
+            else:
+                pick = filters.pick(facets.get(card_id, []))
+            if pick is not None:
+                ranked.append(search_price_index._Ranked(card, pick))
+        trends = (
+            search_price_index.trend_changes(self.connection, ids)
+            if filters.sort == search_price_index.SORT_TRENDING
+            else None
+        )
+        ranked = search_price_index.sort_ranked(ranked, filters.sort, trends=trends)
+        page = ranked[offset : offset + limit]
+        full_map = cards_by_ids(self.connection, [str(item.card.get("id") or "") for item in page])
+        results = [full_map.get(str(item.card.get("id") or ""), item.card) for item in page]
+        self.hydrate_search_results(results, game=game, kind=kind)
+        for card, item in zip(results, page):
+            card["displayPrice"] = (
+                self._search_display_from_pricing(card, kind=kind) if live_main else item.facet.display()
+            )
+        payload: dict[str, Any] = {"results": results, "hasMore": len(ranked) > offset + limit}
+        if corrected_query:
+            payload["correctedQuery"] = corrected_query
+        return payload
+
+    def _filtered_browse(
+        self,
+        filters: search_price_index.SearchFilters,
+        *,
+        games: tuple[str, ...],
+        rarity_clauses: tuple[str, ...],
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
+        """Empty query + filters: the whole catalog, paged in SQL off the
+        stored price index (a per-request scan of every snapshot is not an
+        option). Before the first build lands this answers empty with
+        `priceIndexPending` while the build runs in the background."""
+        run = self._search_price_index_run()
+        if run is None:
+            return {"results": [], "hasMore": False, "priceIndexPending": True}
+        rarity_labels: list[str] | None = None
+        include_null = False
+        if rarity_clauses:
+            rarity_labels = []
+            for candidate_game in games:
+                labels, null_ok = manual_search_rarity_labels(self.connection, rarity_clauses, game=candidate_game)
+                rarity_labels.extend(label for label in labels if label not in rarity_labels)
+                include_null = include_null or null_ok
+        hits = search_price_index.browse(
+            self.connection,
+            run["table"],
+            filters,
+            games=games,
+            rarity_labels=rarity_labels,
+            rarity_include_null=include_null,
+            limit=limit + 1,
+            offset=offset,
+        )
+        page = hits[:limit]
+        by_id = cards_by_ids(self.connection, [hit.card_id for hit in page])
+        results: list[dict[str, Any]] = []
+        shown: list[search_price_index.Facet] = []
+        for hit in page:
+            card = by_id.get(hit.card_id)
+            if card is not None:
+                results.append(card)
+                shown.append(hit.facet)
+        self.hydrate_search_results(results, game=None, kind="cards")
+        for card, facet in zip(results, shown):
+            card["displayPrice"] = facet.display()
+        return {"results": results, "hasMore": len(hits) > limit}
 
     def hydrate_search_results(self, results: list[Any], *, game: str | None, kind: str = "cards") -> None:
         """In place: the search response's per-card fields (pricing, TCGplayer id, trimmed payload)."""
@@ -25094,7 +25369,12 @@ class SpotlightScanService:
     def refresh_market_signals(self, *, source: str = "ops") -> dict[str, Any]:
         """price_lows first (breakingOut reads its new-highs table), then Market Analytics."""
         lows = self.refresh_price_lows(source=source)
-        return {"priceLows": lows, "marketAnalytics": self.refresh_market_analytics(source=source)}
+        analytics = self.refresh_market_analytics(source=source)
+        return {
+            "priceLows": lows,
+            "marketAnalytics": analytics,
+            "searchPriceIndex": self.refresh_search_price_index(source=source),
+        }
 
     def refresh_market_analytics(self, *, source: str = "ops") -> dict[str, Any]:
         """Recompute the market_analytics tables when their inputs changed (no-op
@@ -25232,6 +25512,73 @@ class SpotlightScanService:
         if payload is None:
             return None
         return {**payload, "window": window}
+
+    def market_set_performance(self, *, set_id: str, window: str) -> dict[str, Any] | None:
+        """GET /api/v1/market/sets/{setId}/performance. None = unknown set."""
+        return self._market_set_performances([set_id], window).get(set_id)
+
+    def market_sets_search(self, *, query: str, window: str, game: str | None) -> dict[str, Any]:
+        """GET /api/v1/market/sets/search: sets named like the text (from the
+        cards, so sets missing from expansions still match) with their stats."""
+        now = monotonic()
+        cached = self._set_catalog_cache
+        if cached is None or now - cached[0] > SET_CATALOG_TTL_SECONDS:
+            cached = (now, market_analytics.set_catalog(self.connection))
+            self._set_catalog_cache = cached
+        hits = market_analytics.match_sets(cached[1], query, game=game)
+        payloads = self._market_set_performances([hit["setId"] for hit in hits], window) if hits else {}
+        sets = []
+        for hit in hits:
+            payload = payloads.get(hit["setId"])
+            stats = market_analytics.set_summary(payload) if payload is not None else {}
+            sets.append({**hit, **{k: v for k, v in stats.items() if k not in ("setId", "game", "name")},
+                         "logoUrl": stats.get("logoUrl") or hit["logoUrl"]})
+        return {"window": window, "sets": sets}
+
+    def market_sets_summary(self, *, set_ids: list[str], window: str, game: str | None) -> dict[str, Any]:
+        """GET /api/v1/market/sets/summary: the /performance headline + spark per
+        set, in the asked order; unknown sets (or another game's) are left out."""
+        payloads = self._market_set_performances(set_ids, window)
+        sets = [
+            market_analytics.set_summary(payloads[set_id])
+            for set_id in dict.fromkeys(set_ids)
+            if payloads.get(set_id) is not None and (game is None or payloads[set_id].get("game") == game)
+        ]
+        return {"window": window, "sets": sets}
+
+    def _market_set_performances(self, set_ids: list[str], window: str) -> dict[str, dict[str, Any] | None]:
+        """set_id -> set performance payload (None = unknown set). Cached per
+        (set, window) on the price version token (+ the day, which moves
+        price_quality's stale cutoff); every miss is built in one batched read."""
+        today = datetime.now(timezone.utc).date()
+        try:
+            prices = price_lows.price_lows_version_token(self.connection)
+        except sqlite3.Error:
+            prices = None
+        version = f"{prices}|{today.isoformat()}|schema:{market_analytics.PAYLOAD_SCHEMA}"
+        out: dict[str, dict[str, Any] | None] = {}
+        missing: list[str] = []
+        with self._feed_cache_lock:
+            for set_id in dict.fromkeys(set_ids):
+                cached = self._set_performance_cache.get((set_id, window))
+                if cached is not None and prices is not None and cached[0] == version:
+                    self._set_performance_cache.move_to_end((set_id, window))
+                    out[set_id] = cached[1]
+                else:
+                    missing.append(set_id)
+        if not missing:
+            return out
+        built = market_analytics.set_performances(self.connection, missing, window, today=today)
+        for set_id in missing:
+            out[set_id] = built.get(set_id)
+        if prices is not None:
+            with self._feed_cache_lock:
+                for set_id in missing:
+                    self._set_performance_cache[(set_id, window)] = (version, out[set_id])
+                    self._set_performance_cache.move_to_end((set_id, window))
+                while len(self._set_performance_cache) > SET_PERFORMANCE_CACHE_MAX_ENTRIES:
+                    self._set_performance_cache.popitem(last=False)
+        return out
 
     def card_price_position(
         self, card_id: str, *, variant: str | None, condition: str | None, grader: str | None, grade: str | None
@@ -29050,6 +29397,100 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             self._write_json(HTTPStatus.OK, payload)
             return
 
+        # Set search (Market tab): public, stored prices only.
+        if parsed.path == "/api/v1/market/sets/search":
+            query_params = parse_qs(parsed.query)
+            window = query_params.get("window", ["30d"])[0].strip().lower() or "30d"
+            if window not in market_analytics.WINDOWS:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "window must be 7d, 30d, 90d or 1y"})
+                return
+            game = query_params.get("game", [""])[0].strip().lower() or None
+            if game is not None and game not in SUPPORTED_GAMES:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "unsupported game"})
+                return
+            text = query_params.get("q", [""])[0].strip()[:100]
+            if len(text) < 2:
+                self._write_json(HTTPStatus.OK, {"window": window, "sets": []})
+                return
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_sets_search(query=text, window=window, game=game)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set search failed: {error}"})
+                return
+            finally:
+                _heavy_read_semaphore.release()
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
+        # Set summaries (Market tab set rows): public, stored prices only.
+        if parsed.path == "/api/v1/market/sets/summary":
+            query_params = parse_qs(parsed.query)
+            window = query_params.get("window", ["30d"])[0].strip().lower() or "30d"
+            if window not in market_analytics.WINDOWS:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "window must be 7d, 30d, 90d or 1y"})
+                return
+            game = query_params.get("game", [""])[0].strip().lower() or None
+            if game is not None and game not in SUPPORTED_GAMES:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "unsupported game"})
+                return
+            set_ids = list(dict.fromkeys(
+                part.strip() for raw in query_params.get("ids", []) for part in raw.split(",") if part.strip()
+            ))
+            if len(set_ids) > market_analytics.SET_SUMMARY_MAX_IDS:
+                self._write_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"at most {market_analytics.SET_SUMMARY_MAX_IDS} ids"},
+                )
+                return
+            if not set_ids:
+                self._write_json(HTTPStatus.OK, {"window": window, "sets": []})
+                return
+            # A cache miss reads the sets' price history for the window (one batched read).
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_sets_summary(set_ids=set_ids, window=window, game=game)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set summary failed: {error}"})
+                return
+            finally:
+                _heavy_read_semaphore.release()
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
+        # Set performance (Set Spotlight's Performance block): public, stored prices only.
+        if parsed.path.startswith("/api/v1/market/sets/") and parsed.path.endswith("/performance"):
+            set_id = unquote(parsed.path[len("/api/v1/market/sets/"):-len("/performance")]).strip()
+            if not set_id or "/" in set_id:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
+            window = parse_qs(parsed.query).get("window", ["30d"])[0].strip().lower() or "30d"
+            if window not in market_analytics.WINDOWS:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "window must be 7d, 30d, 90d or 1y"})
+                return
+            # A cache miss reads the set's price history for the window.
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_set_performance(set_id=set_id, window=window)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set performance failed: {error}"}
+                )
+                return
+            finally:
+                _heavy_read_semaphore.release()
+            if payload is None:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
         if parsed.path == "/api/v1/market/set-spotlight" or (
             parsed.path.startswith("/api/v1/market/sets/") and parsed.path.endswith("/spotlight")
         ):
@@ -29320,6 +29761,13 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             # `kind=sealed` searches sealed product; absent (every older client)
             # means cards, which never include sealed rows.
             kind = "sealed" if query_params.get("kind", [""])[0].strip().lower() == "sealed" else "cards"
+            # Optional filters (games, sort, priceMin/priceMax, condition,
+            # conditions, grades) — all absent means today's search exactly.
+            try:
+                search_filters = search_price_index.parse_search_filters(query_params)
+            except search_price_index.FilterError as error:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                return
             self._write_json(
                 HTTPStatus.OK,
                 self.service.search(
@@ -29329,6 +29777,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     offset=offset,
                     rarity_bucket_filter=rarity_bucket_param,
                     kind=kind,
+                    filters=search_filters,
                 ),
             )
             return

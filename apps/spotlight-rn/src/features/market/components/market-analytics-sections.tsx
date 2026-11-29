@@ -7,12 +7,17 @@ import {
   gameDisplayName,
   type CardGame,
   type MarketAnalytics,
+  type MarketCardMove,
   type MarketCardTile,
+  type MarketSetMove,
+  type MarketSetStats,
+  type MarketSetTile,
   type MarketWindow,
 } from '@spotlight/api-client';
 import {
   borderWidths,
   ListPaginationFooter,
+  PriceSparkline,
   radii,
   SkeletonBlock,
   spacing,
@@ -33,8 +38,12 @@ export const WINDOW_OPTIONS: readonly { label: string; value: MarketWindow }[] =
 
 const ROW_THUMB_WIDTH = 46;
 const ROW_THUMB_HEIGHT = 64;
+// Set logos are wide wordmarks: a landscape slot the height of a card row's art.
+const SET_LOGO_WIDTH = 72;
+const SET_LOGO_HEIGHT = 40;
 const ICON_SIZE = 18;
 const TRIANGLE_SIZE = 9;
+const TRIANGLE_SIZE_PROMINENT = 11;
 const SKELETON_TITLE_HEIGHT = 14;
 const SKELETON_TITLE_WIDTH = 160;
 const SKELETON_TOGGLE_HEIGHT = 34;
@@ -144,15 +153,6 @@ export function MarketSectionTitle({
   );
 }
 
-export function SectionEmpty({ message, testID }: { message: string; testID: string }) {
-  const theme = useSpotlightTheme();
-  return (
-    <Text style={[theme.typography.label, styles.gutter, { color: theme.colors.gray500 }]} testID={testID}>
-      {message}
-    </Text>
-  );
-}
-
 export function SectionBand({ testID }: { testID?: string }) {
   const theme = useSpotlightTheme();
   return <View style={{ backgroundColor: theme.colors.gray50, height: borderWidths.sectionBand }} testID={testID} />;
@@ -187,37 +187,121 @@ export type MoverDirection = 'rising' | 'falling';
 const MOVERS_PAGE = 5;
 
 /** "38.4%" (the triangle carries the sign). */
-function formatPctMagnitude(changePct: number) {
+export function formatPctMagnitude(changePct: number) {
   const magnitude = Math.abs(changePct);
   return `${magnitude.toFixed(magnitude >= 100 ? 0 : 1)}%`;
 }
 
-/** "+$22" / "−$8"; cents only under a dollar so a $0.40 move isn't "+$0". */
-export function formatSignedUsdShort(value: number) {
-  const sign = value >= 0 ? '+' : '−';
+/** "$22" (the triangle carries the sign); cents only under a dollar so a $0.40 move isn't "$0". */
+export function formatUsdMagnitudeShort(value: number) {
   const magnitude = Math.abs(value);
-  return magnitude < 1
-    ? `${sign}${formatCurrency(magnitude)}`
-    : `${sign}${formatCurrency(Math.round(magnitude)).replace(/\.00$/, '')}`;
+  return magnitude < 1 ? formatCurrency(magnitude) : formatCurrency(Math.round(magnitude)).replace(/\.00$/, '');
 }
 
-function TrendValue({ value, label, testID }: { value: number; label: string; testID?: string }) {
+/** "$22 · 4.2%", either half dropped when unknown; null when both are. */
+export function moveLabel(changeUsd: number | null | undefined, changePct: number | null | undefined) {
+  const parts = [
+    changeUsd != null ? formatUsdMagnitudeShort(changeUsd) : null,
+    changePct != null ? formatPctMagnitude(changePct) : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+}
+
+/** "up $22, 4.2 percent" for screen readers. */
+function moveWords(changeUsd: number | null | undefined, changePct: number | null | undefined) {
+  const sign = changePct ?? changeUsd;
+  if (sign == null) {
+    return 'no change data';
+  }
+  if (Math.abs(sign) < 0.05) {
+    return 'flat';
+  }
+  const amount = changeUsd != null ? ` ${formatCurrency(Math.abs(changeUsd))}` : '';
+  const pct = changePct != null ? `${amount ? ',' : ''} ${Math.abs(changePct).toFixed(1)} percent` : '';
+  return `${sign > 0 ? 'up' : 'down'}${amount}${pct}`;
+}
+
+/** A colored move with its triangle; `prominent` = the row's headline figure (search rankings). */
+export function TrendValue({
+  value,
+  label,
+  prominent = false,
+  testID,
+}: {
+  value: number;
+  label: string;
+  prominent?: boolean;
+  testID?: string;
+}) {
   const theme = useSpotlightTheme();
   const color = changeColor(theme, value);
   return (
     <View style={styles.trendValue}>
       {Math.abs(value) >= 0.05 ? (
-        <TrendTriangle color={color} direction={value > 0 ? 'up' : 'down'} size={TRIANGLE_SIZE} />
+        <TrendTriangle
+          color={color}
+          direction={value > 0 ? 'up' : 'down'}
+          size={prominent ? TRIANGLE_SIZE_PROMINENT : TRIANGLE_SIZE}
+        />
       ) : null}
-      <Text style={[theme.typography.captionMedium, { color }]} testID={testID}>{label}</Text>
+      <Text style={[prominent ? theme.typography.bodyStrong : theme.typography.captionMedium, { color }]} testID={testID}>
+        {label}
+      </Text>
     </View>
   );
 }
 
+/** A row's window sparkline; nothing under two points (older servers send none). */
+export function MoveSparkline({
+  points,
+  changePct,
+  testID,
+}: {
+  points: readonly number[] | null | undefined;
+  changePct: number | null | undefined;
+  testID?: string;
+}) {
+  if (!points || points.length < 2) {
+    return null;
+  }
+  return <PriceSparkline points={[...points]} testID={testID} trendPct={changePct ?? null} />;
+}
+
+/** Right column: price (or set value) over the colored "$ · %" move. */
+export function MoveFigures({
+  valueUsd,
+  changeUsd,
+  changePct,
+  testID,
+}: {
+  valueUsd: number | null | undefined;
+  changeUsd: number | null | undefined;
+  changePct: number | null | undefined;
+  testID: string;
+}) {
+  const theme = useSpotlightTheme();
+  const label = moveLabel(changeUsd, changePct);
+  const direction = changePct ?? changeUsd;
+  return (
+    <>
+      {valueUsd != null ? (
+        <Text style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]} testID={`${testID}-value`}>
+          {formatCurrency(valueUsd)}
+        </Text>
+      ) : null}
+      {label != null && direction != null ? (
+        <TrendValue label={label} testID={`${testID}-change`} value={direction} />
+      ) : null}
+    </>
+  );
+}
+
 /** One tappable card row: art, name (+ number), a sub line, and a right column. */
-function MoverRow({
+export function MoverRow({
   card,
+  leading,
   subline,
+  chart,
   right,
   accessibilityLabel,
   divider,
@@ -225,7 +309,11 @@ function MoverRow({
   testID,
 }: {
   card: MarketCardTile;
+  /** Replaces the card art (a set's logo). */
+  leading?: ReactNode;
   subline: string | null;
+  /** A sparkline between the copy and the right column. */
+  chart?: ReactNode;
   right: ReactNode;
   accessibilityLabel: string;
   divider: boolean;
@@ -243,7 +331,7 @@ function MoverRow({
         style={({ pressed }) => [styles.moverRow, { opacity: pressed ? 0.8 : 1 }]}
         testID={testID}
       >
-        <CardArt card={card} height={ROW_THUMB_HEIGHT} width={ROW_THUMB_WIDTH} />
+        {leading ?? <CardArt card={card} height={ROW_THUMB_HEIGHT} width={ROW_THUMB_WIDTH} />}
         <View style={styles.moverCopy}>
           <Text numberOfLines={1} style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>
             {card.name}
@@ -255,30 +343,152 @@ function MoverRow({
             <Text numberOfLines={1} style={[theme.typography.caption, { color: theme.colors.gray600 }]}>{subline}</Text>
           ) : null}
         </View>
+        {chart}
         <View style={styles.moverRight}>{right}</View>
       </Pressable>
     </View>
   );
 }
 
-/**
- * RISING or FALLING: 5 card rows, then "Show N more" for the rest of the 20
- * the backend stores. Renders nothing when the list is empty.
- */
-export function CardMoversSection({
-  data,
-  direction,
+/** Card rows with price + % move (`${testID}-list`, rows `${testID}-${cardId}`). */
+export function CardMoveRows({
+  items,
   onPressCard,
   testID,
 }: {
-  data: MarketAnalytics;
-  direction: MoverDirection;
+  items: readonly MarketCardMove[];
   onPressCard: (card: MarketCardTile) => void;
   testID: string;
 }) {
   const theme = useSpotlightTheme();
-  const [expanded, setExpanded] = useState(false);
-  const items = direction === 'rising' ? data.cardsRising : data.cardsFalling;
+  return (
+    <View style={styles.gutter} testID={`${testID}-list`}>
+      {items.map((item, index) => (
+        <MoverRow
+          accessibilityLabel={`${item.name}, ${formatCurrency(item.priceUsd)}, ${changeWords(item.changePct)}. Opens the card.`}
+          card={item}
+          divider={index > 0}
+          key={`${item.cardId}|${item.variant ?? ''}`}
+          onPress={() => onPressCard(item)}
+          right={(
+            <>
+              <Text style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
+                {formatCurrency(item.priceUsd)}
+              </Text>
+              <TrendValue
+                label={formatPctMagnitude(item.changePct)}
+                testID={`${testID}-${item.cardId}-change`}
+                value={item.changePct}
+              />
+            </>
+          )}
+          subline={item.setName}
+          testID={`${testID}-${item.cardId}`}
+        />
+      ))}
+    </View>
+  );
+}
+
+// --- set movers ----------------------------------------------------------------
+
+/** A set's wordmark in a landscape slot; the name's first letters without one. */
+export function SetLogoTile({ logoUrl, name }: { logoUrl: string | null; name: string }) {
+  const theme = useSpotlightTheme();
+  return (
+    <View style={[styles.setLogo, { backgroundColor: theme.colors.gray50 }]}>
+      {logoUrl ? (
+        <ExpoImage
+          accessibilityIgnoresInvertColors
+          cachePolicy="memory-disk"
+          contentFit="contain"
+          source={{ uri: logoUrl }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : (
+        <Text numberOfLines={1} style={[theme.typography.overline, { color: theme.colors.gray600 }]}>
+          {name.slice(0, 4).toUpperCase()}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/** What a set row shows; stats are absent from older servers. */
+export type SetRowData = MarketSetTile & Partial<MarketSetStats>;
+
+/**
+ * One set: logo, name, a sub line, the window's sparkline, full-set value and
+ * its "$ · %" move. Without full-set stats, `fallbackChangePct` (the typical
+ * card's move) fills the right column.
+ */
+export function SetMoveRow({
+  set,
+  subline,
+  fallbackChangePct,
+  divider,
+  onPress,
+  testID,
+}: {
+  set: SetRowData;
+  subline: string | null;
+  fallbackChangePct?: number | null;
+  divider: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const hasStats = set.fullSetValueUsd != null || set.fullSetChangePct != null;
+  const changeUsd = hasStats ? set.fullSetChangeUsd : null;
+  const changePct = hasStats ? set.fullSetChangePct : fallbackChangePct;
+  const value = set.fullSetValueUsd != null ? `, full set ${formatCurrency(set.fullSetValueUsd)}` : '';
+  return (
+    <MoverRow
+      accessibilityLabel={`${set.name}${value}, ${moveWords(changeUsd, changePct)}. Opens the set.`}
+      card={{ cardId: set.setId, game: set.game, imageUrl: null, name: set.name, number: null, setName: null }}
+      chart={<MoveSparkline changePct={changePct} points={set.spark} testID={`${testID}-spark`} />}
+      divider={divider}
+      leading={<SetLogoTile logoUrl={set.logoUrl} name={set.name} />}
+      onPress={onPress}
+      right={<MoveFigures changePct={changePct} changeUsd={changeUsd} testID={testID} valueUsd={set.fullSetValueUsd} />}
+      subline={subline}
+      testID={testID}
+    />
+  );
+}
+
+/** "Typical card +3.1%": why a set ranks where it does. */
+export function typicalCardLine(changePct: number | null | undefined) {
+  if (changePct == null) {
+    return null;
+  }
+  const magnitude = formatPctMagnitude(changePct);
+  return `Typical card ${Math.abs(changePct) < 0.05 ? magnitude : `${changePct > 0 ? '+' : '−'}${magnitude}`}`;
+}
+
+/**
+ * SETS RISING / FALLING: ranked by the typical (median) card's move, each row
+ * with the full-set value, its move and sparkline. 5 rows, then "Show N more"
+ * up to the 20 the backend sends. Nothing when empty.
+ */
+export function SetMoversSection({
+  data,
+  direction,
+  onPressSet,
+  testID,
+  initiallyExpanded = false,
+  windowWords,
+}: {
+  data: MarketAnalytics;
+  direction: MoverDirection;
+  onPressSet: (set: MarketSetMove) => void;
+  testID: string;
+  /** Search's "sets rising this month" shows the whole list at once. */
+  initiallyExpanded?: boolean;
+  /** "90 days": named in the caption when the window isn't the tab's own toggle. */
+  windowWords?: string;
+}) {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const items = direction === 'rising' ? data.setsRising : data.setsFalling;
   if (items.length === 0) {
     return null;
   }
@@ -288,29 +498,20 @@ export function CardMoversSection({
     <>
       <SectionBand />
       <View style={styles.moverSection} testID={testID}>
-        <MarketSectionTitle title={direction === 'rising' ? 'Rising' : 'Falling'} />
+        <MarketSectionTitle
+          caption={windowWords ? `By the typical card's change · ${windowWords}` : "By the typical card's change"}
+          title={direction === 'rising' ? 'Sets rising' : 'Sets falling'}
+        />
         <View style={styles.gutter} testID={`${testID}-list`}>
-          {visible.map((item, index) => (
-            <MoverRow
-              accessibilityLabel={`${item.name}, ${formatCurrency(item.priceUsd)}, ${changeWords(item.changePct)}. Opens the card.`}
-              card={item}
+          {visible.map((set, index) => (
+            <SetMoveRow
               divider={index > 0}
-              key={`${item.cardId}|${item.variant ?? ''}`}
-              onPress={() => onPressCard(item)}
-              right={(
-                <>
-                  <Text style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
-                    {formatCurrency(item.priceUsd)}
-                  </Text>
-                  <TrendValue
-                    label={formatPctMagnitude(item.changePct)}
-                    testID={`${testID}-${item.cardId}-change`}
-                    value={item.changePct}
-                  />
-                </>
-              )}
-              subline={item.setName}
-              testID={`${testID}-${item.cardId}`}
+              fallbackChangePct={set.changePct}
+              key={set.setId}
+              onPress={() => onPressSet(set)}
+              set={set}
+              subline={typicalCardLine(set.changePct)}
+              testID={`${testID}-${set.setId}`}
             />
           ))}
         </View>
@@ -320,61 +521,6 @@ export function CardMoversSection({
           testID={`${testID}-more`}
           viewMoreLabel={`Show ${items.length - MOVERS_PAGE} more`}
         />
-      </View>
-    </>
-  );
-}
-
-/**
- * "YOUR CARDS THAT MOVED": the caller's top gainers then losers in this game,
- * by the holding's dollar move. Guests get one muted line; a signed-in
- * collection with no movers renders nothing.
- */
-export function YourMoversSection({
-  data,
-  isGuest,
-  onPressCard,
-  testID,
-}: {
-  data: MarketAnalytics;
-  isGuest: boolean;
-  onPressCard: (card: MarketCardTile) => void;
-  testID: string;
-}) {
-  const movers = data.yourMovers;
-  if (!isGuest && movers == null) {
-    return null;
-  }
-  const rows = movers ? [...movers.gainers, ...movers.losers] : [];
-  return (
-    <>
-      <SectionBand />
-      <View style={styles.moverSection} testID={testID}>
-        <MarketSectionTitle title="Your cards that moved" />
-        {isGuest || rows.length === 0 ? (
-          <SectionEmpty message="Add cards to see what moved in your collection" testID={`${testID}-guest`} />
-        ) : (
-          <View style={styles.gutter}>
-            {rows.map((item, index) => (
-              <MoverRow
-                accessibilityLabel={`${item.name}, you own ${item.quantity}, ${item.changeUsd >= 0 ? 'up' : 'down'} ${formatCurrency(Math.abs(item.changeUsd))}. Opens the card.`}
-                card={item}
-                divider={index > 0}
-                key={`${item.cardId}|${item.variant ?? ''}|${index}`}
-                onPress={() => onPressCard(item)}
-                right={(
-                  <TrendValue
-                    label={formatSignedUsdShort(item.changeUsd)}
-                    testID={`${testID}-${item.cardId}-change`}
-                    value={item.changeUsd}
-                  />
-                )}
-                subline={`You own ${item.quantity}`}
-                testID={`${testID}-${item.cardId}`}
-              />
-            ))}
-          </View>
-        )}
       </View>
     </>
   );
@@ -433,6 +579,15 @@ const styles = StyleSheet.create({
   moverSection: {
     gap: spacing.xs,
     paddingVertical: spacing.lg,
+  },
+  setLogo: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.xs,
+    height: SET_LOGO_HEIGHT,
+    justifyContent: 'center',
+    overflow: 'hidden',
+    width: SET_LOGO_WIDTH,
   },
   sectionTitle: {
     gap: spacing.xxxs,

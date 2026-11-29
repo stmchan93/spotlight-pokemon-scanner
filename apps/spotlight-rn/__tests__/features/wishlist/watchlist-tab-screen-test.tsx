@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -67,6 +67,12 @@ describe('WatchlistTabScreen', () => {
     // Market Analytics mounts on first visit, not with the tab.
     expect(screen.queryByTestId('stub-market-page')).toBeNull();
     expect(screen.getByTestId('watchlist-tab-market-placeholder')).toBeTruthy();
+  });
+
+  it('puts the SCAN pill top-left with no WATCHLIST title, 24 above the rail (owner, 2026-11-28)', () => {
+    renderScreen(<WatchlistTabScreen />);
+    expect(within(screen.getByTestId('watchlist-tab-header-leading-slot')).getByTestId('watchlist-tab-scan')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-header-title')).toBeNull();
   });
 
   it('hosts the watchlist as an embedded collapsible page', () => {

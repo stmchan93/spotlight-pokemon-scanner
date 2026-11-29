@@ -4,7 +4,12 @@ import type {
   MarketCardMove,
   MarketCardTile,
   MarketHeatmapSet,
+  MarketHeatmapTile,
   MarketPoint,
+  MarketSetMove,
+  MarketSetPerformance,
+  MarketSetSearchHit,
+  MarketWindow,
 } from './types';
 
 /*
@@ -44,6 +49,44 @@ function series(end: number, changePct: number, days: number, count = 30, asOf =
 function move(tile: MarketCardTile, priceUsd: number, changePct: number): MarketCardMove {
   const thenPriceUsd = Number((priceUsd / (1 + changePct / 100)).toFixed(2));
   return { ...tile, priceUsd, thenPriceUsd, changePct, changeUsd: Number((priceUsd - thenPriceUsd).toFixed(2)) };
+}
+
+const WINDOW_SCALE: Record<MarketWindow, number> = { '7d': 0.35, '30d': 1, '90d': 1.8, '1y': 3.2 };
+const WINDOW_DAYS: Record<MarketWindow, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365 };
+
+/** A heatmap tile as a set search row (the search route's shape). */
+export function mockMarketSetSearchHit(tile: MarketHeatmapTile, window: MarketWindow): MarketSetSearchHit {
+  const changePct = tile.changePct == null ? null : Number((tile.changePct * WINDOW_SCALE[window]).toFixed(1));
+  const value = tile.totalValueUsd;
+  const changeUsd = changePct == null ? null : Number((value - value / (1 + changePct / 100)).toFixed(2));
+  return {
+    setId: tile.setId,
+    name: tile.name,
+    logoUrl: tile.logoUrl,
+    game: tile.game,
+    releaseDate: null,
+    cardCount: tile.cardCount,
+    fullSetValueUsd: value,
+    fullSetChangeUsd: changeUsd,
+    fullSetChangePct: changePct,
+    typicalChangePct: changePct == null ? null : Number((changePct * 0.6).toFixed(1)),
+    spark: changePct == null ? [] : series(value, changePct, WINDOW_DAYS[window]).map((point) => point.value),
+  };
+}
+
+function setMove(setId: string, name: string, changePct: number, valueUsd: number, setChangePct: number): MarketSetMove {
+  const then = valueUsd / (1 + setChangePct / 100);
+  return {
+    setId,
+    name,
+    logoUrl: `${LOGO}/${setId}/logo.png`,
+    game: 'pokemon',
+    changePct,
+    fullSetValueUsd: valueUsd,
+    fullSetChangeUsd: Number((valueUsd - then).toFixed(2)),
+    fullSetChangePct: setChangePct,
+    spark: series(valueUsd, setChangePct, 30).map((point) => point.value),
+  };
 }
 
 // 14 rising rows so "Show 10 more" has something to reveal.
@@ -128,13 +171,13 @@ export const mockMarketAnalytics: MarketAnalytics = {
     },
   ],
   setsRising: [
-    { setId: 'ex8', name: 'Deoxys', logoUrl: `${LOGO}/ex8/logo.png`, game: 'pokemon', changePct: 11.8 },
-    { setId: 'sv3pt5', name: '151', logoUrl: `${LOGO}/sv3pt5/logo.png`, game: 'pokemon', changePct: 6.2 },
-    { setId: 'neo1', name: 'Neo Genesis', logoUrl: `${LOGO}/neo1/logo.png`, game: 'pokemon', changePct: 3.3 },
+    setMove('ex8', 'Deoxys', 11.8, 2410.5, 9.4),
+    setMove('sv3pt5', '151', 6.2, 9412.18, 6.2),
+    setMove('neo1', 'Neo Genesis', 3.3, 3655.71, 4.1),
   ],
   setsFalling: [
-    { setId: 'sv8pt5', name: 'Prismatic Evolutions', logoUrl: `${LOGO}/sv8pt5/logo.png`, game: 'pokemon', changePct: -7.9 },
-    { setId: 'sv4pt5', name: 'Paldean Fates', logoUrl: `${LOGO}/sv4pt5/logo.png`, game: 'pokemon', changePct: -3.6 },
+    setMove('sv8pt5', 'Prismatic Evolutions', -7.9, 6984.33, -9.2),
+    setMove('sv4pt5', 'Paldean Fates', -3.6, 2988.12, -2.8),
   ],
   cardsRising: mockCardsRising,
   cardsFalling: mockCardsFalling,
@@ -179,4 +222,28 @@ export const mockCardPricePosition: CardPricePosition = {
   highUsd: 262.0,
   percentile: 17,
   windowLabel: 'past 90 days',
+};
+
+export const mockMarketSetPerformance: MarketSetPerformance = {
+  setId: 'sv3pt5',
+  game: 'pokemon',
+  name: '151',
+  logoUrl: `${LOGO}/sv3pt5/logo.png`,
+  window: '30d',
+  windowLabel: 'past 30 days',
+  asOf: '2026-11-22',
+  fullSetValueUsd: 9412.18,
+  fullSetChangePct: 6.2,
+  typicalChangePct: 2.4,
+  pricedCardCount: 198,
+  cardCount: 207,
+  series: series(9412.18, 6.2, 30),
+  risers: [
+    move(card('sv3pt5-200', 'Blastoise ex', 'sv3pt5', '151', '200', 'Holofoil'), 88.15, 31.2),
+    move(card('sv3pt5-205', 'Mew ex', 'sv3pt5', '151', '205', 'Holofoil'), 142.3, 15.4),
+    move(card('sv3pt5-166', 'Dragonair', 'sv3pt5', '151', '181', 'Holofoil'), 39.9, 5.1),
+  ],
+  fallers: [
+    move(card('sv3pt5-199', 'Charizard ex', 'sv3pt5', '151', '199', 'Holofoil'), 214.87, -4.3),
+  ],
 };

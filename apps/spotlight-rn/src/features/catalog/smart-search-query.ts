@@ -17,6 +17,12 @@ const STRONG_CUES = [
   /\b(?:cheap|cheapest|cheaper|priciest|expensive)\b/,
 ];
 
+// Rankings by % change ("top 50 charizard gainers 90d", "what's dropping in evolving skies").
+const RANKING_CUES = [
+  /\btop\s+\d+\b/,
+  /\b(?:gainers?|losers?|movers?|risers?|fallers?|dropping|climbing|tanking|spiking)\b/,
+];
+
 const CUES = [
   ...STRONG_CUES,
   /\b(?:under|over|below|above)\b/,
@@ -35,12 +41,27 @@ const CUES = [
   /\b(?:newest|latest)\b/,
 ];
 
-export function classifySearchQuery(text: string): SearchQueryKind {
+const RANKING_WEAK_CUE = /\b(?:rising|falling)\b/;
+
+/**
+ * `rankings`: the Market tab also sends % change rankings to the smart search
+ * (the Search tab does not show them).
+ */
+export function classifySearchQuery(text: string, options: { rankings?: boolean } = {}): SearchQueryKind {
   const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (normalized.length < 2) {
     return 'plain';
   }
   const words = normalized.split(' ');
+  // A ranking beats a question opener ("what's dropping…") unless it ends in "?".
+  if (options.rankings && !normalized.endsWith('?')) {
+    if (words.length >= 2 && RANKING_CUES.some((cue) => cue.test(normalized))) {
+      return 'natural';
+    }
+    if (words.length >= 3 && RANKING_WEAK_CUE.test(normalized)) {
+      return 'natural';
+    }
+  }
   if (normalized.endsWith('?') || (words.length >= 2 && QUESTION_STARTS.has(words[0]))) {
     return 'question';
   }

@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, type ReactElement, useEffect, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
@@ -22,6 +22,9 @@ import { ScanCandidateReviewScreen } from '@/features/cards/screens/scan-candida
 import { CatalogSearchFilterSheet, type SearchFilters } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { CatalogSearchScreen } from '@/features/catalog/screens/catalog-search-screen';
 import { ExpansionBrowserScreen } from '@/features/catalog/screens/expansion-browser-screen';
+import { SearchSurface } from '@/features/catalog/search-surface';
+import { DEFAULT_SEARCH_FILTERS, setSessionSearchFilters } from '@/features/catalog/search-filters';
+import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
 import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-detail-screen';
 import { EventDetailScreen } from '@/features/events/screens/event-detail-screen';
 import { EventsScreen } from '@/features/events/screens/events-screen';
@@ -49,6 +52,7 @@ import { NewsScreen } from '@/features/meta-feed/screens/news-screen';
 import { SetSpotlightScreen } from '@/features/meta-feed/screens/set-spotlight-screen';
 import type { CollapsibleScrollTarget } from '@/components/page-tab-pager';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
+import type { ZoomedSet } from '@/features/market/components/set-performance-view';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import { SalesHistoryScreen } from '@/features/portfolio/screens/sales-history-screen';
 import { setDevProfileOverrides } from '@/features/profile/profile-service';
@@ -76,6 +80,7 @@ import {
   DEV_EXPANSION_NAME,
   DEV_GRADED_CARD_ID,
   DEV_SEALED_CARD_ID,
+  DEV_SEARCH_QUERY,
 } from '@/dev/dev-repository';
 import { DEV_FEED_FOLLOWED_AUTHOR_ID, devFeedItems, devFeedNews } from '@/dev/dev-feed-data';
 import { candidateFor, DevScannerScreen, devScannerPricingMatrices } from '@/dev/dev-scanner-screen';
@@ -88,7 +93,9 @@ import {
   devDmOverrides,
   devProfile,
   devProfileOverrides,
+  devSearchCollectorOverrides,
   devSocialOverrides,
+  DEV_COLLECTORS_QUERY,
 } from '@/dev/dev-social-data';
 import { AppProviders, useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
@@ -146,10 +153,15 @@ const devScreens: Record<string, () => ReactElement> = {
   // The WATCHLIST bottom tab's two pages (Figma 6775:16938).
   'watchlist-tab': () => <WatchlistTabScreen />,
   'watchlist-tab-market': () => <WatchlistTabScreen requestedTab="market" />,
-  // Market Analytics alone, scrolled to each section (the sim has no scroll
-  // input), plus the heatmap zoomed into 151.
+  // Market Analytics alone, scrolled to the falling sets (the sim has no
+  // scroll input), a zoomed set, a plain-name ranking and a sentence ranking.
   'market-analytics': () => <DevMarketAnalytics />,
-  'market-analytics-yours': () => <DevMarketAnalytics scrollY={900} />,
+  'market-analytics-sets': () => <DevMarketAnalytics scrollY={700} />,
+  'market-analytics-set': () => (
+    <DevMarketAnalytics zoomedSet={{ setId: 'sv8', game: 'pokemon', name: 'Surging Sparks', logoUrl: null }} />
+  ),
+  'market-analytics-search-name': () => <DevMarketAnalytics query="surging" />,
+  'market-analytics-search': () => <DevMarketAnalytics query="top 20 charizard gainers 90 days" />,
   'card-detail-price-position': () => <CardDetailScreen cardId="sm7-1" onBack={() => undefined} />,
   // Ask Ekalight on the mock repository: empty chat (Home), the seeded saved
   // thread, and the Scanner entry with two tray cards as context.
@@ -256,8 +268,18 @@ const devScreens: Record<string, () => ReactElement> = {
   'search-cards': () => (
     <ExpansionBrowserScreen mode="tab" onClose={noop} onOpenCard={noop} onSelectExpansion={noop} />
   ),
-  // Search's filter sheet (Figma 6775:18826): GAME / RARITY groups.
+  // Search's filter sheet (Figma 6813:15189), opened on its GRADED state with
+  // PSA 10 / 9.5 picked, a sort, two games and a price range.
   'search-filter-sheet': () => <DevSearchFilterSheetScreen />,
+  // Search as the bottom-bar tab (Figma 6813:16067 flow): landing 16172,
+  // FOCUSED 16128, TYPING 16068; results CARDS 6813:13617, SEALED 13782,
+  // COLLECTORS 13905. Session filters cleared; recent searches seeded.
+  search: () => <DevSearchScreen />,
+  'search-focused': () => <DevSearchScreen initialFocusText="" />,
+  'search-typing': () => <DevSearchScreen initialFocusText="Gen" />,
+  'search-results': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} />,
+  'search-results-sealed': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} initialTab="sealed" />,
+  'search-results-collectors': () => <DevSearchScreen initialQuery={DEV_COLLECTORS_QUERY} initialTab="people" />,
   'search-people': () => (
     <ExpansionBrowserScreen
       initialSearchTab="people"
@@ -373,14 +395,38 @@ function setSocialOverridesInstalled(installed: boolean) {
   setDevDmOverrides(installed ? devDmOverrides : null);
 }
 
+const DEV_SEARCH_FILTERS: SearchFilters = {
+  ...DEFAULT_SEARCH_FILTERS,
+  condition: 'graded',
+  games: ['pokemon', 'onepiece'],
+  grades: { PSA: ['10', '9.5'] },
+  priceMax: 1255,
+  priceMin: 10,
+  sort: 'price_asc',
+};
+
 function DevSearchFilterSheetScreen() {
-  const [filters, setFilters] = useState<SearchFilters>({ game: 'all', rarity: null });
+  const [filters, setFilters] = useState<SearchFilters>(DEV_SEARCH_FILTERS);
   return (
     <>
-      <ExpansionBrowserScreen mode="tab" onClose={noop} onOpenCard={noop} onSelectExpansion={noop} />
+      <SearchSurface mode="tab" />
       <CatalogSearchFilterSheet active={filters} games={CARD_GAMES} onApply={setFilters} onClose={noop} visible />
     </>
   );
+}
+
+// Three that match TYPING's "Gen", so it draws four suggestion rows with the card name.
+const DEV_RECENT_SEARCHES = ['Gengar PSA 10', 'Gengar VMAX', 'Gengar ex'];
+
+function DevSearchScreen(props: Omit<ComponentProps<typeof SearchSurface>, 'mode'>) {
+  const { sessionOwnerKey } = useAppServices();
+  // Applied filters live for the app session; start the dev route clean.
+  useEffect(() => {
+    setSessionSearchFilters(DEFAULT_SEARCH_FILTERS);
+    clearRecentSearches(sessionOwnerKey);
+    [...DEV_RECENT_SEARCHES].reverse().forEach((query) => addRecentSearch(sessionOwnerKey, query));
+  }, [sessionOwnerKey]);
+  return <SearchSurface mode="tab" {...props} />;
 }
 
 function DevTargetSheetScreen({ mode }: { mode: 'afterWatch' | 'edit' }) {
@@ -478,6 +524,9 @@ export function DevScreenHost({ screen }: { screen: string }) {
   if (socialOverrideScreens.has(screen)) {
     setSocialOverridesInstalled(true);
   }
+  if (screen === 'search-results-collectors') {
+    setDevProfileOverrides(devSearchCollectorOverrides);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -497,7 +546,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
       clearCardDetailCache();
       setDevFeedItemsOverride(null);
       setSocialOverridesInstalled(false);
-      if (screen === 'feed' || screen === 'feed-empty') {
+      if (screen === 'feed' || screen === 'feed-empty' || screen === 'search-results-collectors') {
         setDevProfileOverrides(null);
       }
     };
@@ -540,7 +589,15 @@ const devMarketPage = {
   scrollToOverflowEnabled: true,
 };
 
-function DevMarketAnalytics({ scrollY }: { scrollY?: number }) {
+function DevMarketAnalytics({
+  scrollY,
+  query,
+  zoomedSet,
+}: {
+  scrollY?: number;
+  query?: string;
+  zoomedSet?: ZoomedSet;
+}) {
   const scrollRef = useRef<CollapsibleScrollTarget | null>(null);
   useEffect(() => {
     if (!scrollY) {
@@ -555,7 +612,12 @@ function DevMarketAnalytics({ scrollY }: { scrollY?: number }) {
   }, [scrollY]);
   return (
     <View style={styles.topTrends}>
-      <MarketAnalyticsPage page={devMarketPage} scrollRef={scrollRef} />
+      <MarketAnalyticsPage
+        initialQuery={query}
+        initialZoomedSet={zoomedSet}
+        page={devMarketPage}
+        scrollRef={scrollRef}
+      />
     </View>
   );
 }

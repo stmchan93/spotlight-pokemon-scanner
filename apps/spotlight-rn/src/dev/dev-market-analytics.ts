@@ -1,4 +1,5 @@
 import {
+  CARD_GAMES,
   gameDisplayName,
   type CardGame,
   type CardPricePosition,
@@ -11,6 +12,10 @@ import {
   type MarketHeatmapTile,
   type MarketIndex,
   type MarketPoint,
+  type MarketSetPerformance,
+  type MarketSetStats,
+  type MarketSetSearchHit,
+  type MarketSetSearchResult,
   type MarketWindow,
   type MarketYourMovers,
 } from '@spotlight/api-client';
@@ -202,7 +207,12 @@ export function buildDevMarketAnalytics(
   const movers = heatmap.filter((tile) => tile.changePct != null) as (MarketHeatmapTile & { changePct: number })[];
   const byChange = [...movers].sort((a, b) => b.changePct - a.changePct);
   const toMove = (tile: MarketHeatmapTile & { changePct: number }) => ({
-    setId: tile.setId, name: tile.name, logoUrl: tile.logoUrl, game, changePct: tile.changePct,
+    setId: tile.setId,
+    name: tile.name,
+    logoUrl: tile.logoUrl,
+    game,
+    changePct: tile.changePct,
+    ...devSetStats(game, tile.setId, window),
   });
 
   const pokemon = game === 'pokemon';
@@ -326,8 +336,8 @@ export function buildDevMarketAnalytics(
     heatmap,
     bargains,
     breakingOut,
-    setsRising: byChange.filter((tile) => tile.changePct > 0).slice(0, 6).map(toMove),
-    setsFalling: [...byChange].reverse().filter((tile) => tile.changePct < 0).slice(0, 6).map(toMove),
+    setsRising: byChange.filter((tile) => tile.changePct > 0).slice(0, 20).map(toMove),
+    setsFalling: [...byChange].reverse().filter((tile) => tile.changePct < 0).slice(0, 20).map(toMove),
     cardsRising,
     cardsFalling,
     yourMovers,
@@ -382,4 +392,89 @@ export function buildDevCardPricePosition(query: CardPricePositionQuery): CardPr
     percentile,
     windowLabel: 'past 90 days',
   };
+}
+
+/** A set's performance for the Market tab's zoomed set (null for an unknown set, like the 404). */
+export function buildDevMarketSetPerformance(
+  game: CardGame,
+  setId: string,
+  window: MarketWindow,
+): MarketSetPerformance | null {
+  const seed = (SETS_BY_GAME[game] ?? []).find((candidate) => candidate.setId === setId);
+  const zoom = buildDevMarketHeatmapSet(game, setId, window);
+  if (!seed || !zoom) {
+    return null;
+  }
+  const fullSetChangePct = scaledChange(seed, window);
+  const fullSetValueUsd = round(zoom.cards.reduce((sum, item) => sum + item.priceUsd, 0) * 6.5);
+  const moves = zoom.cards
+    .filter((item): item is typeof item & { changePct: number } => item.changePct != null && item.priceUsd >= 5)
+    .map((item): MarketCardMove => {
+      const thenPriceUsd = round(item.priceUsd / (1 + item.changePct / 100));
+      return { ...item, thenPriceUsd, changePct: item.changePct, changeUsd: round(item.priceUsd - thenPriceUsd) };
+    });
+  const sorted = [...moves].sort((a, b) => b.changePct - a.changePct);
+  const changes = sorted.map((item) => item.changePct);
+  return {
+    setId,
+    game,
+    name: seed.name,
+    logoUrl: `${cdn}/${setId}/logo.png`,
+    window,
+    windowLabel: WINDOW_LABELS[window],
+    asOf: AS_OF,
+    fullSetValueUsd,
+    fullSetChangePct,
+    typicalChangePct: changes.length ? changes[Math.floor(changes.length / 2)] : null,
+    pricedCardCount: Math.round(seed.cardCount * 0.94),
+    cardCount: seed.cardCount,
+    series: series(`${setId}:perf:${window}`, fullSetValueUsd / (1 + fullSetChangePct / 100), fullSetValueUsd, WINDOW_DAYS[window]),
+    risers: sorted.filter((item) => item.changePct > 0).slice(0, 10),
+    fallers: [...sorted].reverse().filter((item) => item.changePct < 0).slice(0, 10),
+  };
+}
+
+const SPARK_POINTS = 30;
+
+/** The set's full-set value, move and a ≤ 30-point spark, from its performance fixture. */
+function devSetStats(game: CardGame, setId: string, window: MarketWindow): MarketSetStats {
+  const perf = buildDevMarketSetPerformance(game, setId, window);
+  if (!perf || perf.fullSetValueUsd == null) {
+    return { fullSetValueUsd: null, fullSetChangeUsd: null, fullSetChangePct: null, spark: [] };
+  }
+  const values = perf.series.map((point) => point.value);
+  const stride = Math.max(1, Math.ceil(values.length / SPARK_POINTS));
+  const spark = values.filter((_, index) => index % stride === 0 || index === values.length - 1);
+  const start = values[0] ?? perf.fullSetValueUsd;
+  return {
+    fullSetValueUsd: perf.fullSetValueUsd,
+    fullSetChangeUsd: perf.fullSetChangePct == null ? null : round(perf.fullSetValueUsd - start),
+    fullSetChangePct: perf.fullSetChangePct,
+    spark,
+  };
+}
+
+/** GET /api/v1/market/sets/search for the dev host: every word in the name, the asked game first. */
+export function buildDevMarketSetSearch(query: string, window: MarketWindow, game: CardGame): MarketSetSearchResult {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (query.trim().length < 2) {
+    return { window, sets: [] };
+  }
+  const games = [game, ...CARD_GAMES.filter((each) => each !== game)];
+  const sets = games.flatMap((each) => (SETS_BY_GAME[each] ?? [])
+    .filter((seed) => words.every((word) => seed.name.toLowerCase().includes(word)))
+    .map((seed): MarketSetSearchHit => {
+      const perf = buildDevMarketSetPerformance(each, seed.setId, window);
+      return {
+        setId: seed.setId,
+        game: each,
+        name: seed.name,
+        logoUrl: perf?.logoUrl ?? `${cdn}/${seed.setId}/logo.png`,
+        releaseDate: null,
+        cardCount: seed.cardCount,
+        typicalChangePct: perf?.typicalChangePct ?? null,
+        ...devSetStats(each, seed.setId, window),
+      };
+    }));
+  return { window, sets: sets.slice(0, 20) };
 }

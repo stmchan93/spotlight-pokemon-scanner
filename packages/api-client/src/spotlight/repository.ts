@@ -45,11 +45,15 @@ import {
   mockCardPricePosition,
   mockMarketAnalytics,
   mockMarketHeatmapSet,
+  mockMarketSetPerformance,
+  mockMarketSetSearchHit,
 } from './market-analytics-mock-data';
 import {
   parseCardPricePositionPayload,
   parseMarketAnalyticsPayload,
   parseMarketHeatmapSetPayload,
+  parseMarketSetPerformancePayload,
+  parseMarketSetSearchPayload,
 } from './market-analytics-wire';
 import {
   mockCardGradingAnalysis,
@@ -75,7 +79,12 @@ import {
   parseSetSpotlightPayload,
 } from './meta-feed-wire';
 import { parseSimilarCardsPayload } from './similar-cards-wire';
-import { buildSmartSearchBody, parseSmartSearchResponse } from './smart-search-wire';
+import {
+  buildSmartSearchBody,
+  isChangeSort,
+  parseSearchResultTrend,
+  parseSmartSearchResponse,
+} from './smart-search-wire';
 import { parseWatchlistSuggestionsPayload } from './watchlist-suggestions-wire';
 import {
   DEFAULT_VENDOR_SETTINGS,
@@ -145,7 +154,13 @@ import type {
   CardTextAttack,
   CardTextTypeValue,
   CardTransactionRecord,
+  CatalogConditionMode,
+  CatalogGradeFilter,
+  CatalogRawCondition,
+  CatalogSearchDisplayPrice,
   CatalogSearchResult,
+  CatalogSearchTrend,
+  CatalogSearchSort,
   CreateCardTransactionPayload,
   DealAlert,
   DealAlertKind,
@@ -207,6 +222,10 @@ import type {
   MarketAnalyticsQuery,
   MarketHeatmapSet,
   MarketHeatmapSetQuery,
+  MarketSetPerformance,
+  MarketSetPerformanceQuery,
+  MarketSetSearchQuery,
+  MarketSetSearchResult,
   HotCards,
   HotCardsQuery,
   TrendingSearch,
@@ -293,12 +312,19 @@ import type {
 /** Catalog search load result augmented with the pagination `hasMore` flag. */
 export type CatalogSearchLoadResult = SpotlightRepositoryLoadResult<CatalogSearchResult[]> & {
   hasMore: boolean;
+  /** The server's price index is still building: filtered results are not ready yet. */
+  priceIndexPending?: boolean;
 };
 
 /** One page of catalog search results (for infinite scroll). */
 export type CatalogSearchPage = {
   cards: CatalogSearchResult[];
   hasMore: boolean;
+  /**
+   * True while the server builds its first price index: a filtered search
+   * comes back empty and should be retried, not read as "no results".
+   */
+  priceIndexPending?: boolean;
 };
 
 /** Optional server-side filters for catalog search. */
@@ -325,7 +351,109 @@ export type CatalogSearchOptions = {
    * cards — sent as `kind=sealed`. Omitted or `'cards'` sends nothing.
    */
   kind?: 'cards' | 'sealed';
+  /** Several games at once (`games=a,b`); `game` stays the single-game scope. */
+  games?: readonly CardGame[];
+  /** `relevance` (or absent) sends nothing. Price sorts order by `displayPrice`. */
+  sort?: CatalogSearchSort;
+  /** USD bounds on `displayPrice`, inclusive. */
+  priceMin?: number | null;
+  priceMax?: number | null;
+  /** `all` (or absent) sends nothing. Cards only; sealed search ignores it. */
+  condition?: CatalogConditionMode;
+  /** Raw conditions (`conditions=NM,LP`), with `condition: 'ungraded'`. */
+  conditions?: readonly CatalogRawCondition[];
+  /** Grader + grade pairs (`grades=PSA:10,CGC:9.5,PSA:7-`), with `condition: 'graded'`. */
+  grades?: readonly CatalogGradeFilter[];
 };
+
+/**
+ * The `/api/v1/cards/search` query string for one page. Absent filters send
+ * nothing, so a search with none is byte-identical to the pre-filter request.
+ */
+export function buildCatalogSearchQueryParams(
+  query: string,
+  limit: number,
+  offset: number,
+  options?: CatalogSearchOptions,
+): URLSearchParams {
+  const normalized = query.trim();
+  const sealed = options?.kind === 'sealed';
+  const params = new URLSearchParams({
+    limit: String(Math.max(1, Math.min(limit, 100))),
+    offset: String(Math.max(0, offset)),
+  });
+  if (normalized.length > 0) {
+    params.set('q', normalized);
+  }
+  if (options?.rarityBucket) {
+    params.set('rarityBucket', options.rarityBucket);
+  }
+  // Only sent when the caller named a game. Omitting it entirely (rather than
+  // sending 'pokemon') keeps the request byte-identical for pre-multi-game
+  // callers, so nothing about the Pokémon lane changes.
+  if (options?.game) {
+    params.set('game', options.game);
+  }
+  if (options?.games && options.games.length > 0) {
+    params.set('games', options.games.join(','));
+  }
+  if (sealed) {
+    params.set('kind', 'sealed');
+  }
+  if (options?.sort && options.sort !== 'relevance') {
+    params.set('sort', options.sort);
+  }
+  // The server 400s a negative, non-numeric or inverted range, so only a valid one is sent.
+  const validPrice = (value: number | null | undefined): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  let priceMin = validPrice(options?.priceMin) ? options.priceMin : null;
+  let priceMax = validPrice(options?.priceMax) ? options.priceMax : null;
+  if (priceMin != null && priceMax != null && priceMin > priceMax) {
+    [priceMin, priceMax] = [priceMax, priceMin];
+  }
+  if (priceMin != null) {
+    params.set('priceMin', String(priceMin));
+  }
+  if (priceMax != null) {
+    params.set('priceMax', String(priceMax));
+  }
+  // Sealed product has no condition or grade: the server supports price + sort only.
+  if (!sealed) {
+    if (options?.condition && options.condition !== 'all') {
+      params.set('condition', options.condition);
+    }
+    if (options?.conditions && options.conditions.length > 0) {
+      params.set('conditions', options.conditions.join(','));
+    }
+    if (options?.grades && options.grades.length > 0) {
+      params.set('grades', options.grades.map(({ grader, grade }) => `${grader}:${grade}`).join(','));
+    }
+  }
+  return params;
+}
+
+/** A search result's `displayPrice`, or null when absent or malformed. USD only. */
+export function normalizeCatalogSearchDisplayPrice(value: unknown): CatalogSearchDisplayPrice | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const amountUsd = normalizeNumber(record.amountUsd);
+  const label = normalizeString(record.label);
+  if (amountUsd == null || amountUsd < 0 || !label) {
+    return null;
+  }
+  const grader = normalizeString(record.grader);
+  const kind = record.kind === 'graded' || record.kind === 'raw' ? record.kind : grader ? 'graded' : 'raw';
+  return {
+    amountUsd,
+    condition: normalizeString(record.condition),
+    grade: normalizeString(record.grade) ?? (typeof record.grade === 'number' ? String(record.grade) : null),
+    grader,
+    kind,
+    label,
+  };
+}
 
 export interface SpotlightRepository {
   /** The owner's collections plus the "All Collections" totals. */
@@ -518,6 +646,13 @@ export interface SpotlightRepository {
   */
   getMarketAnalytics(query: MarketAnalyticsQuery): Promise<MarketAnalytics>;
   getMarketHeatmapSet(query: MarketHeatmapSetQuery): Promise<MarketHeatmapSet | null>;
+  /** Null for an unknown set (404); throws on transport/HTTP failure so the block can retry. */
+  getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null>;
+  /**
+   * Sets named like the text (≤ 20, the game's first) with full-set stats.
+   * No sets when the server predates the route (404); throws on other failures.
+   */
+  searchMarketSets(query: MarketSetSearchQuery): Promise<MarketSetSearchResult>;
   getCardPricePosition(query: CardPricePositionQuery): Promise<CardPricePosition | null>;
   /*
     "Worth grading?" (PSA). Resolves null when there are not enough sales
@@ -921,6 +1056,10 @@ type CardPricingSummaryDTO = {
 };
 
 type CardCandidateDTO = {
+  /** Catalog search with filters: the matched price. Absent on older servers. */
+  displayPrice?: unknown;
+  /** Smart search change sorts: the row's move over the window. */
+  trend?: unknown;
   id: string;
   /** Set-page rows carry their served price flat here instead of a `pricing` block. */
   marketPrice?: number | null;
@@ -1116,6 +1255,7 @@ type PostMediaUploadResponseDTO = {
 type SearchResultsDTO = {
   results: CardCandidateDTO[];
   hasMore?: boolean;
+  priceIndexPending?: boolean;
 };
 
 type ScanMatchCandidateDTO = {
@@ -4089,6 +4229,84 @@ function seedMockDealAlerts(): DealAlert[] {
 /** The mock's stand-in for the default collection every real owner is given. */
 const MOCK_DEFAULT_COLLECTION_ID = 'collection:mock-default';
 
+const MOCK_RAW_CONDITION_LABELS: Record<CatalogRawCondition, string> = {
+  DMG: 'DAMAGED',
+  HP: 'HEAVILY PLAYED',
+  LP: 'LIGHTLY PLAYED',
+  MP: 'MODERATELY PLAYED',
+  NM: 'NEAR MINT',
+};
+const MOCK_RAW_CONDITION_FACTOR: Record<CatalogRawCondition, number> = { DMG: 0.3, HP: 0.45, LP: 0.85, MP: 0.65, NM: 1 };
+const MOCK_GRADE_FACTOR: Record<CatalogGradeFilter['grade'], number> = { '10': 6, '9.5': 4, '9': 2.5, '8.5': 1.9, '8': 1.6, '7-': 1.2 };
+
+/**
+ * The offline stand-in for the server's displayPrice matching: a result gets
+ * the price of the first condition / grade the filters ask for (NM / PSA 10
+ * when they name none), synthesized from its USD market price. Rough on
+ * purpose: it keeps the dev Search screen realistic, it is not the pricing model.
+ */
+function mockSearchDisplayPrice(
+  result: CatalogSearchResult,
+  options?: CatalogSearchOptions,
+): CatalogSearchDisplayPrice | null {
+  if (result.marketPrice == null || (result.currencyCode && result.currencyCode !== 'USD')) {
+    return null;
+  }
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const sealed = options?.kind === 'sealed' || result.productKind === 'sealed';
+  if (sealed) {
+    return { amountUsd: result.marketPrice, condition: null, grade: null, grader: null, kind: 'raw', label: 'MARKET PRICE' };
+  }
+  if (options?.condition === 'graded') {
+    const pick = options.grades?.[0] ?? { grade: '10' as const, grader: 'PSA' as const };
+    const grade = pick.grade === '7-' ? '7' : pick.grade;
+    return {
+      amountUsd: round(result.marketPrice * MOCK_GRADE_FACTOR[pick.grade]),
+      condition: null,
+      grade,
+      grader: pick.grader,
+      kind: 'graded',
+      label: `${pick.grader} ${grade}`,
+    };
+  }
+  const condition = options?.conditions?.[0] ?? 'NM';
+  return {
+    amountUsd: round(result.marketPrice * MOCK_RAW_CONDITION_FACTOR[condition]),
+    condition,
+    grade: null,
+    grader: null,
+    kind: 'raw',
+    label: MOCK_RAW_CONDITION_LABELS[condition],
+  };
+}
+
+/** Price range, price sort and "has a matching price" over the mock's synthesized displayPrice. */
+function applyMockSearchPriceFilters(
+  results: CatalogSearchResult[],
+  options?: CatalogSearchOptions,
+): CatalogSearchResult[] {
+  const priced = results.map((result) => ({ ...result, displayPrice: mockSearchDisplayPrice(result, options) }));
+  const priceMin = options?.priceMin ?? null;
+  const priceMax = options?.priceMax ?? null;
+  const sort = options?.sort ?? 'relevance';
+  const needsPrice = priceMin != null || priceMax != null || sort === 'price_asc' || sort === 'price_desc'
+    || (options?.condition != null && options.condition !== 'all');
+  const kept = priced.filter((result) => {
+    const amount = result.displayPrice?.amountUsd;
+    if (amount == null) {
+      return !needsPrice;
+    }
+    return (priceMin == null || amount >= priceMin) && (priceMax == null || amount <= priceMax);
+  });
+  if (sort === 'price_asc' || sort === 'price_desc') {
+    const direction = sort === 'price_asc' ? 1 : -1;
+    kept.sort((a, b) => direction * ((a.displayPrice?.amountUsd ?? 0) - (b.displayPrice?.amountUsd ?? 0)));
+  } else if (sort === 'newest') {
+    kept.reverse();
+  }
+  return kept;
+}
+
 export class MockSpotlightRepository implements SpotlightRepository {
   private inventoryEntries = seedMockInventoryEntries();
   private createdCollections: Collection[] = [];
@@ -4392,6 +4610,38 @@ export class MockSpotlightRepository implements SpotlightRepository {
     return { ...base, setId: tile.setId, name: tile.name, window: query.window };
   }
 
+  async getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null> {
+    const tile = mockMarketAnalytics.heatmap.find((item) => item.setId === query.setId);
+    if (!tile) {
+      return null;
+    }
+    const base = structuredCloneMarket(mockMarketSetPerformance);
+    const windowLabel = { '7d': 'past week', '30d': 'past 30 days', '90d': 'past 90 days', '1y': 'past year' }[query.window];
+    return {
+      ...base,
+      setId: tile.setId,
+      name: tile.name,
+      logoUrl: tile.logoUrl,
+      window: query.window,
+      windowLabel,
+      fullSetValueUsd: tile.totalValueUsd,
+      fullSetChangePct: tile.changePct,
+      cardCount: tile.cardCount,
+    };
+  }
+
+  async searchMarketSets(query: MarketSetSearchQuery): Promise<MarketSetSearchResult> {
+    const text = query.query.trim().toLowerCase();
+    const words = text.split(/\s+/).filter(Boolean);
+    const sets = text.length < 2
+      ? []
+      : mockMarketAnalytics.heatmap
+        .filter((tile) => words.every((word) => tile.name.toLowerCase().includes(word)))
+        .slice(0, 20)
+        .map((tile) => mockMarketSetSearchHit(tile, query.window));
+    return { window: query.window, sets };
+  }
+
   async getCardPricePosition(query: CardPricePositionQuery): Promise<CardPricePosition | null> {
     return query.cardId ? { ...mockCardPricePosition } : null;
   }
@@ -4634,8 +4884,9 @@ export class MockSpotlightRepository implements SpotlightRepository {
 
     const start = Math.max(0, offset);
     const game = options?.game;
+    const games = options?.games ?? [];
     const source = sealed ? this.sealedCatalogResults : this.catalogResults;
-    const matched = source.filter((result) => {
+    const textMatched = source.filter((result) => {
       if (rarityBucket && result.rarityBucket !== rarityBucket) {
         return false;
       }
@@ -4643,6 +4894,9 @@ export class MockSpotlightRepository implements SpotlightRepository {
       // no game is Pokémon, matching how the backend reads an absent column;
       // `'all'` skips the filter, as the backend's `?game=all` does.
       if (game && game !== 'all' && (result.game ?? DEFAULT_CARD_GAME) !== game) {
+        return false;
+      }
+      if (games.length > 0 && !games.includes(result.game ?? DEFAULT_CARD_GAME)) {
         return false;
       }
       if (normalized.length === 0) {
@@ -4654,6 +4908,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
         .toLowerCase()
         .includes(normalized);
     });
+    const matched = applyMockSearchPriceFilters(textMatched, options);
     const results = matched
       .slice(start, start + limit)
       .map((result) => ({
@@ -4833,7 +5088,24 @@ export class MockSpotlightRepository implements SpotlightRepository {
       }
       const under = /(?:under|below) \$?(\d+(?:\.\d+)?)/.exec(text);
       const cheap = /\bcheap(?:est)?\b/.test(text);
-      if (!under && !cheap) {
+      const ranking = /\b(gainers?|movers?|losers?)\b/.exec(text);
+      if (ranking) {
+        const top = /\btop (\d+)\b/.exec(text);
+        const days = /\b(7|30|90) ?d(?:ays?)?\b/.exec(text);
+        const rankedName = text
+          .replace(/\btop \d+\b/, '')
+          .replace(/\b(?:7|30|90) ?d(?:ays?)?\b/, '')
+          .replace(/\b(?:gainers?|movers?|losers?|cards?)\b/g, '')
+          .trim()
+          .split(/\s+/)[0] ?? '';
+        interpretation = {
+          filter: rankedName ? { text: rankedName } : {},
+          owned: 'any',
+          sort: ranking[1].startsWith('loser') ? 'change_asc' : 'change_desc',
+          window: days ? (`${days[1]}d` as '7d' | '30d' | '90d') : /\byear\b/.test(text) ? '1y' : '30d',
+          ...(top ? { count: Math.min(100, Number(top[1])) } : {}),
+        };
+      } else if (!under && !cheap) {
         return { chips: [], intent: 'plain', interpretation: null, nextCursor: null, results: [] };
       }
       const name = text
@@ -4841,14 +5113,18 @@ export class MockSpotlightRepository implements SpotlightRepository {
         .replace(/\b(?:cheap(?:est)?|cards?)\b/g, '')
         .trim()
         .split(/\s+/)[0] ?? '';
-      interpretation = {
-        filter: { ...(name ? { text: name } : {}), ...(under ? { price_max_usd: Number(under[1]) } : {}) },
-        owned: 'any',
-        sort: cheap ? 'price_asc' : 'relevance',
-      };
+      if (!interpretation) {
+        interpretation = {
+          filter: { ...(name ? { text: name } : {}), ...(under ? { price_max_usd: Number(under[1]) } : {}) },
+          owned: 'any',
+          sort: cheap ? 'price_asc' : 'relevance',
+        };
+      }
     }
     const { filter } = interpretation;
-    const name = typeof filter.text === 'string' ? filter.text.toLowerCase() : '';
+    // `name` is the server's alias for `text` (the Market tab's direct rankings send it).
+    const rawName = typeof filter.text === 'string' ? filter.text : typeof filter.name === 'string' ? filter.name : '';
+    const name = rawName.toLowerCase();
     const maxPrice = typeof filter.price_max_usd === 'number' ? filter.price_max_usd : null;
     const matched = this.catalogResults.filter((result) => (
       (!name || result.name.toLowerCase().includes(name))
@@ -4857,16 +5133,48 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (interpretation.sort === 'price_asc') {
       matched.sort((a, b) => (a.marketPrice ?? Infinity) - (b.marketPrice ?? Infinity));
     }
+    const ranked = isChangeSort(interpretation.sort);
+    const window = interpretation.window ?? '30d';
+    // Stand-in moves: deterministic per card, sorted by the requested direction.
+    const withTrend: CatalogSearchResult[] = matched.map((result, index) => {
+      if (!ranked) {
+        return result;
+      }
+      const changePct = Number((((index * 37) % 61) - 20 + 0.5).toFixed(1));
+      const now = result.marketPrice ?? null;
+      const then = now != null ? Number((now / (1 + changePct / 100)).toFixed(2)) : null;
+      const spark = now != null && then != null
+        ? Array.from({ length: 12 }, (_, step) => Number((then + ((now - then) * step) / 11).toFixed(2)))
+        : [];
+      return { ...result, trend: { window, changePct, priceThenUsd: then, priceNowUsd: now, spark } };
+    });
+    if (ranked) {
+      // change_desc and change_movers: biggest gain first.
+      const sign = interpretation.sort === 'change_asc' ? 1 : -1;
+      withTrend.sort((a, b) => sign * ((a.trend?.changePct ?? 0) - (b.trend?.changePct ?? 0)));
+    }
+    const windowWords = { '7d': '7 days', '30d': '30 days', '90d': '90 days', '1y': '1 year' }[window];
+    const limit = Math.min(request.limit ?? 30, interpretation.count ?? Infinity);
     return {
       chips: [
-        ...(name ? [{ field: 'text', id: 'text', label: String(filter.text) }] : []),
+        ...(name ? [{ field: filter.text != null ? 'text' : 'name', id: 'text', label: rawName }] : []),
         ...(maxPrice != null ? [{ field: 'price_max_usd', id: 'price_max_usd', label: `Under $${maxPrice}` }] : []),
         ...(interpretation.sort === 'price_asc' ? [{ field: 'sort', id: 'sort', label: 'Cheapest first' }] : []),
+        ...(ranked
+          ? [{
+            field: 'sort',
+            id: 'sort',
+            label: `${interpretation.sort === 'change_asc'
+              ? 'Biggest losers'
+              : interpretation.sort === 'change_movers' ? 'Biggest movers' : 'Biggest gainers'} · ${windowWords}`,
+          }]
+          : []),
+        ...(interpretation.count != null ? [{ field: 'count', id: 'count', label: `Top ${interpretation.count}` }] : []),
       ],
       intent: 'search',
       interpretation,
       nextCursor: null,
-      results: matched.slice(0, request.limit ?? 30).map((result) => this.annotateCatalogResult(result)),
+      results: withTrend.slice(0, limit).map((result) => this.annotateCatalogResult(result)),
     };
   }
 
@@ -6907,25 +7215,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 
-    const queryParams = new URLSearchParams({
-      limit: String(Math.max(1, Math.min(limit, 100))),
-      offset: String(Math.max(0, offset)),
-    });
-    if (normalized.length > 0) {
-      queryParams.set('q', normalized);
-    }
-    if (rarityBucket) {
-      queryParams.set('rarityBucket', rarityBucket);
-    }
-    // Only sent when the caller named a game. Omitting it entirely (rather than
-    // sending 'pokemon') keeps the request byte-identical for pre-multi-game
-    // callers, so nothing about the Pokémon lane changes.
-    if (options?.game) {
-      queryParams.set('game', options.game);
-    }
-    if (sealed) {
-      queryParams.set('kind', 'sealed');
-    }
+    const queryParams = buildCatalogSearchQueryParams(normalized, limit, offset, options);
     const [searchResponse, inventoryResult] = await Promise.all([
       this.requestJson<SearchResultsDTO>(`${this.baseUrl}/api/v1/cards/search?${queryParams.toString()}`),
       this.loadInventoryEntries(),
@@ -6936,12 +7226,17 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     }
 
     const hasMore = Boolean(searchResponse.data?.hasMore);
+    const priceIndexPending = searchResponse.data?.priceIndexPending === true;
 
     const inventoryEntries = inventoryResult.data ?? [];
     const rawResults = Array.isArray(searchResponse.data?.results) ? searchResponse.data.results : [];
     const results = this.catalogResultsFromDTOs(rawResults, inventoryEntries);
 
-    return { ...buildLoadResult(results.length > 0 ? 'success' : 'empty', results), hasMore };
+    return {
+      ...buildLoadResult(results.length > 0 ? 'success' : 'empty', results),
+      hasMore,
+      ...(priceIndexPending ? { priceIndexPending } : {}),
+    };
   }
 
   /** Search-result DTOs (cards or sealed) -> tiles, owned counts from the collection. */
@@ -6981,6 +7276,11 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         catalogSource: card.catalogSource,
         canonicalCardId: card.canonicalCardId,
         ...(card.tcgPlayerProductId ? { tcgPlayerProductId: card.tcgPlayerProductId } : {}),
+        // Only present when the server sent the field, so old backends keep `undefined`.
+        ...(result.displayPrice !== undefined
+          ? { displayPrice: normalizeCatalogSearchDisplayPrice(result.displayPrice) }
+          : {}),
+        ...withSearchTrend(result.trend),
       }];
     });
   }
@@ -7029,7 +7329,11 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       );
     }
 
-    return { cards: result.data ?? [], hasMore: result.hasMore };
+    return {
+      cards: result.data ?? [],
+      hasMore: result.hasMore,
+      ...(result.priceIndexPending ? { priceIndexPending: true } : {}),
+    };
   }
 
   async matchScannerCapture(payload: ScannerCapturePayload, options?: ScannerMatchOptions) {
@@ -9437,6 +9741,46 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     return parseMarketHeatmapSetPayload(response.data, query);
   }
 
+  async getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null> {
+    const params = new URLSearchParams({ window: query.window });
+    if (query.game) {
+      params.set('game', query.game);
+    }
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/market/sets/${encodeURIComponent(query.setId)}/performance?${params.toString()}`,
+      undefined,
+      { allowNotFound: true },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('market set performance read failed');
+    }
+    return parseMarketSetPerformancePayload(response.data, query);
+  }
+
+  async searchMarketSets(query: MarketSetSearchQuery): Promise<MarketSetSearchResult> {
+    const text = query.query.trim();
+    if (text.length < 2) {
+      return { window: query.window, sets: [] };
+    }
+    const params = new URLSearchParams({ q: text, window: query.window, game: query.game });
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/market/sets/search?${params.toString()}`,
+      undefined,
+      { allowNotFound: true },
+    );
+    // An older server without the route: no sets.
+    if (response.kind === 'not_found') {
+      return { window: query.window, sets: [] };
+    }
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('market set search failed');
+    }
+    return parseMarketSetSearchPayload(response.data, query);
+  }
+
   async getCardPricePosition(query: CardPricePositionQuery): Promise<CardPricePosition | null> {
     const params = new URLSearchParams();
     for (const key of ['variant', 'condition', 'grader', 'grade'] as const) {
@@ -10273,6 +10617,11 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       uploadedAt: normalizeString(response.data?.uploadedAt),
     };
   }
+}
+
+function withSearchTrend(value: unknown): { trend?: CatalogSearchTrend } {
+  const trend = parseSearchResultTrend(value);
+  return trend ? { trend } : {};
 }
 
 function structuredCloneMarket<T>(value: T): T {

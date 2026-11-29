@@ -1207,9 +1207,21 @@ export function setRarityChipsForGame(game?: CardGame | null): { bucket: RarityB
 
 export type ProductKind = 'card' | 'sealed';
 
+/** A smart-search row's move over the ranking window (present only on change sorts). */
+export type CatalogSearchTrend = {
+  window: MarketWindow;
+  changePct: number;
+  priceThenUsd: number | null;
+  priceNowUsd: number | null;
+  /** That card's price over the window, oldest first; absent/[] from older servers. */
+  spark?: number[];
+};
+
 export type CatalogSearchResult = {
   id: string;
   cardId: string;
+  /** Smart search change sorts only ("top charizard gainers 90d"); absent otherwise. */
+  trend?: CatalogSearchTrend;
   /** `'sealed'` for sealed product results (`kind: 'sealed'` searches). */
   productKind?: ProductKind;
   /** Sealed product type ("Elite Trainer Box", …); null for cards. */
@@ -1274,6 +1286,38 @@ export type CatalogSearchResult = {
    * Absent on older payloads and when the card has no TCGplayer product.
    */
   tcgPlayerProductId?: string | null;
+  /**
+   * Catalog search only: the price the server matched against the search's
+   * condition / grade filters ("PSA 10" $1,450, "NEAR MINT" $10.56). Undefined
+   * from a backend that predates search filters; show `marketPrice` then.
+   */
+  displayPrice?: CatalogSearchDisplayPrice | null;
+};
+
+/** Search sort orders. `relevance` is the server default and is never sent. */
+export type CatalogSearchSort = 'relevance' | 'price_asc' | 'price_desc' | 'trending' | 'newest';
+/** Which lane of prices a search matches: any, raw only, or slabs only. */
+export type CatalogConditionMode = 'all' | 'ungraded' | 'graded';
+/** Raw condition codes, the order the filter sheet lists them. */
+export const CATALOG_RAW_CONDITIONS = ['NM', 'LP', 'MP', 'HP', 'DMG'] as const;
+export type CatalogRawCondition = (typeof CATALOG_RAW_CONDITIONS)[number];
+/** Graders the search filter offers (TAG is deliberately not offered). */
+export const CATALOG_SEARCH_GRADERS = ['PSA', 'CGC', 'BGS'] as const;
+export type CatalogSearchGrader = (typeof CATALOG_SEARCH_GRADERS)[number];
+/** Grade buckets; `7-` is "7 or lower". */
+export const CATALOG_SEARCH_GRADES = ['10', '9.5', '9', '8.5', '8', '7-'] as const;
+export type CatalogSearchGrade = (typeof CATALOG_SEARCH_GRADES)[number];
+export type CatalogGradeFilter = { grader: CatalogSearchGrader; grade: CatalogSearchGrade };
+
+/** The price a catalog search matched, always USD. */
+export type CatalogSearchDisplayPrice = {
+  amountUsd: number;
+  /** What the price is for: "PSA 10", "NEAR MINT". */
+  label: string;
+  kind: 'raw' | 'graded';
+  condition: string | null;
+  grader: string | null;
+  grade: string | null;
 };
 
 /** One art-changing printing's art (a TCGplayer product image). */
@@ -3595,8 +3639,45 @@ export type MarketBreakout = MarketCardTile & {
   sparkline: MarketPoint[];
 };
 
-export type MarketSetMove = MarketSetTile & {
+/**
+ * A set's full-set value and its move over the window (same basket as
+ * /performance). Values are null when the server didn't send them (older
+ * backends) or had no comparable start; `spark` is [] then.
+ */
+export type MarketSetStats = {
+  fullSetValueUsd: number | null;
+  fullSetChangeUsd: number | null;
+  fullSetChangePct: number | null;
+  /** Full-set value over the window, oldest first (≤ 30 points). */
+  spark: number[];
+};
+
+/** Ranked by `changePct`, the typical (median) card's move. */
+export type MarketSetMove = MarketSetTile & Partial<MarketSetStats> & {
   changePct: number;
+};
+
+/**
+ * GET /api/v1/market/sets/search: a set named like the text, with its stats
+ * over the window. Stats are null (spark []) when the set has no priced basket.
+ */
+export type MarketSetSearchHit = MarketSetTile & MarketSetStats & {
+  releaseDate: string | null;
+  cardCount: number | null;
+  typicalChangePct: number | null;
+};
+
+export type MarketSetSearchQuery = {
+  query: string;
+  window: MarketWindow;
+  /** The tab's game: its sets come first. */
+  game: CardGame;
+};
+
+export type MarketSetSearchResult = {
+  window: MarketWindow;
+  /** ≤ 20, the asked game first. */
+  sets: MarketSetSearchHit[];
 };
 
 export type MarketGradingPick = MarketCardTile & {
@@ -3673,6 +3754,39 @@ export type MarketHeatmapSetQuery = {
   window: MarketWindow;
 };
 
+/*
+  Set performance (GET /api/v1/market/sets/{setId}/performance). The chart is
+  the full-set value; sets are RANKED by the typical (median) card's change.
+*/
+export type MarketSetPerformance = {
+  setId: string;
+  game: CardGame;
+  name: string;
+  logoUrl: string | null;
+  window: MarketWindow;
+  windowLabel: string;
+  asOf: string | null;
+  /** Sum of current raw NM prices, one per card; null when nothing is priced. */
+  fullSetValueUsd: number | null;
+  /** Null without a comparable start. */
+  fullSetChangePct: number | null;
+  /** Median per-card change; null when too few cards qualify. */
+  typicalChangePct: number | null;
+  pricedCardCount: number;
+  cardCount: number;
+  /** Full-set value, oldest first (`value` is USD). */
+  series: MarketPoint[];
+  risers: MarketCardMove[];
+  fallers: MarketCardMove[];
+};
+
+export type MarketSetPerformanceQuery = {
+  setId: string;
+  window: MarketWindow;
+  /** Sent when known; set ids are unique only within a game. */
+  game?: CardGame | null;
+};
+
 export type CardPricePosition = {
   currentUsd: number;
   lowUsd: number;
@@ -3742,13 +3856,31 @@ export type CardGradingAnalysisQuery = {
 */
 export type SmartSearchIntent = 'search' | 'question' | 'plain';
 export type SmartSearchOwned = 'any' | 'owned' | 'not_owned';
-export type SmartSearchSort = 'relevance' | 'price_asc' | 'price_desc' | 'newest';
+/**
+ * Over `window`: `change_desc` = gainers, `change_asc` = losers,
+ * `change_movers` = every card with a move, biggest gain first, biggest loss last.
+ */
+export type SmartSearchSort =
+  | 'relevance'
+  | 'price_asc'
+  | 'price_desc'
+  | 'newest'
+  | 'change_desc'
+  | 'change_asc'
+  | 'change_movers';
+
+/** The sorts that rank by % change (rows carry `trend`). */
+export type SmartSearchChangeSort = 'change_desc' | 'change_asc' | 'change_movers';
 
 /** Opaque to the app except for chip removal: sent back as-is to page or re-run without the model. */
 export type SmartSearchInterpretation = {
   filter: Record<string, unknown>;
   owned: SmartSearchOwned;
   sort: SmartSearchSort;
+  /** Change sorts only; the server defaults to 30d. */
+  window?: MarketWindow;
+  /** "Top N" (1..100): the app stops paging at N. */
+  count?: number;
 };
 
 /** One removable filter chip; `field` is the filter key (or `owned` / `sort`). */

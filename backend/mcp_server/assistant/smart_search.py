@@ -24,7 +24,16 @@ from mcp_server.assistant.config import AssistantConfig, cost_usd
 from mcp_server.assistant.store import AssistantStore, utc_day
 from mcp_server.assistant.tools import _FILTER_SCHEMA
 from mcp_server.filters import ART_FILTER_FIELDS, ALL_FIELDS, ToolInputError, normalize_card_filter
-from mcp_server.tools import OWNED_MODES, PRICE_SORTS, SEARCH_SORTS, CollectionTools
+from mcp_server.tools import (
+    CHANGE_SORTS,
+    CHANGE_WINDOWS,
+    DEFAULT_CHANGE_WINDOW,
+    MAX_RANKING_COUNT,
+    OWNED_MODES,
+    PRICE_SORTS,
+    SEARCH_SORTS,
+    CollectionTools,
+)
 from request_auth import RequestIdentity
 
 logger = logging.getLogger("ekalight.assistant")
@@ -46,6 +55,8 @@ RARITY_LABELS = {
 }
 ALT_ART_BUCKETS = frozenset({"sir", "illustration"})
 SORT_LABELS = {"price_asc": "Cheapest first", "price_desc": "Priciest first", "newest": "Newest first"}
+CHANGE_SORT_LABELS = {"change_desc": "Biggest gainers", "change_asc": "Biggest losers", "change_movers": "Biggest movers"}
+WINDOW_LABELS = {"7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year"}
 OWNED_LABELS = {"owned": "Owned", "not_owned": "Not owned"}
 ROLE_LABELS = {"main": "Main subject", "background_or_cameo": "Cameo"}
 
@@ -75,6 +86,14 @@ INTERPRET_TOOL: dict[str, Any] = {
             "filter": _filter_schema(),
             "owned": {"type": "string", "enum": list(OWNED_MODES)},
             "sort": {"type": "string", "enum": list(SEARCH_SORTS)},
+            "window": {
+                "type": "string", "enum": list(CHANGE_WINDOWS),
+                "description": "Change sorts only: the period the % change is measured over (default 30d).",
+            },
+            "count": {
+                "type": "integer", "minimum": 1, "maximum": MAX_RANKING_COUNT,
+                "description": "Change sorts only: how many cards the user asked for (\"top 50\").",
+            },
         },
         "required": ["intent"],
         "additionalProperties": False,
@@ -86,23 +105,36 @@ catalog search. Call interpret_search once.
 
 intent:
 - search: the text describes cards to find with something beyond a name: price, rarity, language, artist, set, \
-what is in the artwork, ownership, or an ordering.
+what is in the artwork, ownership, an ordering, or a ranking by price change.
 - plain: the text is just a card name, number or set ("charizard 199", "umbreon vmax", "evolving skies").
 - question: advice, an opinion, a valuation, or anything the filter cannot express (grading, "is this a good \
-deal", what a collection is worth, price changes over time).
+deal", what a collection is worth, why a price moved).
 
 Filling the filter (search intent only):
 - text = the card name only ("Eevee"); never put prices, rarities, languages, sets or game names in text.
 - "under/below/less than $X" = price_max_usd; "over/above/more than $X" = price_min_usd. Prices are USD.
 - "cheap/cheapest/budget" = sort price_asc; "priciest/most expensive/top" = sort price_desc; "newest/latest" = \
 sort newest.
+- Price changes over time are rankings, not questions: "gainers / rising / going up / movers / biggest jumps" = \
+sort change_desc; "losers / dropping / falling / crashing / going down" = sort change_asc. window = the period: \
+"this week / 7 days" = 7d, "this month / 30 days" = 30d (the default), "3 months / 90 days" = 90d, "this year / \
+last year / 12 months" = 1y. count = the number asked for ("top 50" = 50); leave it out when none is given. \
+With a change sort "top" means the ranking, not the price.
+- Fix typos and nicknames in names: "charizads" = Charizard, "zard" = Charizard, "pikachuu" = Pikachu.
 - "my cards / I own / in my collection" = owned "owned"; "I don't own / I'm missing / I need" = owned "not_owned".
 - Japanese / English = language. Booster boxes, ETBs, tins = product sealed.
 - Artwork content ("Pikachu in the rain", "sleeping Snorlax", "cozy", "at the beach"): put the Pokémon in \
 pokemon (who is shown in the art) and use the scene, weather_time, activity, mood, art_style and palette enums. \
 Art fields cover Pokémon single cards only; with them, leave text empty.
 - game only when the user names a game (One Piece = onepiece, Disney Lorcana = lorcana).
-- Use only enum values; leave out anything the filter cannot express (a release year, a condition)."""
+- Use only enum values; leave out anything the filter cannot express (a release year, a condition).
+
+Examples:
+- "top 50 charizard gainers 90 days" -> search, text Charizard, sort change_desc, window 90d, count 50.
+- "what's dropping in evolving skies this month" -> search, set Evolving Skies, sort change_asc, window 30d.
+- "biggest movers this week" -> search, sort change_desc, window 7d.
+- "zard losers last year" -> search, text Charizard, sort change_asc, window 1y.
+- "charizads going up" -> search, text Charizard, sort change_desc."""
 
 
 def _num_label(amount: float) -> str:
@@ -155,6 +187,11 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
         add("owned", OWNED_LABELS[interpretation["owned"]])
     if interpretation.get("sort") in SORT_LABELS:
         add("sort", SORT_LABELS[interpretation["sort"]])
+    elif interpretation.get("sort") in CHANGE_SORT_LABELS:
+        window = interpretation.get("window") or DEFAULT_CHANGE_WINDOW
+        add("sort", f"{CHANGE_SORT_LABELS[interpretation['sort']]} · {WINDOW_LABELS.get(window, window)}")
+    if interpretation.get("count"):
+        add("count", f"Top {interpretation['count']}")
     return chips
 
 
@@ -200,7 +237,16 @@ def sanitize_interpretation(raw: Any) -> dict[str, Any]:
     raw = raw if isinstance(raw, dict) else {}
     owned = raw.get("owned") if raw.get("owned") in OWNED_MODES else "any"
     sort = raw.get("sort") if raw.get("sort") in SEARCH_SORTS else "relevance"
-    return {"filter": sanitize_filter(raw.get("filter")), "owned": owned, "sort": sort}
+    clean = {"filter": sanitize_filter(raw.get("filter")), "owned": owned, "sort": sort}
+    if sort in CHANGE_SORTS:
+        # window/count mean something only for a change ranking.
+        clean["window"] = raw.get("window") if raw.get("window") in CHANGE_WINDOWS else DEFAULT_CHANGE_WINDOW
+        count = raw.get("count")
+        if isinstance(count, float) and count.is_integer():
+            count = int(count)
+        if isinstance(count, int) and not isinstance(count, bool) and 1 <= count <= MAX_RANKING_COUNT:
+            clean["count"] = count
+    return clean
 
 
 def effective_intent(intent: Any, interpretation: dict[str, Any]) -> str:
@@ -211,7 +257,8 @@ def effective_intent(intent: Any, interpretation: dict[str, Any]) -> str:
         return intent
     card_filter = interpretation["filter"]
     if not any(field in card_filter for field in SUBSTANTIVE_FIELDS) and not (
-        interpretation["sort"] in PRICE_SORTS or interpretation["owned"] != "any"
+        interpretation["sort"] in PRICE_SORTS or interpretation["sort"] in CHANGE_SORTS
+        or interpretation["owned"] != "any"
     ):
         return "plain"
     name_only = set(card_filter) <= {"text"} and interpretation["owned"] == "any" and (
@@ -388,10 +435,18 @@ class SmartSearch:
             found = self.tools.search_cards(
                 user_id, card_filter, owned=interpretation["owned"], sort=interpretation["sort"],
                 limit=limit, cursor=cursor,
+                window=interpretation.get("window") or DEFAULT_CHANGE_WINDOW, count=interpretation.get("count"),
             )
-            ids = [str(item["card_id"]) for item in found.get("results") or [] if item.get("card_id")]
+            found_rows = [item for item in found.get("results") or [] if item.get("card_id")]
+            ids = [str(item["card_id"]) for item in found_rows]
+            trends = {str(item["card_id"]): item["trend"] for item in found_rows if item.get("trend")}
             cards = cards_by_ids(self.tools.conn, ids)
             # Same rows /api/v1/cards/search returns, so the app renders them with its catalog tiles.
             results = [cards[card_id] for card_id in ids if card_id in cards]
             self.tools.service.hydrate_search_results(results, game=card_filter.get("game"))
+            # Change rankings: each row carries the move it was ranked by.
+            for card in results:
+                trend = trends.get(str(card.get("id") or ""))
+                if trend is not None:
+                    card["trend"] = dict(trend)
         return results, found.get("next_cursor")

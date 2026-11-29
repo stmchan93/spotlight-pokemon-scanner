@@ -3,16 +3,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   removeSmartSearchChip,
   type CatalogSearchResult,
+  type MarketWindow,
+  type SmartSearchChangeSort,
   type SmartSearchChip,
+  type SmartSearchIntent,
   type SmartSearchInterpretation,
   type SmartSearchRequest,
 } from '@spotlight/api-client';
 
-import type { CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-card-search';
+import { DEBOUNCE_MS, type CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-card-search';
 import { classifySearchQuery, type SearchQueryKind } from '@/features/catalog/smart-search-query';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
+
+/** "Top 50": never show more rows than the interpretation asked for. */
+function capToCount(results: CatalogSearchResult[], interpretation: SmartSearchInterpretation | null) {
+  const count = interpretation?.count;
+  return count != null && results.length > count ? results.slice(0, count) : results;
+}
 
 /** A sentence takes longer to type than a name; wait for the pause (or the keyboard's Search). */
 export const SMART_SEARCH_DEBOUNCE_MS = 700;
@@ -46,6 +55,9 @@ export type SmartCatalogSearch = {
   /** Show the "Ask Ekalight" row. */
   isQuestion: boolean;
   chips: SmartSearchChip[];
+  /** What the server ran (sort, window, count) while `isActive`; null otherwise. */
+  interpretation: SmartSearchInterpretation | null;
+  /** Capped at the interpretation's `count` ("top 50"). */
   results: CatalogSearchResult[];
   hasMore: boolean;
   isLoadingMore: boolean;
@@ -58,21 +70,51 @@ export type SmartCatalogSearch = {
 
 /**
  * Natural-language search beside the normal catalog search. Only `natural`
- * queries call the server; plain ones never leave the normal 275ms path. Any
+ * queries call the model; plain ones stay on the normal 275ms path, unless the
+ * caller passes `direct` (a % change ranking sent without the model). Any
  * failure falls back silently: `isActive` stays false and the normal results show.
  */
+export type SmartSearchSettled = {
+  intent: SmartSearchIntent | 'error';
+  interpretation: SmartSearchInterpretation | null;
+  resultCount: number;
+  /** `direct`: a plain name ranked by % change with no model call (Market tab). */
+  trigger: 'query' | 'chip' | 'direct';
+};
+
+/** Rank a plain name by % change without the model (`filter.name` = the text). */
+export type SmartSearchDirectRanking = {
+  sort: SmartSearchChangeSort;
+  window: MarketWindow;
+  /** The name to rank; defaults to the query (the Market tab cuts a named window out). */
+  name?: string;
+};
+
 export function useSmartCatalogSearch({
   enabled,
   query,
   scope,
+  rankings = false,
+  direct = null,
+  onSettled,
 }: {
   enabled: boolean;
   query: string;
   scope: CatalogSearchScope;
+  /** Also route "top 50 charizard gainers"-style rankings to the server (Market tab). */
+  rankings?: boolean;
+  /** Plain queries: send this interpretation directly (no model) instead of staying idle. */
+  direct?: SmartSearchDirectRanking | null;
+  /** Fires once per landed first page (query or chip), not on later pages. */
+  onSettled?: (settled: SmartSearchSettled) => void;
 }): SmartCatalogSearch {
   const { spotlightRepository } = useAppServices();
+  const onSettledRef = useRef(onSettled);
+  useEffect(() => {
+    onSettledRef.current = onSettled;
+  });
   const trimmed = query.trim();
-  const kind: SearchQueryKind = enabled ? classifySearchQuery(trimmed) : 'plain';
+  const kind: SearchQueryKind = enabled ? classifySearchQuery(trimmed, { rankings }) : 'plain';
   const [state, setState] = useState<SmartState>(IDLE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -81,7 +123,7 @@ export function useSmartCatalogSearch({
   const inFlightRef = useRef<string | null>(null);
 
   const run = useCallback(
-    async (requestId: number, request: SmartSearchRequest, trigger: 'query' | 'chip') => {
+    async (requestId: number, request: SmartSearchRequest, trigger: SmartSearchSettled['trigger']) => {
       const startedAt = Date.now();
       try {
         const result = await spotlightRepository.smartSearchCatalog(request);
@@ -89,12 +131,21 @@ export function useSmartCatalogSearch({
           return;
         }
         const isSearch = result.intent === 'search' && result.interpretation != null;
-        capturePostHogEvent(AnalyticsEvent.smartSearchPerformed, {
-          chip_count: isSearch ? result.chips.length : 0,
-          fell_back: !isSearch,
+        // Direct rankings aren't smart searches (no model); the caller counts them.
+        if (trigger !== 'direct') {
+          capturePostHogEvent(AnalyticsEvent.smartSearchPerformed, {
+            chip_count: isSearch ? result.chips.length : 0,
+            fell_back: !isSearch,
+            intent: result.intent,
+            latency_ms: Date.now() - startedAt,
+            result_count: isSearch ? result.results.length : 0,
+            trigger,
+          });
+        }
+        onSettledRef.current?.({
           intent: result.intent,
-          latency_ms: Date.now() - startedAt,
-          result_count: isSearch ? result.results.length : 0,
+          interpretation: isSearch ? result.interpretation : null,
+          resultCount: isSearch ? capToCount(result.results, result.interpretation).length : 0,
           trigger,
         });
         setState(isSearch
@@ -111,14 +162,17 @@ export function useSmartCatalogSearch({
         if (requestId !== requestRef.current) {
           return;
         }
-        capturePostHogEvent(AnalyticsEvent.smartSearchPerformed, {
-          chip_count: 0,
-          fell_back: true,
-          intent: 'error',
-          latency_ms: Date.now() - startedAt,
-          result_count: 0,
-          trigger,
-        });
+        if (trigger !== 'direct') {
+          capturePostHogEvent(AnalyticsEvent.smartSearchPerformed, {
+            chip_count: 0,
+            fell_back: true,
+            intent: 'error',
+            latency_ms: Date.now() - startedAt,
+            result_count: 0,
+            trigger,
+          });
+        }
+        onSettledRef.current?.({ intent: 'error', interpretation: null, resultCount: 0, trigger });
         setState({ ...IDLE, status: 'fallback' });
       } finally {
         if (requestId === requestRef.current) {
@@ -129,9 +183,27 @@ export function useSmartCatalogSearch({
     [spotlightRepository],
   );
 
+  const directSort = kind === 'plain' && trimmed.length >= 2 ? direct?.sort ?? null : null;
+  const directWindow = direct?.window ?? null;
+  const directName = direct?.name?.trim() || trimmed;
+
   useEffect(() => {
     const requestId = ++requestRef.current;
     setIsLoadingMore(false);
+    if (kind !== 'natural' && directSort && directWindow) {
+      // Same pause as the plain catalog search, so a fast typist sends one request.
+      setState({ ...IDLE, status: 'loading' });
+      const interpretation: SmartSearchInterpretation = {
+        filter: { name: directName },
+        owned: 'any',
+        sort: directSort,
+        window: directWindow,
+      };
+      const timer = setTimeout(() => {
+        void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'direct');
+      }, DEBOUNCE_MS);
+      return () => clearTimeout(timer);
+    }
     if (kind !== 'natural') {
       inFlightRef.current = null;
       setState(IDLE);
@@ -143,7 +215,7 @@ export function useSmartCatalogSearch({
       void run(requestId, { game: scope, limit: PAGE_SIZE, query: trimmed }, 'query');
     }, submitted === trimmed ? 0 : SMART_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [kind, run, scope, submitted, trimmed]);
+  }, [directName, directSort, directWindow, kind, run, scope, submitted, trimmed]);
 
   const submit = useCallback(() => {
     if (kind === 'natural' && state.status === 'loading' && inFlightRef.current !== trimmed) {
@@ -170,9 +242,12 @@ export function useSmartCatalogSearch({
     [run, scope, state.interpretation, state.status],
   );
 
+  const capped = capToCount(state.results, state.interpretation);
+  const reachedCount = state.interpretation?.count != null && capped.length >= state.interpretation.count;
+
   const loadMore = useCallback(() => {
     const { interpretation, nextCursor, status } = state;
-    if (status !== 'search' || !interpretation || !nextCursor || isLoadingMore) {
+    if (status !== 'search' || !interpretation || !nextCursor || isLoadingMore || reachedCount) {
       return;
     }
     const requestId = requestRef.current;
@@ -201,11 +276,12 @@ export function useSmartCatalogSearch({
         setState((previous) => ({ ...previous, nextCursor: null }));
         setIsLoadingMore(false);
       });
-  }, [isLoadingMore, scope, spotlightRepository, state]);
+  }, [isLoadingMore, reachedCount, scope, spotlightRepository, state]);
 
   return {
     chips: state.status === 'search' ? state.chips : [],
-    hasMore: state.status === 'search' && state.nextCursor != null,
+    hasMore: state.status === 'search' && state.nextCursor != null && !reachedCount,
+    interpretation: state.status === 'search' ? state.interpretation : null,
     isActive: state.status === 'search',
     isLoading: state.status === 'loading',
     isLoadingMore,
@@ -213,7 +289,7 @@ export function useSmartCatalogSearch({
     kind,
     loadMore,
     removeChip,
-    results: state.status === 'search' ? state.results : [],
+    results: state.status === 'search' ? capped : [],
     submit,
   };
 }

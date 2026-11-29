@@ -1,5 +1,5 @@
 import { EditPencil, Search } from 'iconoir-react-native';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,6 +17,10 @@ import {
 import { EditDoneButton } from '@/components/edit-done-button';
 
 type WishlistHeaderProps = {
+  /** The top-left control (the SCAN pill, Figma 6769:10710). Omitted → an empty slot. */
+  leading?: ReactNode;
+  /** False drops the centred WATCHLIST title (the Watchlist tab, owner 2026-11-28). */
+  showTitle?: boolean;
   /** Opens the card catalog search. Omitted → the control is not rendered. */
   onOpenSearch?: () => void;
   /** When true the bar shows a "Done" action instead of the edit pencil. */
@@ -163,7 +167,12 @@ export function wishlistHeaderSideSlotWidth(actionCount: number): number {
   return Math.max(glassNavBubbleSizes.medium, glassNavBubbleGroupWidth(actionCount, 'medium'));
 }
 
+// Wide enough for the SCAN pill; both slots match so the title stays centred.
+const LEADING_CONTROL_SLOT_WIDTH = 104;
+
 export function WishlistHeader({
+  leading,
+  showTitle = true,
   onOpenSearch,
   editMode = false,
   floating = false,
@@ -175,7 +184,8 @@ export function WishlistHeader({
 }: WishlistHeaderProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
-  const sideSlot = { width: wishlistHeaderSideSlotWidth((onOpenSearch ? 1 : 0) + (onToggleEditMode ? 1 : 0)) };
+  const actionsWidth = wishlistHeaderSideSlotWidth((onOpenSearch ? 1 : 0) + (onToggleEditMode ? 1 : 0));
+  const sideSlot = { width: leading ? Math.max(actionsWidth, LEADING_CONTROL_SLOT_WIDTH) : actionsWidth };
 
   /*
     The title RIDES UP OUT of the row and is clipped away; the bubbles either
@@ -222,9 +232,8 @@ export function WishlistHeader({
       testID={testID}
     >
       <View style={[styles.headerSlot, sideSlot]} testID={`${testID}-leading-slot`}>
-        {/* Empty on purpose: the hamburger drawer is gone, and the app-wide
-            floating assistant bubble owns this corner. The slot keeps its
-            width so the title stays on the bar's true centre. */}
+        {/* The slot keeps its width when empty so the title stays centred. */}
+        {leading}
       </View>
       {/*
         The clip is on the TITLE'S OWN wrapper. It is what actually removes the
@@ -236,37 +245,42 @@ export function WishlistHeader({
         Safe to clip tight to the text: `titleSmall`'s 22pt line box already
         contains the font's descenders, and "Watchlist" has none to lose anyway.
       */}
-      <View style={styles.headerTitleClip} testID={`${testID}-title-clip`}>
-        <Animated.View
-          // Not animatable, so the departed title has to be disarmed from JS —
-          // otherwise an invisible label sits over the first list row.
-          pointerEvents={titleVisible ? 'auto' : 'none'}
-          style={titleMotion}
-          // On the HOST node, so a test reads the RESOLVED interpolation
-          // (numbers) rather than the animated nodes the React element still
-          // holds — the only way the fade's origin is visible off-device.
-          testID={`${testID}-title-motion`}
-        >
-          <AppText
-            color="textPrimary"
-            numberOfLines={1}
-            style={styles.headerTitle}
-            testID="wishlist-header-title"
-            // One step below the card header's titleMedium (user, 2026-11-18).
-            variant="titleSmall"
+      {showTitle ? (
+        <View style={styles.headerTitleClip} testID={`${testID}-title-clip`}>
+          <Animated.View
+            // Not animatable, so the departed title has to be disarmed from JS —
+            // otherwise an invisible label sits over the first list row.
+            pointerEvents={titleVisible ? 'auto' : 'none'}
+            style={titleMotion}
+            // On the HOST node, so a test reads the RESOLVED interpolation
+            // (numbers) rather than the animated nodes the React element still
+            // holds — the only way the fade's origin is visible off-device.
+            testID={`${testID}-title-motion`}
           >
-            WATCHLIST
-          </AppText>
-        </Animated.View>
-      </View>
+            <AppText
+              color="textPrimary"
+              numberOfLines={1}
+              style={styles.headerTitle}
+              testID="wishlist-header-title"
+              // One step below the card header's titleMedium (user, 2026-11-18).
+              variant="titleSmall"
+            >
+              WATCHLIST
+            </AppText>
+          </Animated.View>
+        </View>
+      ) : (
+        <View style={styles.headerTitleClip} />
+      )}
       <View style={[styles.headerSlot, styles.headerSlotRight, sideSlot]} testID={`${testID}-trailing-slot`}>
+        {/* No actions = no capsule: an empty frosted pill read as a stray button. */}
         {editMode ? (
           // Edit mode still hands the whole bar over to Done — browsing the
           // catalog mid-selection is not what edit mode is for.
           onToggleEditMode ? (
             <EditDoneButton onPress={onToggleEditMode} testID="wishlist-header-done" />
           ) : null
-        ) : (
+        ) : !onOpenSearch && !onToggleEditMode ? null : (
           /*
             Search / edit in ONE capsule — the SAME `GlassNavBubbleGroup`
             (medium, frost) the You/profile bar draws its search / edit / share
@@ -317,6 +331,7 @@ export function WishlistHeader({
                   : []),
               ] satisfies GlassNavBubbleGroupItem[]
             }
+            frostTone="onLight"
             material="frost"
             size="medium"
             surface="onLight"
