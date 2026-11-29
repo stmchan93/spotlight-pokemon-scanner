@@ -62,6 +62,57 @@ describe('grading plan wire', () => {
     expect(plan?.owned).toBeNull();
   });
 
+  it('reads v1.1 fields: prefer, fallbackFromPsa, alternative, sales90d / waitBusinessDays', () => {
+    const plan = parseCardGradingPlanPayload({
+      ...cardPlanWire,
+      prefer: 'psa',
+      verdict: { ...cardPlanWire.verdict, fallbackFromPsa: true },
+      graders: [{ ...cardPlanWire.graders[0], sales90d: '14', waitBusinessDays: 100 }],
+      alternative: {
+        grader: 'CGC', tier: 'standard', tierLabel: 'Standard', waitText: '~50–70 business days',
+        netUsd: 490, extraNetUsd: 180, fasterBusinessDays: 30, kind: 'both',
+      },
+    });
+    expect(plan?.prefer).toBe('psa');
+    expect(plan?.verdict.fallbackFromPsa).toBe(true);
+    expect(plan?.graders[0]).toMatchObject({ sales90d: 14, waitBusinessDays: 100 });
+    expect(plan?.alternative).toEqual({
+      grader: 'CGC', tier: 'standard', tierLabel: 'Standard', waitText: '~50–70 business days',
+      netUsd: 490, extraNetUsd: 180, fasterBusinessDays: 30, kind: 'both', line: null,
+    });
+    expect(parseCardGradingPlanPayload({
+      ...cardPlanWire,
+      alternative: { grader: 'CGC', tier: 'standard', fasterBusinessDays: 55, kind: 'faster', line: 'CGC: back ~11 weeks sooner' },
+    })?.alternative?.line).toBe('CGC: back ~11 weeks sooner');
+    // Unknown kind is inferred; nothing to say → no hint.
+    expect(parseCardGradingPlanPayload({ ...cardPlanWire, alternative: { grader: 'CGC', tier: 'x', extraNetUsd: 25 } })?.alternative?.kind).toBe('more');
+    expect(parseCardGradingPlanPayload({ ...cardPlanWire, alternative: { grader: 'CGC', tier: 'x', extraNetUsd: 0 } })?.alternative).toBeNull();
+  });
+
+  it('defaults the v1.1 fields on an older server', () => {
+    const plan = parseCardGradingPlanPayload(cardPlanWire);
+    expect(plan).toMatchObject({ prefer: null, alternative: null });
+    expect(plan?.verdict.fallbackFromPsa).toBe(false);
+    expect(plan?.graders[0]).toMatchObject({ sales90d: null, waitBusinessDays: null });
+    const collection = parseCollectionGradingPlanPayload({ checkedCount: 1, groups: { grade: [{ cardId: 'a' }] } });
+    expect(collection).toMatchObject({ prefer: null, summary: null });
+    expect(collection?.groups.grade[0].alternativeLine).toBeNull();
+  });
+
+  it('reads the collection summary and row alternative lines', () => {
+    const plan = parseCollectionGradingPlanPayload({
+      prefer: 'best',
+      headline: '23 cards worth grading at PSA · about +$4,900',
+      groups: { grade: [{ cardId: 'a', alternativeLine: 'CGC: +$180 more' }] },
+      summary: { gradeCount: 23, sellRawCount: 4, holdCount: 2, skipCount: 120, expectedProfitUsd: 4900, grader: 'PSA' },
+    });
+    expect(plan?.prefer).toBe('best');
+    expect(plan?.summary).toEqual({ gradeCount: 23, sellRawCount: 4, holdCount: 2, skipCount: 120, expectedProfitUsd: 4900, grader: 'PSA' });
+    expect(plan?.groups.grade[0].alternativeLine).toBe('CGC: +$180 more');
+    // A summary without counts is ignored.
+    expect(parseCollectionGradingPlanPayload({ groups: {}, summary: { gradeCount: 3 } })?.summary).toBeNull();
+  });
+
   it('rejects unusable or non-USD payloads', () => {
     expect(parseCardGradingPlanPayload(null)).toBeNull();
     expect(parseCardGradingPlanPayload({ ...cardPlanWire, currencyCode: 'JPY' })).toBeNull();
@@ -135,6 +186,15 @@ describe('HttpSpotlightRepository grading plan routes', () => {
     mockFetch(jsonResponse(500, { detail: 'boom' }));
     const repository = new HttpSpotlightRepository('http://example.test');
     await expect(repository.getCollectionGradingPlan()).rejects.toBeTruthy();
+  });
+
+  it('sends prefer on both plan routes', async () => {
+    const fetchMock = mockFetch(jsonResponse(200, cardPlanWire), jsonResponse(200, { checkedCount: 0, groups: {} }));
+    const repository = new HttpSpotlightRepository('http://example.test');
+    await repository.getCardGradingPlan({ cardId: 'sv2-232', variant: 'Holofoil', prefer: 'best' });
+    await repository.getCollectionGradingPlan({ prefer: 'psa' });
+    expect(fetchMock.mock.calls[0][0]).toBe('http://example.test/api/v1/cards/sv2-232/grading-plan?variant=Holofoil&prefer=best');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', body: '{"prefer":"psa"}' });
   });
 
   it('POSTs the collection plan with an empty body', async () => {

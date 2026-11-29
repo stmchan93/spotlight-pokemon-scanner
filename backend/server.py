@@ -21,7 +21,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic, perf_counter
-from typing import Any, Iterable, Iterator, Literal
+from typing import Any, Callable, Iterable, Iterator, Literal
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
@@ -8682,6 +8682,23 @@ class SpotlightScanService:
             )
         return counts
 
+    def _grading_sales_lookup(
+        self, card: dict[str, Any], variant: str | None
+    ) -> Callable[[str], dict[str, int]]:
+        """Memoised per-grader {grade: 90-day sales} for one card ({} = no stored comps)."""
+        memo: dict[str, dict[str, int]] = {}
+
+        def lookup(grader: str) -> dict[str, int]:
+            if grader not in memo:
+                memo[grader] = self._grading_sales_counts(card, grader, list(grading_analysis.OUTCOME_GRADES), variant)
+            return memo[grader]
+
+        return lookup
+
+    @staticmethod
+    def _sales90d_total(counts: dict[str, int]) -> int | None:
+        return sum(counts.values()) if counts else None
+
     def _owner_holds_card(self, owner_user_id: str, card_id: str) -> bool:
         row = self.connection.execute(
             "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND card_id = ? AND quantity > 0 LIMIT 1",
@@ -8690,7 +8707,12 @@ class SpotlightScanService:
         return row is not None
 
     def card_grading_plan(
-        self, card_id: str, *, variant: str | None = None, owner_user_id: str | None = None
+        self,
+        card_id: str,
+        *,
+        variant: str | None = None,
+        owner_user_id: str | None = None,
+        prefer: str = grading_plan.DEFAULT_PREFER,
     ) -> dict[str, Any] | None:
         """"Should I grade this?" for a card/printing across every grader we price
         (docs/grading-agent-plan-2026-11-29.md). None = unknown card; raises
@@ -8704,17 +8726,22 @@ class SpotlightScanService:
             if card is None:
                 outcome = "not_found"
                 return None
+            prefer = grading_plan.normalize_prefer(prefer) or grading_plan.DEFAULT_PREFER
+            sales_lookup = self._grading_sales_lookup(card, variant)
             try:
                 fees = grading_analysis.load_all_fees()
                 raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
                 card_eval = grading_plan.evaluate_card(
-                    raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees
+                    raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees,
+                    prefer=prefer, sales90d=lambda grader: self._sales90d_total(sales_lookup(grader)),
                 )
             except grading_analysis.NoGradingData:
                 outcome = "no_content"
                 raise
             best = card_eval["best"]
-            sales = self._grading_sales_counts(card, best["grader"], [o["grade"] for o in best["outcomes"]], variant)
+            best_grades = {o["grade"] for o in best["outcomes"]}
+            sales = {g: n for g, n in sales_lookup(best["grader"]).items() if g in best_grades}
+            sales90d_by_grader = {e["grader"]: self._sales90d_total(sales_lookup(e["grader"])) for e in card_eval["evaluations"]}
             snapshot_row = price_snapshot_row(self.connection, card_id)
             prices_as_of = (
                 str(snapshot_row["updated_at"]) if snapshot_row is not None and snapshot_row["updated_at"] else None
@@ -8723,8 +8750,11 @@ class SpotlightScanService:
             plan = grading_plan.build_card_plan(
                 card_id=card_id, variant=variant, card_eval=card_eval, sales_by_grade_90d=sales,
                 fees_as_of=next(iter(fees.values())).as_of, prices_as_of=prices_as_of, as_of=today,
+                sales90d_by_grader=sales90d_by_grader,
             )
-            cache_key = (card_id, str(variant or "").strip().lower(), today, grading_plan.card_cache_fingerprint(plan))
+            cache_key = (
+                card_id, str(variant or "").strip().lower(), prefer, today, grading_plan.card_cache_fingerprint(plan)
+            )
             cached = self._grading_plan_cache.get(cache_key)
             if cached is not None:
                 cache_hit = True
@@ -8754,13 +8784,16 @@ class SpotlightScanService:
                     "outcome": outcome,
                     "cardId": card_id,
                     "variant": variant,
+                    "prefer": prefer,
                     "cacheHit": cache_hit,
                     "summarySource": source,
                     "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
                 }
             )
 
-    def collection_grading_plan(self, owner_user_id: str, *, with_ai: bool = True) -> dict[str, Any]:
+    def collection_grading_plan(
+        self, owner_user_id: str, *, with_ai: bool = True, prefer: str = grading_plan.DEFAULT_PREFER
+    ) -> dict[str, Any]:
         """"Plan my grading" over the owner's raw singles (most valuable first, capped).
 
         Owner-scoped: reads only ``deck_entries`` of ``owner_user_id``; the cache key
@@ -8771,6 +8804,7 @@ class SpotlightScanService:
         source: str | None = None
         outcome = "ok"
         checked = 0
+        prefer = grading_plan.normalize_prefer(prefer) or grading_plan.DEFAULT_PREFER
         try:
             fees = grading_analysis.load_all_fees()
             singles = collection_grading.owned_raw_singles_by_value(
@@ -8783,6 +8817,7 @@ class SpotlightScanService:
                 price_version = None
             cache_key = (
                 owner_user_id,
+                prefer,
                 grading_plan.collection_fingerprint(singles),
                 price_version,
                 next(iter(fees.values())).as_of,
@@ -8800,16 +8835,20 @@ class SpotlightScanService:
                 card = cards.get(card_id)
                 if card is None:
                     continue
+                # Sales are read lazily: only a best-mode near-tie looks them up.
+                sales_lookup = self._grading_sales_lookup(card, variant)
                 try:
                     raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
                     card_eval = grading_plan.evaluate_card(
-                        raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees
+                        raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees,
+                        prefer=prefer,
+                        sales90d=lambda grader, lookup=sales_lookup: self._sales90d_total(lookup(grader)),
                     )
                 except grading_analysis.NoGradingData:
                     continue
                 entries.append((card, variant, card_eval, prices))
             checked = len(entries)
-            payload, ai_rows = grading_plan.build_collection_plan(entries, fees, as_of=today)
+            payload, ai_rows = grading_plan.build_collection_plan(entries, fees, as_of=today, prefer=prefer)
             if not with_ai:
                 # The chat reads numbers only: rules lines, no AI call, not cached.
                 source = payload["reasonSource"]
@@ -8840,6 +8879,7 @@ class SpotlightScanService:
                     "severity": "INFO",
                     "event": "collection_grading_plan_request",
                     "outcome": outcome,
+                    "prefer": prefer,
                     "cacheHit": cache_hit,
                     "checkedCount": checked,
                     "summarySource": source,
@@ -30613,10 +30653,15 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             if not card_id:
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
-            variant = parse_qs(parsed.query).get("variant", [""])[0].strip() or None
+            query = parse_qs(parsed.query)
+            variant = query.get("variant", [""])[0].strip() or None
+            prefer = grading_plan.normalize_prefer(query.get("prefer", [""])[0])
+            if prefer is None:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "prefer must be psa or best"})
+                return
             try:
                 payload = self.service.card_grading_plan(
-                    card_id, variant=variant, owner_user_id=self._optional_grading_owner()
+                    card_id, variant=variant, owner_user_id=self._optional_grading_owner(), prefer=prefer
                 )
             except grading_analysis.NoGradingData:
                 self._write_no_content()
@@ -30888,15 +30933,22 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             identity = self._require_request_identity()
             if identity is None:
                 return
-            if self._read_json_body() is None:  # body is `{}`; drained so keep-alive stays in sync
+            body = self._read_json_body()  # `{ "prefer"? }`; always drained so keep-alive stays in sync
+            if body is None:
                 self._write_json(
                     getattr(self, "_json_body_error_status", None) or HTTPStatus.BAD_REQUEST,
                     {"error": getattr(self, "_json_body_error_message", None) or "Invalid JSON body"},
                 )
                 return
+            prefer = grading_plan.normalize_prefer(body.get("prefer") if isinstance(body, dict) else None)
+            if prefer is None:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "prefer must be psa or best"})
+                return
             try:
                 with self.service.request_identity_context(identity):
-                    payload = self.service.collection_grading_plan(self.service._current_owner_user_id())
+                    payload = self.service.collection_grading_plan(
+                        self.service._current_owner_user_id(), prefer=prefer
+                    )
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return

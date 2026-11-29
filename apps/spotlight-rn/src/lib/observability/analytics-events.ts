@@ -40,6 +40,11 @@ export const AnalyticsEvent = {
   gradingPlanGenerated: 'grading_plan_generated',
   gradingSubmissionUpdated: 'grading_submission_updated',
   gradingSubmissionSent: 'grading_submission_sent',
+  // v1.1 PSA-first: compare opened {source: card | plan}; alternative hint
+  // tapped {grader, kind}; plan switch changed {prefer: psa | best}.
+  gradingCompareOpened: 'grading_compare_opened',
+  gradingAlternativeTapped: 'grading_alternative_tapped',
+  gradingGraderPrefChanged: 'grading_grader_pref_changed',
 
   // Settings (the gear on Home; replaced the hamburger drawer and its
   // `drawer_opened` / `drawer_item_tapped`). `settings_item_tapped` carries `item`.

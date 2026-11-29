@@ -80,9 +80,10 @@ def _all_fees() -> dict:
     return grading_analysis.parse_all_fees(PLAN_FEES)
 
 
-def _eval(raw, prices, trends=None):
+def _eval(raw, prices, trends=None, *, prefer="psa", sales=None, fees=None):
     return grading_plan.evaluate_card(raw_price_usd=raw, grader_prices=prices, grader_trends=trends,
-                                      fees_by_grader=_all_fees())
+                                      fees_by_grader=fees or _all_fees(), prefer=prefer,
+                                      sales90d=(sales.get if isinstance(sales, dict) else sales))
 
 
 class FeeParsingTests(unittest.TestCase):
@@ -149,7 +150,8 @@ class VerdictRuleTests(unittest.TestCase):
 
     def test_best_grader_and_only_priced_graders_appear(self) -> None:
         # CGC: fee 20 + ship 10 = 30; 9 -> 250-30-100 = +120 beats PSA's +60.
-        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 250.0}, "CGC": {"10": 500.0, "9": 250.0}, "BGS": {"9": 999.0}})
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 250.0}, "CGC": {"10": 500.0, "9": 250.0}, "BGS": {"9": 999.0}},
+                  prefer="best")
         self.assertEqual([x["grader"] for x in e["evaluations"]], ["CGC", "PSA"])
         self.assertEqual(e["best"]["grader"], "CGC")
 
@@ -258,10 +260,143 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual({k: [r["cardId"] for r in v] for k, v in payload["groups"].items()},
                          {"grade": ["g"], "sell_raw": ["s"], "hold": [], "skip": ["k"]})
         self.assertEqual(payload["checkedCount"], 3)
-        self.assertTrue(payload["headline"].startswith("Grade 1 card → about +$"))
+        # "g" has no PSA prices: it falls back to CGC, so the headline names no grader and the
+        # PSA-only package is empty.
+        self.assertEqual(payload["headline"], "1 card worth grading · about +$120")
+        self.assertEqual(payload["summary"], {"gradeCount": 1, "sellRawCount": 1, "holdCount": 0, "skipCount": 1,
+                                              "expectedProfitUsd": 120.0, "grader": "CGC"})
+        self.assertIsNone(payload["suggestedSubmission"])
+        self.assertEqual(payload["prefer"], "psa")
         self.assertEqual([r["cardId"] for r in ai_rows], ["g", "s"])
         empty, _ = grading_plan.build_collection_plan([], _all_fees(), as_of="x")
         self.assertIsNone(empty["suggestedSubmission"])
+
+
+def _fast_cgc_fees() -> dict:
+    """PLAN_FEES with CGC Economy back in 45 business days (PSA Standard: 100)."""
+    raw = json.loads(json.dumps(PLAN_FEES))
+    raw["graders"]["CGC"]["tiers"][0]["turnaround_business_days"] = "40-45"
+    return grading_analysis.parse_all_fees(raw)
+
+
+class PsaFirstTests(unittest.TestCase):
+    # PSA: fee 60 + ship 30; 9 at $300 on a $100 raw -> +110. CGC: fee 20 + ship 10.
+
+    def test_psa_is_the_verdict_when_priced_and_best_mode_picks_best_value(self) -> None:
+        prices = {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 900.0, "9": 400.0}}
+        psa = _eval(100.0, prices)
+        self.assertEqual((psa["best"]["grader"], psa["prefer"], psa["fallbackFromPsa"]), ("PSA", "psa", False))
+        best = _eval(100.0, prices, prefer="best")
+        self.assertEqual(best["best"]["grader"], "CGC")
+        self.assertIsNone(best["alternative"])  # best mode never hints
+
+    def test_falls_back_when_psa_has_no_prices_and_says_so(self) -> None:
+        e = _eval(100.0, {"CGC": {"10": 900.0, "9": 400.0}})
+        self.assertEqual((e["best"]["grader"], e["fallbackFromPsa"]), ("CGC", True))
+        plan = grading_plan.build_card_plan(card_id="c", variant=None, card_eval=e, sales_by_grade_90d=None,
+                                            fees_as_of=None, prices_as_of=None, as_of="x")
+        self.assertTrue(plan["verdict"]["fallbackFromPsa"])
+        self.assertEqual(plan["verdict"]["headline"], "Grade it at CGC")
+        self.assertIn("No PSA prices", plan["verdict"]["facts"][0])
+        self.assertFalse(_eval(100.0, {"CGC": {"10": 900.0, "9": 400.0}}, prefer="best")["fallbackFromPsa"])
+
+    def test_alternative_more_needs_25_pct_and_20_usd(self) -> None:
+        # CGC 9 at 300 -> +170 vs PSA +110: +60 (55%) -> "more".
+        alt = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"9": 300.0}})["alternative"]
+        self.assertEqual((alt["grader"], alt["kind"], alt["extraNetUsd"], alt["netUsd"]), ("CGC", "more", 60.0, 170.0))
+        self.assertIsNone(alt["fasterBusinessDays"])
+        self.assertEqual(alt["line"], "CGC: +$60 more")
+        self.assertEqual((alt["tier"], alt["tierLabel"], alt["waitText"]), ("economy", "Economy", "~90 business days"))
+        # +$20 but only 18% of PSA's +110 -> no hint.
+        self.assertIsNone(_eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"9": 260.0}})["alternative"])
+        # Big % but under $20: PSA 9 at 197 -> +7; CGC 9 at 155 -> +25 (+18) -> no hint.
+        self.assertIsNone(_eval(100.0, {"PSA": {"10": 800.0, "9": 197.0}, "CGC": {"9": 155.0}})["alternative"])
+
+    def test_alternative_faster_and_both(self) -> None:
+        fees = _fast_cgc_fees()
+        faster = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"9": 250.0}}, fees=fees)["alternative"]
+        self.assertEqual((faster["kind"], faster["fasterBusinessDays"], faster["extraNetUsd"]), ("faster", 55, 10.0))
+        self.assertEqual(faster["line"], "CGC: back ~11 weeks sooner")
+        both = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"9": 400.0}}, fees=fees)["alternative"]
+        self.assertEqual(both["kind"], "both")
+        self.assertEqual(both["line"], "CGC: +$160 more, back ~11 weeks sooner")
+        # Faster but nets less than PSA -> no hint.
+        self.assertIsNone(_eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"9": 230.0}}, fees=fees)["alternative"])
+
+    def test_best_mode_liquidity_tie_break(self) -> None:
+        # CGC 9 at 250 -> +120 tops PSA's +110; within 10% -> more 90-day sales wins.
+        prices = {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 500.0, "9": 250.0}}
+        e = _eval(100.0, prices, prefer="best", sales={"PSA": 12, "CGC": 4})
+        self.assertEqual(e["best"]["grader"], "PSA")
+        self.assertEqual(e["tieBreak"], {"grader": "PSA", "over": "CGC", "sales90d": 12, "otherSales90d": 4})
+        plan = grading_plan.build_card_plan(card_id="c", variant=None, card_eval=e, sales_by_grade_90d=None,
+                                            fees_as_of=None, prices_as_of=None, as_of="x",
+                                            sales90d_by_grader={"PSA": 12, "CGC": 4})
+        self.assertIn("PSA over CGC: within 10% on net, more graded sales in 90 days (12 vs 4)", plan["verdict"]["facts"])
+        self.assertEqual({g["grader"]: (g["sales90d"], g["best"]) for g in plan["graders"]},
+                         {"PSA": (12, True), "CGC": (4, False)})
+        kept = _eval(100.0, prices, prefer="best", sales={"PSA": 3, "CGC": 9})
+        self.assertEqual((kept["best"]["grader"], kept["tieBreak"]["over"]), ("CGC", "PSA"))
+        for sales in ({"PSA": 12}, {"CGC": 4}, {"PSA": 5, "CGC": 5}, None):
+            e = _eval(100.0, prices, prefer="best", sales=sales)
+            self.assertEqual((e["best"]["grader"], e["tieBreak"]), ("CGC", None))
+        # Outside 10% (CGC 9 at 300 -> +170 vs +110): no tie-break even with more PSA sales.
+        far = _eval(100.0, {"PSA": {"9": 300.0}, "CGC": {"9": 300.0}}, prefer="best", sales={"PSA": 50, "CGC": 1})
+        self.assertEqual((far["best"]["grader"], far["tieBreak"]), ("CGC", None))
+
+    def test_graders_wait_business_days_is_the_upper_bound(self) -> None:
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"9": 250.0}})
+        plan = grading_plan.build_card_plan(card_id="c", variant=None, card_eval=e, sales_by_grade_90d=None,
+                                            fees_as_of=None, prices_as_of=None, as_of="x")
+        self.assertEqual({g["grader"]: g["waitBusinessDays"] for g in plan["graders"]}, {"PSA": 100, "CGC": 90})
+        self.assertEqual({g["grader"]: g["sales90d"] for g in plan["graders"]}, {"PSA": None, "CGC": None})
+        self.assertEqual(plan["prefer"], "psa")
+
+    def test_normalize_prefer(self) -> None:
+        self.assertEqual([grading_plan.normalize_prefer(v) for v in (None, "", " PSA ", "best", "cgc")],
+                         ["psa", "psa", "psa", "best", None])
+
+
+class CollectionSummaryTests(unittest.TestCase):
+    def _entries(self, specs, prefer):
+        return [({"id": cid, "name": cid}, None, _eval(raw, prices, prefer=prefer), prices) for cid, raw, prices in specs]
+
+    SPECS = [
+        # PSA +110 at a 9; CGC 9 at 300 -> +170 (hint fires in psa mode).
+        ("a", 100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 800.0, "9": 300.0}}),
+        # PSA only: 9 at 250 -> +60.
+        ("b", 100.0, {"PSA": {"10": 600.0, "9": 250.0}}),
+        ("s", 100.0, {"PSA": {"10": 800.0, "9": 100.0}}),
+        ("k", 100.0, {"PSA": {"10": 120.0}}),
+    ]
+
+    def test_psa_mode_whole_grade_group_and_psa_only_package(self) -> None:
+        payload, _ = grading_plan.build_collection_plan(self._entries(self.SPECS, "psa"), _all_fees(), as_of="x")
+        # (110 + 30) + (60 + 30) - one PSA package of 2 (10 inbound + 20 return) = 200.
+        self.assertEqual(payload["summary"], {"gradeCount": 2, "sellRawCount": 1, "holdCount": 0, "skipCount": 1,
+                                              "expectedProfitUsd": 200.0, "grader": "PSA"})
+        self.assertEqual(payload["headline"], "2 cards worth grading at PSA · about +$200")
+        self.assertEqual(payload["suggestedSubmission"]["grader"], "PSA")
+        rows = {r["cardId"]: r for g in payload["groups"].values() for r in g}
+        self.assertEqual(rows["a"]["alternativeLine"], "CGC: +$60 more")
+        self.assertIsNone(rows["b"]["alternativeLine"])
+
+    def test_best_mode_headline_names_no_grader_and_sums_per_grader_packages(self) -> None:
+        payload, _ = grading_plan.build_collection_plan(self._entries(self.SPECS, "best"), _all_fees(), as_of="x",
+                                                        prefer="best")
+        # a at CGC: (170 + 10) - CGC package 10 = 170; b at PSA: (60 + 30) - 30 = 60.
+        self.assertEqual(payload["summary"]["expectedProfitUsd"], 230.0)
+        self.assertIsNone(payload["summary"]["grader"])
+        self.assertEqual(payload["headline"], "2 cards worth grading · about +$230")
+        self.assertEqual(payload["prefer"], "best")
+        self.assertTrue(all(r["alternativeLine"] is None for g in payload["groups"].values() for r in g))
+
+    def test_no_grade_rows(self) -> None:
+        payload, _ = grading_plan.build_collection_plan(self._entries(self.SPECS[2:], "psa"), _all_fees(), as_of="x")
+        self.assertEqual(payload["summary"]["gradeCount"], 0)
+        self.assertEqual(payload["summary"]["expectedProfitUsd"], 0.0)
+        self.assertIsNone(payload["summary"]["grader"])
+        self.assertEqual(payload["headline"], "None of your 2 cards gain from grading at today's prices")
 
 
 def _graded(by_grader: dict[str, dict[str, float]]) -> str:
@@ -329,12 +464,46 @@ class ServiceTests(PlanFeeMixin, unittest.TestCase):
             guest = self.service.card_grading_plan("c1")
         self.assertEqual(llm.call_count, 1)
         self.assertEqual(first["verdict"]["action"], "grade")
-        self.assertEqual(first["verdict"]["grader"], "CGC")
+        # PSA-first: CGC nets $20 more at a 9 (130 vs 110) but that is under 25%, so no hint.
+        self.assertEqual(first["verdict"]["grader"], "PSA")
+        self.assertEqual(first["prefer"], "psa")
+        self.assertFalse(first["verdict"]["fallbackFromPsa"])
+        self.assertIsNone(first["alternative"])
         self.assertEqual(first["verdict"]["source"], "ai")
         self.assertEqual(first["checklistSource"], "ai")
         self.assertEqual({g["grader"] for g in first["graders"]}, {"PSA", "CGC"})
         self.assertEqual((first["owned"], second["owned"], guest["owned"]), (True, False, None))
         self.assertEqual(first["feesAsOf"], "2026-11-21")
+
+    def test_card_plan_prefer_best_is_cached_apart_and_reads_sales(self) -> None:
+        counts = {"PSA": {"10": 2, "9": 1}, "CGC": {}}
+        sales = Mock(side_effect=lambda card, grader, grades, variant: dict(counts.get(grader, {})))
+        llm = self._llm()
+        with patch.object(anthropic_adapter, "anthropic_messages_request", llm), \
+                patch.object(self.service, "_grading_sales_counts", sales):
+            psa = self.service.card_grading_plan("c1")
+            best = self.service.card_grading_plan("c1", prefer="best")
+            best_again = self.service.card_grading_plan("c1", prefer="best")
+        self.assertEqual(llm.call_count, 2)  # one per prefer
+        self.assertEqual((psa["prefer"], psa["verdict"]["grader"]), ("psa", "PSA"))
+        # CGC +130 vs PSA +110 is within 10%? No (20 > 13): CGC stays, no tie-break fact.
+        self.assertEqual((best["prefer"], best["verdict"]["grader"]), ("best", "CGC"))
+        self.assertEqual(best, best_again)
+        self.assertEqual({g["grader"]: g["sales90d"] for g in best["graders"]}, {"PSA": 3, "CGC": None})
+        self.assertEqual({g["grader"]: g["waitBusinessDays"] for g in psa["graders"]}, {"PSA": 100, "CGC": 90})
+        self.assertEqual(psa["market"]["salesByGrade90d"], {"10": 2, "9": 1})
+        self.assertNotIn("salesByGrade90d", best["market"])
+
+    def test_collection_plan_prefer_best_cached_apart(self) -> None:
+        with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=OSError("x"))):
+            psa = self.service.collection_grading_plan("alice")
+            best = self.service.collection_grading_plan("alice", prefer="best")
+        self.assertEqual((psa["prefer"], best["prefer"]), ("psa", "best"))
+        self.assertEqual(psa["groups"]["grade"][0]["grader"], "PSA")
+        self.assertEqual(best["groups"]["grade"][0]["grader"], "CGC")
+        self.assertEqual(best["suggestedSubmission"]["grader"], "CGC")
+        self.assertEqual(best["headline"], "1 card worth grading · about +$130")
+        self.assertEqual(psa["summary"]["gradeCount"], 1)
 
     def test_card_plan_rules_fallback_and_no_content(self) -> None:
         with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=OSError("x"))):
@@ -356,6 +525,9 @@ class ServiceTests(PlanFeeMixin, unittest.TestCase):
         self.assertEqual(alice["checkedCount"], 2)  # c3 has no graded prices
         self.assertEqual([r["cardId"] for r in alice["groups"]["grade"]], ["c1"])
         self.assertEqual(alice["groups"]["grade"][0]["reason"], "CGC 9 or better pays.")
+        self.assertEqual(alice["groups"]["grade"][0]["grader"], "PSA")
+        self.assertEqual(alice["headline"], "1 card worth grading at PSA · about +$110")
+        self.assertEqual(alice["suggestedSubmission"]["grader"], "PSA")
         self.assertEqual(alice["reasonSource"], "ai")
         self.assertEqual(alice["suggestedSubmission"]["cardIds"], ["c1"])
         self.assertEqual(bob["checkedCount"], 1)
@@ -365,12 +537,19 @@ class ServiceTests(PlanFeeMixin, unittest.TestCase):
     def test_chat_plans_for_cards_and_summary(self) -> None:
         plans = collection_grading.plans_for_cards(self.service, self.service.connection, ["c1", "c3"])
         self.assertEqual([p["card_id"] for p in plans], ["c1"])
-        self.assertEqual(plans[0]["best_grader"], "CGC")
+        self.assertEqual(plans[0]["best_grader"], "PSA")
+        self.assertEqual(plans[0]["grader_preference"], "psa")
+        self.assertIsNone(plans[0]["alternative"])
+        self.assertEqual(collection_grading.plans_for_cards(self.service, self.service.connection, ["c1"],
+                                                            prefer="best")[0]["best_grader"], "CGC")
         self.assertEqual({g["grader"] for g in plans[0]["graders"]}, {"PSA", "CGC"})
         with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=AssertionError("no AI"))):
             summary = collection_grading.plan_summary(self.service, "alice")
         self.assertEqual(summary["grade_count"], 1)
         self.assertEqual(summary["suggested_submission"]["card_count"], 1)
+        self.assertEqual(summary["grader_preference"], "psa")
+        self.assertEqual(summary["grade_group_expected_profit_usd"], 110.0)
+        self.assertEqual(summary["grade_group_grader"], "PSA")
 
 
 class RouteTests(unittest.TestCase):
@@ -393,12 +572,14 @@ class RouteTests(unittest.TestCase):
         handler, captured = self._handler("/api/v1/cards/c1/grading-plan?variant=Holofoil")
         handler.service.card_grading_plan.return_value = {"cardId": "c1"}
         handler.do_GET()
-        handler.service.card_grading_plan.assert_called_once_with("c1", variant="Holofoil", owner_user_id=None)
+        handler.service.card_grading_plan.assert_called_once_with(
+            "c1", variant="Holofoil", owner_user_id=None, prefer="psa"
+        )
         self.assertEqual(captured["status"], HTTPStatus.OK)
         handler, _ = self._handler("/api/v1/cards/c1/grading-plan", auth="Bearer t")
         handler.service.authenticator.resolve_identity.return_value = Mock(user_id="u1")
         handler.do_GET()
-        handler.service.card_grading_plan.assert_called_once_with("c1", variant=None, owner_user_id="u1")
+        handler.service.card_grading_plan.assert_called_once_with("c1", variant=None, owner_user_id="u1", prefer="psa")
 
     def test_card_plan_404_and_204(self) -> None:
         handler, captured = self._handler("/api/v1/cards/nope/grading-plan")
@@ -421,8 +602,32 @@ class RouteTests(unittest.TestCase):
         handler.service._current_owner_user_id.return_value = "alice"
         handler.service.collection_grading_plan.return_value = {"checkedCount": 0}
         handler.do_POST()
-        handler.service.collection_grading_plan.assert_called_once_with("alice")
+        handler.service.collection_grading_plan.assert_called_once_with("alice", prefer="psa")
         self.assertEqual(captured["status"], HTTPStatus.OK)
+
+    def test_prefer_param_and_body(self) -> None:
+        handler, _ = self._handler("/api/v1/cards/c1/grading-plan?prefer=BEST")
+        handler.service.card_grading_plan.return_value = {"cardId": "c1"}
+        handler.do_GET()
+        handler.service.card_grading_plan.assert_called_once_with("c1", variant=None, owner_user_id=None, prefer="best")
+        handler, captured = self._handler("/api/v1/cards/c1/grading-plan?prefer=cheapest")
+        handler.do_GET()
+        self.assertEqual(captured["status"], HTTPStatus.BAD_REQUEST)
+        handler.service.card_grading_plan.assert_not_called()
+        for body, expected in (({"prefer": "best"}, "best"), ({"prefer": None}, "psa")):
+            handler, captured = self._handler("/api/v1/collection/grading-plan")
+            handler._require_request_identity = Mock(return_value=Mock())  # type: ignore[method-assign]
+            handler._read_json_body = Mock(return_value=body)  # type: ignore[method-assign]
+            handler.service._current_owner_user_id.return_value = "alice"
+            handler.service.collection_grading_plan.return_value = {}
+            handler.do_POST()
+            handler.service.collection_grading_plan.assert_called_once_with("alice", prefer=expected)
+        handler, captured = self._handler("/api/v1/collection/grading-plan")
+        handler._require_request_identity = Mock(return_value=Mock())  # type: ignore[method-assign]
+        handler._read_json_body = Mock(return_value={"prefer": "tag"})  # type: ignore[method-assign]
+        handler.do_POST()
+        self.assertEqual(captured["status"], HTTPStatus.BAD_REQUEST)
+        handler.service.collection_grading_plan.assert_not_called()
 
 
 if __name__ == "__main__":

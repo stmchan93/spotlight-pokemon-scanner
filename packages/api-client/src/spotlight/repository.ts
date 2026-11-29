@@ -61,9 +61,12 @@ import {
 } from './grading-analysis-mock-data';
 import { parseCardGradingAnalysisPayload } from './grading-analysis-wire';
 import {
+  mockCardGradingPlanAlternative,
+  mockCardGradingPlanAlternativeBest,
   mockCardGradingPlanGrade,
   mockCardGradingPlanSellRaw,
   mockCollectionGradingPlan,
+  mockCollectionGradingPlanBestValue,
 } from './grading-plan-mock-data';
 import {
   buildGradingSubmissionCreateBody,
@@ -237,6 +240,7 @@ import type {
   CardGradingPlan,
   CardGradingPlanQuery,
   CollectionGradingPlan,
+  CollectionGradingPlanQuery,
   GradingSubmission,
   GradingSubmissionCreate,
   GradingSubmissionItem,
@@ -692,7 +696,7 @@ export interface SpotlightRepository {
     Plan button and the Submission pill). Mutations throw on any failure.
   */
   getCardGradingPlan(query: CardGradingPlanQuery): Promise<CardGradingPlan | null>;
-  getCollectionGradingPlan(): Promise<CollectionGradingPlan | null>;
+  getCollectionGradingPlan(query?: CollectionGradingPlanQuery): Promise<CollectionGradingPlan | null>;
   listGradingSubmissions(): Promise<GradingSubmission[] | null>;
   createGradingSubmission(input: GradingSubmissionCreate): Promise<GradingSubmission>;
   updateGradingSubmission(id: string, patch: GradingSubmissionPatch): Promise<GradingSubmission>;
@@ -4851,7 +4855,12 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled || !query.cardId) {
       return null;
     }
-    const base = query.cardId === mockCardGradingPlanSellRaw.cardId ? mockCardGradingPlanSellRaw : mockCardGradingPlanGrade;
+    const best = query.prefer === 'best';
+    const base = query.cardId === mockCardGradingPlanSellRaw.cardId
+      ? mockCardGradingPlanSellRaw
+      : query.cardId === mockCardGradingPlanAlternative.cardId
+        ? (best ? mockCardGradingPlanAlternativeBest : mockCardGradingPlanAlternative)
+        : mockCardGradingPlanGrade;
     return {
       ...base,
       cardId: query.cardId,
@@ -4860,16 +4869,19 @@ export class MockSpotlightRepository implements SpotlightRepository {
       outcomes: base.outcomes.map((item) => ({ ...item })),
       graders: base.graders.map((item) => ({ ...item })),
       checklist: [...base.checklist],
+      prefer: best ? 'best' : 'psa',
+      alternative: base.alternative ? { ...base.alternative } : null,
     };
   }
 
-  async getCollectionGradingPlan(): Promise<CollectionGradingPlan | null> {
+  async getCollectionGradingPlan(query: CollectionGradingPlanQuery = {}): Promise<CollectionGradingPlan | null> {
     if (!this.gradingAgentEnabled) {
       return null;
     }
-    const plan = mockCollectionGradingPlan;
+    const plan = query.prefer === 'best' ? mockCollectionGradingPlanBestValue : mockCollectionGradingPlan;
     return {
       ...plan,
+      summary: plan.summary ? { ...plan.summary } : null,
       groups: {
         grade: plan.groups.grade.map((row) => ({ ...row })),
         sell_raw: plan.groups.sell_raw.map((row) => ({ ...row })),
@@ -10183,6 +10195,9 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     if (query.variant) {
       params.set('variant', query.variant);
     }
+    if (query.prefer) {
+      params.set('prefer', query.prefer);
+    }
     const search = params.toString();
     const response = await this.requestJsonRead<unknown>(
       `${this.baseUrl}/api/v1/cards/${encodeURIComponent(query.cardId)}/grading-plan${search ? `?${search}` : ''}`,
@@ -10199,10 +10214,14 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     return parseCardGradingPlanPayload(response.data);
   }
 
-  async getCollectionGradingPlan(): Promise<CollectionGradingPlan | null> {
+  async getCollectionGradingPlan(query: CollectionGradingPlanQuery = {}): Promise<CollectionGradingPlan | null> {
     const response = await this.requestJson<unknown>(
       `${this.baseUrl}/api/v1/collection/grading-plan`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(query.prefer ? { prefer: query.prefer } : {}),
+      },
       // Up to 150 cards and one model call.
       { allowNotFound: true, timeoutMs: 60000 },
     );

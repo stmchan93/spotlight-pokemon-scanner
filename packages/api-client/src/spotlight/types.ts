@@ -3914,6 +3914,9 @@ export type GradingAction = 'grade' | 'sell_raw' | 'hold' | 'skip';
 
 export const GRADING_ACTIONS: readonly GradingAction[] = ['grade', 'sell_raw', 'hold', 'skip'];
 
+/** v1.1: PSA-first by default; 'best' = best value across graders. */
+export type GradingPrefer = 'psa' | 'best';
+
 export type CardGradingPlanVerdict = {
   action: GradingAction;
   grader: string | null;
@@ -3924,6 +3927,22 @@ export type CardGradingPlanVerdict = {
   source: 'ai' | 'rules';
   /** Facts the verdict used, when the server lists them. */
   facts: string[];
+  /** PSA mode, but the card has no PSA prices: the verdict uses another grader. */
+  fallbackFromPsa?: boolean;
+};
+
+/** Another grader that clearly beats the verdict's (PSA mode only). */
+export type CardGradingPlanAlternative = {
+  grader: string;
+  tier: string;
+  tierLabel: string;
+  waitText: string | null;
+  netUsd: number | null;
+  extraNetUsd: number | null;
+  fasterBusinessDays: number | null;
+  kind: 'more' | 'faster' | 'both';
+  /** Server-written hint ("CGC: +$180 more, back ~6 weeks sooner"); preferred over app text. */
+  line?: string | null;
 };
 
 /** Net after fee + shipping + the raw value given up, at the best grader. */
@@ -3944,6 +3963,10 @@ export type CardGradingPlanGrader = {
   best: boolean;
   shippingUsd?: number | null;
   breakEvenGrade?: string | null;
+  /** Graded sales in 90 days for this grader. */
+  sales90d?: number | null;
+  /** Upper bound of the turnaround range. */
+  waitBusinessDays?: number | null;
 };
 
 export type CardGradingPlanMarket = {
@@ -3970,11 +3993,20 @@ export type CardGradingPlan = {
   feesAsOf: string | null;
   pricesAsOf?: string | null;
   owned: boolean | null;
+  /** Echo of the mode the server answered in (absent on older servers). */
+  prefer?: GradingPrefer | null;
+  alternative?: CardGradingPlanAlternative | null;
 };
 
 export type CardGradingPlanQuery = {
   cardId: string;
   variant?: string | null;
+  /** Omitted = the server default (PSA). */
+  prefer?: GradingPrefer;
+};
+
+export type CollectionGradingPlanQuery = {
+  prefer?: GradingPrefer;
 };
 
 export type CollectionGradingPlanRow = {
@@ -3992,13 +4024,29 @@ export type CollectionGradingPlanRow = {
   netAt10Usd: number | null;
   netAt9Usd: number | null;
   reason: string;
+  /** "CGC: +$180 more, back ~6 weeks sooner" (PSA mode, when the hint rule fires). */
+  alternativeLine?: string | null;
+};
+
+export type CollectionGradingPlanSummary = {
+  gradeCount: number;
+  sellRawCount: number;
+  holdCount: number;
+  skipCount: number;
+  /** Σ GRADE rows' net at the hoped grade, minus one package's shipping per grader. */
+  expectedProfitUsd: number | null;
+  /** Set when every GRADE row uses one grader. */
+  grader: string | null;
 };
 
 export type CollectionGradingPlan = {
   asOf: string | null;
   checkedCount: number;
+  /** Describes the whole GRADE group (v1.1). */
   headline: string;
   groups: Record<GradingAction, CollectionGradingPlanRow[]>;
+  prefer?: GradingPrefer | null;
+  summary?: CollectionGradingPlanSummary | null;
   suggestedSubmission: {
     grader: string;
     tier: string;

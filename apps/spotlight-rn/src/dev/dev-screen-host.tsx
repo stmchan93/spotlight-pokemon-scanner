@@ -338,6 +338,19 @@ const devScreens: Record<string, () => ReactElement> = {
       variant={null}
     />
   ),
+  // PSA verdict with the "CGC: +$180 more, back ~6 weeks sooner" hint.
+  'grading-card-alternative': () => (
+    <GradingCardScreen
+      cardId="swsh7-215"
+      cardNumber="215/203"
+      imageUrl={devImageUriForUrl('https://images.pokemontcg.io/swsh7/215.png')}
+      name="Umbreon VMAX"
+      onClose={noop}
+      setName="Evolving Skies"
+      source="card"
+      variant="Holofoil"
+    />
+  ),
   'grading-plan': () => (
     <GradingPlanScreen onClose={noop} onOpenCard={noop} onReviewSubmission={noop} rawCardCount={87} source="collection" />
   ),

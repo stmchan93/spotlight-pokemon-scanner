@@ -130,3 +130,56 @@ per collection plan (top 12 rows' one-liners, 12s). Rejected when it mentions od
 number in the checklist; each piece falls back to rules on its own. Cached like grading-analysis (rules
 fallback retried after 10 min). Chat: `worth_grading` adds `plans[]` (card ids) / `plan_summary`
 (collection) from the same math, no AI call.
+
+## v1.1 — PSA-first, one clear answer (owner, 2026-11-29)
+
+Problem seen on staging: headline "Grade 11 cards → +$3,515" while the GRADE group listed 23 (headline =
+one package, group = every card at its own best grader); Sell raw/Hold were below the fold; showing five
+graders up front is too much for casual collectors.
+
+Decisions:
+1. **PSA-first by default.** Card verdict and collection plan use PSA unless the caller asks for
+   `prefer=best`. If a card has no PSA prices, fall back to the best priced grader and say so.
+2. **Alternative hint only when it clearly matters**: another grader beats PSA by ≥25% AND ≥$20 net at the
+   hoped grade, or comes back ≥20 business days sooner with net ≥ PSA's. One line, e.g.
+   "CGC: +$180 more, back ~6 weeks sooner".
+3. **Best-value mode** leans to liquidity: when two graders are within 10% net at the hoped grade, prefer
+   the one with more graded sales in 90 days, and say so in a fact.
+4. **Full comparison stays, collapsed** behind "Compare graders".
+5. **Collection headline = the whole GRADE group** ("23 cards worth grading at PSA · about +$4,900"), and
+   the package becomes "Start with: 11 cards at PSA Value → +$3,515 [Review submission →]".
+6. **Summary chips** under the headline: Grade 23 · Sell raw 4 · Hold 2 · Skip 120 — tap scrolls to the group.
+7. Analytics: grading_compare_opened, grading_alternative_tapped, grading_grader_pref_changed (prefer).
+
+Contract changes (additive):
+- `GET /api/v1/cards/{id}/grading-plan?prefer=psa|best` (default psa). New `prefer` echo,
+  `verdict.fallbackFromPsa: bool`, `alternative: { grader, tier, tierLabel, waitText, netUsd,
+  extraNetUsd, fasterBusinessDays | null, kind: "more"|"faster"|"both" } | null`,
+  `graders[].sales90d: int | null`, `graders[].waitBusinessDays: int | null` (upper bound of the range).
+- `POST /api/v1/collection/grading-plan` body `{ "prefer": "psa"|"best" }` (default psa). New
+  `prefer`, `summary: { gradeCount, sellRawCount, holdCount, skipCount, expectedProfitUsd, grader | null }`
+  (expectedProfitUsd = sum of GRADE rows' net at the hoped grade at each row's chosen grader, minus one
+  package's shipping per grader used), `headline` describes the whole GRADE group,
+  `suggestedSubmission` is the "start with" package (PSA-only in psa mode) — unchanged shape.
+  Rows gain `alternativeLine: string | null` (best mode never; psa mode when the hint rule fires).
+
+v1.1 as built (backend, 2026-11-29; `grading_plan.py` constants `ALT_*`, `TIE_BREAK_NET_PCT`):
+- `prefer` is case-insensitive; empty/missing = psa; anything else = 400 `{"error": "prefer must be psa or best"}`
+  (card query param and collection body). Both payloads echo `prefer`; both caches key on it.
+- Alternative (psa mode, PSA priced): compared at PSA's hoped grade (a grader without that grade's price is
+  skipped); the alternative's own net must be > 0; waits are tier upper bounds (`waitBusinessDays`); most
+  extra net wins. `fasterBusinessDays` is set only when the faster rule fires. Extra field `alternative.line`
+  ("CGC: +$180 more, back ~6 weeks sooner"; whole dollars, weeks = business days / 5) = the row's
+  `alternativeLine`. Fallback cards (no PSA prices) never get an alternative.
+- Fallback: `verdict.fallbackFromPsa` + first fact "No PSA prices for this card yet, so this uses CGC"; the
+  fallback grader is picked like best mode (incl. the tie-break).
+- `graders[].sales90d` = stored eBay sold comps in 90 days summed over 10/9/8/7 (null when none stored);
+  `graders[].best` = the verdict's grader (PSA in psa mode). Tie-break only when the top net at its hoped grade
+  is > 0, same bucket, both sales known; fact "PSA over CGC: within 10% on net, more graded sales in 90 days
+  (12 vs 4)" (also when liquidity kept the top pick). Collection reads sales lazily (near-ties only).
+- `summary.grader` = the one grader every GRADE row uses, else null; the psa headline says "at PSA" only then
+  (fallback rows at CGC drop it). `summary.expectedProfitUsd` = Σ(hoped-grade net + that card's shipping) −
+  one `package_shipping_usd` per grader. No GRADE rows: old headlines ("Nothing to send…"/"None of your…").
+- Chat `worth_grading`: PSA-first; `plans[]` adds `grader_preference`, `fallback_from_psa`, `alternative`,
+  `graders[].wait_business_days` (`best_grader` = the verdict's grader); `plan_summary` adds
+  `grader_preference`, `grade_group_expected_profit_usd`, `grade_group_grader`, `top_grade[].alternativeLine`.

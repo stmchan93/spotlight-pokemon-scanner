@@ -1,4 +1,5 @@
 import type {
+  CardGradingPlanAlternative,
   CollectionGradingPlan,
   GradingAction,
   GradingSubmission,
@@ -198,21 +199,84 @@ export function askWhyPrompt(action: GradingAction, cardName: string, where: str
   }
 }
 
-export function planGradeCount(plan: CollectionGradingPlan): number {
-  return plan.groups.grade.length;
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
-/** Honest headline: the server's, else a plain fallback. */
+/** Business days → "~6 weeks" (5 per week, at least 1). */
+export function businessDaysAsWeeks(days: number): string {
+  const weeks = Math.max(1, Math.round(days / 5));
+  return `~${plural(weeks, 'week')}`;
+}
+
+/** "CGC: +$180 more, back ~6 weeks sooner". Null when there's nothing to say. */
+export function alternativeHint(alternative: CardGradingPlanAlternative): string | null {
+  if (alternative.line) {
+    return alternative.line;
+  }
+  const parts: string[] = [];
+  if (alternative.kind !== 'faster' && alternative.extraNetUsd != null && alternative.extraNetUsd > 0) {
+    parts.push(`${signedUsd(alternative.extraNetUsd)} more`);
+  }
+  if (alternative.kind !== 'more' && alternative.fasterBusinessDays != null && alternative.fasterBusinessDays > 0) {
+    parts.push(`back ${businessDaysAsWeeks(alternative.fasterBusinessDays)} sooner`);
+  }
+  return parts.length > 0 ? `${alternative.grader}: ${parts.join(', ')}` : null;
+}
+
+export type PlanCounts = Record<GradingAction, number>;
+
+/** Server summary counts; group lengths on older servers. */
+export function planCounts(plan: CollectionGradingPlan): PlanCounts {
+  const { summary, groups } = plan;
+  return {
+    grade: summary?.gradeCount ?? groups.grade.length,
+    sell_raw: summary?.sellRawCount ?? groups.sell_raw.length,
+    hold: summary?.holdCount ?? groups.hold.length,
+    skip: summary?.skipCount ?? groups.skip.length,
+  };
+}
+
+export const PLAN_CHIP_LABELS: Record<GradingAction, string> = {
+  grade: 'Grade',
+  sell_raw: 'Sell raw',
+  hold: 'Hold',
+  skip: 'Skip',
+};
+
+export function planGradeCount(plan: CollectionGradingPlan): number {
+  return planCounts(plan).grade;
+}
+
+/** Honest headline about the whole GRADE group: the server's, else a plain fallback. */
 export function planHeadline(plan: CollectionGradingPlan): string {
-  if (plan.groups.grade.length === 0) {
+  const count = planGradeCount(plan);
+  // No GRADE rows means nothing to act on, whatever the summary says.
+  if (count === 0 || plan.groups.grade.length === 0) {
     return plan.checkedCount > 0
-      ? `Nothing worth grading right now. We checked ${plan.checkedCount} card${plan.checkedCount === 1 ? '' : 's'}.`
+      ? `Nothing worth grading right now. We checked ${plural(plan.checkedCount, 'card')}.`
       : 'No raw cards to check yet.';
   }
   if (plan.headline) {
     return plan.headline;
   }
-  const count = plan.groups.grade.length;
+  if (plan.summary) {
+    const { grader, expectedProfitUsd } = plan.summary;
+    return `${plural(count, 'card')} worth grading${grader ? ` at ${grader}` : ''}`
+      + `${expectedProfitUsd != null ? ` · about ${signedUsd(expectedProfitUsd)}` : ''}`;
+  }
+  // Older servers: the suggested package's profit.
   const profit = plan.suggestedSubmission?.expectedProfitUsd;
-  return `Grade ${count} card${count === 1 ? '' : 's'}${profit != null ? ` → about ${signedUsd(profit)} after fees` : ''}`;
+  return `Grade ${plural(count, 'card')}${profit != null ? ` → about ${signedUsd(profit)} after fees` : ''}`;
+}
+
+/** "11 cards at PSA Value → +$3,515" for the suggested package. */
+export function startWithLine(plan: CollectionGradingPlan): string | null {
+  const suggested = plan.suggestedSubmission;
+  if (!suggested) {
+    return null;
+  }
+  const label = suggested.tierLabel ?? tierLabel(suggested.grader, suggested.tier);
+  const profit = suggested.expectedProfitUsd;
+  return `${plural(suggested.cardIds.length, 'card')} at ${suggested.grader} ${label}${profit != null ? ` → ${signedUsd(profit)}` : ''}`;
 }

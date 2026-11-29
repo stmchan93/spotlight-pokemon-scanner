@@ -181,8 +181,20 @@ def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, A
         "card_id": card_id,
         "name": (card or {}).get("name"),
         "action": card_eval["action"],
+        # The verdict's grader: PSA unless the card has no PSA prices (fallback_from_psa).
         "best_grader": best["grader"],
         "best_tier": best["tierLabel"],
+        "grader_preference": card_eval.get("prefer"),
+        "fallback_from_psa": bool(card_eval.get("fallbackFromPsa")),
+        # A clearly better other grader (>= 25% and $20 more, or >= 20 business days sooner).
+        "alternative": (alt := card_eval.get("alternative")) and {
+            "grader": alt["grader"],
+            "tier": alt["tierLabel"],
+            "kind": alt["kind"],
+            "extra_net_usd": alt["extraNetUsd"],
+            "faster_business_days": alt["fasterBusinessDays"],
+            "line": alt["line"],
+        },
         "break_even_grade": best["breakEvenGrade"],
         "raw_price_usd": card_eval["rawPriceUsd"],
         "price_trend_90d_pct": card_eval["trend90dPct"],
@@ -193,6 +205,7 @@ def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, A
                 "fee_usd": e["feeUsd"],
                 "shipping_usd": e["shippingUsd"],
                 "wait": e["waitText"],
+                "wait_business_days": e.get("waitDays"),
                 "net_at_10_usd": e["netAt10Usd"],
                 "net_at_9_usd": e["netAt9Usd"],
                 "break_even_grade": e["breakEvenGrade"],
@@ -203,8 +216,11 @@ def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, A
     }
 
 
-def plans_for_cards(service: Any, conn: Any, card_ids: list[str]) -> list[dict[str, Any]]:
-    """Every grader we price for each named card (same math as the card view); unpriced cards omitted."""
+def plans_for_cards(
+    service: Any, conn: Any, card_ids: list[str], prefer: str = grading_plan.DEFAULT_PREFER
+) -> list[dict[str, Any]]:
+    """Every grader we price for each named card (same math as the card view, PSA-first by
+    default); unpriced cards omitted."""
     try:
         fees = grading_analysis.load_all_fees()
     except grading_analysis.NoGradingData:
@@ -214,7 +230,7 @@ def plans_for_cards(service: Any, conn: Any, card_ids: list[str]) -> list[dict[s
         try:
             raw, prices, trends = service.grading_plan_inputs(card_id, None)
             card_eval = grading_plan.evaluate_card(
-                raw_price_usd=raw, grader_prices=prices, grader_trends=trends, fees_by_grader=fees
+                raw_price_usd=raw, grader_prices=prices, grader_trends=trends, fees_by_grader=fees, prefer=prefer
             )
         except grading_analysis.NoGradingData:
             continue
@@ -222,23 +238,29 @@ def plans_for_cards(service: Any, conn: Any, card_ids: list[str]) -> list[dict[s
     return lines
 
 
-def plan_summary(service: Any, owner_user_id: str) -> dict[str, Any] | None:
-    """The collection plan's numbers for the chat (no AI call): counts per verdict, the
-    suggested submission and the top GRADE rows."""
+def plan_summary(service: Any, owner_user_id: str, prefer: str = grading_plan.DEFAULT_PREFER) -> dict[str, Any] | None:
+    """The collection plan's numbers for the chat (no AI call): counts per verdict, what the
+    whole GRADE group makes, the suggested ("start with") submission and the top GRADE rows.
+    PSA-first by default, like the app."""
     try:
-        plan = service.collection_grading_plan(owner_user_id, with_ai=False)
+        plan = service.collection_grading_plan(owner_user_id, with_ai=False, prefer=prefer)
     except grading_analysis.NoGradingData:
         return None
     groups = plan.get("groups") or {}
     suggestion = plan.get("suggestedSubmission")
-    keys = ("cardId", "name", "grader", "tier", "breakEvenGrade", "netAt10Usd", "netAt9Usd")
+    keys = ("cardId", "name", "grader", "tier", "breakEvenGrade", "netAt10Usd", "netAt9Usd", "alternativeLine")
+    summary = plan.get("summary") or {}
     return {
+        "grader_preference": plan.get("prefer"),
         "headline": plan.get("headline"),
         "checked_count": plan.get("checkedCount"),
         "grade_count": len(groups.get("grade") or []),
         "sell_raw_count": len(groups.get("sell_raw") or []),
         "hold_count": len(groups.get("hold") or []),
         "skip_count": len(groups.get("skip") or []),
+        # Every GRADE card at its own grader, if each comes back a 9, after fees and shipping.
+        "grade_group_expected_profit_usd": summary.get("expectedProfitUsd"),
+        "grade_group_grader": summary.get("grader"),
         "suggested_submission": {
             "grader": suggestion["grader"],
             "tier": suggestion["tierLabel"],

@@ -422,10 +422,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "worth_grading lists only cards that gain, worth_grading_count is how many. With card_ids: those cards (a "
             "scanned card, the scan tray). Each card has best_grade, gain_vs_raw_usd, next_grade with "
             "next_grade_gain_vs_raw_usd (what the grade below does), grading_cost_usd and verdict. Every grader we "
-            "price is compared too: with card_ids, plans[] gives each card's action (grade / sell_raw / hold / skip), "
-            "best_grader, break_even_grade and graders[] (tier, fee, wait, net_at_10_usd, net_at_9_usd per grader); "
-            "without, plan_summary gives grade_count and suggested_submission (grader, tier, card_count, "
-            "expected_profit_usd)."
+            "price is compared too, PSA-first like the app: with card_ids, plans[] gives each card's action (grade / "
+            "sell_raw / hold / skip) and best_grader (the verdict's grader: PSA, or another grader when "
+            "fallback_from_psa because the card has no PSA prices), break_even_grade, alternative (null, or the one "
+            "other grader that clearly beats PSA: grader, kind more/faster/both, extra_net_usd, line) and graders[] "
+            "(tier, fee, wait, net_at_10_usd, net_at_9_usd per grader); without, plan_summary gives grade_count, "
+            "grade_group_expected_profit_usd (every GRADE card, after fees and shipping, if each comes back a 9) and "
+            "suggested_submission (the PSA package to start with: grader, tier, card_count, expected_profit_usd)."
         ),
         "input_schema": _obj(
             {

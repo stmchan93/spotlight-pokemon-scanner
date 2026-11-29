@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { IconStarFilled } from '@tabler/icons-react-native';
+import { IconBulb, IconStarFilled } from '@tabler/icons-react-native';
 
 import type { CardGradingPlan, GradingAction } from '@spotlight/api-client';
 import {
@@ -15,7 +15,9 @@ import {
 } from '@spotlight/design-system';
 
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
-import { shortDate, signedUsd, usd } from '@/features/grading/grading-format';
+import { alternativeHint, shortDate, signedUsd, usd } from '@/features/grading/grading-format';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 export type AddToSubmissionState = 'idle' | 'busy' | 'added' | 'error';
 
@@ -26,6 +28,8 @@ type GradingPlanCardViewProps = {
   addState: AddToSubmissionState;
   onAddToSubmission: () => void;
   onAskWhy: () => void;
+  /** Analytics: opened from the collection plan, or a card surface. */
+  analyticsSource?: 'card' | 'plan';
   testID?: string;
 };
 
@@ -43,7 +47,7 @@ function useActionTone(action: GradingAction) {
   }
 }
 
-function Verdict({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
+function Verdict({ plan, onAlternativePress, testID }: { plan: CardGradingPlan; onAlternativePress: () => void; testID: string }) {
   const theme = useSpotlightTheme();
   const tone = useActionTone(plan.verdict.action);
   const [showFacts, setShowFacts] = useState(false);
@@ -57,11 +61,17 @@ function Verdict({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
       : best && best.netAt10Usd != null ? `${signedUsd(best.netAt10Usd)} at a 10` : null,
     best?.waitText ?? null,
   ].filter((item): item is string => Boolean(item));
+  const hint = plan.alternative ? alternativeHint(plan.alternative) : null;
   return (
     <View style={[styles.verdict, { backgroundColor: tone.surface }]} testID={`${testID}-verdict`}>
       <Text style={[theme.typography.titleMedium, { color: tone.text }]} testID={`${testID}-headline`}>
         {verdict.headline}
       </Text>
+      {verdict.fallbackFromPsa && verdict.grader ? (
+        <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]} testID={`${testID}-fallback`}>
+          {`No PSA prices for this card — showing ${verdict.grader}`}
+        </Text>
+      ) : null}
       {verdict.reason ? (
         <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-reason`}>
           {verdict.reason}
@@ -75,6 +85,18 @@ function Verdict({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
             </View>
           ))}
         </View>
+      ) : null}
+      {hint ? (
+        <Pressable
+          accessibilityHint="Opens Compare graders"
+          accessibilityRole="button"
+          onPress={onAlternativePress}
+          style={styles.hint}
+          testID={`${testID}-alternative`}
+        >
+          <IconBulb color={theme.colors.gray700} size={16} />
+          <Text style={[theme.typography.captionMedium, styles.hintText, { color: theme.colors.gray900 }]}>{hint}</Text>
+        </Pressable>
       ) : null}
       {verdict.facts.length > 0 ? (
         showFacts ? (
@@ -144,15 +166,32 @@ function NetText({ value, label }: { value: number | null; label: string }) {
   );
 }
 
-function CompareGraders({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
+function CompareGraders({
+  plan,
+  open,
+  onToggle,
+  testID,
+}: {
+  plan: CardGradingPlan;
+  open: boolean;
+  onToggle: () => void;
+  testID: string;
+}) {
   const theme = useSpotlightTheme();
   if (plan.graders.length === 0) {
     return null;
   }
+  // Collapsed by default: the verdict already names the grader.
   return (
     <View style={styles.section} testID={`${testID}-graders`}>
-      <SectionHeader size="compact" title="Compare graders" />
-      {plan.graders.map((item, index) => (
+      <SectionHeader
+        expanded={open}
+        onPress={onToggle}
+        size="compact"
+        testID={`${testID}-graders-toggle`}
+        title="Compare graders"
+      />
+      {open ? plan.graders.map((item, index) => (
         <View
           key={`${item.grader}-${item.tier}`}
           style={[
@@ -177,7 +216,7 @@ function CompareGraders({ plan, testID }: { plan: CardGradingPlan; testID: strin
             <NetText label="9:" value={item.netAt9Usd} />
           </View>
         </View>
-      ))}
+      )) : null}
     </View>
   );
 }
@@ -262,15 +301,39 @@ export function GradingPlanCardView({
   addState,
   onAddToSubmission,
   onAskWhy,
+  analyticsSource = 'card',
   testID = 'grading-plan-card',
 }: GradingPlanCardViewProps) {
   const theme = useSpotlightTheme();
   const feesAsOf = shortDate(plan.feesAsOf);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const openCompare = () => {
+    if (!compareOpen) {
+      capturePostHogEvent(AnalyticsEvent.gradingCompareOpened, { source: analyticsSource });
+    }
+    setCompareOpen(true);
+  };
+  const toggleCompare = () => {
+    if (compareOpen) {
+      setCompareOpen(false);
+    } else {
+      openCompare();
+    }
+  };
+  const onAlternativePress = () => {
+    if (plan.alternative) {
+      capturePostHogEvent(AnalyticsEvent.gradingAlternativeTapped, {
+        grader: plan.alternative.grader,
+        kind: plan.alternative.kind,
+      });
+    }
+    openCompare();
+  };
   return (
     <View style={styles.root} testID={testID}>
-      <Verdict plan={plan} testID={testID} />
+      <Verdict onAlternativePress={onAlternativePress} plan={plan} testID={testID} />
       {plan.outcomes.length > 0 ? <OutcomeBars plan={plan} testID={testID} /> : null}
-      <CompareGraders plan={plan} testID={testID} />
+      <CompareGraders onToggle={toggleCompare} open={compareOpen} plan={plan} testID={testID} />
       <Market plan={plan} testID={testID} />
       <Checklist items={plan.checklist} testID={testID} />
       <View style={styles.actions}>
@@ -362,6 +425,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.xxs,
+  },
+  hint: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxs,
+  },
+  hintText: {
+    flex: 1,
   },
   graderCopy: {
     flex: 1,

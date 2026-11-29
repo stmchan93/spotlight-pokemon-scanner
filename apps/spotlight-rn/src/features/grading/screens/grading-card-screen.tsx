@@ -8,6 +8,7 @@ import { AssistantThinkingIndicator } from '@/features/assistant/components/assi
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
 import { usd } from '@/features/grading/grading-format';
+import { useGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -86,12 +87,20 @@ export function GradingCardScreen({
   const { spotlightRepository } = useAppServices();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const requestRef = useRef(0);
+  // From the plan, the card follows the plan's switch; elsewhere the server default (PSA).
+  const fromPlan = source === 'collection';
+  const [storedPrefer, , preferLoaded] = useGradingPrefer();
+  const prefer = fromPlan && storedPrefer === 'best' ? 'best' : undefined;
+  const ready = !fromPlan || preferLoaded;
 
   const load = useCallback(() => {
+    if (!ready) {
+      return;
+    }
     const request = ++requestRef.current;
     setState({ kind: 'loading' });
     spotlightRepository
-      .getCardGradingPlan({ cardId, variant })
+      .getCardGradingPlan(prefer ? { cardId, variant, prefer } : { cardId, variant })
       .then((plan) => {
         if (request === requestRef.current) {
           setState(plan ? { kind: 'ready', plan } : { kind: 'unavailable' });
@@ -102,7 +111,7 @@ export function GradingCardScreen({
           setState({ kind: 'error' });
         }
       });
-  }, [cardId, spotlightRepository, variant]);
+  }, [cardId, prefer, ready, spotlightRepository, variant]);
 
   useEffect(() => {
     load();
@@ -177,6 +186,7 @@ export function GradingCardScreen({
           addState={actions.addState}
           canSubmit={actions.canSubmit}
           onAddToSubmission={() => { void actions.add(); }}
+          analyticsSource={fromPlan ? 'plan' : 'card'}
           onAskWhy={actions.askWhy}
           plan={plan}
         />

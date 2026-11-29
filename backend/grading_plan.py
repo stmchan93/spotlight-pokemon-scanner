@@ -35,6 +35,19 @@ TREND_MIN_POINTS = 14
 # Expected profit = what the card makes at this grade (conservative; we never predict a 10).
 HOPED_GRADE = "9"
 
+# v1.1 PSA-first (docs/grading-agent-plan-2026-11-29.md "v1.1"). "psa" = PSA unless it has
+# no prices; "best" = the best-value grader with the liquidity tie-break.
+PREFERENCES = ("psa", "best")
+DEFAULT_PREFER = "psa"
+# Another grader is worth a hint when it nets this much more at PSA's hoped grade (both)...
+ALT_MIN_EXTRA_PCT = 0.25
+ALT_MIN_EXTRA_USD = 20.0
+# ...or comes back this many business days sooner for at least PSA's net.
+ALT_MIN_FASTER_DAYS = 20
+# Best mode: graders within this share of the top net count as a tie -> more 90-day sales wins.
+TIE_BREAK_NET_PCT = 0.10
+BUSINESS_DAYS_PER_WEEK = 5
+
 ACTIONS = ("grade", "sell_raw", "hold", "skip")
 _ACTION_RANK = {"grade": 0, "sell_raw": 1, "skip": 2}
 
@@ -186,18 +199,125 @@ def trend_pct(points: list[Any] | None) -> float | None:
     return round((values[-1] - values[0]) / values[0] * 100.0, 1)
 
 
+def normalize_prefer(value: Any) -> str | None:
+    """'psa' / 'best' (case-insensitive); empty -> the default; anything else -> None."""
+    text = str(value or "").strip().lower()
+    if not text:
+        return DEFAULT_PREFER
+    return text if text in PREFERENCES else None
+
+
+def _best_value_pick(
+    evaluations: list[dict[str, Any]], sales90d: Callable[[str], int | None] | None
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """(pick, tie-break or None): the top-ranked grader, unless another grader with the same
+    bucket nets within TIE_BREAK_NET_PCT at the top's hoped grade and has more 90-day graded
+    sales. Unknown sales (None) on either side -> no tie-break."""
+    top = evaluations[0]
+    hoped = top["hopedGrade"]
+    top_net = top["profits"].get(hoped) if hoped else None
+    if sales90d is None or top_net is None or top_net <= 0:
+        return top, None
+    contenders = [
+        e for e in evaluations[1:]
+        if e["action"] == top["action"]
+        and e["profits"].get(hoped) is not None
+        and top_net - e["profits"][hoped] <= TIE_BREAK_NET_PCT * top_net
+    ]
+    if not contenders:
+        return top, None
+    top_sales = sales90d(top["grader"])
+    if top_sales is None:
+        return top, None
+    known = [(e, s) for e in contenders if (s := sales90d(e["grader"])) is not None]
+    if not known:
+        return top, None
+    challenger, challenger_sales = max(known, key=lambda item: item[1])  # first max keeps rank order
+    if challenger_sales > top_sales:
+        return challenger, {"grader": challenger["grader"], "over": top["grader"],
+                            "sales90d": challenger_sales, "otherSales90d": top_sales}
+    if top_sales > challenger_sales:
+        return top, {"grader": top["grader"], "over": challenger["grader"],
+                     "sales90d": top_sales, "otherSales90d": challenger_sales}
+    return top, None
+
+
+def _weeks(business_days: int) -> int:
+    return max(1, round(business_days / BUSINESS_DAYS_PER_WEEK))
+
+
+def alternative_line(alt: dict[str, Any]) -> str:
+    """'CGC: +$180 more, back ~6 weeks sooner' (one plain line)."""
+    parts = []
+    if alt["kind"] in ("more", "both"):
+        parts.append(f"+${round(alt['extraNetUsd']):,} more")
+    if alt["kind"] in ("faster", "both"):
+        parts.append(f"back ~{_weeks(alt['fasterBusinessDays'])} weeks sooner")
+    return f"{alt['grader']}: " + ", ".join(parts)
+
+
+def psa_alternative(psa: dict[str, Any], evaluations: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one other grader worth mentioning next to a PSA verdict, or None.
+
+    Compared at PSA's hoped grade: "more" when it nets >= 25% AND >= $20 more; "faster"
+    when it is back >= 20 business days sooner (upper bounds) with net >= PSA's. The
+    alternative itself must make money. Most extra net wins, then the faster one."""
+    hoped = psa["hopedGrade"]
+    psa_net = psa["profits"].get(hoped) if hoped else None
+    if psa_net is None:
+        return None
+    psa_wait = psa.get("waitDays")
+    found = []
+    for e in evaluations:
+        if e is psa or e["grader"] == psa["grader"]:
+            continue
+        net = e["profits"].get(hoped)
+        if net is None or net <= 0:
+            continue
+        extra = net - psa_net
+        more = extra >= ALT_MIN_EXTRA_USD and extra >= ALT_MIN_EXTRA_PCT * abs(psa_net)
+        wait = e.get("waitDays")
+        sooner = psa_wait - wait if psa_wait is not None and wait is not None else None
+        faster = sooner is not None and sooner >= ALT_MIN_FASTER_DAYS and net >= psa_net
+        if not (more or faster):
+            continue
+        alt = {
+            "grader": e["grader"],
+            "tier": e["tier"],
+            "tierLabel": e["tierLabel"],
+            "waitText": e["waitText"],
+            "netUsd": _money(net),
+            "extraNetUsd": _money(extra),
+            "fasterBusinessDays": sooner if faster else None,
+            "kind": "both" if (more and faster) else ("more" if more else "faster"),
+        }
+        alt["line"] = alternative_line(alt)
+        found.append(alt)
+    if not found:
+        return None
+    found.sort(key=lambda a: (-a["extraNetUsd"], -(a["fasterBusinessDays"] or 0)))
+    return found[0]
+
+
 def evaluate_card(
     *,
     raw_price_usd: float | None,
     grader_prices: dict[str, dict[str, float]],
     grader_trends: dict[str, dict[str, float | None]] | None,
     fees_by_grader: dict[str, PsaFees],
+    prefer: str = DEFAULT_PREFER,
+    sales90d: Callable[[str], int | None] | None = None,
 ) -> dict[str, Any]:
-    """Every grader we can price, the best one, the verdict bucket and its trend.
+    """Every grader we can price, the verdict's grader, the verdict bucket and its trend.
 
+    ``prefer="psa"``: PSA when it has prices (``alternative`` = a clearly better other
+    grader, else None), otherwise the best-value grader with ``fallbackFromPsa``.
+    ``prefer="best"``: the best-value grader; ``sales90d(grader)`` (graded sales in 90 days,
+    None = unknown) breaks near-ties. ``best`` is the verdict's grader in both modes.
     Raises NoGradingData when there's no raw price or no grader with prices AND fees."""
     if raw_price_usd is None or raw_price_usd <= 0:
         raise NoGradingData("no raw Near Mint USD price")
+    prefer = normalize_prefer(prefer) or DEFAULT_PREFER
     evaluations = [
         evaluation
         for grader, fees in fees_by_grader.items()
@@ -206,7 +326,15 @@ def evaluate_card(
     if not evaluations:
         raise NoGradingData("no graded USD prices for any grader with fees")
     evaluations.sort(key=_rank)
-    best = evaluations[0]
+    psa = next((e for e in evaluations if e["grader"] == "PSA"), None)
+    tie_break = None
+    alternative = None
+    if prefer == "psa" and psa is not None:
+        best = psa
+        alternative = psa_alternative(psa, evaluations)
+    else:
+        best, tie_break = _best_value_pick(evaluations, sales90d)
+    fallback_from_psa = prefer == "psa" and psa is None
     # The trend of the grade the verdict relies on (break-even, else the 10, else the best priced).
     trends = (grader_trends or {}).get(best["grader"]) or {}
     trend_grade = next(
@@ -224,6 +352,10 @@ def evaluate_card(
         "action": action,
         "trendGrade": trend_grade,
         "trend90dPct": trend,
+        "prefer": prefer,
+        "fallbackFromPsa": fallback_from_psa,
+        "alternative": alternative,
+        "tieBreak": tie_break,
     }
 
 
@@ -238,7 +370,16 @@ def verdict_facts(card_eval: dict[str, Any]) -> list[str]:
     """The facts a verdict is built on, as short plain lines (shown with the verdict)."""
     best = card_eval["best"]
     g = best["grader"]
-    facts = [f"Raw Near Mint: {_usd(card_eval['rawPriceUsd'])}"]
+    facts = []
+    if card_eval.get("fallbackFromPsa"):
+        facts.append(f"No PSA prices for this card yet, so this uses {g}")
+    tie = card_eval.get("tieBreak")
+    if tie:
+        facts.append(
+            f"{tie['grader']} over {tie['over']}: within 10% on net, more graded sales in 90 days "
+            f"({tie['sales90d']} vs {tie['otherSales90d']})"
+        )
+    facts.append(f"Raw Near Mint: {_usd(card_eval['rawPriceUsd'])}")
     for outcome in best["outcomes"][:2]:
         facts.append(f"{g} {outcome['grade']} sells for {_usd(outcome['priceUsd'])}")
     facts.append(
@@ -293,9 +434,14 @@ def build_card_plan(
     fees_as_of: str | None,
     prices_as_of: str | None,
     as_of: str,
+    sales90d_by_grader: dict[str, int | None] | None = None,
 ) -> dict[str, Any]:
-    """The card view payload with rules text; the AI replaces reason/checklist when it can."""
+    """The card view payload with rules text; the AI replaces reason/checklist when it can.
+
+    ``sales_by_grade_90d`` is the verdict grader's per-grade count; ``sales90d_by_grader``
+    each grader's 90-day graded sales total (None = unknown)."""
     best = card_eval["best"]
+    sales90d_by_grader = sales90d_by_grader or {}
     action = card_eval["action"]
     outcomes_10 = {o["grade"]: o for o in best["outcomes"]}
     market: dict[str, Any] = {
@@ -312,6 +458,7 @@ def build_card_plan(
         "rawPriceUsd": card_eval["rawPriceUsd"],
         "asOf": as_of,
         "owned": None,
+        "prefer": card_eval.get("prefer", DEFAULT_PREFER),
         "verdict": {
             "action": action,
             "grader": best["grader"],
@@ -321,7 +468,9 @@ def build_card_plan(
             "breakEvenGrade": best["breakEvenGrade"],
             "source": "rules",
             "facts": verdict_facts(card_eval),
+            "fallbackFromPsa": bool(card_eval.get("fallbackFromPsa")),
         },
+        "alternative": dict(card_eval["alternative"]) if card_eval.get("alternative") else None,
         "outcomes": [dict(o) for o in best["outcomes"]],
         "graders": [
             {
@@ -331,9 +480,11 @@ def build_card_plan(
                 "feeUsd": e["feeUsd"],
                 "shippingUsd": e["shippingUsd"],
                 "waitText": e["waitText"],
+                "waitBusinessDays": e.get("waitDays"),
                 "netAt10Usd": e["netAt10Usd"],
                 "netAt9Usd": e["netAt9Usd"],
                 "breakEvenGrade": e["breakEvenGrade"],
+                "sales90d": sales90d_by_grader.get(e["grader"]),
                 "best": e is best,
             }
             for e in card_eval["evaluations"]
@@ -350,7 +501,8 @@ def card_cache_fingerprint(plan: dict[str, Any]) -> str:
     """Everything the text depends on: prices, fees, verdict, market."""
     keyed = {
         "raw": plan["rawPriceUsd"],
-        "verdict": {k: plan["verdict"][k] for k in ("action", "grader", "tier", "breakEvenGrade")},
+        "prefer": plan.get("prefer"),
+        "verdict": {k: plan["verdict"].get(k) for k in ("action", "grader", "tier", "breakEvenGrade", "fallbackFromPsa")},
         "outcomes": plan["outcomes"],
         "graders": plan["graders"],
         "market": plan["market"],
@@ -438,7 +590,7 @@ def _card_facts(plan: dict[str, Any], card: dict[str, Any] | None) -> dict[str, 
             "setReleaseDate": card.get("setReleaseDate"),
             "subtypes": card.get("subtypes"),
         },
-        "verdict": {k: plan["verdict"][k] for k in ("action", "headline", "grader", "tier", "breakEvenGrade")},
+        "verdict": {k: plan["verdict"].get(k) for k in ("action", "headline", "grader", "tier", "breakEvenGrade", "fallbackFromPsa")},
         "rawNearMintPriceUsd": plan["rawPriceUsd"],
         "outcomesAtBestGrader": plan["outcomes"],
         "graders": [
@@ -579,6 +731,8 @@ def collection_row(card: dict[str, Any], variant: str | None, card_eval: dict[st
         "netAt10Usd": best["netAt10Usd"],
         "netAt9Usd": best["netAt9Usd"],
         "reason": rules_one_liner(card_eval),
+        # PSA mode only: the one other grader that clearly beats PSA (best mode never).
+        "alternativeLine": alt["line"] if card_eval.get("prefer") == "psa" and (alt := card_eval.get("alternative")) else None,
     }
 
 
@@ -643,13 +797,41 @@ def suggest_submission(
     return best
 
 
-def collection_headline(checked: int, groups: dict[str, list[Any]], suggestion: dict[str, Any] | None) -> str:
+def collection_summary(
+    grade_evals: list[dict[str, Any]], groups: dict[str, list[Any]], fees_by_grader: dict[str, PsaFees]
+) -> dict[str, Any]:
+    """Counts per group + what the whole GRADE group makes: each GRADE row's net at its hoped
+    grade at its own grader (fee + raw, before shipping), minus one package's shipping per
+    grader used. ``grader`` = the one grader every GRADE row uses, else None."""
+    by_grader: dict[str, list[dict[str, Any]]] = {}
+    for best in grade_evals:
+        by_grader.setdefault(best["grader"], []).append(best)
+    total = 0.0
+    for grader, bests in by_grader.items():
+        total += sum(b["expectedNetUsd"] + b["shippingUsd"] for b in bests if b["expectedNetUsd"] is not None)
+        fees = fees_by_grader.get(grader)
+        if fees is not None:
+            total -= grading_analysis.package_shipping_usd(fees, len(bests), sum(b["declaredValueUsd"] for b in bests))
+    return {
+        "gradeCount": len(groups["grade"]),
+        "sellRawCount": len(groups["sell_raw"]),
+        "holdCount": len(groups["hold"]),
+        "skipCount": len(groups["skip"]),
+        "expectedProfitUsd": _money(total) if grade_evals else 0.0,
+        "grader": next(iter(by_grader)) if len(by_grader) == 1 else None,
+    }
+
+
+def collection_headline(checked: int, groups: dict[str, list[Any]], summary: dict[str, Any], prefer: str) -> str:
+    """The whole GRADE group: "23 cards worth grading at PSA · about +$4,900" (best mode names
+    no grader; psa mode names PSA only when every GRADE row is at PSA)."""
     if checked == 0:
         return "No priced raw cards to check yet"
-    if suggestion:
-        count = len(suggestion["cardIds"])
+    count = summary["gradeCount"]
+    if count:
         noun = "card" if count == 1 else "cards"
-        return f"Grade {count} {noun} → about +{_usd(suggestion['expectedProfitUsd'])} after fees"
+        at = f" at {summary['grader']}" if prefer == "psa" and summary["grader"] == "PSA" else ""
+        return f"{count} {noun} worth grading{at} · about {_signed_usd(summary['expectedProfitUsd'])}"
     if groups["hold"]:
         return f"Nothing to send right now · {len(groups['hold'])} to hold while prices settle"
     return f"None of your {checked} cards gain from grading at today's prices"
@@ -665,27 +847,39 @@ def build_collection_plan(
     fees_by_grader: dict[str, PsaFees],
     *,
     as_of: str,
+    prefer: str = DEFAULT_PREFER,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """(payload with rules lines, the top rows for the AI) from per-card evaluations.
 
-    ``entries``: (card dict, variant, evaluate_card result, grader_prices) for each priced card."""
+    ``entries``: (card dict, variant, evaluate_card result (same ``prefer``), grader_prices).
+    psa mode: the suggested ("start with") package is PSA-only."""
+    prefer = normalize_prefer(prefer) or DEFAULT_PREFER
     groups: dict[str, list[tuple[dict[str, Any], float | None]]] = {action: [] for action in ACTIONS}
     grade_entries = []
+    grade_evals = []
     for card, variant, card_eval, prices in entries:
         row = collection_row(card, variant, card_eval)
         groups[row["action"]].append((row, card_eval["best"]["expectedNetUsd"]))
         if row["action"] == "grade":
             grade_entries.append((row, card_eval, prices))
+            grade_evals.append(card_eval["best"])
     sorted_groups = {
         action: [row for row, _ in sorted(rows, key=lambda item: _row_sort_key(item[0], item[1]))]
         for action, rows in groups.items()
     }
-    suggestion = suggest_submission(grade_entries, fees_by_grader)
+    if prefer == "psa":
+        package_fees = {g: f for g, f in fees_by_grader.items() if g == "PSA"}
+    else:
+        package_fees = fees_by_grader
+    suggestion = suggest_submission(grade_entries, package_fees)
+    summary = collection_summary(grade_evals, sorted_groups, fees_by_grader)
     payload = {
         "asOf": as_of,
         "currencyCode": "USD",
+        "prefer": prefer,
         "checkedCount": len(entries),
-        "headline": collection_headline(len(entries), sorted_groups, suggestion),
+        "headline": collection_headline(len(entries), sorted_groups, summary, prefer),
+        "summary": summary,
         "groups": sorted_groups,
         "suggestedSubmission": suggestion,
         "reasonSource": "rules",

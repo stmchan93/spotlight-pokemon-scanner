@@ -1,12 +1,15 @@
 import {
   GRADING_ACTIONS,
   type CardGradingPlan,
+  type CardGradingPlanAlternative,
   type CardGradingPlanGrader,
   type CardGradingPlanMarket,
   type CardGradingPlanOutcome,
   type CollectionGradingPlan,
   type CollectionGradingPlanRow,
+  type CollectionGradingPlanSummary,
   type GradingAction,
+  type GradingPrefer,
   type GradingSubmission,
   type GradingSubmissionCreate,
   type GradingSubmissionItem,
@@ -43,6 +46,16 @@ function str(value: unknown): string | null {
     return String(value);
   }
   return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function intOrNull(value: unknown): number | null {
+  const parsed = numOrNull(value);
+  return parsed == null ? null : Math.round(parsed);
+}
+
+export function parseGradingPrefer(value: unknown): GradingPrefer | null {
+  const text = str(value)?.toLowerCase();
+  return text === 'psa' || text === 'best' ? text : null;
 }
 
 function isUsd(raw: Raw): boolean {
@@ -97,6 +110,40 @@ function graderRow(value: unknown): CardGradingPlanGrader | null {
     best: raw.best === true,
     shippingUsd: numOrNull(raw.shippingUsd),
     breakEvenGrade: str(raw.breakEvenGrade),
+    sales90d: intOrNull(raw.sales90d),
+    waitBusinessDays: intOrNull(raw.waitBusinessDays),
+  };
+}
+
+function alternative(value: unknown): CardGradingPlanAlternative | null {
+  const raw = asRecord(value);
+  const grader = str(raw.grader);
+  const tier = str(raw.tier);
+  if (!grader || !tier) {
+    return null;
+  }
+  const extraNetUsd = numOrNull(raw.extraNetUsd);
+  const fasterBusinessDays = intOrNull(raw.fasterBusinessDays);
+  const more = extraNetUsd != null && extraNetUsd > 0;
+  const faster = fasterBusinessDays != null && fasterBusinessDays > 0;
+  const kindRaw = str(raw.kind)?.toLowerCase();
+  // An unknown kind is inferred from the numbers; nothing to say → no hint.
+  const kind = kindRaw === 'more' || kindRaw === 'faster' || kindRaw === 'both'
+    ? kindRaw
+    : more && faster ? 'both' : more ? 'more' : faster ? 'faster' : null;
+  if (!kind || (!more && !faster)) {
+    return null;
+  }
+  return {
+    grader,
+    tier,
+    tierLabel: str(raw.tierLabel) ?? tier,
+    waitText: str(raw.waitText),
+    netUsd: numOrNull(raw.netUsd),
+    extraNetUsd,
+    fasterBusinessDays,
+    kind,
+    line: str(raw.line),
   };
 }
 
@@ -165,6 +212,7 @@ export function parseCardGradingPlanPayload(value: unknown): CardGradingPlan | n
       breakEvenGrade: str(verdictRaw.breakEvenGrade),
       source: verdictRaw.source === 'ai' ? 'ai' : 'rules',
       facts: stringList(verdictRaw.facts, 6),
+      fallbackFromPsa: verdictRaw.fallbackFromPsa === true,
     },
     outcomes,
     graders,
@@ -173,6 +221,8 @@ export function parseCardGradingPlanPayload(value: unknown): CardGradingPlan | n
     feesAsOf: str(raw.feesAsOf),
     pricesAsOf: str(raw.pricesAsOf),
     owned: typeof raw.owned === 'boolean' ? raw.owned : null,
+    prefer: parseGradingPrefer(raw.prefer),
+    alternative: alternative(raw.alternative),
   };
 }
 
@@ -198,6 +248,28 @@ function planRow(value: unknown, groupAction: GradingAction): CollectionGradingP
     netAt10Usd: numOrNull(raw.netAt10Usd),
     netAt9Usd: numOrNull(raw.netAt9Usd),
     reason: str(raw.reason) ?? '',
+    alternativeLine: str(raw.alternativeLine),
+  };
+}
+
+function summary(value: unknown): CollectionGradingPlanSummary | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const raw = asRecord(value);
+  const counts = [raw.gradeCount, raw.sellRawCount, raw.holdCount, raw.skipCount].map(intOrNull);
+  // Counts are the point; a summary without them is ignored (group lengths win).
+  if (counts.some((count) => count == null || count < 0)) {
+    return null;
+  }
+  const [gradeCount, sellRawCount, holdCount, skipCount] = counts as number[];
+  return {
+    gradeCount,
+    sellRawCount,
+    holdCount,
+    skipCount,
+    expectedProfitUsd: numOrNull(raw.expectedProfitUsd),
+    grader: str(raw.grader),
   };
 }
 
@@ -228,6 +300,8 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
     checkedCount: numOrNull(raw.checkedCount) ?? rowCount,
     headline: str(raw.headline) ?? '',
     groups,
+    prefer: parseGradingPrefer(raw.prefer),
+    summary: summary(raw.summary),
     suggestedSubmission: suggestedGrader && suggestedTier && suggestedIds.length > 0
       ? {
         grader: suggestedGrader,

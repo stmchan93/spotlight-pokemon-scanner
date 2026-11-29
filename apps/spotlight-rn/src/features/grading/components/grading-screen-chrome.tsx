@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,11 +14,13 @@ type GradingScreenChromeProps = {
   children: ReactNode;
   /** Floats over the bottom (toasts). */
   overlay?: ReactNode;
+  /** For screens that scroll to a section. */
+  scrollRef?: RefObject<ScrollView | null>;
   testID: string;
 };
 
 /** Shared frame for the grading screens: glass ✕, title, scrolling body. */
-export function GradingScreenChrome({ title, onClose, glyph = 'close', children, overlay, testID }: GradingScreenChromeProps) {
+export function GradingScreenChrome({ title, onClose, glyph = 'close', children, overlay, scrollRef, testID }: GradingScreenChromeProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
   return (
@@ -30,6 +32,7 @@ export function GradingScreenChrome({ title, onClose, glyph = 'close', children,
         </Text>
       </View>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[
           styles.body,
           { paddingBottom: insets.bottom + spacing.xxxl, paddingHorizontal: theme.layout.pageGutter },
