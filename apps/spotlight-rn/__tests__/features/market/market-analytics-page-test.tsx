@@ -171,14 +171,15 @@ describe('MarketAnalyticsPage', () => {
     expect(screen.queryByTestId(`${ID}-empty`)).toBeNull();
   });
 
-  it('re-reads on a window change, including 1Y', async () => {
+  it('re-reads on a window change; 1Y is hidden until history reaches a year back', async () => {
     const { getMarketAnalytics } = renderPage();
     await screen.findByTestId(`${ID}-sets-rising`);
     fireEvent.press(screen.getByTestId(`${ID}-window-7d`));
     await waitFor(() => expect(getMarketAnalytics).toHaveBeenLastCalledWith({ game: 'pokemon', window: '7d' }));
-    fireEvent.press(screen.getByTestId(`${ID}-window-1y`));
-    await waitFor(() => expect(getMarketAnalytics).toHaveBeenLastCalledWith({ game: 'pokemon', window: '1y' }));
-    const data = buildDevMarketAnalytics('pokemon', '1y');
+    expect(screen.queryByTestId(`${ID}-window-1y`)).toBeNull();
+    fireEvent.press(screen.getByTestId(`${ID}-window-90d`));
+    await waitFor(() => expect(getMarketAnalytics).toHaveBeenLastCalledWith({ game: 'pokemon', window: '90d' }));
+    const data = buildDevMarketAnalytics('pokemon', '90d');
     expect(await screen.findByTestId(`${ID}-sets-rising-${data.setsRising[0].setId}`)).toBeTruthy();
   });
 
@@ -298,10 +299,10 @@ describe('MarketAnalyticsPage top sets', () => {
     const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
     fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
     await screen.findByTestId(`${ID}-set-value`);
-    fireEvent.press(screen.getByTestId(`${ID}-set-window-1y`));
-    await waitFor(() => expect(getMarketSetPerformance).toHaveBeenLastCalledWith({ game: 'pokemon', setId: set.setId, window: '1y' }));
-    expect(mockCapture).toHaveBeenCalledWith('set_performance_window_changed', { window: '1y' });
-    expect(await screen.findByTestId(`${ID}-set-change`)).toHaveTextContent(/past year/);
+    expect(screen.queryByTestId(`${ID}-set-window-1y`)).toBeNull();
+    fireEvent.press(screen.getByTestId(`${ID}-set-window-90d`));
+    await waitFor(() => expect(getMarketSetPerformance).toHaveBeenLastCalledWith({ game: 'pokemon', setId: set.setId, window: '90d' }));
+    expect(mockCapture).toHaveBeenCalledWith('set_performance_window_changed', { window: '90d' });
   });
 
   it('shows a skeleton, then a retry card when the set read fails', async () => {

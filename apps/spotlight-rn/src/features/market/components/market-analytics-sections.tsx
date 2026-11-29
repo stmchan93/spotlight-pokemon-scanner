@@ -33,7 +33,8 @@ export const WINDOW_OPTIONS: readonly { label: string; value: MarketWindow }[] =
   { label: '7D', value: '7d' },
   { label: '1M', value: '30d' },
   { label: '3M', value: '90d' },
-  { label: '1Y', value: '1y' },
+  // 1Y hidden (owner, 2026-11-28): stored history doesn't reach a year back yet, so
+  // set pages had no "typical move". Re-add once a year of history is backfilled.
 ];
 
 const ROW_THUMB_WIDTH = 46;

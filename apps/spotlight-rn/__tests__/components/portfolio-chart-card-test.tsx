@@ -202,6 +202,33 @@ describe('PortfolioChartCard', () => {
 
     expect(screen.getByTestId('portfolio-chart-skeleton')).toBeTruthy();
   });
+
+  it('keeps the last line (no skeleton) while a switched-to range loads, so it can morph in', () => {
+    const loadingDashboard = {
+      ...mockPortfolioDashboard,
+      ranges: {
+        ...mockPortfolioDashboard.ranges,
+        '3M': { ...mockPortfolioDashboard.ranges['3M'], portfolio: [], sales: [] },
+      },
+    };
+    const { rerender } = renderChart();
+    expect(screen.getByTestId('portfolio-price-chart')).toBeTruthy();
+
+    rerender(
+      <SpotlightThemeProvider>
+        <PortfolioChartCard
+          chartMode="portfolio"
+          dashboard={loadingDashboard}
+          isLoading
+          onActivePointChange={jest.fn()}
+          onRangeChange={jest.fn()}
+          selectedRange="3M"
+        />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('portfolio-chart-skeleton')).toBeNull();
+    expect(screen.getByTestId('portfolio-price-chart')).toBeTruthy();
+  });
 });
 
 // The owner's history (2026-11-21), pre backend fix: near-empty start, a real

@@ -573,7 +573,18 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
   const chartPaddingY = 12;
   const activeRange = dashboard.ranges[selectedRange];
   const portfolioSeries = useMemo(() => trimPortfolioWarmup(activeRange.portfolio), [activeRange.portfolio]);
-  const series = chartMode === 'portfolio' ? portfolioSeries : activeRange.sales;
+  const rangeSeries = chartMode === 'portfolio' ? portfolioSeries : activeRange.sales;
+  // A range still loading keeps the last line on screen, so its data MORPHS in
+  // (as on the card page) instead of a skeleton swap and a cold redraw.
+  const heldSeriesRef = useRef<{ mode: typeof chartMode; points: typeof rangeSeries } | null>(null);
+  const held = heldSeriesRef.current;
+  const holdsPrevious = isLoading && rangeSeries.length === 0 && held !== null && held.mode === chartMode;
+  const series = holdsPrevious && held ? held.points : rangeSeries;
+  useEffect(() => {
+    if (rangeSeries.length > 0) {
+      heldSeriesRef.current = { mode: chartMode, points: rangeSeries };
+    }
+  }, [chartMode, rangeSeries]);
   const isChartSkeletonVisible = isLoading && series.length === 0;
   const salesPointCounts = useMemo(() => {
     return buildSalesPointCounts(activeRange.sales, dashboard.recentSales);
