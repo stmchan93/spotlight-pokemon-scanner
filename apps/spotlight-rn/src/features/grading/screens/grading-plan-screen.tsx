@@ -116,11 +116,13 @@ export type RowHeadline = {
   value: string;
   kind: 'gain' | 'loss' | 'raw';
   caption: string | null;
+  /** The 10's upside, when it's a different number: "+$1,295 at a 10" / "a 10 makes +$42". */
+  ten: { text: string; positive: boolean } | null;
 };
 
 /**
  * GRADE: "+$310" / "if it's a PSA 9" (the net at the break-even grade).
- * SELL RAW: "$48" / "grading loses $26" (the loss at a 9).
+ * SELL RAW: "$48" / "grading loses $26" (the loss at a 9), plus the 10 only if it still pays.
  */
 export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
   if (row.action === 'sell_raw') {
@@ -128,7 +130,13 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
       return null;
     }
     const loss = row.netAt9Usd != null && row.netAt9Usd < 0 ? row.netAt9Usd : null;
-    return { value: usd(row.rawPriceUsd), kind: 'raw', caption: loss != null ? `grading loses ${usd(-loss)}` : null };
+    const ten = row.netAt10Usd;
+    return {
+      value: usd(row.rawPriceUsd),
+      kind: 'raw',
+      caption: loss != null ? `grading loses ${usd(-loss)}` : null,
+      ten: ten != null && ten > 0 ? { text: `a 10 makes ${signedUsd(ten)}`, positive: true } : null,
+    };
   }
   if (row.action === 'skip') {
     return null;
@@ -144,6 +152,9 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
     value: signedUsd(net),
     kind: net >= 0 ? 'gain' : 'loss',
     caption: `if it's a ${row.grader ? `${row.grader} ` : ''}${grade}`,
+    ten: grade !== '10' && row.netAt10Usd != null
+      ? { text: `${signedUsd(row.netAt10Usd)} at a 10`, positive: row.netAt10Usd >= 0 }
+      : null,
   };
 }
 
@@ -193,6 +204,14 @@ function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () 
               testID={`grading-plan-row-${row.cardId}-caption`}
             >
               {headline.caption}
+            </Text>
+          ) : null}
+          {headline.ten ? (
+            <Text
+              style={[theme.typography.captionMedium, { color: headline.ten.positive ? theme.colors.green500 : theme.colors.red500 }]}
+              testID={`grading-plan-row-${row.cardId}-ten`}
+            >
+              {headline.ten.text}
             </Text>
           ) : null}
         </View>

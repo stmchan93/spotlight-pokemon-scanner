@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
 import type { CardGame, CardGradingPlan, GradingPrefer } from '@spotlight/api-client';
 import { CardThumbnail, StateCard, Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
@@ -43,6 +44,7 @@ export function CardSummaryRow({
   cardNumber,
   imageUrl,
   rawPriceUsd,
+  onPress,
   testID,
 }: {
   name: string;
@@ -50,11 +52,19 @@ export function CardSummaryRow({
   cardNumber: string;
   imageUrl: string | null;
   rawPriceUsd: number | null;
+  onPress?: () => void;
   testID?: string;
 }) {
   const theme = useSpotlightTheme();
   return (
-    <View style={styles.summary} testID={testID}>
+    <Pressable
+      accessibilityHint="Opens the card page"
+      accessibilityRole="button"
+      disabled={!onPress}
+      onPress={onPress}
+      style={({ pressed }) => [styles.summary, { opacity: pressed ? 0.7 : 1 }]}
+      testID={testID}
+    >
       <CardThumbnail size="sm" source={imageUrl ? { uri: imageUrl } : null} />
       <View style={styles.summaryCopy}>
         <Text numberOfLines={1} style={[theme.typography.label, { color: theme.colors.gray900 }]}>{name}</Text>
@@ -65,7 +75,7 @@ export function CardSummaryRow({
       {rawPriceUsd != null ? (
         <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{`${usd(rawPriceUsd)} raw`}</Text>
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 
@@ -85,6 +95,10 @@ export function GradingCardScreen({
 }: GradingCardScreenProps) {
   const theme = useSpotlightTheme();
   const { spotlightRepository } = useAppServices();
+  const router = useRouter();
+  const openCardPage = useCallback(() => {
+    router.push({ pathname: '/cards/[cardId]', params: variant ? { cardId, variant } : { cardId } });
+  }, [cardId, router, variant]);
   const [state, setState] = useState<State>({ kind: 'loading' });
   const requestRef = useRef(0);
   // PSA first. From the plan, the card matches the plan's switch as it stood when tapped.
@@ -131,6 +145,7 @@ export function GradingCardScreen({
         cardNumber={cardNumber}
         imageUrl={imageUrl}
         name={name}
+        onPress={openCardPage}
         rawPriceUsd={plan?.rawPriceUsd ?? null}
         setName={setName}
         testID="grading-card-summary"

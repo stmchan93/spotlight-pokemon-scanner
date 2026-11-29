@@ -12,7 +12,7 @@ import {
   planCounts,
   planHeadline,
 } from '@/features/grading/grading-format';
-import { gradingMath } from '@/features/grading/components/grading-plan-card-view';
+import { gradingMath, mathTitle } from '@/features/grading/components/grading-plan-card-view';
 import { progressLine, rowHeadline } from '@/features/grading/screens/grading-plan-screen';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
@@ -35,14 +35,29 @@ describe('plan helpers', () => {
   });
 
   it('leads a GRADE row with the gain at the break-even grade', () => {
-    expect(rowHeadline(mockCollectionGradingPlan.groups.grade[0])).toEqual({ value: '+$120', kind: 'gain', caption: "if it's a PSA 9" });
+    expect(rowHeadline(mockCollectionGradingPlan.groups.grade[0])).toEqual({
+      value: '+$120',
+      kind: 'gain',
+      caption: "if it's a PSA 9",
+      ten: { text: '+$2,010 at a 10', positive: true },
+    });
+    // The main number is already the 10: no second line.
     expect(rowHeadline({ ...mockCollectionGradingPlan.groups.grade[0], grader: null, breakEvenGrade: '10' }))
-      .toEqual({ value: '+$2,010', kind: 'gain', caption: "if it's a 10" });
+      .toEqual({ value: '+$2,010', kind: 'gain', caption: "if it's a 10", ten: null });
+    // No 10 price: no second line.
+    expect(rowHeadline({ ...mockCollectionGradingPlan.groups.grade[0], netAt10Usd: null })?.ten).toBeNull();
   });
 
   it('leads a SELL RAW row with the raw price and what grading loses at a 9', () => {
-    expect(rowHeadline(mockCollectionGradingPlan.groups.sell_raw[1])).toEqual({ value: '$48', kind: 'raw', caption: 'grading loses $26' });
-    expect(rowHeadline(mockCollectionGradingPlan.groups.sell_raw[0])).toEqual({ value: '$22', kind: 'raw', caption: 'grading loses $4.00' });
+    expect(rowHeadline(mockCollectionGradingPlan.groups.sell_raw[1])).toEqual({
+      value: '$48',
+      kind: 'raw',
+      caption: 'grading loses $26',
+      ten: { text: 'a 10 makes +$42', positive: true },
+    });
+    expect(rowHeadline(mockCollectionGradingPlan.groups.sell_raw[0])?.caption).toBe('grading loses $4.00');
+    // A 10 that still loses isn't a gamble worth showing.
+    expect(rowHeadline({ ...mockCollectionGradingPlan.groups.sell_raw[1], netAt10Usd: -5 })?.ten).toBeNull();
     expect(rowHeadline({ ...mockCollectionGradingPlan.groups.sell_raw[0], rawPriceUsd: null })).toBeNull();
   });
 
@@ -93,6 +108,7 @@ describe('grading math', () => {
       graders: mockCardGradingPlanGrade.graders.map((item) => ({ ...item, shippingUsd: item.best ? 10.01 : null })),
     };
     expect(gradingMath(withShipping)).toEqual({
+      grader: 'PSA',
       grade: '9',
       netUsd: 310,
       lines: [
@@ -120,5 +136,19 @@ describe('grading math', () => {
 
   it('has nothing to show without outcomes', () => {
     expect(gradingMath({ ...mockCardGradingPlanGrade, outcomes: [] })).toBeNull();
+  });
+
+  it('works out the 10 from its own outcome, and is null without a 10 price', () => {
+    const ten = gradingMath(mockCardGradingPlanGrade, '10');
+    expect(ten?.netUsd).toBe(2300);
+    expect(ten?.lines[0]).toEqual({ key: 'graded', label: 'PSA 10 sells for', value: '$3,500' });
+    const noTen = { ...mockCardGradingPlanGrade, outcomes: mockCardGradingPlanGrade.outcomes.filter((item) => item.grade !== '10') };
+    expect(gradingMath(noTen, '10')).toBeNull();
+  });
+
+  it('titles the receipt "At least a 9" only when the verdict is to grade', () => {
+    expect(mathTitle(mockCardGradingPlanGrade, '9')).toBe('At least a 9');
+    expect(mathTitle(mockCardGradingPlanGrade, '8')).toBe('At least an 8');
+    expect(mathTitle(mockCardGradingPlanSellRaw, '9')).toBe("If it's a 9");
   });
 });

@@ -110,7 +110,15 @@ describe('GradingCardScreen', () => {
     // $1,500 − $1,120 − $60 − $10 = +$310: the lines add up to the server's net.
     expect(screen.getByTestId('grading-plan-card-math-shipping')).toHaveTextContent('Shipping−$10');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$310');
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent('At least a 9');
     expect(screen.queryByTestId('grading-plan-card-facts-toggle')).toBeNull();
+    // The 10 sits under it, collapsed to its total until "Show math".
+    expect(screen.getByTestId('grading-plan-card-math10')).toHaveTextContent(/If it's a 10/);
+    expect(screen.getByTestId('grading-plan-card-math10-total')).toHaveTextContent('You make+$2,300');
+    expect(screen.queryByTestId('grading-plan-card-math10-graded')).toBeNull();
+    fireEvent.press(screen.getByTestId('grading-plan-card-math10-toggle'));
+    expect(screen.getByTestId('grading-plan-card-math10-graded')).toHaveTextContent('PSA 10 sells for$3,500');
+    expect(screen.getByTestId('grading-plan-card-math10-toggle')).toHaveTextContent('Hide math');
     expect(screen.getByTestId('grading-plan-card-outcome-10-net')).toHaveTextContent('+$2,300');
     expect(screen.getByTestId('grading-plan-card-outcome-8-net')).toHaveTextContent('−$210');
     // PSA wins outright: no hint, no fallback note.
@@ -141,6 +149,45 @@ describe('GradingCardScreen', () => {
     expect(screen.getByTestId('grading-plan-card-fallback')).toHaveTextContent('No PSA prices for this card — showing CGC');
     expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('CGC 9 sells for$52');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You lose−$26');
+  });
+
+  it('says "No PSA 10 sales yet" instead of hiding the 10', async () => {
+    const { repository } = gradingRepository({
+      getCardGradingPlan: async () => ({
+        ...mockCardGradingPlanGrade,
+        outcomes: mockCardGradingPlanGrade.outcomes.filter((item) => item.grade !== '10'),
+      }),
+    });
+    renderCard(repository);
+    expect(await screen.findByTestId('grading-plan-card-math10-none')).toHaveTextContent('No PSA 10 sales yet');
+    expect(screen.queryByTestId('grading-plan-card-math10-toggle')).toBeNull();
+  });
+
+  it('opens the card page when the card at the top is tapped', async () => {
+    renderCard(gradingRepository().repository);
+    const summary = await screen.findByTestId('grading-card-summary');
+    expect(summary.props.accessibilityRole).toBe('button');
+    expect(summary.props.accessibilityHint).toBe('Opens the card page');
+    fireEvent.press(summary);
+    expect(push).toHaveBeenCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 'sv2-232' } });
+  });
+
+  it('keeps the variant when opening the card page', async () => {
+    renderWithProviders(
+      <GradingCardScreen
+        cardId="sv2-232"
+        cardNumber="232/193"
+        imageUrl={null}
+        name="Mega Dragonite"
+        onClose={jest.fn()}
+        setName="Paldea Evolved"
+        source="card"
+        variant="Holofoil"
+      />,
+      { spotlightRepository: gradingRepository().repository },
+    );
+    fireEvent.press(await screen.findByTestId('grading-card-summary'));
+    expect(push).toHaveBeenCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 'sv2-232', variant: 'Holofoil' } });
   });
 
   it('keeps the facts toggle when there is no math to show', async () => {
@@ -348,6 +395,7 @@ describe('GradingPlanScreen', () => {
     expect(await screen.findByTestId('grading-plan-row-swsh7-215-value')).toHaveTextContent('+$310');
     expect(screen.getByTestId('grading-plan-row-swsh7-215-caption')).toHaveTextContent("if it's a PSA 9");
     expect(screen.getByTestId('grading-plan-row-swsh7-215-raw')).toHaveTextContent('Raw $420');
+    expect(screen.getByTestId('grading-plan-row-swsh7-215-ten')).toHaveTextContent('+$1,295 at a 10');
     // The AI reason and the alternative line live on the card's own screen now.
     expect(screen.queryByText('PSA 9s sell steadily above raw.')).toBeNull();
     expect(screen.queryByText('CGC: +$180 more, back ~6 weeks sooner')).toBeNull();
@@ -355,6 +403,23 @@ describe('GradingPlanScreen', () => {
     fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
     expect(screen.getByTestId('grading-plan-row-sm7-1-value')).toHaveTextContent('$48');
     expect(screen.getByTestId('grading-plan-row-sm7-1-caption')).toHaveTextContent('grading loses $26');
+    expect(screen.getByTestId('grading-plan-row-sm7-1-ten')).toHaveTextContent('a 10 makes +$42');
+  });
+
+  it('leaves the 10 line off a row without a 10 price', async () => {
+    const { repository } = gradingRepository({
+      getCollectionGradingPlan: async () => ({
+        ...mockCollectionGradingPlan,
+        groups: {
+          ...mockCollectionGradingPlan.groups,
+          grade: mockCollectionGradingPlan.groups.grade.map((item) => (item.cardId === 'xyp-111' ? { ...item, netAt10Usd: null } : item)),
+        },
+      }),
+    });
+    renderPlan(repository);
+    expect(await screen.findByTestId('grading-plan-row-xyp-111-value')).toHaveTextContent('+$22');
+    expect(screen.queryByTestId('grading-plan-row-xyp-111-ten')).toBeNull();
+    expect(screen.getByTestId('grading-plan-row-sv2-232-ten')).toHaveTextContent('+$2,010 at a 10');
     expect(screen.queryByTestId('grading-plan-row-sm7-1-raw')).toBeNull();
   });
 

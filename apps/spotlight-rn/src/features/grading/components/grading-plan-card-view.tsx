@@ -132,9 +132,14 @@ export function mathOutcome(plan: CardGradingPlan): CardGradingPlanOutcome | nul
 
 export type GradingMathLine = { key: 'graded' | 'raw' | 'fee' | 'shipping'; label: string; value: string };
 
-/** Receipt lines for the verdict's grader; a line whose number the payload lacks is left out. */
-export function gradingMath(plan: CardGradingPlan): { grade: string; lines: GradingMathLine[]; netUsd: number } | null {
-  const outcome = mathOutcome(plan);
+export type GradingMathResult = { grader: string | null; grade: string; lines: GradingMathLine[]; netUsd: number };
+
+/**
+ * Receipt lines for the verdict's grader at `grade` (default: mathOutcome's).
+ * Null when that grade has no price; a line the payload lacks is left out.
+ */
+export function gradingMath(plan: CardGradingPlan, grade?: string): GradingMathResult | null {
+  const outcome = grade ? plan.outcomes.find((item) => item.grade === grade) ?? null : mathOutcome(plan);
   if (!outcome) {
     return null;
   }
@@ -151,36 +156,89 @@ export function gradingMath(plan: CardGradingPlan): { grade: string; lines: Grad
   if (entry?.shippingUsd != null) {
     lines.push({ key: 'shipping', label: 'Shipping', value: `−${usd(entry.shippingUsd)}` });
   }
-  return { grade: outcome.grade, lines, netUsd: outcome.netUsd };
+  return { grader, grade: outcome.grade, lines, netUsd: outcome.netUsd };
 }
 
+/** "At least a 9" when the verdict is to grade; otherwise just the grade it shows. */
+export function mathTitle(plan: CardGradingPlan, grade: string): string {
+  const article = grade === '8' ? 'an' : 'a';
+  const atLeast = (plan.verdict.action === 'grade' || plan.verdict.action === 'hold') && grade !== '10';
+  return atLeast ? `At least ${article} ${grade}` : `If it's ${article} ${grade}`;
+}
+
+function MathTotal({ netUsd, testID }: { netUsd: number; testID: string }) {
+  const theme = useSpotlightTheme();
+  const positive = netUsd >= 0;
+  return (
+    <View style={styles.receiptRow} testID={testID}>
+      <Text style={[theme.typography.label, styles.receiptLabel, { color: theme.colors.gray900 }]}>
+        {positive ? 'You make' : 'You lose'}
+      </Text>
+      <Text style={[theme.typography.label, { color: positive ? theme.colors.green500 : theme.colors.red500 }]}>
+        {signedUsd(netUsd)}
+      </Text>
+    </View>
+  );
+}
+
+function MathLines({ lines, testID }: { lines: GradingMathLine[]; testID: string }) {
+  const theme = useSpotlightTheme();
+  return (
+    <>
+      {lines.map((line) => (
+        <View key={line.key} style={styles.receiptRow} testID={`${testID}-${line.key}`}>
+          <Text style={[theme.typography.body, styles.receiptLabel, { color: theme.colors.gray900 }]}>{line.label}</Text>
+          <Text style={[theme.typography.body, { color: theme.colors.gray900 }]}>{line.value}</Text>
+        </View>
+      ))}
+      <View style={[styles.receiptRule, { backgroundColor: theme.colors.gray200 }]} />
+    </>
+  );
+}
+
+/** Stacked receipts: the verdict's grade in full, then the 10 collapsed to its total. */
 function GradingMath({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
   const theme = useSpotlightTheme();
+  const [tenOpen, setTenOpen] = useState(false);
   const math = gradingMath(plan);
   if (!math) {
     return null;
   }
-  const positive = math.netUsd >= 0;
+  const ten = math.grade === '10' ? null : gradingMath(plan, '10');
+  const titleStyle = [theme.typography.captionMedium, { color: theme.colors.gray700 }];
   return (
     <View style={styles.section} testID={`${testID}-math`}>
       <SectionHeader size="compact" title="How we got this" />
       <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]}>
-        {math.lines.map((line) => (
-          <View key={line.key} style={styles.receiptRow} testID={`${testID}-math-${line.key}`}>
-            <Text style={[theme.typography.body, styles.receiptLabel, { color: theme.colors.gray900 }]}>{line.label}</Text>
-            <Text style={[theme.typography.body, { color: theme.colors.gray900 }]}>{line.value}</Text>
-          </View>
-        ))}
-        <View style={[styles.receiptRule, { backgroundColor: theme.colors.gray200 }]} />
-        <View style={styles.receiptRow} testID={`${testID}-math-total`}>
-          <Text style={[theme.typography.label, styles.receiptLabel, { color: theme.colors.gray900 }]}>
-            {positive ? 'You make' : 'You lose'}
-          </Text>
-          <Text style={[theme.typography.label, { color: positive ? theme.colors.green500 : theme.colors.red500 }]}>
-            {signedUsd(math.netUsd)}
-          </Text>
-        </View>
+        <Text style={titleStyle} testID={`${testID}-math-title`}>{mathTitle(plan, math.grade)}</Text>
+        <MathLines lines={math.lines} testID={`${testID}-math`} />
+        <MathTotal netUsd={math.netUsd} testID={`${testID}-math-total`} />
       </View>
+      {math.grade === '10' ? null : (
+        <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]} testID={`${testID}-math10`}>
+          <Text style={titleStyle}>{"If it's a 10"}</Text>
+          {ten ? (
+            <>
+              {tenOpen ? <MathLines lines={ten.lines} testID={`${testID}-math10`} /> : null}
+              <MathTotal netUsd={ten.netUsd} testID={`${testID}-math10-total`} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: tenOpen }}
+                onPress={() => setTenOpen((open) => !open)}
+                testID={`${testID}-math10-toggle`}
+              >
+                <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
+                  {tenOpen ? 'Hide math' : 'Show math'}
+                </Text>
+              </Pressable>
+            </>
+          ) : (
+            <Text style={[theme.typography.body, { color: theme.colors.gray600 }]} testID={`${testID}-math10-none`}>
+              {`No ${math.grader ? `${math.grader} ` : ''}10 sales yet`}
+            </Text>
+          )}
+        </View>
+      )}
     </View>
   );
 }
