@@ -186,10 +186,15 @@ class CardFavoritesReadShapeTests(_Base):
             self.assertIsNotNone(entry["dayChangeAmount"], entry["card"]["id"])
             self.assertIsNotNone(entry["sparkPoints"], entry["card"]["id"])
             self.assertTrue(entry["sinceWatchedPoints"], entry["card"]["id"])
+            # The pill's 7D / 1M change ride the same 30-day read.
+            self.assertIsInstance(entry["change7dPct"], float, entry["card"]["id"])
+            self.assertIsInstance(entry["change30dPct"], float, entry["card"]["id"])
         printing_rows = [e for e in payload["entries"] if e["watchVariant"] is not None]
         self.assertTrue(printing_rows)
         for entry in printing_rows:
             card_id = entry["card"]["id"]
+            self.assertIsInstance(entry["change7dPct"], float, card_id)
+            self.assertIsInstance(entry["change30dPct"], float, card_id)
             expected = watch_printings.latest_printing_price(self.connection, card_id, "Reverse Holofoil")
             self.assertEqual(entry["marketPrice"], round(expected["market"], 2))
 

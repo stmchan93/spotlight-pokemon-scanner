@@ -379,10 +379,9 @@ describe('WishlistScreen', () => {
     });
   });
 
-  // Since watched: the row's (wide) sparkline runs from the watch date. The
-  // since-watched change and the watched-at baseline left the row in the C4
-  // layout (owner, 2026-11-28); the old 30d `sparkPoints` never feed it.
-  it('draws the since-watched sparkline on list rows, without the change line', async () => {
+  // G2 (owner, 2026-11-28): the row chart is the 1M `sparkPoints` window,
+  // filling the middle third; the since-watched series no longer feeds it.
+  it('draws the 1M sparkline across the middle column, without the change line', async () => {
     const favorites = [
       buildFavoriteEntry({
         cardId: 'window-1',
@@ -409,8 +408,10 @@ describe('WishlistScreen', () => {
     });
     expect(screen.queryByText('+$142.00 since watched')).toBeNull();
     const sparkline = screen.getByTestId('wishlist-row-window-1-sparkline');
-    // About 3x the old 62×22 mini chart.
-    expect(StyleSheet.flatten(sparkline.props.style)).toMatchObject({ height: 40, width: 120 });
+    // Jest's 750pt window: (750 - 2×16 gutter - 2×8 gaps) / 3 = 234.
+    expect(StyleSheet.flatten(sparkline.props.style)).toMatchObject({ height: 40, width: 234 });
+    // Up 12% over the window → green, and the 1M series (not since-watched) drawn.
+    expect(screen.getByTestId('wishlist-row-window-1-pill').props.accessibilityLabel).toBe('$600.00');
     expect(screen.queryByTestId('wishlist-row-window-1-sparkline-baseline')).toBeNull();
   });
 

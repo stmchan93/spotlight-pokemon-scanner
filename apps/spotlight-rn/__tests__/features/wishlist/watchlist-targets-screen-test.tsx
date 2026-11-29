@@ -5,7 +5,12 @@ import { useRouter } from 'expo-router';
 
 import type { CardFavoriteEntry, DealAlert, DealAlertsPage, WatchTarget } from '@spotlight/api-client';
 
+import { StyleSheet } from 'react-native';
+
+import { colors } from '@spotlight/design-system';
+
 import { WishlistScreen } from '@/features/wishlist/screens/wishlist-screen';
+import { resetWatchPillModeForTests } from '@/features/wishlist/watch-pill-mode-store';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
@@ -124,10 +129,8 @@ function setup(options: { favorites?: CardFavoriteEntry[]; page?: DealAlertsPage
   return { setCardFavoriteTarget };
 }
 
-/** A rolling "$6 away" carries its words as the accessibility label. */
-function distanceText(testID: string): string {
-  const node = screen.getByTestId(testID);
-  return node.props.accessibilityLabel ?? '';
+function pillBorder(testID: string): string | undefined {
+  return StyleSheet.flatten(screen.getByTestId(testID).props.style)?.borderColor as string | undefined;
 }
 
 function targetSetEvents() {
@@ -141,6 +144,7 @@ describe('Watchlist price targets', () => {
     jest.clearAllMocks();
     // Nothing seen at target yet unless a test says so.
     mockStorage = {};
+    resetWatchPillModeForTests();
     (useRouter as jest.Mock).mockReturnValue({ back: jest.fn(), push, replace: jest.fn() });
   });
 
@@ -165,15 +169,17 @@ describe('Watchlist price targets', () => {
     expect(rows).toEqual(['wishlist-row-far', 'wishlist-row-none', 'wishlist-row-close', 'wishlist-row-hit']);
   });
 
-  it('stacks price, ring + target and the distance on the right of a row', async () => {
+  it('puts name, number · set and the target line in the card column, the price in the pill', async () => {
     setup();
 
-    await screen.findByTestId('wishlist-row-far-distance-label');
+    await screen.findByTestId('wishlist-row-far-target-label');
     expect(screen.getByTestId('wishlist-row-far-price').props.accessibilityLabel).toBe('$52.00');
-    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('🎯 $46');
-    expect(distanceText('wishlist-row-far-distance-label')).toBe('$6 away');
-    expect(distanceText('wishlist-row-close-distance-label')).toBe('$3 away');
-    expect(screen.getByTestId('wishlist-row-far-ring', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('🎯 $46 · $6 away');
+    expect(screen.getByTestId('wishlist-row-close-target-label')).toHaveTextContent('🎯 $45 · $3 away');
+    // The hit row's third line is its one-time moment on a first view.
+    expect(screen.getByTestId('wishlist-row-hit-hit-moment')).toHaveTextContent('Hit target 🎯');
+    // The ring and the "+ Target" prompt left the row (G2).
+    expect(screen.queryByTestId('wishlist-row-far-ring', { includeHiddenElements: true })).toBeNull();
     // Momentum and the cheapest listing live on the card page, not the row.
     expect(screen.queryByTestId('wishlist-row-far-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-far-listing')).toBeNull();
@@ -183,18 +189,11 @@ describe('Watchlist price targets', () => {
     expect(screen.queryByText(/NEAR MINT/)).toBeNull();
   });
 
-  it('fills the ring by closeness: partial while watching, full at target', async () => {
+  it('badges only a hit watch\'s pill with 🎯', async () => {
     setup();
-    await screen.findByTestId('wishlist-row-far');
-    const ringFill = (key: string) => screen.queryByTestId(`wishlist-row-${key}-ring-fill`, { includeHiddenElements: true });
-    // Abra: start $60 → market $52 → target $46 = 8/14 of the way.
-    const far = ringFill('far');
-    const circumference = 2 * Math.PI * 6;
-    expect(Number(far?.props.strokeDashoffset)).toBeCloseTo(circumference * (1 - 8 / 14), 3);
-    // Hit = full ring.
-    expect(Number(ringFill('hit')?.props.strokeDashoffset)).toBeCloseTo(0, 5);
-    // No start price to measure from → an empty track, no fill.
-    expect(ringFill('close')).toBeNull();
+    expect(await screen.findByTestId('wishlist-row-hit-pill-hit-badge')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-far-pill-hit-badge')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-none-pill-hit-badge')).toBeNull();
   });
 
   it('reads each row as one combined accessibility label', async () => {
@@ -206,25 +205,27 @@ describe('Watchlist price targets', () => {
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
-    await screen.findByTestId('wishlist-row-old-distance-label');
-    expect(distanceText('wishlist-row-old-distance-label')).toBe('$6 away');
+    expect(await screen.findByTestId('wishlist-row-old-target-label')).toHaveTextContent('🎯 $46 · $6 away');
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
   });
 
-  // Owner, 2026-11-28: no suggestion pills on a no-target row, only "+ Target".
-  it('a no-target row offers only "+ Target", no suggestion pills', async () => {
+  // G2 (owner, 2026-11-28): no target → no third line, no prompt, no pills.
+  it('a no-target row has no third line and no suggestion pills', async () => {
     setup();
-    expect(await screen.findByTestId('wishlist-row-none-set-target')).toHaveTextContent('+ Target');
-    expect(screen.queryByTestId('wishlist-row-none-ring', { includeHiddenElements: true })).toBeNull();
+    await screen.findByTestId('wishlist-row-none');
+    expect(screen.getByTestId('wishlist-row-none-meta')).toHaveTextContent('#4 · Base Set');
+    expect(screen.queryByTestId('wishlist-row-none-target-label')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-none-distance')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-none-set-target')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-none-suggestion-low_30d')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-none-suggestion-under_market_10')).toBeNull();
   });
 
-  it('opens the sheet from "+ Target" and reports row_prompt', async () => {
+  it('sets a first target from a long-press on a no-target row', async () => {
     const { setCardFavoriteTarget } = setup();
     await act(async () => {
-      fireEvent.press(await screen.findByTestId('wishlist-row-none-set-target'));
+      fireEvent(await screen.findByTestId('wishlist-row-none'), 'longPress');
     });
     const sheet = await screen.findByTestId('wishlist-target-sheet');
     // The sheet offers the same one-tap suggestions.
@@ -234,7 +235,7 @@ describe('Watchlist price targets', () => {
       fireEvent.press(screen.getByTestId('wishlist-target-save'));
     });
     expect(setCardFavoriteTarget).toHaveBeenCalledWith('none', 4400, { variant: null });
-    expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'row_prompt' });
+    expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'sheet' });
   });
 
   it('opens the sheet from the distance and saves a sheet suggestion in one tap', async () => {
@@ -284,11 +285,11 @@ describe('Watchlist price targets', () => {
         }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-listing-distance-label')).toHaveTextContent('Listing at target');
+    expect(await screen.findByTestId('wishlist-row-listing-target-label')).toHaveTextContent('🎯 Listing at target');
     expect(screen.queryByTestId('wishlist-row-listing-listing')).toBeNull();
   });
 
-  it('draws the target dashed across the wide row sparkline, kept in frame', async () => {
+  it('draws the target dashed across the 1M chart, kept in frame', async () => {
     setup({
       favorites: [favorite({
         cardId: 'spark',
@@ -296,7 +297,7 @@ describe('Watchlist price targets', () => {
         favoritedAt: '2026-01-01T00:00:00.000Z',
         marketPrice: 52,
         sinceAddedBaselinePrice: 60,
-        sinceWatchedPoints: [60, 56, 52],
+        sparkPoints: [60, 56, 52],
         targetPriceCents: 4000,
       })],
     });
@@ -304,7 +305,8 @@ describe('Watchlist price targets', () => {
     // Dashed, in the target-line token; $40 is under every point, so the range
     // stretches to keep it at the bottom inset of the 40pt chart.
     expect(reference.props.strokeDasharray).toEqual(['3', '2']);
-    expect(reference.props.d).toBe('M 0 38 L 120 38');
+    // The chart fills its third: (750 - 32 - 16) / 3 = 234 in Jest's window.
+    expect(reference.props.d).toBe('M 0 38 L 234 38');
     // The watched-at baseline left the row with the since-watched change.
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-baseline')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-target')).toBeNull();
@@ -316,7 +318,7 @@ describe('Watchlist price targets', () => {
         cardId: 'plain',
         name: 'Mew',
         favoritedAt: '2026-01-01T00:00:00.000Z',
-        sinceWatchedPoints: [60, 56, 52],
+        sparkPoints: [60, 56, 52],
       })],
     });
     expect(await screen.findByTestId('wishlist-row-plain-sparkline')).toBeTruthy();
@@ -361,13 +363,12 @@ describe('Watchlist price targets', () => {
     expect(screen.queryByTestId('wishlist-row-none-accent')).toBeNull();
   });
 
-  it('rolls the row price and the distance amount', async () => {
+  it('rolls the pill price', async () => {
     setup();
     // RollingNumber: one accessible element labelled with the value, digit strips inside.
     const price = await screen.findByTestId('wishlist-row-far-price');
     expect(price.props.accessibilityLabel).toBe('$52.00');
     expect(screen.getByTestId('wishlist-row-far-price-d0', { includeHiddenElements: true })).toBeTruthy();
-    expect(screen.getByTestId('wishlist-row-far-distance-amount').props.accessibilityLabel).toBe('$6');
   });
 
   describe('the one-time "Hit target" moment', () => {
@@ -408,7 +409,10 @@ describe('Watchlist price targets', () => {
         target: target({ state: 'far' }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-unpriced-distance-label')).toHaveTextContent('No price yet');
+    expect(await screen.findByTestId('wishlist-row-unpriced-target-label')).toHaveTextContent('🎯 $40 · No price yet');
+    // No price → a neutral gray pill with a dash.
+    expect(screen.getByTestId('wishlist-row-unpriced-price')).toHaveTextContent('—');
+    expect(pillBorder('wishlist-row-unpriced-pill')).toBe(colors.gray500);
   });
 
   it('renders a LISTING target_hit deal as "At your $40 target", not a % off', async () => {
@@ -440,5 +444,132 @@ describe('Watchlist price targets', () => {
     expect(screen.queryByTestId('wishlist-deal-discount-target-1')).toBeNull();
     expect(screen.getByTestId('wishlist-deal-watch-price-target-1')).toHaveTextContent('Market Price: $39.00');
     expect(screen.getByTestId('wishlist-deal-list-price-target-1')).toHaveTextContent('List Price: $38.00');
+  });
+  describe('G2 columns + G3 header (Robinhood)', () => {
+    const CHANGES: CardFavoriteEntry[] = [
+      favorite({
+        cardId: 'up',
+        name: 'Abra',
+        marketPrice: 52,
+        targetPriceCents: 4600,
+        sparkPoints: [48, 50, 52],
+        change7dPct: -1.5,
+        change30dPct: 8.33,
+      }),
+      favorite({ cardId: 'down', name: 'Zubat', marketPrice: 39, targetPriceCents: 4000, sparkPoints: [45, 41, 39], change30dPct: -13.33 }),
+      favorite({ cardId: 'flat', name: 'Bulbasaur', marketPrice: 10 }),
+    ];
+    const MODE_KEY = '@spotlight/watchlist/pill-mode/anonymous';
+
+    it('splits a row into three equal columns', async () => {
+      setup({ favorites: CHANGES });
+      await screen.findByTestId('wishlist-row-up');
+      for (const column of ['card', 'chart', 'pill']) {
+        expect(StyleSheet.flatten(screen.getByTestId(`wishlist-row-up-col-${column}`).props.style))
+          .toMatchObject({ flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 0 });
+      }
+    });
+
+    it('labels the columns CARD · 1M CHART · PRICE', async () => {
+      setup({ favorites: CHANGES });
+      expect(await screen.findByTestId('wishlist-column-header-card')).toHaveTextContent('CARD');
+      expect(screen.getByTestId('wishlist-column-header-chart')).toHaveTextContent('1M CHART');
+      expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('PRICE');
+    });
+
+    it('colours the pill by the 1M change: green up, red down, gray unknown', async () => {
+      setup({ favorites: CHANGES });
+      await screen.findByTestId('wishlist-row-up-pill');
+      expect(pillBorder('wishlist-row-up-pill')).toBe(colors.green500);
+      expect(pillBorder('wishlist-row-down-pill')).toBe(colors.red500);
+      expect(pillBorder('wishlist-row-flat-pill')).toBe(colors.gray500);
+      // The chart line takes the same window's colour.
+      // Chart lines, in row order: Zubat (hit, down) then Abra (up); Bulbasaur has no chart.
+      const lines = screen.UNSAFE_getAllByProps({ strokeWidth: 1.5 })
+        .map((node) => node.props.stroke)
+        .filter((stroke) => typeof stroke === 'string');
+      expect(lines).toEqual([colors.red500, colors.green500]);
+    });
+
+    it('speaks the 1M change in the row label', async () => {
+      setup({ favorites: CHANGES });
+      expect((await screen.findByTestId('wishlist-row-up')).props.accessibilityLabel)
+        .toBe('Abra, #4 · Base Set, $52.00, 1M +8.33%, target $46, $6 away');
+    });
+
+    it('tapping any pill flips every row: price → 7D % → 1M % → to target → price', async () => {
+      setup({ favorites: CHANGES });
+      await screen.findByTestId('wishlist-row-up-pill');
+      const press = async (id: string) => {
+        await act(async () => {
+          fireEvent.press(screen.getByTestId(id));
+        });
+      };
+
+      await press('wishlist-row-down-pill');
+      expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('7D %');
+      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent('−1.50%');
+      expect(pillBorder('wishlist-row-up-pill')).toBe(colors.red500);
+      // No 7D history → a gray dash.
+      expect(screen.getByTestId('wishlist-row-down-pill-text')).toHaveTextContent('—');
+
+      await press('wishlist-row-up-pill');
+      expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('1M %');
+      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent('+8.33%');
+      expect(screen.getByTestId('wishlist-row-down-pill-text')).toHaveTextContent('−13.33%');
+
+      await press('wishlist-row-flat-pill');
+      expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('TO TARGET');
+      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent('−$6 🎯');
+      expect(screen.getByTestId('wishlist-row-down-pill-text')).toHaveTextContent('🎯 Hit');
+      expect(screen.getByTestId('wishlist-row-flat-pill-text')).toHaveTextContent('—');
+
+      await press('wishlist-row-up-pill');
+      expect(screen.getByTestId('wishlist-row-up-price').props.accessibilityLabel).toBe('$52.00');
+    });
+
+    it('picks a mode from the header menu and keeps it on device for this owner', async () => {
+      setup({ favorites: CHANGES });
+      await act(async () => {
+        fireEvent.press(await screen.findByTestId('wishlist-column-header-mode'));
+      });
+      expect(screen.getByTestId('wishlist-pill-mode-menu-price').props.accessibilityState).toEqual({ selected: true });
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-pill-mode-menu-change7d'));
+      });
+      await waitFor(() => expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('7D %'));
+      expect(mockStorage[MODE_KEY]).toBe('change7d');
+
+      // Next session for the same owner: read back from storage.
+      screen.unmount();
+      resetWatchPillModeForTests();
+      setup({ favorites: CHANGES });
+      await waitFor(() => expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('7D %'));
+    });
+
+    it('ignores another owner\'s saved mode', async () => {
+      mockStorage['@spotlight/watchlist/pill-mode/someone-else'] = 'change30d';
+      setup({ favorites: CHANGES });
+      await screen.findByTestId('wishlist-row-up');
+      await act(async () => {});
+      expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('PRICE');
+    });
+
+    it('"To target" from the menu drops an A-Z sort: closest to target first', async () => {
+      setup();
+      await screen.findByTestId('wishlist-row-hit');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-filter-az'));
+      });
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-column-header-mode'));
+      });
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-pill-mode-menu-toTarget'));
+      });
+      await waitFor(() => expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('TO TARGET'));
+      const order = screen.getAllByTestId(/^wishlist-row-(hit|close|far|none)$/).map((node) => node.props.testID);
+      expect(order).toEqual(['wishlist-row-hit', 'wishlist-row-close', 'wishlist-row-far', 'wishlist-row-none']);
+    });
   });
 });

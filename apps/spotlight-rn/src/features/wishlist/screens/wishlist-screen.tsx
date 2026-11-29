@@ -70,6 +70,9 @@ import {
 } from '@/features/wishlist/components/target-price-sheet';
 import { WatchlistSwipeRow } from '@/features/wishlist/components/watchlist-swipe-row';
 import { WatchlistRow } from '@/features/wishlist/components/watchlist-row';
+import { WatchlistColumnHeader } from '@/features/wishlist/components/watchlist-column-header';
+import { nextWatchPillMode, watchChartPoints, type WatchPillMode } from '@/features/wishlist/watch-change';
+import { useWatchPillMode } from '@/features/wishlist/watch-pill-mode-store';
 import { buildDealShareMessage, isDealAlertLive } from '@/features/wishlist/deal-radar';
 import {
   TARGET_STATE_ORDER,
@@ -247,6 +250,20 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<WishlistFilterKey>('all');
+  // What every row's price pill shows; persisted per owner.
+  const [pillMode, setPillMode] = useWatchPillMode();
+  // Robinhood tap-to-flip: any pill cycles the mode for all rows.
+  const handleCyclePillMode = useCallback(() => {
+    setPillMode(nextWatchPillMode(pillMode));
+  }, [pillMode, setPillMode]);
+  // Picking "To target" from the menu also drops an explicit A-Z / Price sort,
+  // so the list reads closest-to-target first (the default order).
+  const handleSelectPillMode = useCallback((mode: WatchPillMode) => {
+    if (mode === 'toTarget' && isSortFilterKey(activeFilter)) {
+      setActiveFilter('all');
+    }
+    setPillMode(mode);
+  }, [activeFilter, setPillMode]);
   // Bulk multi-select "edit mode" (mirrors the Collection screen). While active
   // the FAB is hidden, tapping a card toggles selection instead of opening it,
   // and the bottom edit bar drives un-favorite in bulk. (It used to hide the
@@ -772,12 +789,25 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         editMode={editMode}
         entry={entry}
         hitMoment={hitMoments.has(entry.watchKey)}
+        onCyclePillMode={handleCyclePillMode}
         onPress={handlePressEntry}
+        pillMode={pillMode}
         selected={editMode && selectedIds.has(entry.watchKey)}
         targetActions={targetActions}
       />
     </WatchRowActions>
-  ), [editMode, handlePressEntry, handleRemoveEntry, hitMoments, openTargetSheet, selectedIds, targetActions, targetsByKey]);
+  ), [
+    editMode,
+    handleCyclePillMode,
+    handlePressEntry,
+    handleRemoveEntry,
+    hitMoments,
+    openTargetSheet,
+    pillMode,
+    selectedIds,
+    targetActions,
+    targetsByKey,
+  ]);
 
   const renderItem = useCallback(
     ({ item }: { item: WishlistRow }) => renderWatchRow(item.entry),
@@ -901,8 +931,12 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         />
       ) : null}
 
-
       <View style={styles.listTopSpacer} />
+
+      {/* G3: CARD · 1M CHART · [PRICE ▾], over the rows' three columns. */}
+      {hasContent ? (
+        <WatchlistColumnHeader mode={pillMode} onSelectMode={handleSelectPillMode} />
+      ) : null}
     </View>
   );
 
@@ -1129,7 +1163,9 @@ type WishlistListRowProps = {
   entry: CardFavoriteEntry;
   /** The one-time "Hit target" moment: badge + green tint while it lasts. */
   hitMoment?: boolean;
+  onCyclePillMode: () => void;
   onPress: (entry: CardFavoriteEntry) => void;
+  pillMode: WatchPillMode;
   selected?: boolean;
   targetActions: TargetActions;
 };
@@ -1138,23 +1174,27 @@ function WishlistListRow({
   editMode = false,
   entry,
   hitMoment = false,
+  onCyclePillMode,
   onPress,
+  pillMode,
   selected = false,
   targetActions,
 }: WishlistListRowProps) {
   const target = targetFor(targetActions, entry);
-  // The sparkline is the paid "since watched" trend: a target never forces it on.
-  const showSparkline = WATCHLIST_TREND_ACCESS === 'full' && hasWatchTrend(entry);
+  // The 1M chart rides the trend paywall switch: a target never forces it on.
+  const sparkPoints = WATCHLIST_TREND_ACCESS === 'full' ? watchChartPoints(entry) : null;
 
   return (
     <WatchlistRow
       editMode={editMode}
       entry={entry}
       hitMoment={hitMoment}
+      onCyclePillMode={onCyclePillMode}
       onEditTarget={(origin) => targetActions.onEditTarget(entry, origin)}
       onPress={() => onPress(entry)}
+      pillMode={pillMode}
       selected={editMode && selected}
-      sparkPoints={showSparkline ? entry.sinceWatchedPoints ?? null : null}
+      sparkPoints={sparkPoints}
       target={target}
       testID={`wishlist-row-${rowTestKey(entry)}`}
     />

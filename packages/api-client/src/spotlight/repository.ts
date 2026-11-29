@@ -4359,6 +4359,40 @@ function applyMockSearchPriceFilters(
   return kept;
 }
 
+/**
+ * The mock's 30-day watch series: deterministic per watch (a gentle climb or
+ * slide into today's price, by key hash) so the Watchlist chart, pill colours
+ * and 7D / 1M modes all have something to show offline.
+ */
+function mockWatchWindowFields(
+  watchKey: string,
+  price: number | null,
+): Pick<CardFavoriteEntry, 'sparkPoints' | 'sparkTrendPct' | 'change7dPct' | 'change30dPct'> {
+  if (price === null || !(price > 0)) {
+    return { sparkPoints: null, sparkTrendPct: null, change7dPct: null, change30dPct: null };
+  }
+  let hash = 0;
+  for (let index = 0; index < watchKey.length; index += 1) {
+    hash = (hash * 31 + watchKey.charCodeAt(index)) | 0;
+  }
+  const direction = Math.abs(hash) % 2 === 0 ? 1 : -1;
+  const steps = 20;
+  const points = Array.from({ length: steps }, (_, index) => {
+    const remaining = 1 - index / (steps - 1);
+    const wobble = index === steps - 1 ? 0 : Math.sin(index + hash) * 0.015;
+    return Number((price * (1 - direction * 0.08 * remaining + wobble)).toFixed(2));
+  });
+  const pct = (from: number) => Number((((price - from) / from) * 100).toFixed(2));
+  // 7 of 30 days ≈ the last 5 of 20 points.
+  const weekBase = points[steps - 1 - 5];
+  return {
+    sparkPoints: points,
+    sparkTrendPct: pct(points[0]),
+    change7dPct: pct(weekBase),
+    change30dPct: pct(points[0]),
+  };
+}
+
 export class MockSpotlightRepository implements SpotlightRepository {
   private inventoryEntries = seedMockInventoryEntries();
   private createdCollections: Collection[] = [];
@@ -5663,6 +5697,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
         slabContext: ownedEntry?.slabContext ?? null,
         dayChangeAmount: ownedEntry?.dayChangeAmount ?? null,
         dayChangePercent: ownedEntry?.dayChangePercent ?? null,
+        ...mockWatchWindowFields(watchKey, printingPrice ?? detail.marketPrice ?? null),
         targetPriceCents: this.favoriteTargetCents.get(watchKey)?.cents ?? null,
       });
     }
@@ -8752,6 +8787,8 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           sparkTrendPct: normalizeNumber(entry.sparkTrendPct) ?? null,
           sinceWatchedPoints: normalizeSparkPoints(entry.sinceWatchedPoints),
           sinceAddedBaselinePrice: normalizeNumber(entry.sinceAddedBaselinePrice) ?? null,
+          change7dPct: normalizeNumber(entry.change7dPct) ?? null,
+          change30dPct: normalizeNumber(entry.change30dPct) ?? null,
           // USD CENTS (the rest of this row is dollars). null = no target set.
           targetPriceCents: normalizeCentsOrNull(entry.targetPriceCents),
           // Absent on older servers; the row derives what it can client-side.

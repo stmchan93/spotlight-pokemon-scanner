@@ -1,25 +1,38 @@
-import { memo } from 'react';
-import { Image, Pressable, StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
+import { memo, useState } from 'react';
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type AccessibilityActionEvent,
+  type LayoutChangeEvent,
+} from 'react-native';
 
 import type { CardFavoriteEntry } from '@spotlight/api-client';
 import {
   AppText,
   PriceSparkline,
-  RollingNumber,
+  SLAB_FRAME_ASPECT,
   SelectionCheckCircle,
   SlabFrame,
-  TargetProgressRing,
-  TargetStatePill,
   borderWidths,
   layout,
   radii,
   spacing,
-  targetStatePalette,
-  textStyles,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
 import { getCardImageUrl } from '@/lib/card-images';
+import { WatchPricePill } from '@/features/wishlist/components/watch-price-pill';
+import {
+  formatChangePct,
+  watchPillContent,
+  watchShownPrice,
+  watchTargetLine,
+  watchWindowChangePct,
+  type WatchPillMode,
+} from '@/features/wishlist/watch-change';
 import {
   formatTargetUsd,
   targetDistanceLabel,
@@ -27,24 +40,27 @@ import {
 } from '@/features/wishlist/watch-target';
 
 /*
-  One Watchlist row, Robinhood-style ("C4", owner 2026-11-28):
+  One Watchlist row, Robinhood-style ("G2", owner 2026-11-28): three equal
+  columns, each a third of the content width.
 
-    [thumb] name / #number / set  [ big sparkline + dashed target ]  price
-                                                                     ◔ 🎯 $40
-                                                                     $9 away
+    [thumb] name           ╱╲  ╱‾╲      ┌─────────┐
+            #111 · set    ╱‾  ╲╱  ╲_    │ $37.54  │
+            🎯 $40 · $9 away · · · ·    └─────────┘
 
-  No target → price, then "+ Target". Printing, condition, the since-watched
-  change, momentum and the listing pill live on the card page, not here.
+  The third line (and the dashed target line on the chart) only with a target.
 */
 
 export const HIT_MOMENT_LABEL = 'Hit target 🎯';
 
-// ~3x the old 62×22 mini chart. Fixed, so the name and set flex around it.
-const SPARK_WIDTH = 120;
+/** Gap between the three columns (the header uses it too, so labels align). */
+export const WATCHLIST_COLUMN_GAP = spacing.xxs;
+
 const SPARK_HEIGHT = 40;
-const RING_SIZE = 14;
-const SLAB_THUMBNAIL_WIDTH = 50;
-const SLAB_THUMBNAIL_HEIGHT = 80;
+const THUMB_WIDTH = 36;
+const THUMB_HEIGHT = 50;
+// Same height as a raw thumb; the case is narrower.
+const SLAB_THUMB_WIDTH = Math.round(THUMB_HEIGHT * SLAB_FRAME_ASPECT);
+const SELECT_SIZE = 24;
 
 export type WatchlistRowProps = {
   entry: CardFavoriteEntry;
@@ -53,22 +69,16 @@ export type WatchlistRowProps = {
   hitMoment?: boolean;
   editMode?: boolean;
   selected?: boolean;
-  /** The since-watched series; null → no chart (new watch, or trend gated off). */
+  /** The 1M series; null → no chart. */
   sparkPoints: number[] | null;
+  /** What the price pill shows; tapping it calls `onCyclePillMode`. */
+  pillMode?: WatchPillMode;
+  onCyclePillMode?: () => void;
   onPress: () => void;
-  /** origin `row_prompt` from "+ Target", `sheet` from long-press / the target block. */
+  /** origin `row_prompt` for a first target, `sheet` to edit one. */
   onEditTarget: (origin: 'row_prompt' | 'sheet') => void;
   testID: string;
 };
-
-function formatPrice(amount: number, currencyCode: string): string {
-  return new Intl.NumberFormat('en-US', {
-    currency: currencyCode,
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-    style: 'currency',
-  }).format(amount);
-}
 
 function metaLine(entry: CardFavoriteEntry): string {
   return [entry.cardNumber?.trim(), entry.setName?.trim()].filter(Boolean).join(' · ');
@@ -81,38 +91,47 @@ function WatchlistRowInner({
   editMode = false,
   selected = false,
   sparkPoints,
+  pillMode = 'price',
+  onCyclePillMode,
   onPress,
   onEditTarget,
   testID,
 }: WatchlistRowProps) {
   const theme = useSpotlightTheme();
+  const window = useWindowDimensions();
 
-  const currencyCode = entry.currencyCode ?? 'USD';
-  // A withheld (stale / untrusted) price shows "—".
-  const price = !entry.priceStatus && typeof entry.marketPrice === 'number' && Number.isFinite(entry.marketPrice)
-    ? entry.marketPrice
-    : null;
-  const priceLabel = price !== null ? formatPrice(price, currencyCode) : '—';
+  // Until the chart column lays out, its width is the row's third.
+  const leading = editMode ? SELECT_SIZE + WATCHLIST_COLUMN_GAP : 0;
+  const estimatedColumn = Math.max(
+    0,
+    (window.width - layout.pageGutter * 2 - leading - WATCHLIST_COLUMN_GAP * 2) / 3,
+  );
+  const [measuredChartWidth, setMeasuredChartWidth] = useState<number | null>(null);
+  const chartWidth = Math.floor(measuredChartWidth ?? estimatedColumn);
+  const handleChartLayout = (event: LayoutChangeEvent) => {
+    const next = event.nativeEvent.layout.width;
+    setMeasuredChartWidth((previous) => (previous === next ? previous : next));
+  };
+
   const hasTarget = target.state !== 'none' && target.targetUsd !== null;
-  const palette = targetStatePalette(theme.colors, target.state === 'none' ? 'far' : target.state);
-  const distance = targetDistanceLabel(target, { withPercent: false });
-  // The dollar amount rolls when a refresh moves it; "away" stays put.
-  const rollingAway = (target.state === 'close' || target.state === 'far')
-    && target.distanceUsd !== null && target.distanceUsd > 0
-    ? formatTargetUsd(target.distanceUsd)
-    : null;
+  const isHit = target.state === 'hit';
+  const pill = watchPillContent(pillMode, entry, target);
+  const windowPct = watchWindowChangePct(entry);
+  const targetLine = watchTargetLine(target);
   const targetText = target.targetUsd !== null ? formatTargetUsd(target.targetUsd) : null;
-  const ringFraction = target.state === 'hit' ? 1 : target.fraction ?? 0;
-  const showSpark = Array.isArray(sparkPoints) && sparkPoints.length >= 2;
+  const distance = targetDistanceLabel(target, { withPercent: false });
+  const showSpark = Array.isArray(sparkPoints) && sparkPoints.length >= 2 && chartWidth > 0;
   const meta = metaLine(entry);
   const grader = (entry.slabContext?.grader ?? '').trim();
   const imageUrl = getCardImageUrl(entry, 'small');
+  // The price is always spoken; another pill mode is spoken after it.
+  const priceSpoken = pillMode === 'price' ? pill.accessibilityLabel : watchPillContent('price', entry, target).accessibilityLabel;
 
   const accent = editMode
     ? null
     : hitMoment
       ? { color: theme.colors.targetHit, tint: theme.colors.targetHitSurface }
-      : target.state === 'hit'
+      : isHit
         ? { color: theme.colors.targetHit, tint: null }
         : target.state === 'close'
           ? { color: theme.colors.targetClose, tint: null }
@@ -121,7 +140,9 @@ function WatchlistRowInner({
   const accessibilityLabel = [
     entry.name,
     meta,
-    priceLabel === '—' ? 'No price' : priceLabel,
+    priceSpoken,
+    pillMode !== 'price' ? pill.accessibilityLabel : null,
+    windowPct !== null ? `1M ${formatChangePct(windowPct)}` : null,
     hasTarget && targetText ? `target ${targetText}` : 'no target',
     hasTarget ? distance : null,
     hitMoment ? 'Hit target' : null,
@@ -136,6 +157,16 @@ function WatchlistRowInner({
     }
   };
 
+  const image = imageUrl ? (
+    <Image
+      accessibilityIgnoresInvertColors
+      resizeMode="cover"
+      source={{ uri: imageUrl }}
+      style={StyleSheet.absoluteFill}
+      testID={`${testID}-image`}
+    />
+  ) : null;
+
   const thumbnail = grader ? (
     <View style={styles.slabThumbnail} testID={`${testID}-thumbnail`}>
       <SlabFrame
@@ -147,32 +178,14 @@ function WatchlistRowInner({
         testID={`${testID}-slab-frame`}
         title={entry.name}
       >
-        {imageUrl ? (
-          <Image
-            accessibilityIgnoresInvertColors
-            resizeMode="cover"
-            source={{ uri: imageUrl }}
-            style={StyleSheet.absoluteFill}
-            testID={`${testID}-image`}
-          />
-        ) : (
-          <View style={[styles.placeholder, { backgroundColor: theme.colors.field }]} />
-        )}
+        {image ?? <View style={[styles.placeholder, { backgroundColor: theme.colors.field }]} />}
       </SlabFrame>
     </View>
   ) : (
     <View style={[styles.thumbnail, { backgroundColor: theme.colors.field }]} testID={`${testID}-thumbnail`}>
-      {imageUrl ? (
-        <Image
-          accessibilityIgnoresInvertColors
-          resizeMode="cover"
-          source={{ uri: imageUrl }}
-          style={StyleSheet.absoluteFill}
-          testID={`${testID}-image`}
-        />
-      ) : (
+      {image ?? (
         <View style={styles.placeholder}>
-          <AppText color="textSecondary" variant="micro">CARD</AppText>
+          <AppText color="textSecondary" variant="captionTiny">CARD</AppText>
         </View>
       )}
     </View>
@@ -209,25 +222,53 @@ function WatchlistRowInner({
 
       {editMode ? (
         <View style={styles.selectLeading} testID={`${testID}-select`}>
-          <SelectionCheckCircle selected={selected} />
+          <SelectionCheckCircle selected={selected} size={SELECT_SIZE} />
         </View>
       ) : null}
 
-      {thumbnail}
-
-      {/* Name truncates first; the set gives way before the price ever does. */}
-      <View style={styles.copy}>
-        <AppText color="gray900" numberOfLines={1} variant="titleSmall">
-          {entry.name}
-        </AppText>
-        {meta ? (
-          <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="caption">
-            {meta}
+      {/* Column 1: thumb + name / number · set / target. */}
+      <View style={[styles.column, styles.cardColumn]} testID={`${testID}-col-card`}>
+        {thumbnail}
+        <View style={styles.copy}>
+          <AppText color="gray900" numberOfLines={1} testID={`${testID}-name`} variant="labelStrong">
+            {entry.name}
           </AppText>
-        ) : null}
+          {meta ? (
+            <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="overline">
+              {meta}
+            </AppText>
+          ) : null}
+          {hitMoment ? (
+            <AppText
+              color="targetHit"
+              numberOfLines={1}
+              testID={`${testID}-hit-moment`}
+              variant="overlineMedium"
+            >
+              {HIT_MOMENT_LABEL}
+            </AppText>
+          ) : targetLine ? (
+            <Pressable
+              disabled={editMode}
+              hitSlop={8}
+              onPress={() => onEditTarget('sheet')}
+              testID={`${testID}-distance`}
+            >
+              <AppText
+                color={isHit ? 'targetHit' : 'gray600'}
+                numberOfLines={1}
+                testID={`${testID}-target-label`}
+                variant={isHit ? 'overlineMedium' : 'overline'}
+              >
+                {targetLine}
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
 
-      <View style={styles.chart}>
+      {/* Column 2: the 1M chart, with the target dashed across it. */}
+      <View onLayout={handleChartLayout} style={[styles.column, styles.chartColumn]} testID={`${testID}-col-chart`}>
         {showSpark ? (
           <PriceSparkline
             height={SPARK_HEIGHT}
@@ -236,74 +277,29 @@ function WatchlistRowInner({
               ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine }
               : null}
             testID={`${testID}-sparkline`}
-            trendPct={entry.sinceAddedChangePercent ?? null}
-            width={SPARK_WIDTH}
+            trendPct={windowPct}
+            width={chartWidth}
           />
         ) : null}
       </View>
 
-      <View pointerEvents={editMode ? 'none' : 'box-none'} style={styles.right}>
-        {price !== null ? (
-          <RollingNumber
-            style={[styles.price, { color: theme.colors.gray900 }]}
-            testID={`${testID}-price`}
-            value={priceLabel}
-          />
-        ) : (
-          <AppText color="gray500" numberOfLines={1} style={styles.price} testID={`${testID}-price`}>
-            {priceLabel}
-          </AppText>
-        )}
-
-        {hasTarget ? (
-          <Pressable
-            hitSlop={8}
-            onPress={() => onEditTarget('sheet')}
-            style={styles.targetBlock}
-            testID={`${testID}-distance`}
-          >
-            <View style={styles.targetLine}>
-              <TargetProgressRing
-                fraction={ringFraction}
-                size={RING_SIZE}
-                state={target.state === 'none' ? 'far' : target.state}
-                testID={`${testID}-ring`}
-              />
-              <AppText color="gray600" numberOfLines={1} testID={`${testID}-target-label`} variant="caption">
-                {`🎯 ${targetText}`}
-              </AppText>
-            </View>
-            {hitMoment ? (
-              <TargetStatePill label={HIT_MOMENT_LABEL} state="hit" testID={`${testID}-hit-moment`} />
-            ) : rollingAway ? (
-              <View accessibilityLabel={distance ?? undefined} style={styles.awayLine} testID={`${testID}-distance-label`}>
-                <RollingNumber
-                  style={[textStyles.caption, { color: palette.text }]}
-                  testID={`${testID}-distance-amount`}
-                  value={rollingAway}
-                />
-                <AppText style={{ color: palette.text }} variant="caption">{' away'}</AppText>
-              </View>
-            ) : (
-              <AppText
-                numberOfLines={1}
-                style={{ color: palette.text }}
-                testID={`${testID}-distance-label`}
-                variant={target.state === 'hit' ? 'captionMedium' : 'caption'}
-              >
-                {distance}
-              </AppText>
-            )}
-          </Pressable>
-        ) : (
-          <Pressable
-            hitSlop={8}
-            onPress={() => onEditTarget('row_prompt')}
-            testID={`${testID}-set-target`}
-          >
-            <AppText color="brandStrong" numberOfLines={1} variant="captionMedium">+ Target</AppText>
-          </Pressable>
-        )}
+      {/* Column 3: the outlined pill; tap flips every row's mode. */}
+      <View
+        pointerEvents={editMode ? 'none' : 'box-none'}
+        style={[styles.column, styles.pillColumn]}
+        testID={`${testID}-col-pill`}
+      >
+        <WatchPricePill
+          accessibilityLabel={pill.accessibilityLabel}
+          disabled={editMode}
+          hitBadge={isHit}
+          onPress={onCyclePillMode}
+          rolling={pillMode === 'price' && watchShownPrice(entry) !== null}
+          testID={`${testID}-pill`}
+          text={pill.text}
+          textTestID={pillMode === 'price' ? `${testID}-price` : `${testID}-pill-text`}
+          tone={pill.tone}
+        />
       </View>
     </Pressable>
   );
@@ -316,48 +312,47 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: radii.pill,
     borderCurve: 'continuous',
     borderTopRightRadius: radii.pill,
-    bottom: spacing.xs,
+    bottom: spacing.xxxs,
     left: 0,
     position: 'absolute',
-    top: spacing.xs,
+    top: spacing.xxxs,
     width: borderWidths.accentRule,
   },
-  awayLine: {
+  cardColumn: {
     alignItems: 'center',
     flexDirection: 'row',
+    gap: spacing.xxs,
   },
-  chart: {
-    flexShrink: 0,
+  chartColumn: {
     height: SPARK_HEIGHT,
     justifyContent: 'center',
-    width: SPARK_WIDTH,
   },
-  copy: {
+  // Three equal thirds: same basis, same grow, none can push the others.
+  column: {
     flexBasis: 0,
     flexGrow: 1,
     flexShrink: 1,
-    gap: spacing.xxxs,
     minWidth: 0,
+  },
+  copy: {
+    flex: 1,
+    gap: spacing.xxxs / 2,
+    minWidth: 0,
+  },
+  pillColumn: {
+    alignItems: 'stretch',
+    justifyContent: 'center',
   },
   placeholder: {
     alignItems: 'center',
     flex: 1,
     justifyContent: 'center',
   },
-  price: {
-    ...textStyles.feedRowTitle,
-    textAlign: 'right',
-  },
-  right: {
-    alignItems: 'flex-end',
-    flexShrink: 0,
-    gap: spacing.xxxs,
-  },
   row: {
     alignItems: 'center',
     borderBottomWidth: borderWidths.containerRule,
     flexDirection: 'row',
-    gap: spacing.xxs,
+    gap: WATCHLIST_COLUMN_GAP,
     paddingHorizontal: layout.pageGutter,
     paddingVertical: spacing.xs,
   },
@@ -366,24 +361,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   slabThumbnail: {
-    height: SLAB_THUMBNAIL_HEIGHT,
+    height: THUMB_HEIGHT,
     position: 'relative',
-    width: SLAB_THUMBNAIL_WIDTH,
-  },
-  targetBlock: {
-    alignItems: 'flex-end',
-    gap: spacing.xxxs,
-  },
-  targetLine: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxxs,
+    width: SLAB_THUMB_WIDTH,
   },
   thumbnail: {
     borderCurve: 'continuous',
     borderRadius: layout.inventoryArtRadiusRaw,
-    height: layout.rowThumbnailHeight,
+    height: THUMB_HEIGHT,
     overflow: 'hidden',
-    width: layout.rowThumbnailWidth,
+    width: THUMB_WIDTH,
   },
 });

@@ -79,6 +79,11 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     sinceAddedChangeAmount: -140.5,
     sinceAddedChangePercent: -11.33,
     sinceWatchedPoints: [1240.5, 1225, 1210, 1180.25, 1165, 1150, 1120, 1100],
+    // 1M chart: sliding toward the $1,050 target.
+    sparkPoints: [1210, 1205, 1198, 1201, 1185, 1172, 1180, 1166, 1150, 1158, 1141, 1132, 1125, 1130, 1118, 1110, 1112, 1104, 1098, 1100],
+    sparkTrendPct: -9.09,
+    change7dPct: -1.52,
+    change30dPct: -9.09,
     // Close: within 10% of the target, moving toward it.
     targetPriceCents: 105000,
     target: {
@@ -100,6 +105,11 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     sinceAddedChangeAmount: 1.9,
     sinceAddedChangePercent: 18.1,
     sinceWatchedPoints: [10.5, 10.2, 9.9, 10.4, 11.1, 11.6, 12.0, 12.4],
+    // 1M chart: climbing away from the $9 target.
+    sparkPoints: [10.1, 10.0, 10.3, 10.2, 10.6, 10.5, 10.9, 11.2, 11.0, 11.4, 11.6, 11.5, 11.9, 12.1, 11.8, 12.0, 12.3, 12.2, 12.5, 12.4],
+    sparkTrendPct: 22.77,
+    change7dPct: 3.33,
+    change30dPct: 22.77,
     // Far: moving away, with a live listing to tap.
     targetPriceCents: 900,
     target: {
@@ -124,6 +134,11 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     sinceAddedChangeAmount: 0.34,
     sinceAddedChangePercent: 0.91,
     sinceWatchedPoints: [37.2, 36.8, 37.9, 36.9, 37.3, 37.1, 37.54],
+    // 1M chart: dipped under the $40 target and stayed.
+    sparkPoints: [42.1, 41.8, 41.9, 41.2, 40.6, 40.9, 40.1, 39.6, 39.2, 38.8, 39.1, 38.4, 38.0, 37.7, 38.1, 37.6, 37.2, 37.4, 37.3, 37.54],
+    sparkTrendPct: -10.83,
+    change7dPct: 0.92,
+    change30dPct: -10.83,
     // Hit by the market price.
     targetPriceCents: 4000,
     target: {
@@ -140,6 +155,11 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
   // No target: the "Set a target" prompt with one-tap suggestions.
   'xyp-111|Reverse Holofoil': {
     marketPrice: 4.2,
+    // 1M chart, no target: no dashed line, no third line.
+    sparkPoints: [3.9, 3.95, 3.92, 4.0, 4.05, 3.98, 4.1, 4.08, 4.12, 4.05, 4.15, 4.1, 4.18, 4.22, 4.16, 4.2, 4.25, 4.19, 4.22, 4.2],
+    sparkTrendPct: 7.69,
+    change7dPct: -1.18,
+    change30dPct: 7.69,
     targetPriceCents: null,
     target: {
       state: 'none',

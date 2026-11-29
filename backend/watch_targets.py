@@ -25,7 +25,7 @@ import math
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
 STATE_HIT = "hit"
@@ -175,6 +175,38 @@ def series_stats(values: Sequence[float] | None) -> tuple[float | None, float | 
     if len(priced) < 2:
         return None, None
     return round(min(priced), 2), round(priced[-1] - priced[0], 2)
+
+
+def window_change_pcts(
+    series: Sequence[tuple[str, float]] | None, *, short_days: int = 7
+) -> tuple[float | None, float | None]:
+    """(``short_days`` % change, whole-window % change) from a dated
+    oldest->newest series (the row's own 30-day read: no extra query).
+
+    The window change runs first -> newest priced day, the same span the row
+    chart draws. The short change measures from the last priced day at least
+    ``short_days`` before the newest one; None when the series does not reach
+    back that far, or with fewer than two priced days."""
+    priced = [
+        (str(day)[:10], float(value))
+        for day, value in (series or ())
+        if value is not None and float(value) > 0 and day
+    ]
+    if len(priced) < 2:
+        return None, None
+    newest_day, newest = priced[-1]
+    window = round((newest - priced[0][1]) / priced[0][1] * 100.0, 2)
+    try:
+        cutoff = (date.fromisoformat(newest_day) - timedelta(days=short_days)).isoformat()
+    except ValueError:
+        return None, window
+    base = None
+    for day, value in priced:
+        if day > cutoff:
+            break
+        base = value
+    short = round((newest - base) / base * 100.0, 2) if base is not None else None
+    return short, window
 
 
 def _utc_z(value: Any) -> str | None:

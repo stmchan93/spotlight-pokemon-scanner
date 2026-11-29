@@ -23319,7 +23319,8 @@ class SpotlightScanService:
     # chart from that printing's TCGCSV raw_main cells.
     # 7: portfolio history carries a holding's last known price across missing
     # cells (no more drop-out dips/end spikes); points gain livePricedValue.
-    PAYLOAD_CACHE_GENERATION = 7
+    # 8: favorites gained change7dPct / change30dPct (Watchlist price pill).
+    PAYLOAD_CACHE_GENERATION = 8
 
     def _payload_cache_path(self, namespace: str, cache_key: Any, version: str) -> Path | None:
         root = getattr(self, "_payload_cache_root", None)
@@ -25152,6 +25153,7 @@ class SpotlightScanService:
         reduced_reads: bool = False,
         lane_scoped: bool = False,
         values_out: dict[str, list[float]] | None = None,
+        dated_out: dict[str, list[tuple[str, float]]] | None = None,
     ) -> dict[str, tuple[list[float], float | None]]:
         """Resolve per-row 30-day mini sparklines for a list page in ONE batched
         history read (`price_history_rows_for_cards_batched` — two indexed
@@ -25186,17 +25188,22 @@ class SpotlightScanService:
         result: dict[str, tuple[list[float], float | None]] = {}
         for key, resolved_rows in history_rows_by_key.items():
             values: list[float] = []
+            dated: list[tuple[str, float]] = []
             # Resolved rows arrive newest-first; sparklines read oldest->newest.
             for resolved_row in reversed(resolved_rows):
                 value = self._history_primary_price_value(resolved_row)
                 if value is not None:
                     values.append(float(value))
+                    dated.append((str(resolved_row.get("date") or "")[:10], float(value)))
             if len(values) < 2:
                 continue
             if values_out is not None:
                 # The full (un-thinned) series: the watchlist target's 30-day
                 # low and change read it; downsampling can skip the low day.
                 values_out[str(key)] = values
+            if dated_out is not None:
+                # Same series with its days, for the watchlist's 7D / 1M change.
+                dated_out[str(key)] = dated
             points = self._downsample_sparkline(values, target=SINCE_ADDED_SPARK_POINTS)
             first_value, last_value = points[0], points[-1]
             trend_pct = (
@@ -26727,9 +26734,13 @@ class SpotlightScanService:
         # Rows past the spark budget (or with no resolvable history) keep null
         # spark fields — the sinceAdded fields above are never truncated.
         spark_values_by_key: dict[str, list[float]] = {}
+        spark_dated_by_key: dict[str, list[tuple[str, float]]] = {}
         spark_by_key = (
             self._sparklines_for_requests(
-                spark_requests, reduced_reads=True, values_out=spark_values_by_key
+                spark_requests,
+                reduced_reads=True,
+                values_out=spark_values_by_key,
+                dated_out=spark_dated_by_key,
             )
             if include_series
             else {}
@@ -26749,13 +26760,19 @@ class SpotlightScanService:
             entry["sparkTrendPct"] = spark[1] if spark else None
             entry["sinceWatchedPoints"] = since_watched_by_key.get(key)
             series_30d = spark_values_by_key.get(key)
+            dated_30d = spark_dated_by_key.get(key)
             if key in printing_series:
                 entry.update(
                     self._printing_watch_series_fields(
                         printing_series[key], since=entry.get("sinceAddedBaselineDate")
                     )
                 )
-                series_30d = self._printing_watch_30d_values(printing_series[key])
+                dated_30d = self._printing_watch_30d_dated(printing_series[key])
+                series_30d = [value for _, value in dated_30d]
+            # The row's Robinhood pill (7D / 1M %): from the same 30-day read.
+            change_7d, change_30d = watch_targets.window_change_pcts(dated_30d)
+            entry["change7dPct"] = change_7d
+            entry["change30dPct"] = change_30d
             card_id, _, variant_key = key.partition("|")
             entry["target"] = watch_targets.build_target(
                 target_cents=entry.get("targetPriceCents"),
@@ -26768,15 +26785,15 @@ class SpotlightScanService:
         return {"entries": entries, "limit": safe_limit, "offset": safe_offset}
 
     @staticmethod
-    def _printing_watch_30d_values(points: tuple[Any, ...]) -> list[float]:
-        """A printing watch's trailing 30 days of market, oldest->newest
-        (anchored on its newest cell, like its sparkline)."""
+    def _printing_watch_30d_dated(points: tuple[Any, ...]) -> list[tuple[str, float]]:
+        """A printing watch's trailing 30 days of ``(day, market)``,
+        oldest->newest (anchored on its newest cell, like its sparkline)."""
         priced = [(p.price_date, p.market_cents / 100.0) for p in points if p.market_cents]
         if not priced:
             return []
         newest = date.fromisoformat(priced[-1][0][:10])
         floor = (newest - timedelta(days=SINCE_ADDED_SPARK_DAYS)).isoformat()
-        return [value for day, value in priced if day >= floor]
+        return [(str(day)[:10], value) for day, value in priced if day >= floor]
 
     @classmethod
     def _printing_watch_series_fields(

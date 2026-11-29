@@ -2285,6 +2285,13 @@ export type CardFavoriteEntry = {
   sparkTrendPct?: number | null;
   /** Market series from the watch date to today (oldest → newest). */
   sinceWatchedPoints?: number[] | null;
+  /**
+   * % change over the last 7 days / across the 30-day `sparkPoints` window
+   * (the Watchlist price pill). null = not enough history; undefined = older
+   * server.
+   */
+  change7dPct?: number | null;
+  change30dPct?: number | null;
   /** The price `sinceAddedChange*` is measured from (the dashed baseline). */
   sinceAddedBaselinePrice?: number | null;
   /**

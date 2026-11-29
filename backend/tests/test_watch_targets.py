@@ -72,6 +72,30 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(wt.series_stats(None), (None, None))
 
 
+class WindowChangeTests(unittest.TestCase):
+    """The Watchlist pill's 7D / 1M % change, from the row's dated 30-day series."""
+
+    def test_week_change_measures_from_the_last_day_a_week_back(self) -> None:
+        series = [
+            ("2026-11-01", 40.0),
+            ("2026-11-15", 50.0),
+            ("2026-11-20", 45.0),  # newest - 8 days
+            ("2026-11-24", 99.0),  # inside the week: not the base
+            ("2026-11-28", 54.0),
+        ]
+        self.assertEqual(wt.window_change_pcts(series), (20.0, 35.0))
+
+    def test_week_change_is_none_when_history_is_younger_than_a_week(self) -> None:
+        series = [("2026-11-25", 10.0), ("2026-11-28", 12.0)]
+        self.assertEqual(wt.window_change_pcts(series), (None, 20.0))
+
+    def test_drops_unpriced_days_and_needs_two_points(self) -> None:
+        self.assertEqual(wt.window_change_pcts([("2026-11-28", 12.0)]), (None, None))
+        self.assertEqual(wt.window_change_pcts(None), (None, None))
+        series = [("2026-11-01", 0.0), ("2026-11-10", 20.0), ("2026-11-28", 10.0)]
+        self.assertEqual(wt.window_change_pcts(series), (-50.0, -50.0))
+
+
 class BuildTargetTests(unittest.TestCase):
     def listing(self, cents: int, created: str = "2026-11-28T14:50:00+00:00") -> wt.WatchListing:
         return wt.WatchListing(total_cents=cents, url=f"https://www.ebay.com/itm/{cents}", created_at=created)
