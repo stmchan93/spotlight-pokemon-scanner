@@ -194,14 +194,21 @@ class AiTextTests(unittest.TestCase):
         return Mock(return_value={"content": [{"type": "text", "text": json.dumps(obj)}]})
 
     def test_accepts_clean_json(self) -> None:
-        llm = self._reply({"reason": "Grade it at PSA. A 9 or better beats selling raw. Expect about 90-100 business days.",
+        llm = self._reply({"reason": "A 9 or better beats selling it raw.",
                            "checklist": ["Yellow borders: check back edges for whitening", "Holo: look for scratches"]})
         reason, checklist = grading_plan.ai_card_text(self._plan(), {"name": "Pikachu"}, request_fn=llm)
-        self.assertTrue(reason.startswith("Grade it"))
+        self.assertEqual(reason, "A 9 or better beats selling it raw.")
         self.assertEqual(len(checklist), 2)
         payload = llm.call_args.args[0]
         self.assertEqual(payload["model"], "claude-haiku-5-5")
         self.assertIn("Pikachu", payload["messages"][0]["content"])
+
+    def test_rejects_long_reasons(self) -> None:
+        wordy = self._reply({"reason": "Grade it at PSA because a 9 or better beats selling raw after the fee and "
+                                       "shipping, and a 10 more than triples it.",
+                             "checklist": ["Edges", "Corners"]})
+        reason, _ = grading_plan.ai_card_text(self._plan(), {"name": "Pikachu"}, request_fn=wordy)
+        self.assertIsNone(reason)
 
     def test_rejects_grade_predictions_odds_and_bad_json(self) -> None:
         bad_checklist = self._reply({"reason": "Grade it.", "checklist": ["Looks like a PSA 10 candidate", "Edges"]})
@@ -310,7 +317,7 @@ class ServiceTests(PlanFeeMixin, unittest.TestCase):
 
     def _llm(self) -> Mock:
         return Mock(return_value={"content": [{"type": "text", "text": json.dumps({
-            "reason": "Grade it at CGC. A 9 or better beats selling raw. Expect about 90 business days.",
+            "reason": "A 9 or better beats selling it raw.",
             "checklist": ["Back corners: whitening", "Holo: surface scratches"],
         })}]})
 

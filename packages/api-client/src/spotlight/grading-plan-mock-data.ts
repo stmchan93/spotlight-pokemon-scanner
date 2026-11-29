@@ -21,7 +21,7 @@ export const mockCardGradingPlanGrade: CardGradingPlan = {
     tier: 'standard',
     headline: 'Grade it at PSA',
     reason:
-      'A PSA 9 still clears the fee and the raw value you give up, and a 10 more than triples it. PSA 10s sold 6 times in 90 days, so the price is real.',
+      'A PSA 9 or better beats selling it raw.',
     breakEvenGrade: '9',
     source: 'ai',
     facts: ['PSA 10 sold 6× in 90 days', 'Raw $1,120', 'PSA Standard fee $59.99'],
@@ -59,7 +59,7 @@ export const mockCardGradingPlanSellRaw: CardGradingPlan = {
     tier: 'economy',
     headline: 'Sell it raw',
     reason:
-      'Only a gem 10 beats the raw price after fees; a 9 sells for less than the card plus grading. Selling raw is the safer money.',
+      'Only a perfect 10 pays. Selling raw is the safer call.',
     breakEvenGrade: '10',
     source: 'ai',
     facts: ['CGC 10 sold 3× in 90 days', 'Raw $48', 'CGC Economy fee $20'],
@@ -99,7 +99,7 @@ function row(partial: Partial<CollectionGradingPlanRow> & Pick<CollectionGrading
 export const mockCollectionGradingPlan: CollectionGradingPlan = {
   asOf: '2026-11-29',
   checkedCount: 87,
-  headline: 'Grade 4 cards → about +$640 after fees · ~4 weeks at CGC',
+  headline: 'Grade 4 cards → about +$160 after fees · ~2 weeks at CGC',
   groups: {
     grade: [
       row({ cardId: 'sv2-232', variant: 'Holofoil', name: 'Mega Dragonite', setName: 'Paldea Evolved', number: '232/193', imageUrl: `${cdn}/sv2/232.png`, rawPriceUsd: 1120, action: 'grade', grader: 'CGC', tier: 'standard', breakEvenGrade: '9', netAt10Usd: 1480, netAt9Usd: 120, reason: 'A 9 still pays; 10s sell 3× raw.' }),
@@ -122,7 +122,7 @@ export const mockCollectionGradingPlan: CollectionGradingPlan = {
     grader: 'CGC',
     tier: 'standard',
     cardIds: ['sv2-232', 'swshp-SWSH176', 'xyp-111', 'sv-p-47'],
-    expectedProfitUsd: 640,
+    expectedProfitUsd: 160,
   },
 };
 
@@ -134,11 +134,11 @@ export const mockGradingSubmissionDraft: GradingSubmission = {
   createdAt: '2026-11-29T18:00:00.000Z',
   sentAt: null,
   items: [
-    { cardId: 'sv2-232', variant: 'Holofoil', name: 'Mega Dragonite', setName: 'Paldea Evolved', number: '232/193', imageUrl: `${cdn}/sv2/232.png`, rawPriceUsd: 1120, grader: 'CGC', tier: 'standard', feeUsd: 55, expectedNetUsd: 1480 },
-    { cardId: 'swshp-SWSH176', variant: null, name: 'Hoopa V', setName: 'Sword & Shield Promo', number: 'SWSH176', imageUrl: `${cdn}/swshp/SWSH176.png`, rawPriceUsd: 64, grader: 'CGC', tier: 'standard', feeUsd: 55, expectedNetUsd: 210 },
-    { cardId: 'xyp-111', variant: 'Holofoil', name: 'Celebi', setName: 'XY Black Star Promos', number: 'XY111', imageUrl: `${cdn}/xyp/XY111.png`, rawPriceUsd: 38, grader: 'PSA', tier: 'standard', feeUsd: 59.99, expectedNetUsd: 140 },
+    { cardId: 'sv2-232', variant: 'Holofoil', name: 'Mega Dragonite', setName: 'Paldea Evolved', number: '232/193', imageUrl: `${cdn}/sv2/232.png`, rawPriceUsd: 1120, grader: 'CGC', tier: 'standard', feeUsd: 55, expectedNetUsd: 120 },
+    { cardId: 'swshp-SWSH176', variant: null, name: 'Hoopa V', setName: 'Sword & Shield Promo', number: 'SWSH176', imageUrl: `${cdn}/swshp/SWSH176.png`, rawPriceUsd: 64, grader: 'CGC', tier: 'standard', feeUsd: 55, expectedNetUsd: 35 },
+    { cardId: 'xyp-111', variant: 'Holofoil', name: 'Celebi', setName: 'XY Black Star Promos', number: 'XY111', imageUrl: `${cdn}/xyp/XY111.png`, rawPriceUsd: 38, grader: 'PSA', tier: 'standard', feeUsd: 59.99, expectedNetUsd: 22 },
   ],
-  totals: { feesUsd: 169.99, shippingUsd: 25, expectedProfitUsd: 1805.01 },
+  totals: { feesUsd: 169.99, shippingUsd: 25, expectedProfitUsd: 152 },
   warnings: [
     { kind: 'mixed_graders', message: 'This list mixes CGC and PSA. Each grader needs its own package and shipping.' },
     { kind: 'missing_graded_sales', message: 'Celebi has few PSA sales; its expected profit is a rough estimate.' },

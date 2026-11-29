@@ -28,7 +28,7 @@ const bare: GradingSubmission = {
 describe('submission totals and warnings', () => {
   it('prefers server totals', () => {
     expect(submissionTotals(mockGradingSubmissionDraft)).toEqual({
-      count: 3, hopedGrade: '9', feesUsd: 169.99, shippingUsd: 25, expectedProfitUsd: 1805.01,
+      count: 3, hopedGrade: '9', feesUsd: 169.99, shippingUsd: 25, expectedProfitUsd: 152,
     });
   });
 
@@ -36,7 +36,7 @@ describe('submission totals and warnings', () => {
     const totals = submissionTotals(bare);
     expect(totals.feesUsd).toBeCloseTo(169.99);
     expect(totals.shippingUsd).toBe(0);
-    expect(totals.expectedProfitUsd).toBe(1830);
+    expect(totals.expectedProfitUsd).toBe(177);
   });
 
   it('adds a mixed-graders warning only when the server did not', () => {

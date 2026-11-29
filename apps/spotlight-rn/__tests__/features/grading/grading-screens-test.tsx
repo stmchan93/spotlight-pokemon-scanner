@@ -80,7 +80,10 @@ describe('GradingCardScreen', () => {
     renderCard(gradingRepository().repository);
 
     expect(await screen.findByText('Grade it at PSA')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-card-break-even')).toHaveTextContent('Needs a 9 or better to pay off');
+    expect(screen.getByTestId('grading-plan-card-stats')).toHaveTextContent(/Needs 9\+/);
+    expect(screen.queryByTestId('grading-plan-card-facts')).toBeNull();
+    fireEvent.press(screen.getByTestId('grading-plan-card-facts-toggle'));
+    expect(screen.getByTestId('grading-plan-card-facts')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-card-outcome-10-net')).toHaveTextContent('+$2,300');
     expect(screen.getByTestId('grading-plan-card-outcome-8-net')).toHaveTextContent('−$210');
     expect(screen.getAllByTestId('grading-plan-card-grader-PSA-best').length).toBeGreaterThan(0);
@@ -98,7 +101,7 @@ describe('GradingCardScreen', () => {
   it('renders the sell-raw verdict', async () => {
     renderCard(gradingRepository().repository, 'sm7-1');
     expect(await screen.findByText('Sell it raw')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-card-break-even')).toHaveTextContent('Needs a 10 to pay off');
+    expect(screen.getByTestId('grading-plan-card-stats')).toHaveTextContent(/Needs 10/);
   });
 
   it('adds the card to a new draft at the verdict grader and offers the submission', async () => {
@@ -270,7 +273,7 @@ describe('GradingSubmissionScreen', () => {
     renderSubmission();
     expect(await screen.findByTestId('grading-submission-draft')).toBeTruthy();
     expect(screen.getByTestId('grading-submission-total-fees')).toHaveTextContent('Fees · 3 cards$170');
-    expect(screen.getByTestId('grading-submission-total-profit')).toHaveTextContent('Expected profit if all get a 9+$1,805');
+    expect(screen.getByTestId('grading-submission-total-profit')).toHaveTextContent('Expected profit if all get a 9+$152');
     expect(screen.getByTestId('grading-submission-warning-mixed_graders')).toBeTruthy();
     expect(screen.getByTestId('grading-submission-warning-missing_graded_sales')).toBeTruthy();
     expect(screen.getByTestId('grading-submission-item-mcdonalds25-21|-badge')).toHaveTextContent('At PSA · sent Nov 4');

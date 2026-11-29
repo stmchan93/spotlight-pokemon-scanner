@@ -46,7 +46,17 @@ function useActionTone(action: GradingAction) {
 function Verdict({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
   const theme = useSpotlightTheme();
   const tone = useActionTone(plan.verdict.action);
+  const [showFacts, setShowFacts] = useState(false);
   const { verdict } = plan;
+  const best = plan.graders.find((item) => item.best) ?? plan.graders.find((item) => item.grader === verdict.grader);
+  // Readable in a glance: headline, one short line, then the three numbers that decide it.
+  const stats = [
+    verdict.breakEvenGrade ? `Needs ${verdict.breakEvenGrade}${verdict.breakEvenGrade === '10' ? '' : '+'}` : null,
+    best && best.netAt9Usd != null && verdict.action !== 'sell_raw'
+      ? `${signedUsd(best.netAt9Usd)} at a 9`
+      : best && best.netAt10Usd != null ? `${signedUsd(best.netAt10Usd)} at a 10` : null,
+    best?.waitText ?? null,
+  ].filter((item): item is string => Boolean(item));
   return (
     <View style={[styles.verdict, { backgroundColor: tone.surface }]} testID={`${testID}-verdict`}>
       <Text style={[theme.typography.titleMedium, { color: tone.text }]} testID={`${testID}-headline`}>
@@ -57,18 +67,27 @@ function Verdict({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
           {verdict.reason}
         </Text>
       ) : null}
-      {verdict.breakEvenGrade ? (
-        <Text style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]} testID={`${testID}-break-even`}>
-          {`Needs a ${verdict.breakEvenGrade}${verdict.breakEvenGrade === '10' ? '' : ' or better'} to pay off`}
-        </Text>
-      ) : null}
-      {verdict.facts.length > 0 ? (
-        <View style={styles.facts} testID={`${testID}-facts`}>
-          <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]}>Based on</Text>
-          {verdict.facts.map((fact) => (
-            <Text key={fact} style={[theme.typography.caption, { color: theme.colors.gray700 }]}>{`· ${fact}`}</Text>
+      {stats.length > 0 ? (
+        <View style={styles.stats} testID={`${testID}-stats`}>
+          {stats.map((stat) => (
+            <View key={stat} style={[styles.stat, { backgroundColor: theme.colors.gray0 }]}>
+              <Text style={[theme.typography.captionMedium, { color: theme.colors.gray900 }]}>{stat}</Text>
+            </View>
           ))}
         </View>
+      ) : null}
+      {verdict.facts.length > 0 ? (
+        showFacts ? (
+          <View style={styles.facts} testID={`${testID}-facts`}>
+            {verdict.facts.map((fact) => (
+              <Text key={fact} style={[theme.typography.caption, { color: theme.colors.gray700 }]}>{`· ${fact}`}</Text>
+            ))}
+          </View>
+        ) : (
+          <Pressable accessibilityRole="button" onPress={() => setShowFacts(true)} testID={`${testID}-facts-toggle`}>
+            <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>How we got this</Text>
+          </Pressable>
+        )
       ) : null}
     </View>
   );
@@ -332,6 +351,17 @@ const styles = StyleSheet.create({
   },
   facts: {
     gap: spacing.xxxs,
+  },
+  stat: {
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xxxs,
+  },
+  stats: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xxs,
   },
   graderCopy: {
     flex: 1,

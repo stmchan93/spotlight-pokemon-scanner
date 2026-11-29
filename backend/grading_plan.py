@@ -252,37 +252,17 @@ def verdict_facts(card_eval: dict[str, Any]) -> list[str]:
 
 
 def rules_reason(card_eval: dict[str, Any]) -> str:
+    """One short line; the numbers sit in the stat chips beside it, so no figures here."""
     best = card_eval["best"]
     g = best["grader"]
-    raw = _usd(card_eval["rawPriceUsd"])
-    profits = best["profits"]
-    cost = f"after the {_usd(best['feeUsd'])} {best['tierLabel']} fee and shipping"
     action = card_eval["action"]
-    if action in ("grade", "hold"):
-        be = best["breakEvenGrade"]
-        hoped = best["hopedGrade"]
-        line = f"A {g} {be} or better beats selling it raw at {raw} {cost}."
-        if hoped and best["expectedNetUsd"] is not None:
-            line += f" A {g} {hoped} comes out about {_signed_usd(best['expectedNetUsd'])}."
-        if action == "hold":
-            return (
-                f"{line} But {g} {card_eval['trendGrade']} prices fell {abs(card_eval['trend90dPct']):.0f}% over the last "
-                f"3 months and the wait is {best['waitText']}, so hold and check again before sending."
-            )
-        return f"{line} Expect {best['waitText']}."
+    if action == "grade":
+        return f"A {g} {best['breakEvenGrade']} or better beats selling it raw."
+    if action == "hold":
+        return f"It pays at a {best['breakEvenGrade']}, but prices are falling. Wait before sending."
     if action == "sell_raw":
-        line = f"Only a {g} 10 beats selling raw at {raw} ({_signed_usd(profits['10'])} {cost})."
-        if "9" in profits:
-            line += f" A 9 comes out {_usd(profits['9'])} behind."
-        return line + " Unless you're sure it's flawless, selling raw is the safer call."
-    top_grade = best["outcomes"][0]["grade"]
-    top = profits[top_grade]
-    if top > 0:
-        return (
-            f"Even a {g} {top_grade} adds only {_usd(top)} over selling raw at {raw} {cost}, "
-            f"which isn't worth {best['waitText']} of waiting."
-        )
-    return f"No grade beats selling raw at {raw} {cost}; even a {g} {top_grade} comes out {_usd(top)} behind."
+        return "Only a perfect 10 pays. Selling raw is the safer call."
+    return "Grading costs more than it adds right now."
 
 
 def rules_one_liner(row_eval: dict[str, Any]) -> str:
@@ -385,9 +365,9 @@ def card_cache_fingerprint(plan: dict[str, Any]) -> str:
 _CARD_SYSTEM = (
     "You write two things for a trading-card app's 'Should I grade this?' screen, from the facts given and "
     "nothing else. The verdict is already decided; explain it, never change it.\n"
-    "1. reason: 2-3 short plain-English sentences. Lead with the verdict in your own words, name the grader, "
-    "the break-even grade (the lowest grade that still beats selling raw) and the wait. Quote only dollar "
-    "figures that appear in the facts. All money is US dollars, written as $.\n"
+    "1. reason: ONE short plain-English sentence, under 80 characters, that a casual collector gets at a "
+    "glance (e.g. 'A 9 or better beats selling it raw.'). No dollar figures, fees or wait times: the screen "
+    "already shows them next to it.\n"
     "2. checklist: 2-4 short items (under 70 characters each) the owner should inspect on THIS card before "
     "sending it, based on what this card is (era, border colour, holo/foil pattern, full-art texture, dark "
     "borders that show wear, known print issues for the set). Items are things to look at, not outcomes.\n"
@@ -424,9 +404,9 @@ def _acceptable_reason(text: Any) -> str | None:
     if not isinstance(text, str):
         return None
     text = " ".join(text.split())
-    if not text or len(text) > 600 or _BANNED.search(text):
+    if not text or len(text) > 110 or _BANNED.search(text):
         return None
-    if len(re.findall(r"[.!?](?:\s|$)", text)) > 3:
+    if len(re.findall(r"[.!?](?:\s|$)", text)) > 2:
         return None
     return text
 
