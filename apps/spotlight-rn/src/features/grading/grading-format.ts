@@ -62,19 +62,22 @@ export function businessDaysAsWeeks(days: number): string {
   return `~${plural(weeks, 'week')}`;
 }
 
-/** "CGC: +$180 more, back ~6 weeks sooner". Null when there's nothing to say. */
+/**
+ * "CGC makes $180 more and comes back about 6 weeks sooner." Built from the
+ * numbers, not the server's terse `line`; null when there's nothing to say.
+ */
 export function alternativeHint(alternative: CardGradingPlanAlternative): string | null {
-  if (alternative.line) {
-    return alternative.line;
-  }
-  const parts: string[] = [];
-  if (alternative.kind !== 'faster' && alternative.extraNetUsd != null && alternative.extraNetUsd > 0) {
-    parts.push(`${signedUsd(alternative.extraNetUsd)} more`);
-  }
-  if (alternative.kind !== 'more' && alternative.fasterBusinessDays != null && alternative.fasterBusinessDays > 0) {
-    parts.push(`back ${businessDaysAsWeeks(alternative.fasterBusinessDays)} sooner`);
-  }
-  return parts.length > 0 ? `${alternative.grader}: ${parts.join(', ')}` : null;
+  const more = alternative.kind !== 'faster' && alternative.extraNetUsd != null && alternative.extraNetUsd > 0
+    ? `makes ${usd(alternative.extraNetUsd)} more`
+    : null;
+  const weeks = alternative.fasterBusinessDays != null && alternative.fasterBusinessDays > 0
+    ? businessDaysAsWeeks(alternative.fasterBusinessDays).replace('~', 'about ')
+    : null;
+  const sooner = alternative.kind !== 'more' && weeks
+    ? `comes back ${weeks} sooner${more ? '' : ' for the same money or more'}`
+    : null;
+  const parts = [more, sooner].filter((part): part is string => part != null);
+  return parts.length > 0 ? `${alternative.grader} ${parts.join(' and ')}.` : null;
 }
 
 export type PlanCounts = Record<GradingAction, number>;

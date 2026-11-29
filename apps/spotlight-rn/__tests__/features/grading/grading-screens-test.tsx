@@ -124,14 +124,30 @@ describe('GradingCardScreen', () => {
     // PSA wins outright: no hint, no fallback note.
     expect(screen.queryByTestId('grading-plan-card-alternative')).toBeNull();
     expect(screen.queryByTestId('grading-plan-card-fallback')).toBeNull();
-    // Compare graders starts collapsed.
-    expect(screen.queryByTestId('grading-plan-card-grader-PSA')).toBeNull();
-    fireEvent.press(screen.getByTestId('grading-plan-card-graders-toggle'));
+    // Compare graders is open: a 9 | 10 header, each grader's nets, a star on the verdict's grader.
+    expect(screen.getByTestId('grading-plan-card-graders-header')).toHaveTextContent("If it's a 9If it's a 10");
+    expect(screen.getByTestId('grading-plan-card-grader-PSA-9')).toHaveTextContent('+$310');
+    expect(screen.getByTestId('grading-plan-card-grader-PSA-10')).toHaveTextContent('+$2,300');
+    expect(screen.getByTestId('grading-plan-card-grader-TAG-9')).toHaveTextContent('−$60');
+    // Tier only when it says something: "Standard" is dropped, "Priority" stays.
+    expect(screen.getByTestId('grading-plan-card-grader-CGC')).toHaveTextContent(/^CGC\$55 · 10 business days/);
+    expect(screen.getByTestId('grading-plan-card-grader-TAG')).toHaveTextContent(/^TAG Priority/);
     expect(screen.getAllByTestId('grading-plan-card-grader-PSA-best').length).toBeGreaterThan(0);
     expect(screen.queryByTestId('grading-plan-card-grader-CGC-best')).toBeNull();
+    expect(screen.getByTestId('grading-plan-card-graders-best')).toHaveTextContent(/^PSA is our default/);
+    expect(screen.getByTestId('grading-plan-card-grader-PSA').props.accessibilityState).toMatchObject({ selected: true });
+
+    // Tapping a grader switches the math to its own numbers.
+    fireEvent.press(screen.getByTestId('grading-plan-card-grader-CGC'));
+    expect(screen.getByTestId('grading-plan-card-grader-CGC').props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent('At least a 9 · CGC');
+    expect(screen.getByTestId('grading-plan-card-math-fee')).toHaveTextContent('Grading fee (Standard)−$55');
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$120');
+    expect(screen.getByTestId('grading-plan-card-math10-total')).toHaveTextContent('You make+$1,480');
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'card' });
-    fireEvent.press(screen.getByTestId('grading-plan-card-graders-toggle'));
-    expect(screen.queryByTestId('grading-plan-card-grader-PSA')).toBeNull();
+    fireEvent.press(screen.getByTestId('grading-plan-card-grader-PSA'));
+    expect(screen.getByTestId('grading-plan-card-math-title')).toHaveTextContent(/^At least a 9$/);
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$310');
     expect(within(screen.getByTestId('grading-plan-card-market')).getByText('Graded price up 6% over 3 months')).toBeTruthy();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_plan_opened', { source: 'card' });
 
@@ -200,17 +216,18 @@ describe('GradingCardScreen', () => {
     expect(screen.queryByTestId('grading-plan-card-math')).toBeNull();
   });
 
-  it('shows the alternative hint; tapping it opens Compare graders', async () => {
+  it('shows the plain tip; tapping it switches the math to that grader', async () => {
     const { repository, spies } = gradingRepository();
     renderCard(repository, 'swsh7-215');
     expect(await screen.findByText('Grade it at PSA')).toBeTruthy();
     expect(spies.getCardGradingPlan).toHaveBeenCalledWith({ cardId: 'swsh7-215', variant: null });
     const hint = screen.getByTestId('grading-plan-card-alternative');
-    expect(hint).toHaveTextContent('CGC: +$180 more, back ~6 weeks sooner');
-    expect(screen.queryByTestId('grading-plan-card-grader-CGC')).toBeNull();
+    expect(hint).toHaveTextContent('CGC makes $180 more and comes back about 6 weeks sooner. Compare ›');
 
     fireEvent.press(hint);
-    expect(screen.getByTestId('grading-plan-card-grader-CGC')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-card-grader-CGC').props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$490');
+    expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent(/^CGC 9 sells for/);
     expect(screen.getAllByTestId('grading-plan-card-grader-PSA-best').length).toBeGreaterThan(0);
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_alternative_tapped', { grader: 'CGC', kind: 'both' });
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'card' });
@@ -231,7 +248,8 @@ describe('GradingCardScreen', () => {
     expect(spies.getCardGradingPlan).toHaveBeenCalledTimes(1);
     expect(spies.getCardGradingPlan).toHaveBeenCalledWith({ cardId: 'swsh7-215', variant: null, prefer: 'best' });
     expect(screen.queryByTestId('grading-plan-card-alternative')).toBeNull();
-    fireEvent.press(screen.getByTestId('grading-plan-card-graders-toggle'));
+    expect(screen.getByTestId('grading-plan-card-graders-best')).toHaveTextContent('Best for this card: CGC makes the most at a 9 after fees.');
+    fireEvent.press(screen.getByTestId('grading-plan-card-grader-PSA'));
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'plan' });
   });
 

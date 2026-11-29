@@ -1,5 +1,6 @@
 import {
   mockCardGradingPlanAlternative,
+  mockCardGradingPlanAlternativeBest,
   mockCardGradingPlanGrade,
   mockCardGradingPlanSellRaw,
   mockCollectionGradingPlan,
@@ -12,7 +13,7 @@ import {
   planCounts,
   planHeadline,
 } from '@/features/grading/grading-format';
-import { gradingMath, mathTitle } from '@/features/grading/components/grading-plan-card-view';
+import { bestGraderReason, gradingMath, mathTitle } from '@/features/grading/components/grading-plan-card-view';
 import { progressLine, rowHeadline } from '@/features/grading/screens/grading-plan-screen';
 
 jest.mock('@/lib/observability/posthog', () => ({ capturePostHogEvent: jest.fn() }));
@@ -70,16 +71,16 @@ describe('plan helpers', () => {
 });
 
 describe('v1.1 PSA-first helpers', () => {
-  // App-built text (servers without `line`).
-  const alternative = { ...mockCardGradingPlanAlternative.alternative!, line: null };
+  const alternative = mockCardGradingPlanAlternative.alternative!;
 
-  it('writes the alternative hint by kind, business days as rough weeks', () => {
-    expect(alternativeHint(alternative)).toBe('CGC: +$180 more, back ~6 weeks sooner');
-    expect(alternativeHint({ ...alternative, kind: 'more' })).toBe('CGC: +$180 more');
-    expect(alternativeHint({ ...alternative, kind: 'faster', fasterBusinessDays: 22 })).toBe('CGC: back ~4 weeks sooner');
+  it('writes the alternative hint as a plain sentence, business days as rough weeks', () => {
+    expect(alternativeHint(alternative)).toBe('CGC makes $180 more and comes back about 6 weeks sooner.');
+    expect(alternativeHint({ ...alternative, kind: 'more' })).toBe('CGC makes $180 more.');
+    expect(alternativeHint({ ...alternative, kind: 'faster', fasterBusinessDays: 22 }))
+      .toBe('CGC comes back about 4 weeks sooner for the same money or more.');
     expect(alternativeHint({ ...alternative, kind: 'faster', fasterBusinessDays: null })).toBeNull();
-    // The server's line wins.
-    expect(alternativeHint({ ...alternative, line: 'CGC: back ~11 weeks sooner' })).toBe('CGC: back ~11 weeks sooner');
+    // Built from the numbers, not the server's terse line.
+    expect(alternativeHint({ ...alternative, line: 'CGC: back ~11 weeks sooner' })).toBe('CGC makes $180 more and comes back about 6 weeks sooner.');
     expect(businessDaysAsWeeks(2)).toBe('~1 week');
     expect(businessDaysAsWeeks(30)).toBe('~6 weeks');
   });
@@ -150,5 +151,37 @@ describe('grading math', () => {
     expect(mathTitle(mockCardGradingPlanGrade, '9')).toBe('At least a 9');
     expect(mathTitle(mockCardGradingPlanGrade, '8')).toBe('At least an 8');
     expect(mathTitle(mockCardGradingPlanSellRaw, '9')).toBe("If it's a 9");
+  });
+});
+
+describe('compare graders', () => {
+  it('backs another grader\'s price out of its net when shipping is known, else leaves it out', () => {
+    const cgc = gradingMath(mockCardGradingPlanAlternative, undefined, 'CGC');
+    expect(cgc).toMatchObject({ grader: 'CGC', grade: '9', netUsd: 490 });
+    const shipping = mockCardGradingPlanAlternative.graders.find((item) => item.grader === 'CGC')?.shippingUsd ?? 0;
+    expect(cgc?.lines[0]).toEqual({ key: 'graded', label: 'CGC 9 sells for', value: `$${(490 + 55 + shipping + 420).toLocaleString('en-US')}` });
+    expect(gradingMath(mockCardGradingPlanAlternative, '10', 'CGC')?.netUsd).toBe(1240);
+
+    const noShipping = {
+      ...mockCardGradingPlanAlternative,
+      graders: mockCardGradingPlanAlternative.graders.map((item) => ({ ...item, shippingUsd: null })),
+    };
+    expect(gradingMath(noShipping, undefined, 'CGC')?.lines.map((line) => line.key)).toEqual(['raw', 'fee']);
+  });
+
+  it('explains the star per mode, from the server rule', () => {
+    expect(bestGraderReason(mockCardGradingPlanAlternative))
+      .toBe('PSA is our default. We point out another grader only when it makes clearly more or comes back much sooner.');
+    expect(bestGraderReason(mockCardGradingPlanAlternativeBest)).toBe('Best for this card: CGC makes the most at a 9 after fees.');
+    expect(bestGraderReason(mockCardGradingPlanSellRaw)).toBe('Best for this card (no PSA prices): CGC makes the most at a 9 after fees.');
+    // Best mode, the starred grader nets a bit less but sells more: the liquidity tie-break.
+    const tieBreak = {
+      ...mockCardGradingPlanAlternativeBest,
+      graders: mockCardGradingPlanAlternativeBest.graders.map((item) => (item.grader === 'CGC'
+        ? { ...item, best: false, sales90d: 6 }
+        : { ...item, best: true, netAt9Usd: 450, sales90d: 14 })),
+    };
+    expect(bestGraderReason(tieBreak))
+      .toBe('Best for this card: PSA is within 10% of the top profit at a 9 and sells more often (14 graded sales in 90 days).');
   });
 });

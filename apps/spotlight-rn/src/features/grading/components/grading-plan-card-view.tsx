@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { IconBulb, IconStarFilled } from '@tabler/icons-react-native';
 
-import type { CardGradingPlan, CardGradingPlanOutcome, GradingAction } from '@spotlight/api-client';
+import type { CardGradingPlan, CardGradingPlanGrader, CardGradingPlanOutcome, GradingAction } from '@spotlight/api-client';
 import {
   Button,
   Checkbox,
@@ -75,14 +75,17 @@ function Verdict({
       ) : null}
       {hint ? (
         <Pressable
-          accessibilityHint="Opens Compare graders"
+          accessibilityHint="Shows this grader's numbers in Compare graders"
           accessibilityRole="button"
           onPress={onAlternativePress}
           style={styles.hint}
           testID={`${testID}-alternative`}
         >
           <IconBulb color={theme.colors.gray700} size={16} />
-          <Text style={[theme.typography.captionMedium, styles.hintText, { color: theme.colors.gray900 }]}>{hint}</Text>
+          <Text style={[theme.typography.captionMedium, styles.hintText, { color: theme.colors.gray900 }]}>
+            {`${hint} `}
+            <Text style={[theme.typography.captionMedium, { color: theme.colors.brandStrong }]}>Compare ›</Text>
+          </Text>
         </Pressable>
       ) : null}
       {showFactsToggle && verdict.facts.length > 0 ? (
@@ -116,29 +119,56 @@ export type GradingMathLine = { key: 'graded' | 'raw' | 'fee' | 'shipping'; labe
 
 export type GradingMathResult = { grader: string | null; grade: string; lines: GradingMathLine[]; netUsd: number };
 
+/** The ★ grader: the verdict's. */
+export function recommendedGrader(plan: CardGradingPlan): CardGradingPlanGrader | null {
+  return plan.graders.find((item) => item.best)
+    ?? plan.graders.find((item) => item.grader === plan.verdict.grader)
+    ?? null;
+}
+
 /**
- * Receipt lines for the verdict's grader at `grade` (default: mathOutcome's).
- * Null when that grade has no price; a line the payload lacks is left out.
+ * Receipt lines at `grade` (default: mathOutcome's) for `grader` (default: ★).
+ * The ★ grader's prices come from `outcomes`. Other graders only carry their
+ * 9/10 nets, so their price is backed out of the server's own formula
+ * (net + fee + shipping + raw) and left out when shipping is unknown.
+ * Null when that grade has no number; a line the payload lacks is left out.
  */
-export function gradingMath(plan: CardGradingPlan, grade?: string): GradingMathResult | null {
-  const outcome = grade ? plan.outcomes.find((item) => item.grade === grade) ?? null : mathOutcome(plan);
-  if (!outcome) {
-    return null;
+export function gradingMath(plan: CardGradingPlan, grade?: string, grader?: string | null): GradingMathResult | null {
+  const star = recommendedGrader(plan);
+  const entry = grader && grader !== star?.grader
+    ? plan.graders.find((item) => item.grader === grader) ?? null
+    : star;
+  const name = entry?.grader ?? plan.verdict.grader;
+  let at: string;
+  let netUsd: number;
+  let priceUsd: number | null;
+  if (!entry || entry === star) {
+    const outcome = grade ? plan.outcomes.find((item) => item.grade === grade) ?? null : mathOutcome(plan);
+    if (!outcome) {
+      return null;
+    }
+    ({ grade: at, netUsd, priceUsd } = outcome);
+  } else {
+    at = grade ?? (mathOutcome(plan)?.grade === '10' ? '10' : '9');
+    const net = at === '9' ? entry.netAt9Usd : at === '10' ? entry.netAt10Usd : null;
+    if (net == null) {
+      return null;
+    }
+    netUsd = net;
+    priceUsd = entry.shippingUsd != null ? net + entry.feeUsd + entry.shippingUsd + plan.rawPriceUsd : null;
   }
-  const entry = plan.graders.find((item) => item.best)
-    ?? plan.graders.find((item) => item.grader === plan.verdict.grader);
-  const grader = entry?.grader ?? plan.verdict.grader;
-  const lines: GradingMathLine[] = [
-    { key: 'graded', label: `${grader ? `${grader} ` : ''}${outcome.grade} sells for`, value: usd(outcome.priceUsd) },
-    { key: 'raw', label: 'Selling it raw instead', value: `−${usd(plan.rawPriceUsd)}` },
-  ];
+  const lines: GradingMathLine[] = [];
+  if (priceUsd != null) {
+    lines.push({ key: 'graded', label: `${name ? `${name} ` : ''}${at} sells for`, value: usd(priceUsd) });
+  }
+  lines.push({ key: 'raw', label: 'Selling it raw instead', value: `−${usd(plan.rawPriceUsd)}` });
   if (entry) {
     lines.push({ key: 'fee', label: `Grading fee (${entry.tierLabel})`, value: `−${usd(entry.feeUsd)}` });
   }
   if (entry?.shippingUsd != null) {
     lines.push({ key: 'shipping', label: 'Shipping', value: `−${usd(entry.shippingUsd)}` });
   }
-  return { grader, grade: outcome.grade, lines, netUsd: outcome.netUsd };
+  return { grader: name, grade: at, lines, netUsd };
 }
 
 /** "At least a 9" when the verdict is to grade; otherwise just the grade it shows. */
@@ -179,26 +209,28 @@ function MathLines({ lines, testID }: { lines: GradingMathLine[]; testID: string
 }
 
 /** Stacked receipts: the verdict's grade in full, then the 10 collapsed to its total. */
-function GradingMath({ plan, testID }: { plan: CardGradingPlan; testID: string }) {
+function GradingMath({ plan, grader, testID }: { plan: CardGradingPlan; grader: string | null; testID: string }) {
   const theme = useSpotlightTheme();
   const [tenOpen, setTenOpen] = useState(false);
-  const math = gradingMath(plan);
+  const math = gradingMath(plan, undefined, grader);
   if (!math) {
     return null;
   }
-  const ten = math.grade === '10' ? null : gradingMath(plan, '10');
+  const ten = math.grade === '10' ? null : gradingMath(plan, '10', grader);
+  // Name the grader once the user picks one other than ★.
+  const suffix = grader && grader !== recommendedGrader(plan)?.grader ? ` · ${grader}` : '';
   const titleStyle = [theme.typography.captionMedium, { color: theme.colors.gray700 }];
   return (
     <View style={styles.section} testID={`${testID}-math`}>
       <SectionHeader size="compact" title="How we got this" />
       <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]}>
-        <Text style={titleStyle} testID={`${testID}-math-title`}>{mathTitle(plan, math.grade)}</Text>
+        <Text style={titleStyle} testID={`${testID}-math-title`}>{`${mathTitle(plan, math.grade)}${suffix}`}</Text>
         <MathLines lines={math.lines} testID={`${testID}-math`} />
         <MathTotal netUsd={math.netUsd} testID={`${testID}-math-total`} />
       </View>
       {math.grade === '10' ? null : (
         <View style={[styles.receipt, { backgroundColor: theme.colors.gray50 }]} testID={`${testID}-math10`}>
-          <Text style={titleStyle}>{"If it's a 10"}</Text>
+          <Text style={titleStyle}>{`If it's a 10${suffix}`}</Text>
           {ten ? (
             <>
               {tenOpen ? <MathLines lines={ten.lines} testID={`${testID}-math10`} /> : null}
@@ -261,69 +293,124 @@ function OutcomeBars({ plan, testID }: { plan: CardGradingPlan; testID: string }
   );
 }
 
-function NetText({ value, label }: { value: number | null; label: string }) {
-  const theme = useSpotlightTheme();
-  if (value == null) {
-    return <Text style={[theme.typography.caption, { color: theme.colors.gray500 }]}>{`${label} —`}</Text>;
+/** Hoped grade for a grader's value comparison: 9 when priced, else 10 (server rule). */
+function hopedNet(item: CardGradingPlanGrader): { grade: '9' | '10'; net: number } | null {
+  if (item.netAt9Usd != null) {
+    return { grade: '9', net: item.netAt9Usd };
   }
+  return item.netAt10Usd != null ? { grade: '10', net: item.netAt10Usd } : null;
+}
+
+/**
+ * The ★ line: why this grader, in the server's own terms (backend grading_plan.evaluate_card):
+ * PSA mode stars PSA by default; best mode (and PSA mode without PSA prices) stars
+ * the most profit at the hoped grade, unless a grader within 10% sells more often.
+ */
+export function bestGraderReason(plan: CardGradingPlan): string | null {
+  const star = recommendedGrader(plan);
+  if (!star) {
+    return null;
+  }
+  const valueMode = plan.prefer === 'best' || plan.verdict.fallbackFromPsa === true || star.grader !== 'PSA';
+  if (!valueMode) {
+    return 'PSA is our default. We point out another grader only when it makes clearly more or comes back much sooner.';
+  }
+  const mine = hopedNet(star);
+  if (!mine) {
+    return null;
+  }
+  const others = plan.graders
+    .filter((item) => item !== star)
+    .map((item) => ({ item, net: mine.grade === '9' ? item.netAt9Usd : item.netAt10Usd }));
+  const beaten = others.filter((other) => other.net != null && other.net > mine.net);
+  const prefix = `Best for this card${plan.verdict.fallbackFromPsa ? ' (no PSA prices)' : ''}: `;
+  if (beaten.length === 0) {
+    return `${prefix}${star.grader} makes the most at a ${mine.grade} after fees.`;
+  }
+  const sales = star.sales90d;
+  if (sales != null && beaten.every((other) => other.item.sales90d != null && other.item.sales90d < sales)) {
+    return `${prefix}${star.grader} is within 10% of the top profit at a ${mine.grade} and sells more often`
+      + ` (${sales} graded sales in 90 days).`;
+  }
+  return null;
+}
+
+/** "Priority" adds information; "Standard" doesn't. */
+function graderName(item: CardGradingPlanGrader): string {
+  return /^standard$/i.test(item.tierLabel) ? item.grader : `${item.grader} ${item.tierLabel}`;
+}
+
+function NetCell({ value, testID }: { value: number | null; testID: string }) {
+  const theme = useSpotlightTheme();
+  const color = value == null ? theme.colors.gray500 : value >= 0 ? theme.colors.green500 : theme.colors.red500;
   return (
-    <Text style={[theme.typography.caption, { color: value >= 0 ? theme.colors.green500 : theme.colors.red500 }]}>
-      {`${label} ${signedUsd(value)}`}
+    <Text style={[theme.typography.label, styles.netCell, { color }]} testID={testID}>
+      {value == null ? '—' : signedUsd(value)}
     </Text>
   );
 }
 
 function CompareGraders({
   plan,
-  open,
-  onToggle,
+  selected,
+  onSelect,
   testID,
 }: {
   plan: CardGradingPlan;
-  open: boolean;
-  onToggle: () => void;
+  selected: string | null;
+  onSelect: (grader: string) => void;
   testID: string;
 }) {
   const theme = useSpotlightTheme();
   if (plan.graders.length === 0) {
     return null;
   }
-  // Collapsed by default: the verdict already names the grader.
+  const reason = bestGraderReason(plan);
+  const headerStyle = [theme.typography.overline, styles.netCell, { color: theme.colors.gray600 }];
   return (
     <View style={styles.section} testID={`${testID}-graders`}>
-      <SectionHeader
-        expanded={open}
-        onPress={onToggle}
-        size="compact"
-        testID={`${testID}-graders-toggle`}
-        title="Compare graders"
-      />
-      {open ? plan.graders.map((item, index) => (
-        <View
-          key={`${item.grader}-${item.tier}`}
-          style={[
-            styles.graderRow,
-            index > 0 ? { borderTopColor: theme.colors.gray200, borderTopWidth: borderWidths.ruleSnapped } : null,
-          ]}
-          testID={`${testID}-grader-${item.grader}`}
-        >
-          <View style={styles.graderCopy}>
-            <View style={styles.graderTitle}>
-              {item.best ? (
-                <IconStarFilled color={theme.colors.starFavorited} size={14} testID={`${testID}-grader-${item.grader}-best`} />
-              ) : null}
-              <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{`${item.grader} · ${item.tierLabel}`}</Text>
+      <SectionHeader size="compact" title="Compare graders" />
+      <View style={styles.graderRow} testID={`${testID}-graders-header`}>
+        <View style={styles.graderCopy} />
+        <Text style={headerStyle}>{"If it's a 9"}</Text>
+        <Text style={headerStyle}>{"If it's a 10"}</Text>
+      </View>
+      {plan.graders.map((item) => {
+        const isSelected = item.grader === selected;
+        return (
+          <Pressable
+            accessibilityHint="Shows this grader's math above"
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
+            key={`${item.grader}-${item.tier}`}
+            onPress={() => onSelect(item.grader)}
+            style={[styles.graderRow, styles.graderRowTappable, isSelected ? { backgroundColor: theme.colors.gray50 } : null]}
+            testID={`${testID}-grader-${item.grader}`}
+          >
+            <View style={styles.graderCopy}>
+              <View style={styles.graderTitle}>
+                {item.best ? (
+                  <IconStarFilled color={theme.colors.starFavorited} size={14} testID={`${testID}-grader-${item.grader}-best`} />
+                ) : null}
+                <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{graderName(item)}</Text>
+              </View>
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
+                {[usd(item.feeUsd), item.waitText?.replace(/^~/, '')].filter(Boolean).join(' · ')}
+              </Text>
             </View>
-            <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-              {[usd(item.feeUsd), item.waitText].filter(Boolean).join(' · ')}
-            </Text>
-          </View>
-          <View style={styles.graderNets}>
-            <NetText label="10:" value={item.netAt10Usd} />
-            <NetText label="9:" value={item.netAt9Usd} />
-          </View>
+            <NetCell testID={`${testID}-grader-${item.grader}-9`} value={item.netAt9Usd} />
+            <NetCell testID={`${testID}-grader-${item.grader}-10`} value={item.netAt10Usd} />
+          </Pressable>
+        );
+      })}
+      {reason ? (
+        <View style={styles.graderTitle} testID={`${testID}-graders-best`}>
+          <IconStarFilled color={theme.colors.starFavorited} size={14} />
+          <Text style={[theme.typography.caption, styles.hintText, { color: theme.colors.gray700 }]}>
+            {reason}
+          </Text>
         </View>
-      )) : null}
+      ) : null}
     </View>
   );
 }
@@ -404,19 +491,16 @@ export function GradingPlanCardView({
   const theme = useSpotlightTheme();
   const feesAsOf = shortDate(plan.feesAsOf);
   const hasMath = gradingMath(plan) != null;
-  const [compareOpen, setCompareOpen] = useState(false);
-  const openCompare = () => {
-    if (!compareOpen) {
+  const star = recommendedGrader(plan)?.grader ?? null;
+  const [selected, setSelected] = useState<string | null>(star);
+  const [compared, setCompared] = useState(false);
+  // Compare graders is always open; picking another grader is the "compare" signal.
+  const selectGrader = (grader: string) => {
+    if (grader !== star && !compared) {
+      setCompared(true);
       capturePostHogEvent(AnalyticsEvent.gradingCompareOpened, { source: analyticsSource });
     }
-    setCompareOpen(true);
-  };
-  const toggleCompare = () => {
-    if (compareOpen) {
-      setCompareOpen(false);
-    } else {
-      openCompare();
-    }
+    setSelected(grader);
   };
   const onAlternativePress = () => {
     if (plan.alternative) {
@@ -424,15 +508,15 @@ export function GradingPlanCardView({
         grader: plan.alternative.grader,
         kind: plan.alternative.kind,
       });
+      selectGrader(plan.alternative.grader);
     }
-    openCompare();
   };
   return (
     <View style={styles.root} testID={testID}>
       <Verdict onAlternativePress={onAlternativePress} plan={plan} showFactsToggle={!hasMath} testID={testID} />
-      <GradingMath plan={plan} testID={testID} />
+      <GradingMath grader={selected} plan={plan} testID={testID} />
       {plan.outcomes.length > 0 ? <OutcomeBars plan={plan} testID={testID} /> : null}
-      <CompareGraders onToggle={toggleCompare} open={compareOpen} plan={plan} testID={testID} />
+      <CompareGraders onSelect={selectGrader} plan={plan} selected={selected} testID={testID} />
       <Market plan={plan} testID={testID} />
       <Checklist items={plan.checklist} testID={testID} />
       <Button
@@ -500,20 +584,25 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: spacing.xxxs,
   },
-  graderNets: {
-    alignItems: 'flex-end',
-    gap: spacing.xxxs,
-  },
   graderRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: spacing.xs,
+    gap: spacing.xxs,
+    paddingHorizontal: spacing.xxs,
+  },
+  graderRowTappable: {
+    borderCurve: 'continuous',
+    borderRadius: radii.sm,
     paddingVertical: spacing.xxs,
   },
   graderTitle: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.xxxs,
+  },
+  netCell: {
+    textAlign: 'right',
+    width: spacing.xxxl * 2,
   },
   receipt: {
     borderCurve: 'continuous',
