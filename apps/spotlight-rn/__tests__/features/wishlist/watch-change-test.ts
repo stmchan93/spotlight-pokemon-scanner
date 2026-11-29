@@ -8,7 +8,6 @@ import {
   toneForChange,
   watchChartPoints,
   watchPillContent,
-  watchTargetLine,
   watchWindowChangePct,
 } from '@/features/wishlist/watch-change';
 import { resolveWatchTarget } from '@/features/wishlist/watch-target';
@@ -76,10 +75,4 @@ describe('watch-change', () => {
     expect(watchPillContent('price', withheld, resolveWatchTarget(withheld))).toMatchObject({ text: '—', tone: 'neutral' });
   });
 
-  it('writes the target line only for a watch with a target', () => {
-    expect(watchTargetLine(resolveWatchTarget(entry({ targetPriceCents: 4000 })))).toBe('Target $40');
-    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: 39, targetPriceCents: 4000 })))).toBe('At target');
-    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: null, targetPriceCents: 4000 })))).toBe('Target $40');
-    expect(watchTargetLine(resolveWatchTarget(entry()))).toBeNull();
-  });
 });

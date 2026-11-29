@@ -169,19 +169,27 @@ describe('Watchlist price targets', () => {
     expect(rows).toEqual(['wishlist-row-far', 'wishlist-row-none', 'wishlist-row-close', 'wishlist-row-hit']);
   });
 
-  it('puts only name and number · set in the card column, the price and target caption in the pill column', async () => {
-    setup();
+  it('puts only name and number · set in the card column, the price in the pill column, the target on the chart', async () => {
+    setup({
+      favorites: MIXED.map((entry) => (
+        entry.cardId === 'far' || entry.cardId === 'close' ? { ...entry, sparkPoints: [60, 56, 52] } : entry
+      )),
+    });
 
-    await screen.findByTestId('wishlist-row-far-target-label');
+    await screen.findByTestId('wishlist-row-far-price');
     expect(screen.getByTestId('wishlist-row-far-price').props.accessibilityLabel).toBe('$52.00');
-    // H2: "Target $46" right under the pill, gray.
+    // The target is the "$46" tag on the chart's dashed line, in the chart column.
+    const chartColumn = screen.getByTestId('wishlist-row-far-col-chart');
+    expect(within(chartColumn).getByTestId('wishlist-row-far-sparkline-reference-label-text', { includeHiddenElements: true }))
+      .toHaveTextContent(/^\$46$/);
+    expect(screen.getByTestId('wishlist-row-close-sparkline-reference-label-text', { includeHiddenElements: true }))
+      .toHaveTextContent(/^\$45$/);
+    // No caption under the pill (the hit moment aside).
     const pillColumn = screen.getByTestId('wishlist-row-far-col-pill');
-    expect(within(pillColumn).getByTestId('wishlist-row-far-target-label')).toHaveTextContent(/^Target \$46$/);
-    expect(StyleSheet.flatten(screen.getByTestId('wishlist-row-far-target-label').props.style).color).toBe(colors.gray600);
-    expect(screen.getByTestId('wishlist-row-close-target-label')).toHaveTextContent(/^Target \$45$/);
+    expect(screen.queryByTestId('wishlist-row-far-target-label')).toBeNull();
+    expect(within(pillColumn).queryByText(/Target|away/)).toBeNull();
     // No third line in the card column.
     const cardColumn = screen.getByTestId('wishlist-row-far-col-card');
-    expect(within(cardColumn).queryByTestId('wishlist-row-far-target-label')).toBeNull();
     expect(within(cardColumn).queryByText(/\$46/)).toBeNull();
     // The hit row's caption is its one-time moment on a first view.
     expect(within(screen.getByTestId('wishlist-row-hit-col-pill')).getByTestId('wishlist-row-hit-hit-moment'))
@@ -217,7 +225,9 @@ describe('Watchlist price targets', () => {
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
-    expect(await screen.findByTestId('wishlist-row-old-target-label')).toHaveTextContent(/^Target \$46$/);
+    expect((await screen.findByTestId('wishlist-row-old')).props.accessibilityLabel)
+      .toBe('Mew, #4 · Base Set, $52.00, target $46, $6 away');
+    expect(screen.queryByTestId('wishlist-row-old-target-label')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
   });
@@ -250,7 +260,7 @@ describe('Watchlist price targets', () => {
     expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'sheet' });
   });
 
-  it('opens the sheet from the distance and saves a sheet suggestion in one tap', async () => {
+  it('opens the sheet from the row\'s edit-target action and saves a sheet suggestion in one tap', async () => {
     const favorites = [favorite({
       cardId: 'far',
       name: 'Abra',
@@ -260,7 +270,9 @@ describe('Watchlist price targets', () => {
     })];
     const { setCardFavoriteTarget } = setup({ favorites });
     await act(async () => {
-      fireEvent.press(await screen.findByTestId('wishlist-row-far-distance'));
+      fireEvent(await screen.findByTestId('wishlist-row-far'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'editTarget' },
+      });
     });
     await screen.findByTestId('wishlist-target-sheet');
     await act(async () => {
@@ -297,7 +309,13 @@ describe('Watchlist price targets', () => {
         }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-listing-target-label')).toHaveTextContent(/^Listing at target$/);
+    // After the moment, only the spoken label tells a listing hit from a market hit.
+    const listingRow = await screen.findByTestId('wishlist-row-listing');
+    await act(async () => {});
+    expect(screen.queryByTestId('wishlist-row-listing-hit-moment')).toBeNull();
+    expect(listingRow.props.accessibilityLabel).toMatch(/, target \$40, Listing at target$/);
+    expect(screen.getByTestId('wishlist-row-listing-pill-hit-badge')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-listing-target-label')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-listing-listing')).toBeNull();
   });
 
@@ -444,10 +462,10 @@ describe('Watchlist price targets', () => {
       await act(async () => {});
       expect(screen.queryByTestId('wishlist-row-hit-hit-moment')).toBeNull();
       expect(Haptics.notificationAsync).not.toHaveBeenCalled();
-      // After the moment, the caption settles to a green "At target".
-      const settled = screen.getByTestId('wishlist-row-hit-target-label');
-      expect(settled).toHaveTextContent(/^At target$/);
-      expect(StyleSheet.flatten(settled.props.style).color).toBe(colors.targetHit);
+      // After the moment: no caption; the hit badge stays and the label says "At target".
+      expect(screen.queryByTestId('wishlist-row-hit-target-label')).toBeNull();
+      expect(screen.getByTestId('wishlist-row-hit-pill-hit-badge')).toBeTruthy();
+      expect(screen.getByTestId('wishlist-row-hit').props.accessibilityLabel).toMatch(/, target \$40, At target$/);
     });
 
     it('a hit seen by ANOTHER owner still shows for this one', async () => {
@@ -468,7 +486,10 @@ describe('Watchlist price targets', () => {
         target: target({ state: 'far' }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-unpriced-target-label')).toHaveTextContent(/^Target \$40$/);
+    // "No price yet" is spoken in the row label; there's no caption for it.
+    expect((await screen.findByTestId('wishlist-row-unpriced')).props.accessibilityLabel)
+      .toMatch(/, target \$40, No price yet$/);
+    expect(screen.queryByTestId('wishlist-row-unpriced-target-label')).toBeNull();
     // No price → a neutral gray pill with a dash.
     expect(screen.getByTestId('wishlist-row-unpriced-price')).toHaveTextContent('—');
     expect(pillBorder('wishlist-row-unpriced-pill')).toBe(colors.gray500);

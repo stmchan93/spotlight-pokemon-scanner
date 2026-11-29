@@ -33,7 +33,6 @@ import {
   formatChangePct,
   watchPillContent,
   watchShownPrice,
-  watchTargetLine,
   watchWindowChangePct,
   type WatchPillMode,
 } from '@/features/wishlist/watch-change';
@@ -51,11 +50,9 @@ import {
     [thumb] name           ╱╲  ╱‾╲       ┌────────┐
             #111 · set    ╱‾  ╲╱  ╲_    │ $37.54 │
                          - - - - -[$40]  └────────┘
-                                          Target $40
 
-  With a target, both treatments show while the owner picks one (2026-11-29):
-  the purple dashed line ends in a "$40" tag on the chart (H1b), and a
-  "Target $40" caption sits under the pill (H2). No emoji on the row.
+  The target is the purple dashed line ending in a "$40" tag on the chart
+  (owner picked this over a caption under the pill, 2026-11-29). No emoji.
 */
 
 export const HIT_MOMENT_LABEL = 'Hit target';
@@ -130,7 +127,6 @@ function WatchlistRowInner({
   const isHit = target.state === 'hit';
   const pill = watchPillContent(pillMode, entry, target);
   const windowPct = watchWindowChangePct(entry);
-  const targetLine = watchTargetLine(target);
   const targetText = target.targetUsd !== null ? formatTargetUsd(target.targetUsd) : null;
   const distance = targetDistanceLabel(target, { withPercent: false });
   const showSpark = Array.isArray(sparkPoints) && sparkPoints.length >= 2 && chartWidth > 0;
@@ -270,7 +266,7 @@ function WatchlistRowInner({
         ) : null}
       </View>
 
-      {/* Column 3: the fixed-width outlined pill (tap flips every row's mode), target caption under it. */}
+      {/* Column 3: the fixed-width outlined pill (tap flips every row's mode). */}
       <View
         pointerEvents={editMode ? 'none' : 'box-none'}
         style={styles.pillColumn}
@@ -287,35 +283,18 @@ function WatchlistRowInner({
           textTestID={pillMode === 'price' ? `${testID}-price` : `${testID}-pill-text`}
           tone={pill.tone}
         />
-        {/* Out of flow, so pills stay centred and aligned with or without one. */}
-        {hitMoment || targetLine ? (
-          <View pointerEvents="box-none" style={styles.pillCaption}>
-            {hitMoment ? (
-              <AppText
-                color="targetHit"
-                numberOfLines={1}
-                testID={`${testID}-hit-moment`}
-                variant="captionTinyMedium"
-              >
-                {HIT_MOMENT_LABEL}
-              </AppText>
-            ) : (
-              <Pressable
-                disabled={editMode}
-                hitSlop={8}
-                onPress={() => onEditTarget('sheet')}
-                testID={`${testID}-distance`}
-              >
-                <AppText
-                  color={isHit ? 'targetHit' : 'gray600'}
-                  numberOfLines={1}
-                  testID={`${testID}-target-label`}
-                  variant={isHit ? 'captionTinyMedium' : 'captionTiny'}
-                >
-                  {targetLine}
-                </AppText>
-              </Pressable>
-            )}
+        {/* Out of flow, so pills stay aligned. Only the one-time hit moment
+            shows here; the target itself is the "$40" tag on the chart. */}
+        {hitMoment ? (
+          <View pointerEvents="none" style={styles.pillCaption}>
+            <AppText
+              color="targetHit"
+              numberOfLines={1}
+              testID={`${testID}-hit-moment`}
+              variant="captionTinyMedium"
+            >
+              {HIT_MOMENT_LABEL}
+            </AppText>
           </View>
         ) : null}
       </View>

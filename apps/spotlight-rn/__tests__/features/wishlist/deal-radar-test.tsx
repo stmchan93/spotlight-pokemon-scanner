@@ -771,8 +771,11 @@ describe('Watchlist deal radar', () => {
       await waitFor(() => {
         expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
       });
-      // The row's target stack: $46 market vs a $40 target.
-      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent(/^Target \$40$/);
+      // The row now carries the $40 target (spoken in its label; no caption under the pill).
+      await waitFor(() => {
+        expect(screen.getByTestId('wishlist-row-charizard').props.accessibilityLabel).toMatch(/, target \$40, /);
+      });
+      expect(screen.queryByTestId('wishlist-row-charizard-target-label')).toBeNull();
     });
 
     it('clears a target by sending null', async () => {
@@ -823,12 +826,16 @@ describe('Watchlist deal radar', () => {
           cardId: 'charizard',
           conditionLabel: 'Near Mint',
           name: 'Charizard',
+          sparkPoints: [60, 56, 52],
           targetPriceCents: 4000,
         })],
       });
       renderScreen(repository);
 
-      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent(/^Target \$40$/);
+      // The target is the "$40" tag on the chart's dashed line, not a caption.
+      expect(await screen.findByTestId('wishlist-row-charizard-sparkline-reference-label-text', { includeHiddenElements: true }))
+        .toHaveTextContent(/^\$40$/);
+      expect(screen.queryByTestId('wishlist-row-charizard-target-label')).toBeNull();
       // Condition and printing live on the card page now (C4 row, 2026-11-28).
       expect(screen.queryByText('NEAR MINT')).toBeNull();
       expect(screen.queryByText(/TARGET \$40/)).toBeNull();

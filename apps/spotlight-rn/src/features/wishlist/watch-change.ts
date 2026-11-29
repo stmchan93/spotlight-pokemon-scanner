@@ -151,19 +151,3 @@ export function watchPillContent(
     }
   }
 }
-
-/**
- * The caption under the row's price pill, only for a watch with a target:
- * "Target $40", or "At target" / "Listing at target" when hit. The distance
- * lives in the pill's To-target mode and the row's spoken label. null without
- * a target.
- */
-export function watchTargetLine(target: ResolvedWatchTarget): string | null {
-  if (target.state === 'none' || target.targetUsd === null) {
-    return null;
-  }
-  if (target.state === 'hit') {
-    return target.hitBy === 'listing' ? 'Listing at target' : 'At target';
-  }
-  return `Target ${formatTargetUsd(target.targetUsd)}`;
-}
