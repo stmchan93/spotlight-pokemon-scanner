@@ -66,9 +66,11 @@ const DAY_MS = 86400000;
 // is honest enough — daily points and timezone edges cost about that much.
 const RANGE_CLAMP_TOLERANCE_DAYS = 2;
 
-// The line's y-window spans at least this fraction of the portfolio value, so
-// a move's height on screen tracks its real size (3% ≈ a third of the chart).
-const LINE_MIN_SPAN_RATIO = 0.08;
+// The line's y-window spans at least this fraction of the portfolio value. 8%
+// flattened real weeks on big collections (a $4K move on $425K read as a straight
+// line; owner, 2026-11-29); 1% lets a ~1% move fill the chart, like trading apps,
+// while a flat collection's few-dollar wiggle still stays small.
+export const LINE_MIN_SPAN_RATIO = 0.01;
 // Headroom above and below the fitted values, as a fraction of their span.
 const LINE_HEADROOM_RATIO = 0.1;
 // A day further than this many robust standard deviations (1.4826 × MAD) from

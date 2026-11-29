@@ -8,6 +8,7 @@ import { SpotlightThemeProvider } from '@spotlight/design-system';
 import {
   PortfolioChartCard,
   portfolioChangePercent,
+  LINE_MIN_SPAN_RATIO,
   portfolioLineYDomain,
   portfolioRangeSummaryAfterWarmup,
   trimPortfolioWarmup,
@@ -254,11 +255,19 @@ function ownerSeries({ plateauContinues = false } = {}) {
 }
 
 describe('portfolioLineYDomain', () => {
-  it('keeps a 3% dip to about a third of the chart instead of the full height', () => {
-    const { min, max } = portfolioLineYDomain([1730, 1720, 1690, 1680]);
-    expect((1730 - 1680) / (max - min)).toBeCloseTo(50 / (1730 * 0.08), 5);
-    expect(min).toBeLessThan(1680);
-    expect(max).toBeGreaterThan(1730);
+  it('fits a ~1% week on a big collection to the chart (with headroom), not a flat line', () => {
+    const week = [425000, 426200, 424800, 427500, 428900, 429100, 425440];
+    const { min, max } = portfolioLineYDomain(week);
+    // The move uses most of the height: 4.3K of a ~5.2K window.
+    expect((429100 - 424800) / (max - min)).toBeGreaterThan(0.75);
+    expect(min).toBeLessThan(424800);
+    expect(max).toBeGreaterThan(429100);
+  });
+
+  it('keeps a few-dollar wiggle on a flat collection small (1% floor)', () => {
+    const { min, max } = portfolioLineYDomain([1730, 1729, 1731, 1730]);
+    expect(max - min).toBeCloseTo(1731 * LINE_MIN_SPAN_RATIO, 5);
+    expect((1731 - 1729) / (max - min)).toBeLessThan(0.15);
   });
 
   it('still fills the chart for a large move, with headroom', () => {
