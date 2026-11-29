@@ -112,7 +112,7 @@ beforeEach(() => {
 });
 
 describe('MarketAnalyticsPage', () => {
-  it('renders sets rising and falling with full-set value, move and sparkline, plus the as-of line', async () => {
+  it('renders sets rising and falling with full-set value, move and sparkline, and no as-of footer', async () => {
     const { getMarketAnalytics } = renderPage();
     expect(screen.getByTestId(`${ID}-loading`)).toBeTruthy();
 
@@ -135,7 +135,7 @@ describe('MarketAnalyticsPage', () => {
     for (const gone of ['yours', 'rising', 'falling', 'pulse']) {
       expect(screen.queryByTestId(`${ID}-${gone}`)).toBeNull();
     }
-    expect(screen.getByTestId(`${ID}-as-of`)).toHaveTextContent('Prices as of 2026-11-22 · USD');
+    expect(screen.queryByTestId(`${ID}-as-of`)).toBeNull();
   });
 
   it("falls back to the typical card's move without full-set stats (older server)", async () => {

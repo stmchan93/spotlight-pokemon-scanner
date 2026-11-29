@@ -14,7 +14,7 @@ import {
   type MarketSetSearchHit,
   type MarketWindow,
 } from '@spotlight/api-client';
-import { SearchField, spacing, StateCard, Text, useSpotlightTheme } from '@spotlight/design-system';
+import { SearchField, spacing, StateCard, useSpotlightTheme } from '@spotlight/design-system';
 
 import {
   AnimatedScrollView,
@@ -322,11 +322,6 @@ export function MarketAnalyticsPage({
         </>
       ) : null}
 
-      {data?.asOf ? (
-        <Text style={[theme.typography.overline, styles.asOf, { color: theme.colors.gray500 }]} testID={`${testID}-as-of`}>
-          {`Prices as of ${data.asOf} · USD`}
-        </Text>
-      ) : null}
       </>
       )}
 
@@ -346,10 +341,6 @@ export function MarketAnalyticsPage({
 }
 
 const styles = StyleSheet.create({
-  asOf: {
-    paddingHorizontal: spacing.sm,
-    paddingTop: spacing.lg,
-  },
   controls: {
     alignItems: 'center',
     flexDirection: 'row',
