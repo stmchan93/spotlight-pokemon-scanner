@@ -8,9 +8,7 @@ import { WishlistScreen } from '@/features/wishlist/screens/wishlist-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
-jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) =>
-  key === '@spotlight/wishlist/view-mode' ? 'list' : null,
-);
+jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async () => null);
 
 jest.mock('expo-router', () => ({
   useRouter: jest.fn(),

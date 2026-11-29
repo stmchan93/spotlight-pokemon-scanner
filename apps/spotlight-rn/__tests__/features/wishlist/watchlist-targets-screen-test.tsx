@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 
 import type { CardFavoriteEntry, DealAlert, DealAlertsPage, WatchTarget } from '@spotlight/api-client';
@@ -12,10 +13,12 @@ import { createTestSpotlightRepository, renderWithProviders } from '../../test-u
 
 // Price targets on the Watchlist (docs/watchlist-price-targets-plan-2026-11-28.md).
 
-let mockViewMode: 'list' | 'grid' = 'list';
-jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) =>
-  key === '@spotlight/wishlist/view-mode' ? mockViewMode : null,
-);
+// On-device storage, so the "seen hit" set persists across renders like a device would.
+let mockStorage: Record<string, string> = {};
+jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) => mockStorage[key] ?? null);
+jest.spyOn(AsyncStorage, 'setItem').mockImplementation(async (key: string, value: string) => {
+  mockStorage[key] = value;
+});
 
 jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
 
@@ -122,6 +125,12 @@ function setup(options: { favorites?: CardFavoriteEntry[]; page?: DealAlertsPage
   return { setCardFavoriteTarget };
 }
 
+/** A rolling "$6 away" carries its words as the accessibility label. */
+function distanceText(testID: string): string {
+  const node = screen.getByTestId(testID);
+  return node.props.accessibilityLabel ?? '';
+}
+
 function targetSetEvents() {
   return (capturePostHogEvent as jest.Mock).mock.calls.filter(([name]) => name === 'watch_target_set');
 }
@@ -131,7 +140,8 @@ describe('Watchlist price targets', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockViewMode = 'list';
+    // Nothing seen at target yet unless a test says so.
+    mockStorage = {};
     (useRouter as jest.Mock).mockReturnValue({ back: jest.fn(), push, replace: jest.fn() });
   });
 
@@ -165,14 +175,14 @@ describe('Watchlist price targets', () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
     setup();
 
-    expect(await screen.findByTestId('wishlist-row-far-distance-label')).toHaveTextContent(/^\$6 away$/);
+    await screen.findByTestId('wishlist-row-far-distance-label');
+    expect(distanceText('wishlist-row-far-distance-label')).toBe('$6 away');
     expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('Target $46');
     expect(screen.getByTestId('wishlist-row-far-momentum')).toHaveTextContent('↓ $4 closer this month');
-    expect(screen.getByTestId('wishlist-row-close-distance-label')).toHaveTextContent(/^\$3 away$/);
+    expect(distanceText('wishlist-row-close-distance-label')).toBe('$3 away');
     expect(screen.getByTestId('wishlist-row-hit-distance-label')).toHaveTextContent('At target');
-    // Start price known → bar; no start price → distance only.
-    expect(screen.getByTestId('wishlist-row-far-bar')).toBeTruthy();
-    expect(screen.queryByTestId('wishlist-row-close-bar')).toBeNull();
+    // The target is drawn on the row chart now; no distance bar on list rows.
+    expect(screen.queryByTestId('wishlist-row-far-bar')).toBeNull();
     expect(screen.getByTestId('wishlist-row-far-listing')).toHaveTextContent('eBay $49 shipped');
 
     await act(async () => {
@@ -189,7 +199,8 @@ describe('Watchlist price targets', () => {
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
-    expect(await screen.findByTestId('wishlist-row-old-distance-label')).toHaveTextContent(/^\$6 away$/);
+    await screen.findByTestId('wishlist-row-old-distance-label');
+    expect(distanceText('wishlist-row-old-distance-label')).toBe('$6 away');
     expect(screen.getByTestId('wishlist-section-far')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
@@ -269,17 +280,97 @@ describe('Watchlist price targets', () => {
         targetPriceCents: 4600,
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-spark-sparkline-target')).toBeTruthy();
+    const reference = await screen.findByTestId('wishlist-row-spark-sparkline-reference');
+    // Dashed, in the target-line token.
+    expect(reference.props.strokeDasharray).toBeTruthy();
     expect(screen.getByTestId('wishlist-row-spark-sparkline-baseline')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-spark-sparkline-target')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-spark-bar')).toBeNull();
   });
 
-  it('gives grid tiles a compact state chip + distance', async () => {
-    mockViewMode = 'grid';
+  it('draws no target line on a row without a target', async () => {
+    setup({
+      favorites: [favorite({
+        cardId: 'plain',
+        name: 'Mew',
+        favoritedAt: '2026-01-01T00:00:00.000Z',
+        sinceWatchedPoints: [60, 56, 52],
+      })],
+    });
+    expect(await screen.findByTestId('wishlist-row-plain-sparkline')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-plain-sparkline-reference')).toBeNull();
+  });
+
+  it('has no grid view and no view toggle — list only', async () => {
     setup();
-    expect(await screen.findByTestId('wishlist-grid-tile-close-state')).toHaveTextContent('Close');
-    expect(screen.getByTestId('wishlist-grid-tile-close-distance-label')).toHaveTextContent('$3 away · 6%');
-    expect(screen.getByTestId('wishlist-grid-tile-hit-state')).toHaveTextContent('At target');
-    expect(screen.getByTestId('wishlist-grid-tile-none-set-target')).toBeTruthy();
+    await screen.findByTestId('wishlist-row-close');
+    expect(screen.queryByTestId('wishlist-view-toggle')).toBeNull();
+    expect(screen.queryAllByTestId(/^wishlist-grid-tile-/)).toHaveLength(0);
+  });
+
+  it('orders closest-to-target first inside each state by default', async () => {
+    setup({
+      favorites: [
+        favorite({ cardId: 'far-30', name: 'A', marketPrice: 100, targetPriceCents: 7000 }),
+        favorite({ cardId: 'close-9', name: 'B', marketPrice: 100, targetPriceCents: 9100 }),
+        favorite({ cardId: 'far-15', name: 'D', marketPrice: 100, targetPriceCents: 8500 }),
+        favorite({ cardId: 'close-2', name: 'E', marketPrice: 100, targetPriceCents: 9800 }),
+        favorite({ cardId: 'hit-under', name: 'F', marketPrice: 80, targetPriceCents: 9000 }),
+        favorite({ cardId: 'hit-at', name: 'G', marketPrice: 90, targetPriceCents: 9000 }),
+      ],
+    });
+    await screen.findByTestId('wishlist-row-close-2');
+    const order = screen.getAllByTestId(/^wishlist-row-(far|close|none|hit)-[a-z0-9]+$/)
+      .map((node) => node.props.testID);
+    expect(order).toEqual([
+      'wishlist-row-hit-under', 'wishlist-row-hit-at',
+      'wishlist-row-close-2', 'wishlist-row-close-9',
+      'wishlist-row-far-15', 'wishlist-row-far-30',
+    ]);
+  });
+
+  it('marks close rows with a quiet left accent, and leaves far rows plain', async () => {
+    setup();
+    expect(await screen.findByTestId('wishlist-row-close-accent')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-far-accent')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-none-accent')).toBeNull();
+  });
+
+  it('rolls the row price and the distance amount', async () => {
+    setup();
+    // RollingNumber: one accessible element labelled with the value, digit strips inside.
+    const price = await screen.findByTestId('wishlist-row-far-price');
+    expect(price.props.accessibilityLabel).toBe('$52.00');
+    expect(screen.getByTestId('wishlist-row-far-price-d0', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId('wishlist-row-far-distance-amount').props.accessibilityLabel).toBe('$6');
+  });
+
+  describe('the one-time "Hit target" moment', () => {
+    const OWNER_KEY = '@spotlight/watchlist/seen-hits/anonymous';
+
+    it('shows once with a success haptic, then never again for the same owner', async () => {
+      setup();
+      expect(await screen.findByTestId('wishlist-row-hit-hit-moment')).toHaveTextContent('Hit target 🎯');
+      expect(Haptics.notificationAsync).toHaveBeenCalledWith(Haptics.NotificationFeedbackType.Success);
+      expect(screen.queryByTestId('wishlist-row-close-hit-moment')).toBeNull();
+      await waitFor(() => expect(JSON.parse(mockStorage[OWNER_KEY] ?? '[]')).toEqual(['hit|']));
+
+      screen.unmount();
+      (Haptics.notificationAsync as jest.Mock).mockClear();
+      setup();
+      await screen.findByTestId('wishlist-row-hit');
+      // Give the seen-set read a chance to land.
+      await act(async () => {});
+      expect(screen.queryByTestId('wishlist-row-hit-hit-moment')).toBeNull();
+      expect(Haptics.notificationAsync).not.toHaveBeenCalled();
+    });
+
+    it('a hit seen by ANOTHER owner still shows for this one', async () => {
+      mockStorage['@spotlight/watchlist/seen-hits/someone-else'] = JSON.stringify(['hit|']);
+      setup();
+      expect(await screen.findByTestId('wishlist-row-hit-hit-moment')).toBeTruthy();
+      expect(JSON.parse(mockStorage['@spotlight/watchlist/seen-hits/someone-else'])).toEqual(['hit|']);
+    });
   });
 
   it('shows "No price yet" for a target with no market price', async () => {
@@ -293,7 +384,6 @@ describe('Watchlist price targets', () => {
       })],
     });
     expect(await screen.findByTestId('wishlist-row-unpriced-distance-label')).toHaveTextContent('No price yet');
-    expect(screen.queryByTestId('wishlist-row-unpriced-bar')).toBeNull();
   });
 
   it('renders a LISTING target_hit deal as "At your $40 target", not a % off', async () => {

@@ -215,4 +215,72 @@ describe('CardDetailScreen price chart', () => {
     // Graded comps have no exact TCGplayer page: no logo link.
     expect(screen.queryByTestId('detail-price-chart-tcgplayer')).toBeNull();
   });
+
+  describe('watchlist target line', () => {
+    function watchedRepository(
+      targetPriceCents: number | null,
+      history: () => CardConditionHistory = rawHistory,
+    ) {
+      const baseRepository = createTestSpotlightRepository();
+      return createTestSpotlightRepository({
+        getCardPriceTrends,
+        getCardConditionHistory: jest.fn(async () => history()),
+        getCardDetail: async (query) => {
+          const detail = await baseRepository.getCardDetail(query);
+          // Watched on the main printing ('') with that printing's target.
+          return detail
+            ? {
+                ...detail,
+                isFavorite: true,
+                watchedVariants: [''],
+                watchTargetsCents: { '': targetPriceCents },
+              }
+            : null;
+        },
+      });
+    }
+
+    async function layoutChart() {
+      const chart = await screen.findByTestId('detail-price-chart-chart');
+      fireEvent(chart, 'layout', { nativeEvent: { layout: { width: 300, height: 210, x: 0, y: 0 } } });
+      await screen.findByTestId('detail-price-chart-chart-canvas');
+    }
+
+    it('draws a dashed "Target $40" line inside the chart when the watched printing has a target', async () => {
+      renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
+        spotlightRepository: watchedRepository(4000),
+      });
+      await layoutChart();
+
+      const line = await screen.findByTestId('detail-price-chart-chart-reference-line');
+      expect(line.props.strokeDasharray).toBeTruthy();
+      expect(screen.getByTestId('detail-price-chart-chart-reference-label')).toHaveTextContent('Target $40');
+      // $40 sits far above the $10-12 series: the y-range widens so it is on the plot, not clamped.
+      const y = Number(line.props.y1);
+      expect(y).toBeGreaterThanOrEqual(30);
+      expect(y).toBeLessThan(210 - 14);
+    });
+
+    it('draws no target line without a target', async () => {
+      renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
+        spotlightRepository: watchedRepository(null),
+      });
+      await layoutChart();
+
+      expect(screen.queryByTestId('detail-price-chart-chart-reference-line')).toBeNull();
+      expect(screen.queryByTestId('detail-price-chart-chart-reference-label')).toBeNull();
+    });
+
+    it('draws no target line on a non-USD (yen) history: there is no chart at all', async () => {
+      renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
+        spotlightRepository: watchedRepository(4000, () => ({ ...rawHistory(), currencyCode: 'JPY' })),
+      });
+      await waitFor(() => expect(screen.queryByTestId('detail-price-chart-skeleton')).not.toBeOnTheScreen());
+
+      expect(screen.queryByTestId('detail-price-chart-chart')).toBeNull();
+
+      expect(screen.queryByTestId('detail-price-chart-chart-reference-line')).toBeNull();
+      expect(screen.queryByTestId('detail-price-chart-chart-reference-label')).toBeNull();
+    });
+  });
 });

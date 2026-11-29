@@ -127,20 +127,14 @@ function renderWishlistScreen(repository?: ReturnType<typeof createTestSpotlight
   return renderWithProviders(<WishlistScreen />, { spotlightRepository: repository });
 }
 
-// No native storage in jest: serve the saved wishlist view choice directly.
-let savedViewMode: string | null = 'list';
-jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) =>
-  key === '@spotlight/wishlist/view-mode' ? savedViewMode : null,
-);
+// No native storage in jest.
+jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async () => null);
 
 describe('WishlistScreen', () => {
   const push = jest.fn();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    // Card view is the default; most tests here exercise list rows, so start
-    // them from a saved list choice.
-    savedViewMode = 'list';
     (useRouter as jest.Mock).mockReturnValue({
       push,
       back: jest.fn(),
@@ -386,10 +380,10 @@ describe('WishlistScreen', () => {
     });
   });
 
-  // Since watched: list rows carry the % and a sparkline from the watch date
-  // with the watched-at price dashed across it; card view carries the arrow +
-  // % only. The old 30d `sparkPoints` never feed either.
-  it('shows the since-watched dollar change and sparkline in list view, change only in card view', async () => {
+  // Since watched: list rows carry the change and a sparkline from the watch
+  // date with the watched-at price dashed across it. The old 30d `sparkPoints`
+  // never feed it.
+  it('shows the since-watched dollar change and sparkline on list rows', async () => {
     const favorites = [
       buildFavoriteEntry({
         cardId: 'window-1',
@@ -417,16 +411,6 @@ describe('WishlistScreen', () => {
     expect(screen.getByText('+$142.00 since watched')).toBeTruthy();
     expect(screen.getByTestId('wishlist-row-window-1-sparkline')).toBeTruthy();
     expect(screen.getByTestId('wishlist-row-window-1-sparkline-baseline')).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('wishlist-view-toggle'));
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId('wishlist-grid-tile-window-1')).toBeTruthy();
-    });
-    expect(screen.getByTestId('wishlist-grid-tile-window-1-trend-arrow-up')).toBeTruthy();
-    expect(screen.getByText('+$142.00 since watched')).toBeTruthy();
-    expect(screen.queryByTestId('wishlist-row-window-1-sparkline')).toBeNull();
   });
 
   it('list rows hide the pill and sparkline when the since-added fields are null', async () => {
@@ -456,56 +440,6 @@ describe('WishlistScreen', () => {
     expect(screen.queryByTestId('wishlist-row-since-none-trend')).toBeNull();
     expect(screen.queryByText('since added')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-since-none-sparkline')).toBeNull();
-  });
-
-  it('opens in card view when no view choice is saved', async () => {
-    savedViewMode = null;
-    const repository = createTestSpotlightRepository({
-      getCardFavorites: async () => [buildFavoriteEntry({ cardId: 'default-1', name: 'Pikachu' })],
-    });
-
-    renderWishlistScreen(repository);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('wishlist-grid-tile-default-1')).toBeTruthy();
-    });
-    expect(screen.queryByTestId('wishlist-row-default-1')).toBeNull();
-  });
-
-  it('renders the whole grid view virtualized, with no View More gate', async () => {
-    const favorites = Array.from({ length: 12 }, (_, index) =>
-      buildFavoriteEntry({
-        cardId: `page-${index}`,
-        name: `Card ${index}`,
-      }),
-    );
-    const repository = createTestSpotlightRepository({
-      getCardFavorites: async () => favorites,
-    });
-
-    renderWishlistScreen(repository);
-
-    await screen.findByTestId('wishlist-header-title');
-    await waitFor(() => {
-      expect(screen.getByTestId('wishlist-row-page-0')).toBeTruthy();
-    });
-
-    // Saved choice is list — switch to grid (card) view via the toggle.
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('wishlist-view-toggle'));
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('wishlist-grid-tile-page-0')).toBeTruthy();
-    });
-
-    // Card view packs two tiles per ruled row, so the whole 12-card wishlist
-    // fits in the FlatList's initial window — every tile is present and there
-    // is no "View More" gate.
-    expect(screen.getByTestId('wishlist-grid-tile-page-11')).toBeTruthy();
-    expect(screen.queryAllByTestId(/^wishlist-grid-tile-page-\d+$/).length).toBe(12);
-    expect(screen.queryByTestId('wishlist-list-pagination')).toBeNull();
-    expect(screen.queryByTestId('wishlist-list-pagination-view-more')).toBeNull();
   });
 
   it('renders the header (no hero) and opens the detail page when a row is tapped', async () => {
@@ -575,12 +509,10 @@ describe('WishlistScreen', () => {
 
     renderWishlistScreen(repository);
 
-    // The row's swipe-reveal Delete action unfavorites that card.
-    const deleteAction = await screen.findByTestId('wishlist-row-delete-charizard', {
-      includeHiddenElements: true,
-    });
+    // Swipe-left Remove (Robinhood-style row), driven through its accessibility action.
+    const swipeRow = await screen.findByTestId('watchlist-swipe-charizard');
     await act(async () => {
-      fireEvent.press(deleteAction);
+      fireEvent(swipeRow, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
     });
 
     expect(setCardFavorite).toHaveBeenCalledWith('charizard', false, { variant: null });
@@ -604,17 +536,6 @@ describe('WishlistScreen', () => {
       expect(within(reverse).getByText('REVERSE HOLOFOIL · NEAR MINT')).toBeOnTheScreen();
     });
 
-    it('shows the printing on grid tiles too', async () => {
-      savedViewMode = 'grid';
-      const repository = createTestSpotlightRepository({ getCardFavorites: async () => twoPrintings() });
-
-      renderWishlistScreen(repository);
-
-      const tile = await screen.findByTestId('wishlist-grid-tile-charizard:Reverse Holofoil');
-      expect(within(tile).getByText('REVERSE HOLOFOIL')).toBeOnTheScreen();
-      savedViewMode = 'list';
-    });
-
     it('swipe-removes only that printing, leaving the other row', async () => {
       const setCardFavorite = jest.fn().mockResolvedValue({ cardId: 'charizard', isFavorite: false });
       const repository = createTestSpotlightRepository({
@@ -624,11 +545,10 @@ describe('WishlistScreen', () => {
 
       renderWishlistScreen(repository);
 
-      const deleteAction = await screen.findByTestId('wishlist-row-delete-charizard:Reverse Holofoil', {
-        includeHiddenElements: true,
-      });
-      await act(async () => {
-        fireEvent.press(deleteAction);
+      // Swipe-left Remove (Robinhood-style row), driven through its accessibility action.
+    const swipeRow = await screen.findByTestId('watchlist-swipe-charizard:Reverse Holofoil');
+    await act(async () => {
+      fireEvent(swipeRow, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
       });
 
       expect(setCardFavorite).toHaveBeenCalledTimes(1);

@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import {
   Animated,
@@ -14,8 +23,6 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { ArrowDown, CheckCircle, EditPencil, Trash } from 'iconoir-react-native';
-import { Swipeable } from 'react-native-gesture-handler';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
@@ -30,15 +37,13 @@ import {
 import {
   CardListRow,
   IconButton,
-  InventoryCardTile,
+  type CardListRowAccent,
   PillButton,
   SearchField,
   SectionHeader,
   StateCard,
   Text,
-  cardGrid,
   colors,
-  layout,
   spacing,
   textStyles,
   useSpotlightTheme,
@@ -51,16 +56,12 @@ import {
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
 import { EditDoneButton } from '@/components/edit-done-button';
-import { PagerTouchGuard, useTabPagerHideBackdrop, useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
+import { useTabPagerHideBackdrop, useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
-import { GridViewIcon, ListViewIcon } from '@/components/view-toggle-icons';
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
 import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
-import {
-  PRICE_UNAVAILABLE_CAPTION,
-  formatOptionalCurrency,
-} from '@/features/portfolio/components/portfolio-formatting';
+import { PRICE_UNAVAILABLE_CAPTION } from '@/features/portfolio/components/portfolio-formatting';
 import {
   WISHLIST_HEADER_BAR_HEIGHT,
   WISHLIST_TITLE_HIDE_DISTANCE,
@@ -73,17 +74,17 @@ import {
   type TargetPriceSubmitMethod,
   type TargetPriceSubmitResult,
 } from '@/features/wishlist/components/target-price-sheet';
-import {
-  WatchTargetRowFooter,
-  WatchTargetTileFooter,
-} from '@/features/wishlist/components/watch-target-footer';
+import { WatchlistSwipeRow } from '@/features/wishlist/components/watchlist-swipe-row';
+import { WatchTargetRowFooter } from '@/features/wishlist/components/watch-target-footer';
 import { buildDealShareMessage, isDealAlertLive } from '@/features/wishlist/deal-radar';
 import {
   TARGET_SECTION_ORDER,
   TARGET_SECTION_TITLES,
+  compareTargetDistance,
   resolveWatchTarget,
   type ResolvedWatchTarget,
 } from '@/features/wishlist/watch-target';
+import { useWatchHitMoments } from '@/features/wishlist/watch-hit-moments';
 import { useDealAlerts } from '@/features/wishlist/use-deal-alerts';
 import {
   AnalyticsEvent,
@@ -121,20 +122,16 @@ type TargetSource = 'row_prompt' | 'suggestion' | 'sheet';
 function isSortFilterKey(key: WishlistFilterKey): boolean {
   return key === 'az' || key === 'price';
 }
-type WishlistViewMode = 'grid' | 'list';
 
 function isRarityFilterKey(key: WishlistFilterKey): key is RarityFilterBucket {
   return (RARITY_FILTER_BUCKETS as readonly string[]).includes(key);
 }
 
-// One virtualized row of the wishlist. List view renders one card per row; card
-// view renders up to two tiles per ruled row (or a single boxed tile when the
-// wishlist has exactly one card).
+// One virtualized row of the wishlist: a section header or one watch. List
+// view only — the card grid was removed (owner, 2026-11-28).
 type WishlistRow =
   | { kind: 'section'; key: string; state: WatchTargetState; count: number }
-  | { kind: 'list'; key: string; entry: CardFavoriteEntry; firstInSection: boolean }
-  | { kind: 'grid'; key: string; rowEntries: CardFavoriteEntry[]; rowIndex: number }
-  | { kind: 'grid-single'; key: string; entry: CardFavoriteEntry };
+  | { kind: 'list'; key: string; entry: CardFavoriteEntry; firstInSection: boolean };
 
 const FILTERS: readonly { key: WishlistFilterKey; label: string; hasArrow?: boolean }[] = [
   { key: 'all', label: 'All' },
@@ -145,8 +142,6 @@ const FILTERS: readonly { key: WishlistFilterKey; label: string; hasArrow?: bool
   // Rarity chips (labels live in the api-client — the single client home).
   ...RARITY_FILTER_BUCKETS.map((key) => ({ key, label: RARITY_BUCKET_LABELS[key] })),
 ];
-
-const GRID_COLUMNS = 2;
 
 /**
  * The `contentOffset.y` this list RESTS at — the origin every scroll-driven
@@ -167,57 +162,12 @@ const GRID_COLUMNS = 2;
  */
 const LIST_REST_OFFSET = 0;
 
-const WISHLIST_VIEW_MODE_STORAGE_KEY = '@spotlight/wishlist/view-mode';
-const DEFAULT_VIEW_MODE: WishlistViewMode = 'grid';
-
 /**
  * testID suffix for a row: the bare card id for a main-printing watch (what the
  * tests and Maestro flows have always used), card id + printing otherwise.
  */
 function rowTestKey(entry: CardFavoriteEntry): string {
   return entry.watchVariant ? `${entry.cardId}:${entry.watchVariant}` : entry.cardId;
-}
-
-function chunkWishlistGridRows(entries: CardFavoriteEntry[]): CardFavoriteEntry[][] {
-  const rows: CardFavoriteEntry[][] = [];
-  for (let index = 0; index < entries.length; index += GRID_COLUMNS) {
-    rows.push(entries.slice(index, index + GRID_COLUMNS));
-  }
-  return rows;
-}
-
-function parseViewMode(raw: string | null): WishlistViewMode {
-  return raw === 'grid' || raw === 'list' ? raw : DEFAULT_VIEW_MODE;
-}
-
-function useWishlistViewMode(): [WishlistViewMode, (next: WishlistViewMode) => void] {
-  const [viewMode, setViewModeState] = useState<WishlistViewMode>(DEFAULT_VIEW_MODE);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const stored = await AsyncStorage.getItem(WISHLIST_VIEW_MODE_STORAGE_KEY);
-        if (!cancelled) {
-          setViewModeState(parseViewMode(stored));
-        }
-      } catch {
-        // ignore — keep default
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const setViewMode = useCallback((next: WishlistViewMode) => {
-    setViewModeState(next);
-    void AsyncStorage.setItem(WISHLIST_VIEW_MODE_STORAGE_KEY, next).catch(() => {
-      // ignore persistence failure — in-memory state still reflects the toggle
-    });
-  }, []);
-
-  return [viewMode, setViewMode];
 }
 
 /**
@@ -307,7 +257,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<WishlistFilterKey>('all');
-  const [viewMode, setViewMode] = useWishlistViewMode();
   // Bulk multi-select "edit mode" (mirrors the Collection screen). While active
   // the FAB is hidden, tapping a card toggles selection instead of opening it,
   // and the bottom edit bar drives un-favorite in bulk. (It used to hide the
@@ -331,11 +280,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const scrollRef = (embedding?.scrollRef ?? ownScrollRef) as RefObject<FlatList<WishlistRow> | null>;
 
   // The list is not inset by UIKit (see `LIST_REST_OFFSET`), so it runs under
-  // the tab bar: clear the bar, then rest the last card 16pt above it. The
-  // grid's own 4pt closing band counts toward the 16.
-  const listBottomPadding = useFloatingAffordanceBottom(
-    LAST_CARD_TO_TAB_BAR_GAP - (viewMode === 'grid' ? cardGrid.gap : 0),
-  );
+  // the tab bar: clear the bar, then rest the last card 16pt above it.
+  const listBottomPadding = useFloatingAffordanceBottom(LAST_CARD_TO_TAB_BAR_GAP);
 
   const {
     alerts: dealAlerts,
@@ -602,7 +548,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
   // A row suggestion chip saves in one tap; a failure opens the sheet to say why.
   // Same open path as a deal: hand the URL to the OS browser / eBay app.
-  const handleOpenTargetListing = useCallback((target: ResolvedWatchTarget, surface: 'list' | 'grid') => {
+  const handleOpenTargetListing = useCallback((target: ResolvedWatchTarget) => {
     const listing = target.listing;
     if (!listing) {
       return;
@@ -610,7 +556,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     capturePostHogEvent(AnalyticsEvent.watchlistTargetListingOpened, {
       listing_source: listing.source,
       state: target.state,
-      surface,
+      surface: 'list',
     });
     void Linking.openURL(listing.url).catch(() => {
       // A dead listing URL is the marketplace's problem, not a screen error.
@@ -797,40 +743,40 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     router.push('/catalog/search' as never);
   }, [router]);
 
-  const handleToggleViewMode = useCallback(() => {
-    setViewMode(viewMode === 'list' ? 'grid' : 'list');
-  }, [setViewMode, viewMode]);
-
-  const toggleAccessibilityLabel =
-    viewMode === 'list' ? 'Switch to grid view' : 'Switch to list view';
-
   const showLoading = isLoading && favorites.length === 0;
   const hasContent = !showLoading && visibleEntries.length > 0;
 
-  // The whole screen is one virtualized FlatList: the hero + search + filter
-  // chrome rides along as the list header, and the wishlist renders row-by-row
-  // (one card per row in list view, two tiles per ruled row in card view) so
-  // large wishlists stay smooth without a "View More" gate.
-  // Sections (At target · Close · Watching · No target) keep the filtered
-  // order inside each; an explicit A-Z / Price sort stays one flat list.
+  // The whole screen is one virtualized FlatList: the search + filter chrome
+  // rides along as the list header, and the wishlist renders one card per row
+  // so large wishlists stay smooth without a "View More" gate.
+  // Default order is CLOSEST TO TARGET: sections At target · Close · Watching ·
+  // No target, each sorted by distance (%) ascending; an explicit A-Z / Price
+  // sort stays one flat list.
   const sections = useMemo(() => {
     if (isSortFilterKey(activeFilter)) {
       return [{ state: null, entries: visibleEntries }];
     }
+    const distanceOf = (entry: CardFavoriteEntry) => targetsByKey.get(entry.watchKey)?.distancePct ?? null;
     return TARGET_SECTION_ORDER
       .map((state) => ({
         state,
-        entries: visibleEntries.filter((entry) => (targetsByKey.get(entry.watchKey)?.state ?? 'none') === state),
+        entries: visibleEntries
+          .filter((entry) => (targetsByKey.get(entry.watchKey)?.state ?? 'none') === state)
+          .sort((left, right) => compareTargetDistance(distanceOf(left), distanceOf(right))),
       }))
       .filter((section) => section.entries.length > 0);
   }, [activeFilter, targetsByKey, visibleEntries]);
 
+  // Only once the list is real and on screen: a moment on a hidden tab would be
+  // marked seen without being seen.
+  const hitMoments = useWatchHitMoments(
+    targetsByKey,
+    isFocused && !isLoading && watchlistSnapshot.entries != null,
+  );
+
   const listData = useMemo<WishlistRow[]>(() => {
     if (!hasContent) {
       return [];
-    }
-    if (viewMode === 'grid' && visibleEntries.length === 1) {
-      return [{ kind: 'grid-single', key: visibleEntries[0].watchKey, entry: visibleEntries[0] }];
     }
     const rows: WishlistRow[] = [];
     for (const section of sections) {
@@ -842,29 +788,44 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           count: section.entries.length,
         });
       }
-      if (viewMode === 'list') {
-        section.entries.forEach((entry, index) => {
-          rows.push({ kind: 'list', key: entry.watchKey, entry, firstInSection: index === 0 });
-        });
-      } else {
-        chunkWishlistGridRows(section.entries).forEach((rowEntries, rowIndex) => {
-          rows.push({
-            kind: 'grid',
-            key: rowEntries[0]?.watchKey ?? `wishlist-grid-row-${section.state ?? 'all'}-${rowIndex}`,
-            rowEntries,
-            rowIndex,
-          });
-        });
-      }
+      section.entries.forEach((entry, index) => {
+        rows.push({ kind: 'list', key: entry.watchKey, entry, firstInSection: index === 0 });
+      });
     }
     return rows;
-  }, [hasContent, sections, viewMode, visibleEntries]);
+  }, [hasContent, sections]);
 
   const targetActions = useMemo<TargetActions>(() => ({
     onEditTarget: openTargetSheet,
     onOpenListing: handleOpenTargetListing,
     targetsByKey,
   }), [handleOpenTargetListing, openTargetSheet, targetsByKey]);
+
+  /*
+    THE ROW HOOK POINT. Every watch renders through here, so row-level wrappers
+    (swipe actions today; richer ones later) wrap ONE place. The wrapper gets
+    the screen's own remove / edit-target handlers.
+  */
+  const renderWatchRow = useCallback((entry: CardFavoriteEntry, { firstInSection }: { firstInSection: boolean }) => (
+    <WatchRowActions
+      editMode={editMode}
+      entry={entry}
+      hasTarget={(targetsByKey.get(entry.watchKey)?.state ?? 'none') !== 'none'}
+      onEditTarget={openTargetSheet}
+      onRemove={handleRemoveEntry}
+    >
+      <WishlistListRow
+        editMode={editMode}
+        entry={entry}
+        firstInSection={firstInSection}
+        hitMoment={hitMoments.has(entry.watchKey)}
+        onPress={handlePressEntry}
+        selected={editMode && selectedIds.has(entry.watchKey)}
+        targetActions={targetActions}
+        theme={theme}
+      />
+    </WatchRowActions>
+  ), [editMode, handlePressEntry, handleRemoveEntry, hitMoments, openTargetSheet, selectedIds, targetActions, targetsByKey, theme]);
 
   const renderItem = useCallback(
     ({ item }: { item: WishlistRow }) => {
@@ -880,46 +841,9 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           </View>
         );
       }
-      if (item.kind === 'list') {
-        return (
-          <WishlistListRow
-            editMode={editMode}
-            entry={item.entry}
-            firstInSection={item.firstInSection}
-            onDelete={handleRemoveEntry}
-            onPress={handlePressEntry}
-            selected={editMode && selectedIds.has(item.entry.watchKey)}
-            targetActions={targetActions}
-            theme={theme}
-          />
-        );
-      }
-      if (item.kind === 'grid-single') {
-        return (
-          <WishlistGridSingleRow
-            editMode={editMode}
-            entry={item.entry}
-            onPress={handlePressEntry}
-            selectedIds={selectedIds}
-            targetActions={targetActions}
-            theme={theme}
-          />
-        );
-      }
-      return (
-        <WishlistGridRow
-          editMode={editMode}
-          isFirstRow={item.rowIndex === 0}
-          onPress={handlePressEntry}
-          rowEntries={item.rowEntries}
-          rowIndex={item.rowIndex}
-          selectedIds={selectedIds}
-          targetActions={targetActions}
-          theme={theme}
-        />
-      );
+      return renderWatchRow(item.entry, { firstInSection: item.firstInSection });
     },
-    [editMode, handlePressEntry, handleRemoveEntry, selectedIds, targetActions, theme],
+    [renderWatchRow, theme],
   );
 
   // The top bar FLOATS over the list (its bubbles pin, its title leaves); the
@@ -964,20 +888,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
               value={query}
             />
           </View>
-          <IconButton
-            accessibilityLabel={toggleAccessibilityLabel}
-            onPress={handleToggleViewMode}
-            shape="rounded"
-            size={40}
-            testID="wishlist-view-toggle"
-            variant="filled"
-          >
-            {viewMode === 'list' ? (
-              <GridViewIcon color={theme.colors.gray900} size={18} />
-            ) : (
-              <ListViewIcon color={theme.colors.gray900} size={18} />
-            )}
-          </IconButton>
           {/* Embedded there is no top bar, so Edit / Done ride here. */}
           {embedding ? (
             editMode ? (
@@ -1265,11 +1175,11 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   );
 }
 
-/** Target wiring shared by list rows and grid tiles. */
+/** Target wiring for list rows. */
 type TargetActions = {
   /** Long-press / distance tap → sheet; the "Set a target" prompt passes `row_prompt`. */
   onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
-  onOpenListing: (target: ResolvedWatchTarget, surface: 'list' | 'grid') => void;
+  onOpenListing: (target: ResolvedWatchTarget) => void;
   targetsByKey: ReadonlyMap<string, ResolvedWatchTarget>;
 };
 
@@ -1281,18 +1191,37 @@ type WishlistListRowProps = {
   editMode?: boolean;
   entry: CardFavoriteEntry;
   firstInSection: boolean;
-  onDelete: (entry: CardFavoriteEntry) => void;
+  /** The one-time "Hit target" moment: badge + green tint while it lasts. */
+  hitMoment?: boolean;
   onPress: (entry: CardFavoriteEntry) => void;
   selected?: boolean;
   targetActions: TargetActions;
   theme: ReturnType<typeof useSpotlightTheme>;
 };
 
+/** Close and hit read as events: a quiet left rule; the hit moment also tints. */
+function rowAccent(
+  state: WatchTargetState,
+  hitMoment: boolean,
+  colors: ReturnType<typeof useSpotlightTheme>['colors'],
+): CardListRowAccent | null {
+  if (hitMoment) {
+    return { color: colors.targetHit, tint: colors.targetHitSurface };
+  }
+  if (state === 'hit') {
+    return { color: colors.targetHit };
+  }
+  if (state === 'close') {
+    return { color: colors.targetClose };
+  }
+  return null;
+}
+
 function WishlistListRow({
   editMode = false,
   entry,
   firstInSection,
-  onDelete,
+  hitMoment = false,
   onPress,
   selected = false,
   targetActions,
@@ -1300,12 +1229,8 @@ function WishlistListRow({
 }: WishlistListRowProps) {
   const target = targetFor(targetActions, entry);
   const onEditTarget = targetActions.onEditTarget;
-  const swipeableRef = useRef<Swipeable>(null);
-  // Whether the swipe-to-delete rail is currently revealed. Drives the gesture
-  // activation range below so closed rows never claim rightward pans.
-  const [deleteRailOpen, setDeleteRailOpen] = useState(false);
 
-  // The target lives in the row's footer (distance bar), not on a meta line.
+  // The target lives in the row's footer and on the sparkline, not on a meta line.
   // A withheld (stale / untrusted) price shows "—"; the footnote says why.
   const footnote = entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null;
   const rowTestID = `wishlist-row-${rowTestKey(entry)}`;
@@ -1314,10 +1239,14 @@ function WishlistListRow({
     : entry.conditionLabel ?? (entry.marketPrice != null ? 'Near Mint' : null);
   // The watched printing leads the line: "Reverse Holofoil · Near Mint".
   const gradeLine = [entry.watchVariant, priceLaneLabel].filter(Boolean).join(' · ') || null;
-  const showTrend = hasWatchTrend(entry);
+  // The sparkline is the paid "since watched" trend: a target never forces it on.
+  const showSparkline = WATCHLIST_TREND_ACCESS === 'full' && hasWatchTrend(entry);
+  const showTrendAmount = WATCHLIST_TREND_ACCESS !== 'hidden' && hasWatchTrend(entry);
 
-  const row = (
+  return (
     <CardListRow
+      accent={editMode ? null : rowAccent(target.state, hitMoment, theme.colors)}
+      animatePrice
       cardNumber={entry.cardNumber}
       currencyCode={entry.currencyCode ?? 'USD'}
       delayLongPress={350}
@@ -1325,9 +1254,10 @@ function WishlistListRow({
       footnote={footnote}
       footer={(
         <WatchTargetRowFooter
+          hitMoment={hitMoment}
           interactive={!editMode}
           onEditTarget={() => onEditTarget(entry, target.state === 'none' ? 'row_prompt' : 'sheet')}
-          onOpenListing={() => targetActions.onOpenListing(target, 'list')}
+          onOpenListing={() => targetActions.onOpenListing(target)}
           target={target}
           testID={rowTestID}
         />
@@ -1356,241 +1286,47 @@ function WishlistListRow({
       setName={entry.setName}
       showQuantity={false}
       // Since watched: the change under the price, and a sparkline from the watch
-      // date with the watched-at price dashed across it.
-      sparkBaseline={WATCHLIST_TREND_ACCESS === 'full' && showTrend ? entry.sinceAddedBaselinePrice ?? null : null}
-      sparkPoints={WATCHLIST_TREND_ACCESS === 'full' && showTrend ? entry.sinceWatchedPoints ?? undefined : undefined}
-      sparkTarget={target.targetUsd}
+      // date with the watched-at price (gray) and the target (dark) dashed across it.
+      sparkBaseline={showSparkline ? entry.sinceAddedBaselinePrice ?? null : null}
+      sparkPoints={showSparkline ? entry.sinceWatchedPoints ?? undefined : undefined}
+      sparkReferenceLine={target.targetUsd !== null
+        ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine }
+        : null}
       sparkTrendPct={entry.sinceAddedChangePercent ?? null}
       testID={rowTestID}
-      trendChangeAmount={WATCHLIST_TREND_ACCESS === 'hidden' || !showTrend ? null : entry.sinceAddedChangeAmount ?? null}
+      trendChangeAmount={showTrendAmount ? entry.sinceAddedChangeAmount ?? null : null}
       trendSuffix={SINCE_WATCHED_SUFFIX}
     />
   );
-
-  // In edit mode the row is a selection target, so drop swipe-to-delete (the
-  // bottom edit bar handles bulk removal instead).
-  if (editMode) {
-    return row;
-  }
-
-  // Swipe the row left to reveal a Delete action that removes it from the
-  // wishlist. The rail closes before the optimistic removal so the row doesn't
-  // flash back open mid-animation.
-  const renderRightActions = () => (
-    <Pressable
-      accessibilityLabel="Remove from watchlist"
-      accessibilityRole="button"
-      onPress={() => {
-        swipeableRef.current?.close();
-        onDelete(entry);
-      }}
-      style={[styles.rowDeleteAction, { backgroundColor: theme.colors.dangerStrong }]}
-      testID={`wishlist-row-delete-${rowTestKey(entry)}`}
-    >
-      <Trash color={theme.colors.gray0} height={20} width={20} />
-      <Text style={[theme.typography.captionMedium, { color: theme.colors.gray0 }]}>Delete</Text>
-    </Pressable>
-  );
-
-  return (
-    // A leftward drag on a row opens its delete rail, so the tab pager never
-    // takes one (it activates at 12pt, before this row's 15). Rightward drags
-    // still page back to Home — unless the rail is open, when a rightward drag
-    // closes it.
-    <PagerTouchGuard direction={deleteRailOpen ? 'both' : 'next'}>
-    <Swipeable
-      ref={swipeableRef}
-      // While the delete rail is CLOSED, only claim clear leftward drags (the
-      // open-the-rail direction) — rightward pans fall through to the
-      // screen-level horizontal page swipe, matching the Collection list view
-      // (whose rows claim no horizontal gestures at all). The previous
-      // always-[-15, 15] config swallowed every horizontal swipe over a row,
-      // which is why list view couldn't page-swipe while grid view could.
-      // Once the rail is OPEN the row claims both directions again so a
-      // right-swipe still closes it (no `failOffsetX`, so the old
-      // abort-on-rightward-jitter bug stays fixed). The 15px gate keeps
-      // vertical list scrolls passing through in both states.
-      activeOffsetX={deleteRailOpen ? [-15, 15] : -15}
-      friction={1.5}
-      onSwipeableClose={() => setDeleteRailOpen(false)}
-      onSwipeableWillOpen={() => setDeleteRailOpen(true)}
-      overshootRight={false}
-      renderRightActions={renderRightActions}
-      rightThreshold={40}
-    >
-      {row}
-    </Swipeable>
-    </PagerTouchGuard>
-  );
 }
 
-type WishlistGridRowProps = {
-  rowEntries: CardFavoriteEntry[];
-  rowIndex: number;
-  isFirstRow: boolean;
-  editMode?: boolean;
-  selectedIds?: Set<string>;
-  onPress: (entry: CardFavoriteEntry) => void;
-  targetActions: TargetActions;
-  theme: ReturnType<typeof useSpotlightTheme>;
-};
-
-function WishlistGridRow({
-  rowEntries,
-  rowIndex,
-  isFirstRow,
-  editMode = false,
-  selectedIds,
-  onPress,
-  targetActions,
-  theme,
-}: WishlistGridRowProps) {
-  return (
-    <View
-      // Same `cardGrid` as the Collection card view: each row paints its bottom
-      // gap, and the first row its top gap too.
-      style={[styles.gridRow, isFirstRow ? styles.gridFirstRow : null]}
-    >
-      {Array.from({ length: GRID_COLUMNS }).map((_, colIndex) => {
-        const entry = rowEntries[colIndex];
-        return (
-          <View
-            key={entry?.watchKey ?? `wishlist-grid-row-${rowIndex}-col-${colIndex}`}
-            // An empty trailing cell stays background so the gap reads as page.
-            style={[styles.gridCell, entry ? styles.gridFilledCell : null]}
-          >
-            {entry ? (
-              <WishlistGridTile
-                editMode={editMode}
-                entry={entry}
-                onPress={() => onPress(entry)}
-                selectable={editMode}
-                selected={editMode && !!selectedIds?.has(entry.watchKey)}
-                targetActions={targetActions}
-              />
-            ) : null}
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
-type WishlistGridSingleRowProps = {
+type WatchRowActionsProps = {
+  children: ReactNode;
+  editMode: boolean;
   entry: CardFavoriteEntry;
-  editMode?: boolean;
-  selectedIds?: Set<string>;
-  onPress: (entry: CardFavoriteEntry) => void;
-  targetActions: TargetActions;
-  theme: ReturnType<typeof useSpotlightTheme>;
+  hasTarget: boolean;
+  onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
+  onRemove: (entry: CardFavoriteEntry) => void;
 };
 
-// A lone card renders at one column's width, same as the collection card view.
-function WishlistGridSingleRow({
-  entry,
-  editMode = false,
-  selectedIds,
-  onPress,
-  targetActions,
-  theme,
-}: WishlistGridSingleRowProps) {
+/**
+ * Row-level actions around one watch (`renderWatchRow` wraps every row in
+ * this). Today: swipe left → Delete. `onEditTarget` is passed through for a
+ * richer swipe set to use.
+ */
+function WatchRowActions({ children, editMode, entry, hasTarget, onEditTarget, onRemove }: WatchRowActionsProps) {
+  // Robinhood-style: swipe left to remove, right to set / edit the target. Edit
+  // mode turns the row into a selection target, so no swipe then.
   return (
-    <View style={[styles.gridRow, styles.gridFirstRow]}>
-      <View style={[styles.gridCell, styles.gridFilledCell]}>
-        <WishlistGridTile
-          editMode={editMode}
-          entry={entry}
-          onPress={() => onPress(entry)}
-          selectable={editMode}
-          selected={editMode && !!selectedIds?.has(entry.watchKey)}
-          targetActions={targetActions}
-        />
-      </View>
-      <View style={styles.gridCell} />
-    </View>
-  );
-}
-
-type WishlistGridTileProps = {
-  editMode?: boolean;
-  entry: CardFavoriteEntry;
-  onPress: () => void;
-  selectable?: boolean;
-  selected?: boolean;
-  targetActions: TargetActions;
-};
-
-function WishlistGridTile({
-  editMode = false,
-  entry,
-  onPress,
-  selectable = false,
-  selected = false,
-  targetActions,
-}: WishlistGridTileProps) {
-  const target = targetFor(targetActions, entry);
-  const onEditTarget = () => targetActions.onEditTarget(entry, target.state === 'none' ? 'row_prompt' : 'sheet');
-  const tileTestID = `wishlist-grid-tile-${rowTestKey(entry)}`;
-  // Same shared tile + prop mapping as the Collection card view
-  // (CollectionTileSlot in collection-masonry-grid.tsx). Wishlist has no
-  // owned-quantity concept → hide the quantity readout; the star is hidden to
-  // match Collection's card view; the print variant line shows the WATCHED
-  // printing (null for a main-printing watch, as before).
-  const tileKind = entry.slabContext ? 'slab' : 'raw';
-  // The target shows as the compact chip in the tile's footer.
-  // A withheld (stale / untrusted) price shows "—"; the footnote says why.
-  const footnote = entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null;
-  const showTrend = hasWatchTrend(entry);
-  return (
-    <InventoryCardTile
-      bordered={false}
-      footnote={footnote}
-      footer={(
-        <WatchTargetTileFooter
-          interactive={!editMode}
-          onEditTarget={onEditTarget}
-          target={target}
-          testID={tileTestID}
-        />
-      )}
-      textPreset="collection"
-      imageUrl={getCardImageUrl(entry, 'small')}
-      name={entry.name}
-      setName={entry.setName ?? ''}
-      cardNumber={entry.cardNumber ?? null}
-      kind={tileKind}
-      variantName={entry.watchVariant}
-      // Quality line per Figma 2609:14262 — "PSA 10" for slabs, otherwise the
-      // condition lane of the shown price: the owned copy's condition when
-      // stored, else "Near Mint" (the default raw pricing lane) when a price
-      // exists. No price → no line.
-      conditionLabel={
-        entry.conditionLabel
-          ?? (tileKind === 'raw' && entry.marketPrice != null ? 'Near Mint' : null)
-      }
-      graderLabel={tileKind === 'slab' ? entry.slabContext?.grader ?? null : null}
-      gradeLabel={tileKind === 'slab' ? entry.slabContext?.grade ?? null : null}
-      showQuantity={false}
-      priceLabel={formatOptionalCurrency(entry.marketPrice, entry.currencyCode)}
-      // Numeric price feeds the tile's penny guard (sub-$1 → no trend line).
-      marketPrice={entry.marketPrice ?? null}
-      // Card view gets the arrow + "since watched" change, no sparkline.
-      trendChangeAmount={WATCHLIST_TREND_ACCESS === 'hidden' || !showTrend ? null : entry.sinceAddedChangeAmount ?? null}
-      formatTrendAmount={(value) => formatOptionalCurrency(value, entry.currencyCode ?? 'USD') ?? `$${value.toFixed(2)}`}
-      trendSuffix={SINCE_WATCHED_SUFFIX}
-      isFavorite
-      showFavorite={false}
-      selectable={selectable}
-      selected={selected}
-      // Long-press opens the target-price sheet — the same gesture, delay and
-      // edit-mode suppression as the list row, so the two views teach one
-      // interaction rather than two. (The tile's own default delay is 220; 350
-      // is the watchlist's, matching `CardListRow`'s `delayLongPress`.)
-      delayLongPress={350}
-      onLongPress={editMode ? undefined : onEditTarget}
-      onPress={onPress}
-      testID={tileTestID}
-    />
+    <WatchlistSwipeRow
+      disabled={editMode}
+      hasTarget={hasTarget}
+      onEditTarget={() => onEditTarget(entry, hasTarget ? 'sheet' : 'row_prompt')}
+      onRemove={() => onRemove(entry)}
+      testID={`watchlist-swipe-${rowTestKey(entry)}`}
+    >
+      {children}
+    </WatchlistSwipeRow>
   );
 }
 
@@ -1624,7 +1360,7 @@ const styles = StyleSheet.create({
     paddingRight: 16,
   },
   // 16px gap below the filter row before the first ruled row (Figma 1874-21756
-  // rhythm: search → 16 → chips → 16 → grid/list). The old 32px doubled up the
+  // rhythm: search → 16 → chips → 16 → list). The old 32px doubled up the
   // removed listContainer marginTop with the list's own paddingTop.
   listTopSpacer: {
     height: 16,
@@ -1643,13 +1379,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   // Swipe-to-delete action revealed behind a list row.
-  rowDeleteAction: {
-    alignItems: 'center',
-    flexDirection: 'column',
-    gap: spacing.xxxs,
-    justifyContent: 'center',
-    width: layout.swipeActionWidth,
-  },
   editBar: {
     alignItems: 'center',
     bottom: 0,
@@ -1680,30 +1409,5 @@ const styles = StyleSheet.create({
   },
   editActionDisabled: {
     opacity: 0.4,
-  },
-  selectBadge: {
-    position: 'absolute',
-    right: 8,
-    top: 8,
-    zIndex: 1,
-  },
-  gridRow: {
-    alignItems: 'stretch',
-    backgroundColor: cardGrid.background,
-    flexDirection: 'row',
-    gap: cardGrid.gap,
-    paddingBottom: cardGrid.gap,
-  },
-  gridFirstRow: {
-    paddingTop: cardGrid.gap,
-  },
-  gridCell: {
-    flex: 1,
-  },
-  gridFilledCell: {
-    backgroundColor: cardGrid.tileFill,
-    borderCurve: 'continuous',
-    borderRadius: cardGrid.tileRadius,
-    overflow: 'hidden',
   },
 });

@@ -899,6 +899,11 @@ export function CardDetailScreen({
     watchState.watchedVariants,
     mainPrintingLabel,
   );
+  // The selected printing's Watchlist target (USD cents → dollars) for the chart's target line.
+  const selectedWatchTargetCents = selectedWatchKey !== undefined ? watchState.targets[selectedWatchKey] ?? null : null;
+  const selectedWatchTargetUsd = selectedWatchTargetCents != null && selectedWatchTargetCents > 0
+    ? selectedWatchTargetCents / 100
+    : null;
   const otherWatchedPrintings = useMemo(
     () => (isSealed
       ? []
@@ -2993,6 +2998,7 @@ export function CardDetailScreen({
             style={styles.chartCard}
             testID="detail-price-chart"
             variantLabel={selectedVariantLabel}
+            watchTargetUsd={selectedWatchTargetUsd}
           />
         )}
 

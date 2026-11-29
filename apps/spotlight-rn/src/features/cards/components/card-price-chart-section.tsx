@@ -36,6 +36,7 @@ import {
 } from '@/features/cards/card-price-chart-model';
 import { useCardPriceChart } from '@/features/cards/hooks/use-card-price-chart';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
+import { formatTargetUsd } from '@/features/wishlist/watch-target';
 
 export const PRICE_CHART_HEIGHT = 210;
 
@@ -89,6 +90,11 @@ type CardPriceChartSectionProps = {
   onSelectGrader?: (grader: string) => void;
   /** Drawn under the price/delta for the charted row (the PDP's price-position bar). */
   renderBelowPrice?: (row: CardPriceTrendRow) => ReactNode;
+  /**
+   * The user's Watchlist target for this printing, USD. Drawn as a dashed
+   * "Target $40" line on the raw lane's USD chart only; null = no line.
+   */
+  watchTargetUsd?: number | null;
   testID?: string;
 };
 
@@ -115,6 +121,7 @@ export function CardPriceChartSection({
   selectedGrader = null,
   onSelectGrader,
   renderBelowPrice,
+  watchTargetUsd = null,
   testID = 'card-price-chart',
 }: CardPriceChartSectionProps) {
   const theme = useSpotlightTheme();
@@ -229,6 +236,11 @@ export function CardPriceChartSection({
     );
   }
   const readout = priceChartReadout(model, scrubIndex);
+  // Targets are raw USD market prices: never on a graded chart, never on a non-USD (JPY) one.
+  const targetLine = watchTargetUsd != null && watchTargetUsd > 0 && mode === 'raw'
+    && model.currencyCode.toUpperCase() === 'USD'
+    ? { value: watchTargetUsd, label: `Target ${formatTargetUsd(watchTargetUsd)}`, color: theme.colors.gray600 }
+    : null;
   const deltaColor = readout.delta
     ? toneColor(readout.delta.direction === 'flat' ? 'neutral' : readout.delta.direction)
     : theme.colors.gray600;
@@ -348,6 +360,7 @@ export function CardPriceChartSection({
             height={PRICE_CHART_HEIGHT}
             onScrub={setScrubIndex}
             points={model.points}
+            referenceLine={targetLine}
             testID={`${testID}-chart`}
             variant={model.variant}
             windowEndMs={model.windowEndMs}

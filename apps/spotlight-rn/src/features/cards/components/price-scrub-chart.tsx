@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, G, Line, LinearGradient, Path, Pattern, Rect, Stop } from 'react-native-svg';
 
-import { useSpotlightTheme } from '@spotlight/design-system';
+import { Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 
@@ -25,7 +25,9 @@ import {
   morphPath,
   nearestIndexByX,
   polylinePath,
+  priceYDomain,
   projectPoints,
+  referenceLineY,
   resampleSeries,
   samePoints,
   segmentPaths,
@@ -51,6 +53,11 @@ export type PriceScrubChartProps = {
   areaFill?: boolean;
   /** Faint grid texture over the area fill (Portfolio); off = plain gradient. */
   fillGrid?: boolean;
+  /**
+   * A dashed horizontal line at a fixed value (the PDP's watch target), with a
+   * small label at its right end. The y-range widens to keep it on screen.
+   */
+  referenceLine?: { value: number; label: string; color: string } | null;
   testID?: string;
 };
 
@@ -64,6 +71,7 @@ const MORPH_MS = 420;
 const FADE_MS = 350;
 const LONG_PRESS_MS = 250;
 const FILL_GRID_CELL = 14;
+const REFERENCE_DASH = [4, 4];
 // A horizontal drag past this scrubs at once; a vertical one past the fail
 // offset is left to the parent ScrollView.
 const DRAG_ACTIVE_OFFSET_X = 6;
@@ -83,6 +91,7 @@ function PriceScrubChartImpl({
   yDomain,
   areaFill = false,
   fillGrid = true,
+  referenceLine = null,
   testID = 'price-scrub-chart',
 }: PriceScrubChartProps) {
   const theme = useSpotlightTheme();
@@ -93,10 +102,20 @@ function PriceScrubChartImpl({
   const clipId = `psc${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const isEmpty = points.length < 2;
 
-  const coords = useMemo(
-    () => (width > 0 && !isEmpty ? projectPoints(points, windowStartMs, windowEndMs, width, height, yScale, yDomain) : []),
-    [height, isEmpty, points, width, windowEndMs, windowStartMs, yDomain, yScale],
+  const referenceValue = referenceLine && Number.isFinite(referenceLine.value) ? referenceLine.value : null;
+  // The reference value joins the data when sizing the y-range, so the line is never clipped off.
+  const domain = useMemo(
+    () => yDomain ?? priceYDomain(
+      referenceValue != null ? [...points.map((point) => point.v), referenceValue] : points.map((point) => point.v),
+      yScale,
+    ),
+    [points, referenceValue, yDomain, yScale],
   );
+  const coords = useMemo(
+    () => (width > 0 && !isEmpty ? projectPoints(points, windowStartMs, windowEndMs, width, height, yScale, domain) : []),
+    [domain, height, isEmpty, points, width, windowEndMs, windowStartMs, yScale],
+  );
+  const referenceY = referenceValue != null ? referenceLineY(referenceValue, domain, height) : null;
   const xs = useMemo(() => coords.map((c) => c.x), [coords]);
 
   const paths = useMemo(() => {
@@ -343,6 +362,18 @@ function PriceScrubChartImpl({
               <G clipPath={`url(#${clipId})`} strokeLinecap="round" strokeLinejoin="round">
                 {renderSeries(color)}
               </G>
+              {referenceLine && referenceY != null ? (
+                <Line
+                  stroke={referenceLine.color}
+                  strokeDasharray={REFERENCE_DASH}
+                  strokeWidth={1}
+                  testID={`${testID}-reference-line`}
+                  x1={0}
+                  x2={width}
+                  y1={referenceY}
+                  y2={referenceY}
+                />
+              ) : null}
               {active ? (
                 <Line
                   stroke={theme.colors.gray300}
@@ -369,6 +400,23 @@ function PriceScrubChartImpl({
           </Animated.View>
         </GestureDetector>
       ) : null}
+      {width > 0 && coords.length >= 2 && referenceLine && referenceY != null ? (
+        // Sits just above the line at its right end; touches pass through to the scrub.
+        <View
+          pointerEvents="none"
+          style={[
+            styles.referenceLabel,
+            { bottom: height - referenceY + spacing.xxxs },
+          ]}
+        >
+          <Text
+            style={[theme.typography.cardMetaStrong, { color: referenceLine.color }]}
+            testID={`${testID}-reference-label`}
+          >
+            {referenceLine.label}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -379,5 +427,9 @@ const styles = StyleSheet.create({
   root: {
     position: 'relative',
     width: '100%',
+  },
+  referenceLabel: {
+    position: 'absolute',
+    right: spacing.xs,
   },
 });

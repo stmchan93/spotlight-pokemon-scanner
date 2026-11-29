@@ -29,7 +29,20 @@ export type PriceSparklineProps = {
    * included in the vertical range. Independent of `baseline`; both can show.
    */
   target?: number | null;
+  /**
+   * Optional generic horizontal reference (e.g. a watchlist target), always
+   * kept in the vertical range so the line stays in frame. `dashed` draws a
+   * 3-2 dash; `color` defaults to the `targetLine` token. testID suffix
+   * `-reference`.
+   */
+  referenceLine?: SparklineReferenceLine | null;
   testID?: string;
+};
+
+export type SparklineReferenceLine = {
+  value: number;
+  dashed?: boolean;
+  color?: string;
 };
 
 const DEFAULT_WIDTH = 62;
@@ -105,18 +118,24 @@ export function PriceSparkline({
   backgroundColor = colors.gray0,
   baseline,
   target,
+  referenceLine,
   testID,
 }: PriceSparklineProps) {
   const theme = useSpotlightTheme();
   const gradientId = useId();
 
-  const scale = points.length > 0 ? scaleFor(points, height, [baseline, target]) : null;
+  const referenceValue = referenceLine && isFiniteNumber(referenceLine.value) ? referenceLine.value : null;
+  const scale = points.length > 0 ? scaleFor(points, height, [baseline, target, referenceValue]) : null;
   const plotted = scale ? plotPoints(points, width, height, scale) : [];
   const yFor = (value: number | null | undefined) => (scale && isFiniteNumber(value) && scale.range > 0
     ? PADDING_Y + (1 - (value - scale.min) / scale.range) * scale.usableHeight
     : null);
   const baselineY = yFor(baseline);
   const targetY = yFor(target);
+  // A series sitting exactly on the reference has no range; centre the line on it.
+  const referenceY = referenceValue === null || !scale
+    ? null
+    : yFor(referenceValue) ?? PADDING_Y + scale.usableHeight / 2;
   // A flat series is "no change", not "up": green on a $0.00 move read as a gain.
   const isFlat = points.length > 0 && points.every((point) => point === points[0]);
   const pct = trendPct ?? 0;
@@ -156,6 +175,15 @@ export function PriceSparkline({
             stroke={theme.colors.targetLine}
             strokeWidth={1}
             testID={testID ? `${testID}-target` : undefined}
+          />
+        ) : null}
+        {referenceY !== null && referenceLine ? (
+          <Path
+            d={`M 0 ${referenceY} L ${width} ${referenceY}`}
+            stroke={referenceLine.color ?? theme.colors.targetLine}
+            strokeDasharray={referenceLine.dashed ? '3 2' : undefined}
+            strokeWidth={1}
+            testID={testID ? `${testID}-reference` : undefined}
           />
         ) : null}
         <Path

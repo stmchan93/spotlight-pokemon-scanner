@@ -4,15 +4,15 @@ import { ArrowUpRight } from 'iconoir-react-native';
 import {
   AppText,
   PillButton,
-  TargetDistanceBar,
+  RollingNumber,
   TargetStatePill,
   spacing,
   targetStatePalette,
+  textStyles,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
 import {
-  TARGET_SECTION_TITLES,
   formatTargetUsd,
   targetDistanceLabel,
   targetListingLabel,
@@ -26,17 +26,26 @@ export type WatchTargetFooterProps = {
   interactive: boolean;
   onEditTarget: () => void;
   onOpenListing: () => void;
+  /** The one-time "Hit target 🎯" moment: a badge beside the headline. */
+  hitMoment?: boolean;
   testID: string;
 };
 
+export const HIT_MOMENT_LABEL = 'Hit target 🎯';
+
 const LISTING_ICON_SIZE = 12;
 
-/** List row: distance + bar + momentum/listing, or just the "Set a target" button (no suggestion pills). */
+/**
+ * List row: distance headline + momentum/listing, or just the "Set a target"
+ * button (no suggestion pills). The target itself is drawn on the row's
+ * sparkline, so there is no distance bar here.
+ */
 export function WatchTargetRowFooter({
   target,
   interactive,
   onEditTarget,
   onOpenListing,
+  hitMoment = false,
   testID,
 }: WatchTargetFooterProps) {
   const theme = useSpotlightTheme();
@@ -63,6 +72,10 @@ export function WatchTargetRowFooter({
   const distance = targetDistanceLabel(target, { withPercent: false });
   const momentum = targetMomentumLabel(target);
   const targetText = target.targetUsd !== null ? `Target ${formatTargetUsd(target.targetUsd)}` : null;
+  // The dollar amount rolls when a refresh moves it; the words stay put.
+  const rollingAmount = (state === 'close' || state === 'far') && target.distanceUsd !== null && target.distanceUsd > 0
+    ? formatTargetUsd(target.distanceUsd)
+    : null;
 
   return (
     <View pointerEvents={interactive ? 'auto' : 'none'} style={styles.block} testID={`${testID}-target`}>
@@ -75,23 +88,40 @@ export function WatchTargetRowFooter({
         testID={`${testID}-distance`}
       >
         <View style={styles.headlineRow}>
-          <AppText
-            numberOfLines={1}
-            style={[styles.headline, { color: palette.text }]}
-            testID={`${testID}-distance-label`}
-            variant="labelStrong"
-          >
-            {distance}
-          </AppText>
+          <View style={styles.headlineLead}>
+            {rollingAmount ? (
+              <View
+                accessibilityLabel={distance ?? undefined}
+                style={styles.rollingHeadline}
+                testID={`${testID}-distance-label`}
+              >
+                <RollingNumber
+                  style={[textStyles.labelStrong, { color: palette.text }]}
+                  testID={`${testID}-distance-amount`}
+                  value={rollingAmount}
+                />
+                <AppText style={{ color: palette.text }} variant="labelStrong">{' away'}</AppText>
+              </View>
+            ) : (
+              <AppText
+                numberOfLines={1}
+                style={[styles.headline, { color: palette.text }]}
+                testID={`${testID}-distance-label`}
+                variant="labelStrong"
+              >
+                {distance}
+              </AppText>
+            )}
+            {hitMoment ? (
+              <TargetStatePill label={HIT_MOMENT_LABEL} state="hit" testID={`${testID}-hit-moment`} />
+            ) : null}
+          </View>
           {targetText ? (
             <AppText color="gray600" numberOfLines={1} testID={`${testID}-target-label`} variant="caption">
               {targetText}
             </AppText>
           ) : null}
         </View>
-        {target.fraction !== null ? (
-          <TargetDistanceBar fraction={target.fraction} state={state} testID={`${testID}-bar`} />
-        ) : null}
       </Pressable>
       {momentum || target.listing ? (
         <View style={styles.extrasRow}>
@@ -127,58 +157,6 @@ export function WatchTargetRowFooter({
   );
 }
 
-/** Grid tile: state chip + distance; tap opens the sheet. */
-export function WatchTargetTileFooter({
-  target,
-  interactive,
-  onEditTarget,
-  testID,
-}: Pick<WatchTargetFooterProps, 'target' | 'interactive' | 'onEditTarget' | 'testID'>) {
-  if (target.state === 'none') {
-    return (
-      <Pressable
-        accessibilityLabel="Set a target price"
-        accessibilityRole="button"
-        disabled={!interactive}
-        hitSlop={8}
-        onPress={onEditTarget}
-        style={styles.tileRow}
-        testID={`${testID}-set-target`}
-      >
-        <AppText color="brandStrong" numberOfLines={1} variant="captionMedium">Set a target</AppText>
-      </Pressable>
-    );
-  }
-  const distance = target.state === 'hit' ? null : targetDistanceLabel(target);
-  const pillLabel = target.state === 'hit' && target.hitBy === 'listing'
-    ? 'Listing at target'
-    : TARGET_SECTION_TITLES[target.state];
-  return (
-    <Pressable
-      accessibilityHint="Edit target price"
-      accessibilityLabel={[pillLabel, distance].filter(Boolean).join(', ')}
-      accessibilityRole="button"
-      disabled={!interactive}
-      onPress={onEditTarget}
-      style={styles.tileRow}
-      testID={`${testID}-target`}
-    >
-      <TargetStatePill label={pillLabel} state={target.state} testID={`${testID}-state`} />
-      {distance ? (
-        <AppText
-          color="gray600"
-          numberOfLines={1}
-          style={styles.tileDistance}
-          testID={`${testID}-distance-label`}
-          variant="caption"
-        >
-          {distance}
-        </AppText>
-      ) : null}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   block: {
     gap: spacing.xxs,
@@ -195,11 +173,21 @@ const styles = StyleSheet.create({
   headline: {
     flexShrink: 1,
   },
+  headlineLead: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 1,
+    gap: spacing.xxs,
+  },
   headlineRow: {
     alignItems: 'baseline',
     flexDirection: 'row',
     gap: spacing.xxs,
     justifyContent: 'space-between',
+  },
+  rollingHeadline: {
+    alignItems: 'center',
+    flexDirection: 'row',
   },
   momentum: {
     flexShrink: 1,
@@ -209,14 +197,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.xxs,
-  },
-  tileDistance: {
-    flexShrink: 1,
-  },
-  tileRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxxs,
-    marginTop: spacing.xxxs,
   },
 });

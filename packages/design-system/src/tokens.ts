@@ -245,6 +245,8 @@ export const borderWidths = {
   // Thick gray-100 band between Social feed blocks and between sections of
   // the pages they open (Meta, News, Set spotlight).
   sectionBand: 4,
+  // Left emphasis rule on a list row (`CardListRow` `accent`).
+  accentRule: 3,
 } as const;
 
 /**

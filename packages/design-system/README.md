@@ -555,9 +555,23 @@ Current API concepts:
 - optional `sparkBaseline` — a reference price drawn dashed across the
   sparkline (the Watchlist's price-when-watched); `testID` suffix
   `-sparkline-baseline`
-- optional `sparkTarget` — the Watchlist target price, drawn as a solid
-  `targetLine` rule across the sparkline (with or without the baseline);
-  `testID` suffix `-sparkline-target`
+- optional `sparkTarget` — a target price drawn as a solid `targetLine` rule
+  across the sparkline (with or without the baseline); `testID` suffix
+  `-sparkline-target`
+- optional `sparkReferenceLine` — passed straight to `PriceSparkline`'s
+  generic `referenceLine` (the Watchlist draws its target this way, dashed in
+  `targetLine`); `testID` suffix `-sparkline-reference`
+- optional `animatePrice` (default false) — renders the price with
+  `RollingNumber`, so its digits roll when `marketPrice` changes (an unpriced
+  row still shows the plain "—"). The `-price` testID moves to the
+  `RollingNumber` root, whose accessibility label is the formatted price
+- optional `accent` — `{ color, tint? }`: quiet emphasis for a row that
+  matters right now. A `borderWidths.accentRule` (3pt) rule down the left edge
+  in `color`, inset `spacing.xs` top and bottom with pill right corners; `tint`
+  fills the row instead of `gray0`. Pass token colors (the Watchlist uses
+  `targetClose` for close rows, `targetHit` for hits and `targetHitSurface` as
+  the tint while the one-time "Hit target" moment shows). `testID` suffix
+  `-accent`
 - optional `footer` (ReactNode) — full-width content stacked UNDER the row
   inside its padding and rules (the Watchlist's distance-to-target block). The
   row then lays out as a column: the usual row on top, `spacing.xs`, the
@@ -667,7 +681,8 @@ Current API concepts:
   the container draws the dividers (both card views)
 - optional `liveOnEbay` footer with `onOpenListing`
 - optional `footer` (ReactNode) — full tile width under the footnote (the
-  Watchlist's compact target chip + distance); `testID` suffix `-footer`
+  Watchlist grid used it for its target chip before the grid was removed);
+  `testID` suffix `-footer`
 - `onPress`, optional `onLongPress` + `delayLongPress`
 
 ### ListPaginationFooter
@@ -704,6 +719,13 @@ Current API concepts:
   included in the vertical range so it stays in frame
 - optional `target` — a target price drawn as a solid `targetLine` (gray700)
   1pt rule, also kept in frame; independent of `baseline` (`-target` testID)
+- optional `referenceLine` — generic horizontal reference,
+  `{ value: number; dashed?: boolean; color?: string }`. Always included in the
+  vertical range, so the line is in frame even when the series never reaches
+  it (a series sitting exactly on it centres the line). 1pt; `dashed` draws a
+  `3 2` dash; `color` defaults to the `targetLine` token — pass a token color.
+  Drawn under the price line. `-reference` testID. Prefer this to `target` in
+  new code
 - optional `trendPct` — percent change across the series; `>= 0` tints
   `green400`, `< 0` tints `red400` (defaults to green when omitted)
 - optional `width`/`height` — defaults 62×22 (the list-row size)
@@ -1087,6 +1109,10 @@ amber (`targetClose` / `targetCloseSurface`, within 10%), `hit` green
   the state's text color on its surface: "At target", "Close", "Watching"
 - Neither component knows copy or money; the app composes the distance line
   ("$6 away · 13%"), momentum and listing chip around them
+- Watchlist list rows no longer draw `TargetDistanceBar`: the target is a
+  dashed `referenceLine` on the row sparkline instead. `TargetStatePill` is
+  still the deal band's "At your $40 target" chip and the row's one-time
+  "Hit target 🎯" badge
 
 ### ProgressBar
 

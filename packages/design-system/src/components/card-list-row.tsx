@@ -3,11 +3,14 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BoxIso } from 'iconoir-react-native';
 
 import { useSpotlightTheme } from '../theme';
-import { borderWidths, layout, spacing, textStyles } from '../tokens';
+import { borderWidths, layout, radii, spacing, textStyles } from '../tokens';
 import { AppText } from './app-text';
-import { PriceSparkline } from './price-sparkline';
+import { PriceSparkline, type SparklineReferenceLine } from './price-sparkline';
+import { RollingNumber } from './rolling-number';
 import { SelectionCheckCircle } from './selection-check-circle';
 import { SlabFrame } from './slab-frame';
+
+export type CardListRowAccent = { color: string; tint?: string | null };
 
 export type CardListRowProps = {
   imageUrl: string | null;
@@ -69,6 +72,15 @@ export type CardListRowProps = {
   sparkBaseline?: number | null;
   /** Target price drawn as a solid line across the sparkline (watchlist). */
   sparkTarget?: number | null;
+  /** Generic horizontal reference on the sparkline (see `PriceSparkline.referenceLine`). */
+  sparkReferenceLine?: SparklineReferenceLine | null;
+  /** Roll the price's digits (`RollingNumber`) when `marketPrice` changes. Default false. */
+  animatePrice?: boolean;
+  /**
+   * Quiet emphasis: a 3pt left rule in `accent.color`, and the row filled with
+   * `accent.tint` when given. Callers pass token colors. testID suffix `-accent`.
+   */
+  accent?: CardListRowAccent | null;
   /**
    * Full-width content under the row (watchlist target distance). The row's
    * padding and rules wrap it; absent → layout identical to before.
@@ -167,6 +179,9 @@ export function CardListRow({
   sparkTrendPct,
   sparkBaseline,
   sparkTarget,
+  sparkReferenceLine,
+  animatePrice = false,
+  accent,
   footer,
   trendChangeAmount,
   trendSuffix,
@@ -233,6 +248,16 @@ export function CardListRow({
       : '';
   const showSparkline = Array.isArray(sparkPoints) && sparkPoints.length > 0;
 
+  const rowBackground = accent?.tint ?? theme.colors.gray0;
+  const priceLabel = hasPrice ? formatCurrency(marketPrice as number, currencyCode) : '—';
+  const accentRule = accent ? (
+    <View
+      pointerEvents="none"
+      style={[styles.accentRule, { backgroundColor: accent.color }]}
+      testID={testID ? `${testID}-accent` : undefined}
+    />
+  ) : null;
+
   const Container = onPress ? Pressable : View;
   const containerProps = onPress
     ? {
@@ -243,7 +268,7 @@ export function CardListRow({
         style: ({ pressed }: { pressed: boolean }) => [
           footer ? styles.rowStacked : styles.row,
           {
-            backgroundColor: theme.colors.gray0,
+            backgroundColor: rowBackground,
             ...borderStyle,
             opacity: pressed ? 0.82 : 1,
           },
@@ -254,7 +279,7 @@ export function CardListRow({
         style: [
           footer ? styles.rowStacked : styles.row,
           {
-            backgroundColor: theme.colors.gray0,
+            backgroundColor: rowBackground,
             ...borderStyle,
           },
         ],
@@ -386,21 +411,33 @@ export function CardListRow({
       </View>
 
       <View style={styles.right}>
-        <AppText
-          color={hasPrice ? 'gray900' : 'gray500'}
-          numberOfLines={1}
-          style={styles.priceText}
-          testID={testID ? `${testID}-price` : undefined}
-          variant="feedRowTitle"
-        >
-          {hasPrice ? formatCurrency(marketPrice as number, currencyCode) : '—'}
-        </AppText>
+        {animatePrice && hasPrice ? (
+          // RollingNumber hugs the start edge; the holder keeps it right-aligned.
+          <View style={styles.rollingPriceHolder}>
+            <RollingNumber
+              style={[styles.priceText, { color: theme.colors.gray900 }]}
+              testID={testID ? `${testID}-price` : undefined}
+              value={priceLabel}
+            />
+          </View>
+        ) : (
+          <AppText
+            color={hasPrice ? 'gray900' : 'gray500'}
+            numberOfLines={1}
+            style={styles.priceText}
+            testID={testID ? `${testID}-price` : undefined}
+            variant="feedRowTitle"
+          >
+            {priceLabel}
+          </AppText>
+        )}
 
         {/* Right-aligned under the price, between it and the trend line. */}
         {showSparkline ? (
           <PriceSparkline
             baseline={sparkBaseline}
             points={sparkPoints ?? []}
+            referenceLine={sparkReferenceLine}
             target={sparkTarget}
             testID={testID ? `${testID}-sparkline` : undefined}
             trendPct={sparkTrendPct}
@@ -443,6 +480,7 @@ export function CardListRow({
 
   return (
     <Container {...containerProps}>
+      {accentRule}
       {footer ? (
         <>
           <View style={styles.rowInner}>{body}</View>
@@ -456,6 +494,16 @@ export function CardListRow({
 }
 
 const styles = StyleSheet.create({
+  accentRule: {
+    borderCurve: 'continuous',
+    borderBottomRightRadius: radii.pill,
+    borderTopRightRadius: radii.pill,
+    bottom: spacing.xs,
+    left: 0,
+    position: 'absolute',
+    top: spacing.xs,
+    width: borderWidths.accentRule,
+  },
   copyGroup: {
     gap: 4,
   },
@@ -479,6 +527,9 @@ const styles = StyleSheet.create({
   // Price column matches the Figma rows (Wishlist 4173:82045, Collection
   // 4134:50940): stretch the row and SPACE_BETWEEN so the price top-aligns
   // with the title and the trend line sits at the bottom, not centered.
+  rollingPriceHolder: {
+    alignSelf: 'flex-end',
+  },
   quantityGroup: {
     alignItems: 'center',
     flexDirection: 'row',

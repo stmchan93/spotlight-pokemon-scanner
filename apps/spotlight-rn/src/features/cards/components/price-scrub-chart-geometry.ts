@@ -65,6 +65,13 @@ export function projectPoints(
   }));
 }
 
+/** y of a fixed value on the same scale as projectPoints, clamped to the plot. */
+export function referenceLineY(value: number, domain: { min: number; max: number }, height: number): number {
+  const ySpan = Math.max(domain.max - domain.min, 1e-6);
+  const plotHeight = Math.max(height - CHART_PAD_TOP - CHART_PAD_BOTTOM, 1);
+  return CHART_PAD_TOP + (1 - Math.min(Math.max((value - domain.min) / ySpan, 0), 1)) * plotHeight;
+}
+
 /** Nearest index by x; xs must be ascending. Binary search keeps a 365-point scrub O(log n). */
 export function nearestIndexByX(xs: readonly number[], x: number): number {
   'worklet';

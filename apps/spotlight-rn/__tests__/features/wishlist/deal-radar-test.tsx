@@ -11,11 +11,8 @@ import { WishlistScreen } from '@/features/wishlist/screens/wishlist-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
-// These tests are written against LIST view; the screen now opens in card view
-// unless the user chose list, so serve that saved choice (as wishlist-screen-test does).
-jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async (key: string) =>
-  key === '@spotlight/wishlist/view-mode' ? 'list' : null,
-);
+// No native storage in jest.
+jest.spyOn(AsyncStorage, 'getItem').mockImplementation(async () => null);
 
 jest.mock('expo-router', () => ({
   useRouter: jest.fn(),
@@ -776,7 +773,8 @@ describe('Watchlist deal radar', () => {
       });
       // The row's distance footer: $46 market vs a $40 target.
       expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('Target $40');
-      expect(screen.getByTestId('wishlist-row-charizard-distance-label')).toHaveTextContent(/^\$6 away$/);
+      // The amount rolls (RollingNumber); the words ride the accessibility label.
+      expect(screen.getByTestId('wishlist-row-charizard-distance-label').props.accessibilityLabel).toBe('$6 away');
     });
 
     it('clears a target by sending null', async () => {
@@ -841,34 +839,7 @@ describe('Watchlist deal radar', () => {
       expect(screen.queryByText('NEAR MINT · TARGET $40.00')).toBeNull();
     });
 
-    it('opens the sheet from a long-press in GRID view too, and shows the target on the tile', async () => {
-      const { mocks, repository } = buildRepository({});
-      renderScreen(repository);
-      await screen.findByTestId('wishlist-row-charizard');
-
-      await act(async () => {
-        fireEvent.press(screen.getByTestId('wishlist-view-toggle'));
-      });
-      const tile = await screen.findByTestId('wishlist-grid-tile-charizard');
-
-      // Same gesture as list view — card view had no way to reach the sheet at
-      // all, so a target could only be set from one of the two views.
-      await act(async () => {
-        fireEvent(tile, 'longPress');
-      });
-      fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '40');
-      await act(async () => {
-        fireEvent.press(screen.getByTestId('wishlist-target-save'));
-      });
-
-      expect(mocks.setCardFavoriteTarget).toHaveBeenCalledWith('charizard', 4000, { variant: null });
-      // The tile shows the target it just set — otherwise card view would be
-      // write-only for targets.
-      expect(await screen.findByTestId('wishlist-grid-tile-charizard-state')).toHaveTextContent('Watching');
-      expect(screen.getByTestId('wishlist-grid-tile-charizard-distance-label')).toHaveTextContent('$6 away · 13%');
-    });
-
-    it('suppresses BOTH long-press entry points in multi-select edit mode', async () => {
+    it('suppresses the long-press entry point in multi-select edit mode', async () => {
       const { mocks, repository } = buildRepository({});
       renderScreen(repository);
 
@@ -880,16 +851,6 @@ describe('Watchlist deal radar', () => {
       });
       await act(async () => {
         fireEvent(row, 'longPress');
-      });
-      expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
-
-      // Grid view, still in edit mode: same answer.
-      await act(async () => {
-        fireEvent.press(screen.getByTestId('wishlist-view-toggle'));
-      });
-      const tile = await screen.findByTestId('wishlist-grid-tile-charizard');
-      await act(async () => {
-        fireEvent(tile, 'longPress');
       });
       expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
       expect(mocks.setCardFavoriteTarget).not.toHaveBeenCalled();

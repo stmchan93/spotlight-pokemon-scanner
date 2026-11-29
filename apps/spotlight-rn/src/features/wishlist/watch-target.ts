@@ -190,6 +190,17 @@ export function suggestionCents(suggestion: WatchTargetSuggestion): number {
   return Math.round(suggestion.priceUsd * 100);
 }
 
+/**
+ * "Closest to target" order inside a state: smallest distance (%) first, a
+ * missing distance last. Negative (already under the target) sorts first.
+ */
+export function compareTargetDistance(left: number | null, right: number | null): number {
+  if (left === null || right === null) {
+    return left === right ? 0 : left === null ? 1 : -1;
+  }
+  return left - right;
+}
+
 export const TARGET_SECTION_ORDER = ['hit', 'close', 'far', 'none'] as const satisfies readonly WatchTargetState[];
 
 export const TARGET_SECTION_TITLES: Record<WatchTargetState, string> = {
