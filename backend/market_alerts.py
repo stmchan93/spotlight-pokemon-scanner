@@ -84,7 +84,8 @@ MOVE_MAX_STALENESS_DAYS = 2
 PREVIOUS_DAY_MAX_GAP_DAYS = 3
 CARD_COOLDOWN_DAYS = 3
 # Card-move pushes are the ones that pile up: at most one per owner per rolling
-# week, and only moves UP (user, 2026-09-24: "people don't care" about drops).
+# week. Drops push under exactly the same rules as rises and share this one
+# budget (owner, 2026-11-29: "drops are ok too", reversing 2026-09-24's up-only).
 PRICE_MOVE_WEEKLY_CAP_DAYS = 7
 # Deal pushes (under-market + new lows) share a rolling-week budget too.
 DEAL_WEEKLY_CAP = 3
@@ -547,33 +548,56 @@ def _pick_pair(options: Sequence[tuple[str, str]], seed: str) -> tuple[str, str]
     return _pick(options, seed)
 
 
+# Mixed-direction bundles list this many cards ("Mew ▲ 30% · Eevee ▼ 17%").
+PRICE_MOVE_LIST_MAX = 3
+
+
+def _move_arrow(move: PriceMove) -> str:
+    arrow = "\u25B2" if move.change_pct >= 0 else "\u25BC"
+    return f"{move.display_name} {arrow} {int(round(abs(move.change_pct)))}%"
+
+
 def build_price_move_push(moves: Sequence[PriceMove], seed: str = "") -> PlannedPush | None:
     if not moves:
         return None
     ranked = sorted(moves, key=lambda m: (-abs(m.change_pct), m.card_id, m.variant_key))
-    # The card named in the copy is the biggest DOLLAR mover (a $3 card at +40%
-    # shouldn't headline over a $400 card at +12%).
-    lead = max(ranked, key=lambda m: (m.price_now - m.price_then, m.card_id))
+    # The card named in the copy is the biggest DOLLAR mover, either way (a $3
+    # card at +40% shouldn't headline over a $400 card at +12%).
+    lead = max(ranked, key=lambda m: (abs(m.price_now - m.price_then), m.card_id))
     card_ids = tuple(dict.fromkeys(m.card_id for m in ranked))
     # Cooldown memory is per (card, printing).
     prices = {(m.card_id, m.variant_key): m.price_now for m in ranked}
-    data: dict[str, Any] = {"type": DATA_TYPE_PRICE_MOVE, "cardIds": list(card_ids)}
+    ups = sum(1 for m in ranked if m.change_pct >= 0)
+    direction = "up" if ups == len(ranked) else "down" if ups == 0 else "mixed"
+    data: dict[str, Any] = {"type": DATA_TYPE_PRICE_MOVE, "cardIds": list(card_ids), "direction": direction}
     name = lead.display_name
     delta = _usd(lead.price_now - lead.price_then)
     if len(ranked) == 1:
-        pct = int(round(lead.change_pct))
+        pct = int(round(abs(lead.change_pct)))
         now = _usd(lead.price_now)
-        if lead.owned:
+        if direction == "up" and lead.owned:
             title, body = _pick_pair((
                 (f"Your {name} is on fire \U0001F525", f"Up {delta} since yesterday, now at {now}!"),
                 (f"Stonks! Your {name} is up {pct}% \U0001F680", f"That's {delta} in a day. Now at {now}."),
                 (f"Your {name} just leveled up \U0001F4C8", f"Up {delta} since yesterday, now at {now}. Nice pull!"),
                 (f"Look at your {name} go \U0001F680", f"Up {delta} overnight, now at {now}!"),
             ), seed)
-        else:
+        elif direction == "up":
             title, body = _pick_pair((
                 (f"The {name} you're watching is heating up \U0001F525", f"Up {delta} since yesterday, now at {now}."),
                 (f"Heads up: {name} is climbing \U0001F440", f"Up {pct}% since yesterday, now at {now}."),
+            ), seed)
+        elif lead.owned:
+            title, body = _pick_pair((
+                (f"Your {name} cooled off \U0001F4C9", f"Down {delta} since yesterday, now at {now}."),
+                (f"Your {name} is down {pct}% \U0001F4C9", f"That's {delta} in a day. Now at {now}."),
+                (f"Your {name} took a dip \U0001F4C9", f"Down {delta} since yesterday, now at {now}."),
+                (f"Your {name} slipped overnight \U0001F4C9", f"Down {delta} overnight, now at {now}."),
+            ), seed)
+        else:
+            title, body = _pick_pair((
+                (f"The {name} you're watching just got cheaper \U0001F440", f"Down {delta} since yesterday, now at {now}."),
+                (f"Heads up: {name} is dropping \U0001F4C9", f"Down {pct}% since yesterday, now at {now}."),
             ), seed)
         data.update({"url": f"/cards/{lead.card_id}", "cardId": lead.card_id})
         return PlannedPush(
@@ -582,17 +606,36 @@ def build_price_move_push(moves: Sequence[PriceMove], seed: str = "") -> Planned
         )
     owned = any(m.owned for m in ranked)
     count = len(ranked)
-    if owned:
+    if direction == "up" and owned:
         title, body = _pick_pair((
             (f"{count} of your cards are heating up \U0001F525", f"{name} led the charge, up {delta}!"),
             ("Your binder is glowing today \u2728", f"{count} cards are up, led by {name} (+{delta})!"),
             (f"{count} of your cards moved today \U0001F4C8", f"{name} led the way, up {delta}!"),
         ), seed)
-    else:
+    elif direction == "up":
         title, body = (
             f"{count} cards you're watching are climbing \U0001F440",
             f"{name} is leading the pack, up {delta}.",
         )
+    elif direction == "down" and owned:
+        title, body = _pick_pair((
+            (f"{count} of your cards cooled off today \U0001F4C9", f"{name} fell the most, down {delta}."),
+            (f"{count} of your cards moved today \U0001F4C9", f"{name} led the way, down {delta}."),
+        ), seed)
+    elif direction == "down":
+        title, body = (
+            f"{count} cards you're watching got cheaper \U0001F440",
+            f"{name} dropped the most, down {delta}.",
+        )
+    else:
+        # Mixed: no single verb fits, so list the biggest moves (by %) with arrows.
+        title = (
+            f"{count} of your cards moved today \U0001F4CA" if owned
+            else f"{count} cards you're watching moved today \U0001F440"
+        )
+        body = " \u00B7 ".join(_move_arrow(m) for m in ranked[:PRICE_MOVE_LIST_MAX])
+        if count > PRICE_MOVE_LIST_MAX:
+            body += f" + {count - PRICE_MOVE_LIST_MAX} more"
     # Bundled: land on the list those cards live in.
     data["url"] = COLLECTION_DEEP_LINK if owned else WATCHLIST_DEEP_LINK
     return PlannedPush(
@@ -1123,7 +1166,7 @@ def price_moves_for_owner(
         if price.change_pct is None or price.now_date < stale_before:
             continue  # no like-for-like pair, a glitch-sized jump, or old news
         pct = move_pct(price.price_now, price.price_then)
-        if pct is None or pct < 0 or not cooldown_allows(
+        if pct is None or not cooldown_allows(
             states.get((card_id, variant_key)), price.price_now, now_utc
         ):
             continue

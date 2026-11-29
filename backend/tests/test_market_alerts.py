@@ -221,7 +221,7 @@ class PriceMoveTests(MarketAlertsTestCase):
     def test_several_moves_bundle_into_one_push(self) -> None:
         self.move("latios", 75.0, 84.0, name="Latios ☆")
         self.move("mew", 100.0, 130.0, name="Mew")
-        self.move("eevee", 60.0, 50.0, name="Eevee")
+        self.move("eevee", 60.0, 57.0, name="Eevee")  # -5%: below the bar
         self.own("u1", "mew")
         self.watch("u1", "latios")
         self.watch("u1", "eevee")
@@ -233,8 +233,8 @@ class PriceMoveTests(MarketAlertsTestCase):
         self.assertIn("Mew", message.body)
         self.assertIn("$30", message.body)
         self.assertEqual(message.data["url"], "/")  # something owned -> Collection
-        # Drops never push (Eevee fell 17%): only moves up.
         self.assertEqual(set(message.data["cardIds"]), {"latios", "mew"})
+        self.assertEqual(message.data["direction"], "up")
 
     def test_watch_only_bundle_opens_the_wishlist(self) -> None:
         self.move("a", 50.0, 60.0)
@@ -267,11 +267,142 @@ class PriceMoveTests(MarketAlertsTestCase):
         self.assertTrue(ma.price_move_pushed_recently(self.connection, "u1", (NOW + timedelta(days=6)).date()))
         self.assertFalse(ma.price_move_pushed_recently(self.connection, "u1", (NOW + timedelta(days=8)).date()))
 
-    def test_a_drop_alone_sends_nothing(self) -> None:
-        self.move("eevee", 60.0, 40.0, name="Eevee")
+    # Drops push under the same rules as rises (owner, 2026-11-29).
+
+    def test_a_qualifying_drop_sends(self) -> None:
+        self.move("eevee", 60.0, 40.0, name="Eevee")  # -33%, -$20
         self.own("u1", "eevee")
         self.token("u1")
+        self.assertEqual(self.run_job()["sent"], 1)
+        (message,) = self.sender.messages
+        self.assertIn("Eevee", message.title)
+        self.assertIn("now at $40", message.body)
+        self.assertNotIn("Up ", message.body)
+        self.assertNotIn("up ", message.title)
+        self.assertTrue("down" in (message.title + message.body).lower())
+        self.assertNotIn("\u00a5", message.title + message.body)
+        self.assertEqual(message.data["type"], ma.DATA_TYPE_PRICE_MOVE)
+        self.assertEqual(message.data["cardIds"], ["eevee"])
+        self.assertEqual(message.data["direction"], "down")
+        self.assertEqual(message.data["url"], "/cards/eevee")
+        row = self.connection.execute(
+            "SELECT last_price_usd FROM market_alert_card_state WHERE card_id = 'eevee'"
+        ).fetchone()
+        self.assertEqual(row[0], 40.0)
+
+    def test_drop_copy_mirrors_every_rise_wording(self) -> None:
+        for owned in (True, False):
+            for day in range(8):  # the seed rotates through every wording
+                move = ma.PriceMove("mew", "Mew", 82.0, 100.0, -18.0, owned)
+                plan = ma.build_price_move_push([move], seed=f"2026-12-0{day + 1}")
+                text = f"{plan.title} {plan.body}"
+                self.assertNotRegex(text, r"(?<!Heads )\b[Uu]p\b")
+                self.assertRegex(text, r"[Dd]own|cheaper|dip|slipped|cooled|dropping")
+                self.assertTrue("$18" in text or "18%" in text)
+                self.assertIn("now at $82", plan.body.lower())
+                self.assertNotIn("-", text)
+
+    def test_a_drop_below_threshold_sends_nothing(self) -> None:
+        self.move("eevee", 60.0, 55.0, name="Eevee")  # -8%, -$5
+        self.move("pichu", 30.0, 26.0, name="Pichu")  # -13%, but only -$4
+        self.own("u1", "eevee")
+        self.own("u1", "pichu")
+        self.token("u1")
         self.assertEqual(self.run_job()["sent"], 0)
+        self.assertEqual(self.ledger(), [])
+
+    def test_drop_cooldown_and_rearm_work_downward(self) -> None:
+        # Pushed at $100 yesterday; today 115 -> 95 is -17% day-over-day but only
+        # -5% vs the last pushed price: the 3-day cooldown holds it.
+        self.move("mew", 115.0, 95.0)
+        self.own("u1", "mew")
+        self.token("u1")
+        self.connection.execute(
+            "INSERT INTO market_alert_card_state (owner_user_id, card_id, last_alerted_at, last_price_usd) "
+            "VALUES ('u1', 'mew', ?, 100.0)",
+            ((NOW - timedelta(days=1)).isoformat(),),
+        )
+        self.connection.commit()
+        self.assertEqual(self.run_job()["sent"], 0)
+        # Down another >= 10% since that push re-arms it inside the cooldown.
+        self.price("mew", TODAY, 88.0)  # -23% day-over-day, -12% vs $100
+        self.assertEqual(self.run_job()["sent"], 1)
+        self.assertEqual(self.sender.messages[0].data["direction"], "down")
+
+    def test_weekly_cap_is_shared_by_rises_and_drops(self) -> None:
+        self.move("mew", 100.0, 130.0)
+        self.own("u1", "mew")
+        self.token("u1")
+        self.run_job()
+        self.assertEqual(len(self.sender.messages), 1)
+        # Two days later a different card drops hard: same one-a-week budget.
+        later = NOW + timedelta(days=2)
+        later_day = later.date().isoformat()
+        self.move("eevee", 60.0, 30.0, then_day=(later - timedelta(days=1)).date().isoformat(), now_day=later_day)
+        self.own("u1", "eevee")
+        self.run_job(later)
+        self.assertEqual(len(self.sender.messages), 1)
+
+    def test_a_drop_first_blocks_a_later_rise_for_the_week(self) -> None:
+        self.move("eevee", 60.0, 40.0)
+        self.own("u1", "eevee")
+        self.token("u1")
+        self.run_job()
+        self.assertEqual(self.sender.messages[0].data["direction"], "down")
+        later = NOW + timedelta(days=3)
+        self.move("mew", 100.0, 150.0, then_day=(later - timedelta(days=1)).date().isoformat(),
+                  now_day=later.date().isoformat())
+        self.own("u1", "mew")
+        self.run_job(later)
+        self.assertEqual(len(self.sender.messages), 1)
+
+    def test_drops_respect_the_price_moves_pref(self) -> None:
+        self.move("eevee", 60.0, 40.0)
+        self.own("u1", "eevee")
+        self.token("u1")
+        ma.set_alert_prefs(self.connection, "u1", {"priceMovesEnabled": False})
+        self.assertEqual(self.run_job()["sent"], 0)
+
+    def test_mixed_directions_list_the_biggest_moves_with_arrows(self) -> None:
+        self.move("charizard", 100.0, 118.0, name="Charizard ex")  # +18%
+        self.move("gengar", 50.0, 44.0, name="Gengar")  # -12%
+        self.move("mew", 200.0, 150.0, name="Mew")  # -25%
+        self.move("pika", 40.0, 46.0, name="Pikachu")  # +15%
+        for card in ("charizard", "gengar", "mew", "pika"):
+            self.own("u1", card)
+        self.token("u1")
+        self.run_job()
+        (message,) = self.sender.messages
+        self.assertEqual(message.title, "4 of your cards moved today \U0001F4CA")
+        # Ranked by |%|: Mew -25, Charizard +18, Pikachu +15 (Gengar -12 folds into "more").
+        self.assertEqual(message.body, "Mew \u25BC 25% \u00B7 Charizard ex \u25B2 18% \u00B7 Pikachu \u25B2 15% + 1 more")
+        self.assertEqual(message.data["direction"], "mixed")
+        self.assertEqual(message.data["cardIds"], ["mew", "charizard", "pika", "gengar"])
+        self.assertEqual(message.data["url"], "/")
+        # Image = the biggest dollar mover either way (Mew, -$50).
+        self.assertEqual(message.image_url, "https://img.test/mew.png")
+
+    def test_two_card_mixed_copy(self) -> None:
+        moves = [
+            ma.PriceMove("gengar", "Gengar", 44.0, 50.0, -12.0, False),
+            ma.PriceMove("charizard", "Charizard ex", 118.0, 100.0, 18.0, False),
+        ]
+        plan = ma.build_price_move_push(moves)
+        self.assertEqual(plan.title, "2 cards you're watching moved today \U0001F440")
+        self.assertEqual(plan.body, "Charizard ex \u25B2 18% \u00B7 Gengar \u25BC 12%")
+        self.assertEqual(plan.data["url"], ma.WATCHLIST_DEEP_LINK)
+
+    def test_all_drop_bundle_names_the_biggest_dollar_drop(self) -> None:
+        moves = [
+            ma.PriceMove("a", "Pichu", 20.0, 40.0, -50.0, True),  # -$20, biggest %
+            ma.PriceMove("b", "Lugia", 340.0, 400.0, -15.0, True),  # -$60, biggest $
+        ]
+        plan = ma.build_price_move_push(moves)
+        self.assertIn("2", plan.title)
+        self.assertIn("Lugia", plan.body)
+        self.assertIn("down $60", plan.body)
+        self.assertEqual(plan.data["direction"], "down")
+        self.assertEqual(plan.data["cardIds"], ["a", "b"])  # ranked by |%|
 
     def test_same_card_waits_three_days_unless_it_moves_another_ten_percent(self) -> None:
         self.move("mew", 104.0, 116.0)  # +11.5% today, but only +0.9% vs the last alert
