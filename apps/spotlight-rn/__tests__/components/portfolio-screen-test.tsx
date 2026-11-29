@@ -2081,6 +2081,187 @@ describe('PortfolioScreen', () => {
     expect(getPortfolioRange).toHaveBeenCalledTimes(4);
   });
 
+  describe('range switching against a busy backend', () => {
+    const pointsFor = (end: number) => [
+      { isoDate: '2026-05-01', shortLabel: 'May 1', value: end - 20 },
+      { isoDate: '2026-06-01', shortLabel: 'Jun 1', value: end },
+    ];
+    const summaryFor = (currentValue: number, changeAmount: number) => ({
+      currentValue,
+      startValue: currentValue - changeAmount,
+      changeAmount,
+      changePercent: 10,
+    });
+    function dashboardWith(ranges: Partial<PortfolioDashboard['ranges']>): PortfolioDashboard {
+      const base = buildDashboardWithInventory([buildInventoryEntry({ id: 'a', name: 'Alpha' })]);
+      return { ...base, ranges: { ...base.ranges, ...ranges } };
+    }
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('uses the dashboard ranges map: no prefetch and zero requests on range taps', async () => {
+      const dashboard = dashboardWith({
+        '1W': { portfolio: pointsFor(101), sales: [] },
+        '1M': { portfolio: pointsFor(102), sales: [] },
+        '3M': { portfolio: pointsFor(103), sales: [] },
+        YTD: { portfolio: pointsFor(104), sales: [] },
+        '1Y': { portfolio: pointsFor(105), sales: [] },
+        ALL: { portfolio: pointsFor(106), sales: [] },
+      });
+      const getPortfolioRange = jest.fn(async () => ({ portfolio: pointsFor(999), sales: [] }));
+      const repository = createTestSpotlightRepository({
+        loadInventoryEntries: async () => ({ state: 'success', data: dashboard.inventoryItems, errorMessage: null }),
+        loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
+        getPortfolioRange,
+      });
+
+      renderPortfolioScreen({ repository });
+      await screen.findByText('Alpha');
+      for (const range of ['1W', '3M', '1Y', 'ALL', '1M'] as const) {
+        await act(async () => {
+          fireEvent.press(screen.getByTestId(`range-${range}`));
+        });
+        expect(screen.queryByTestId('portfolio-range-loading')).toBeNull();
+      }
+      expect(getPortfolioRange).not.toHaveBeenCalled();
+    });
+
+    it('aborts the in-flight range read when the user switches range again', async () => {
+      const dashboard = dashboardWith({ '1M': { portfolio: pointsFor(100), sales: [] } });
+      const signals = new Map<string, AbortSignal>();
+      const getPortfolioRange = jest.fn((range: string, options?: { signal?: AbortSignal }) => {
+        if (options?.signal) {
+          signals.set(range, options.signal);
+        }
+        return new Promise<PortfolioDashboard['ranges']['1W']>(() => {});
+      });
+      const repository = createTestSpotlightRepository({
+        loadInventoryEntries: async () => ({ state: 'success', data: dashboard.inventoryItems, errorMessage: null }),
+        loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
+        getPortfolioRange,
+      });
+
+      renderPortfolioScreen({ repository });
+      await screen.findByText('Alpha');
+      // The background prefetch starts on the first missing range (1W) and hangs.
+      await waitFor(() => expect(signals.has('1W')).toBe(true));
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('range-3M'));
+      });
+      expect(signals.get('1W')?.aborted).toBe(true);
+      expect(signals.get('3M')?.aborted).toBe(false);
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('range-1Y'));
+      });
+      expect(signals.get('3M')?.aborted).toBe(true);
+      expect(signals.get('1Y')?.aborted).toBe(false);
+      // The stopped prefetch never resumes behind the user's back.
+      expect(signals.has('ALL')).toBe(false);
+    });
+
+    it('dims the held line with a range spinner while loading, and clears both on load', async () => {
+      const dashboard = dashboardWith({ '1M': { portfolio: pointsFor(100), sales: [] } });
+      const pending = deferred<PortfolioDashboard['ranges']['1W']>();
+      const getPortfolioRange = jest.fn((range: string) => (
+        range === '3M' ? pending.promise : new Promise<PortfolioDashboard['ranges']['1W']>(() => {})
+      ));
+      const repository = createTestSpotlightRepository({
+        loadInventoryEntries: async () => ({ state: 'success', data: dashboard.inventoryItems, errorMessage: null }),
+        loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
+        getPortfolioRange,
+      });
+
+      renderPortfolioScreen({ repository });
+      await screen.findByText('Alpha');
+      expect(screen.queryByTestId('portfolio-range-loading')).toBeNull();
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('range-3M'));
+      });
+      expect(screen.getByTestId('portfolio-range-loading')).toBeTruthy();
+      const chart = screen.getByTestId('portfolio-chart-portfolio');
+      expect(chart.props.accessibilityState).toMatchObject({ busy: true });
+      expect(StyleSheet.flatten(chart.props.style).opacity).toBe(0.4);
+
+      await act(async () => {
+        pending.resolve({ portfolio: pointsFor(300), sales: [], summary: summaryFor(300, 30) });
+      });
+      await waitFor(() => expect(screen.queryByTestId('portfolio-range-loading')).not.toBeOnTheScreen());
+      const loadedChart = screen.getByTestId('portfolio-chart-portfolio');
+      expect(loadedChart.props.accessibilityState).toMatchObject({ busy: false });
+      expect(StyleSheet.flatten(loadedChart.props.style).opacity).toBe(1);
+    });
+
+    it('takes the header value and change from one source, switching them together', async () => {
+      const dashboard = dashboardWith({
+        // Open range: the dashboard summary is $100 / +$5.
+        '1M': { portfolio: pointsFor(100), sales: [], summary: summaryFor(100, 5) },
+      });
+      const pending = deferred<PortfolioDashboard['ranges']['1W']>();
+      const repository = createTestSpotlightRepository({
+        loadInventoryEntries: async () => ({ state: 'success', data: dashboard.inventoryItems, errorMessage: null }),
+        loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
+        getPortfolioRange: jest.fn((range: string) => (
+          range === '1Y' ? pending.promise : new Promise<PortfolioDashboard['ranges']['1W']>(() => {})
+        )),
+      });
+
+      renderPortfolioScreen({ repository });
+      await screen.findByText('Alpha');
+      await waitFor(() => {
+        expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$100.00');
+      });
+      expect(within(screen.getByTestId('portfolio-summary-delta')).getByText('$5.00')).toBeTruthy();
+
+      // Still loading: BOTH stay on the dashboard summary.
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('range-1Y'));
+      });
+      expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$100.00');
+      expect(within(screen.getByTestId('portfolio-summary-delta')).getByText('$5.00')).toBeTruthy();
+
+      // Landed: BOTH switch to the range's summary in the same render.
+      await act(async () => {
+        pending.resolve({ portfolio: pointsFor(250), sales: [], summary: summaryFor(250, 40) });
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$250.00');
+      });
+      expect(within(screen.getByTestId('portfolio-summary-delta')).getByText('$40.00')).toBeTruthy();
+    });
+
+    it('says the server is busy when a range read is shed, instead of spinning', async () => {
+      const dashboard = dashboardWith({ '1M': { portfolio: pointsFor(100), sales: [] } });
+      const repository = createTestSpotlightRepository({
+        loadInventoryEntries: async () => ({ state: 'success', data: dashboard.inventoryItems, errorMessage: null }),
+        loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
+        getPortfolioRange: jest.fn((range: string) => (
+          range === '3M'
+            ? Promise.reject(new mockApiClient.SpotlightRepositoryRequestError('busy', 'request_failed', 503))
+            : new Promise<PortfolioDashboard['ranges']['1W']>(() => {})
+        )),
+      });
+
+      renderPortfolioScreen({ repository });
+      await screen.findByText('Alpha');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('range-3M'));
+      });
+
+      await waitFor(() => expect(screen.getByTestId('portfolio-range-busy-hint')).toBeTruthy());
+      expect(screen.queryByTestId('portfolio-range-loading')).toBeNull();
+    });
+  });
+
   // The reported bug: every pill showed the same change, because the header
   // read the open range's summary no matter which range was selected.
   it('rewrites the headline change when a different range is selected', async () => {

@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Easing,
   LayoutChangeEvent,
@@ -42,6 +43,9 @@ import {
   formatPercent,
   formatSignedCurrency,
 } from './portfolio-formatting';
+
+// The held previous line's opacity while its replacement range loads.
+const HELD_LINE_OPACITY = 0.4;
 
 // Scrub gesture thresholds, shared with the PDP chart's feel.
 const SCRUB_LONG_PRESS_MS = 250;
@@ -588,6 +592,24 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
     }
   }, [chartMode, rangeSeries]);
   const isChartSkeletonVisible = isLoading && series.length === 0;
+  // Holding the last line must not read as "loaded": dim it while the range is
+  // still in flight, and undim when the new series lands.
+  const heldLineOpacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const toValue = holdsPrevious ? HELD_LINE_OPACITY : 1;
+    if (process.env.NODE_ENV === 'test') {
+      heldLineOpacity.setValue(toValue);
+      return undefined;
+    }
+    const animation = Animated.timing(heldLineOpacity, {
+      duration: 180,
+      easing: Easing.out(Easing.ease),
+      toValue,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [heldLineOpacity, holdsPrevious]);
   const salesPointCounts = useMemo(() => {
     return buildSalesPointCounts(activeRange.sales, dashboard.recentSales);
   }, [activeRange.sales, dashboard.recentSales]);
@@ -967,10 +989,20 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
             </Pressable>
           );
         })}
+        {holdsPrevious ? (
+          <ActivityIndicator
+            accessibilityLabel="Loading range"
+            color={theme.colors.gray500}
+            size="small"
+            style={styles.rangeLoadingIndicator}
+            testID="portfolio-range-loading"
+          />
+        ) : null}
       </View>
-      <View
+      <Animated.View
+        accessibilityState={{ busy: holdsPrevious }}
         onLayout={onChartLayout}
-        style={[styles.chartArea, { height: chartHeight }]}
+        style={[styles.chartArea, { height: chartHeight, opacity: heldLineOpacity }]}
         testID={`portfolio-chart-${chartMode}`}
       >
         {isChartSkeletonVisible ? (
@@ -1098,7 +1130,7 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
             </GestureDetector>
           </>
         ) : null}
-      </View>
+      </Animated.View>
 
     </View>
   );
@@ -1128,6 +1160,10 @@ const styles = StyleSheet.create({
   },
   rangeRowHidden: {
     opacity: 0,
+  },
+  // Sits after the last pill, so showing it never shifts the pills.
+  rangeLoadingIndicator: {
+    transform: [{ scale: 0.8 }],
   },
   tooltip: {
     alignItems: 'flex-start',

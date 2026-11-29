@@ -6,7 +6,7 @@ import {
   useState,
 } from 'react';
 
-import { historyRanges } from '@spotlight/api-client';
+import { historyRanges, isServerBusyError } from '@spotlight/api-client';
 import type {
   ChartMode,
   InventoryCardEntry,
@@ -31,23 +31,24 @@ import { useAppServices } from '@/providers/app-providers';
 
 const maxRecentSales = 9;
 
-/**
- * Which ranges a payload actually answered.
- *
- * The backend used to compute only the open range, so a switch always meant a
- * network round trip — and after the first cold one that round trip could cost
- * seconds. It now returns all six (they are slices of one series), so a range
- * that arrived with points needs no fetch at all and the chart redraws from
- * state. A range that came back empty stays unloaded so the next tap still
- * retries it.
- *
- * Module-scoped on purpose: it closes over nothing from the component, so it
- * needs no identity in any hook dependency list.
- */
 const DEFAULT_PORTFOLIO_RANGE: PortfolioHistoryRange = '1M';
 // The chart's pills other than the open default, in the order people tap them.
 const BACKGROUND_PREFETCH_RANGES: readonly PortfolioHistoryRange[] = ['1W', '3M', '1Y', 'ALL'];
 
+/**
+ * Which ranges a payload actually answered.
+ *
+ * `GET /portfolio/dashboard` returns every range's history + summary + ledger
+ * in its `ranges` map, so after the dashboard lands a range tap is a state
+ * change — no request. Only a range the payload did NOT carry with points
+ * (an older backend that computed just the open range, or a section that
+ * failed) is fetched per-range on tap, and the background prefetch runs only
+ * when at least one such range is missing. A range that came back empty stays
+ * unloaded so the next tap still retries it.
+ *
+ * Module-scoped on purpose: it closes over nothing from the component, so it
+ * needs no identity in any hook dependency list.
+ */
 const rangesWithData = (source: PortfolioDashboard): Set<PortfolioHistoryRange> => {
   const loaded = new Set<PortfolioHistoryRange>();
   for (const range of historyRanges) {
@@ -335,6 +336,28 @@ export function usePortfolioScreenModel({
   const allInventoryRequestedRef = useRef(false);
   const allInventoryGenerationRef = useRef(0);
 
+  // In-flight range reads (see `fetchRange`); declared ahead of the reset
+  // effect below, which aborts them on a collection switch.
+  const rangeRequestsRef = useRef(new Map<PortfolioHistoryRange, {
+    promise: Promise<void>;
+    controller: AbortController;
+  }>());
+  const stagedRangesRef = useRef(new Map<PortfolioHistoryRange, PortfolioDashboard['ranges'][PortfolioHistoryRange]>());
+  // Bumped to stop a running background prefetch loop.
+  const prefetchGenerationRef = useRef(0);
+  // The selected range's last read was shed by the backend (503) — "busy".
+  const [busyRange, setBusyRange] = useState<PortfolioHistoryRange | null>(null);
+  const abortRangeRequests = useCallback((keep?: PortfolioHistoryRange) => {
+    prefetchGenerationRef.current += 1;
+    for (const [range, entry] of rangeRequestsRef.current) {
+      if (range !== keep) {
+        entry.controller.abort();
+        rangeRequestsRef.current.delete(range);
+      }
+    }
+  }, []);
+  useEffect(() => () => abortRangeRequests(), [abortRangeRequests]);
+
   // A dashboard belongs to the collection it was read for. `dashboard` is local
   // state that nothing re-scopes, so switching collections used to leave the
   // PREVIOUS collection's balance, chart and cards on screen under the new
@@ -360,6 +383,9 @@ export function usePortfolioScreenModel({
       ? rangesWithData(cached)
       : new Set<PortfolioHistoryRange>([selectedRangeRef.current]);
     stagedRangesRef.current.clear();
+    abortRangeRequests();
+    setLoadingRange(null);
+    setBusyRange(null);
     setHasLoadedDashboard(cached !== null);
     setHasLoadedInventory(cached !== null);
     setIsLoadingDashboard(cached === null);
@@ -369,7 +395,7 @@ export function usePortfolioScreenModel({
     setLoadError(null);
     // A search typed against one collection must not silently filter the next.
     setSearchQuery('');
-  }, [activeCollectionID]);
+  }, [abortRangeRequests, activeCollectionID]);
 
   const loadInventory = useCallback(async () => {
     const requestedCollectionID = activeCollectionIDRef.current;
@@ -557,8 +583,10 @@ export function usePortfolioScreenModel({
   // STAGED, not merged: merging replaces the dashboard and re-renders the whole
   // screen, and four background merges made the pills lag. It joins the
   // dashboard when it is selected (or lands while selected).
-  const rangeRequestsRef = useRef(new Map<PortfolioHistoryRange, Promise<void>>());
-  const stagedRangesRef = useRef(new Map<PortfolioHistoryRange, PortfolioDashboard['ranges'][PortfolioHistoryRange]>());
+  //
+  // Each read carries its own AbortController: switching range aborts the
+  // others, switching collection or unmounting aborts all of them, so a busy
+  // backend isn't still serving reads nobody will look at.
   const applyStagedRange = useCallback((range: PortfolioHistoryRange) => {
     const bucket = stagedRangesRef.current.get(range);
     if (!bucket) {
@@ -572,19 +600,22 @@ export function usePortfolioScreenModel({
   const fetchRange = useCallback((range: PortfolioHistoryRange) => {
     const inFlight = rangeRequestsRef.current.get(range);
     if (inFlight) {
-      return inFlight;
+      return inFlight.promise;
     }
     const requestedCollectionID = activeCollectionIDRef.current;
-    const request = (async () => {
+    const controller = new AbortController();
+    const promise = (async () => {
       try {
         const bucket = await spotlightRepository.getPortfolioRange(range, {
           collectionID: requestedCollectionID,
+          signal: controller.signal,
         });
         // A range for the collection the user has since left must not land in
         // the new one's chart.
-        if (activeCollectionIDRef.current !== requestedCollectionID) {
+        if (controller.signal.aborted || activeCollectionIDRef.current !== requestedCollectionID) {
           return;
         }
+        setBusyRange((current) => (current === range ? null : current));
         const hasData = bucket.portfolio.length > 0 || bucket.sales.length > 0;
         // Only cache a range once it actually returns data. A cold 3M/1Y read can
         // time out and come back empty; caching that empty bucket made re-tapping
@@ -596,23 +627,30 @@ export function usePortfolioScreenModel({
             applyStagedRange(range);
           }
         }
-      } catch {
+      } catch (error) {
         // Leave the range empty — the chart shows its empty state, never crashes.
+        // A shed read (503 after its one retry) says so instead of spinning.
+        if (!controller.signal.aborted && isServerBusyError(error)) {
+          setBusyRange(range);
+        }
       } finally {
-        rangeRequestsRef.current.delete(range);
+        if (rangeRequestsRef.current.get(range)?.controller === controller) {
+          rangeRequestsRef.current.delete(range);
+        }
       }
     })();
-    rangeRequestsRef.current.set(range, request);
-    return request;
+    rangeRequestsRef.current.set(range, { promise, controller });
+    return promise;
   }, [applyStagedRange, spotlightRepository]);
 
-  // After the open range lands, load the chart's other ranges one at a time so
-  // switching is instant. Sequential, not parallel: these are the same reads a
-  // tap makes, and a burst of them is what overloaded the backend on 9/11.
+  // After the open range lands, load any range the dashboard didn't carry, one
+  // at a time. Sequential, not parallel: these are the same reads a tap makes,
+  // and a burst of them is what overloaded the backend on 9/11. A range or
+  // collection switch bumps the generation and stops the loop.
   const prefetchOtherRanges = useCallback(async () => {
-    const collectionID = activeCollectionIDRef.current;
+    const generation = prefetchGenerationRef.current;
     for (const range of BACKGROUND_PREFETCH_RANGES) {
-      if (activeCollectionIDRef.current !== collectionID) {
+      if (prefetchGenerationRef.current !== generation) {
         return;
       }
       if (!loadedRangesRef.current.has(range) && !stagedRangesRef.current.has(range)) {
@@ -726,7 +764,10 @@ export function usePortfolioScreenModel({
       displayedCollectionIDRef.current = loadedCollectionID;
       persistDashboard(loadResult.data, savedAt, sessionOwnerKey, loadedCollectionID);
       setLoadError(null);
-      void prefetchOtherRanges();
+      // Skipped entirely when the payload carried every range.
+      if (BACKGROUND_PREFETCH_RANGES.some((range) => !loadedRangesRef.current.has(range))) {
+        void prefetchOtherRanges();
+      }
     } else if (loadResult.state === 'error' || isSuspiciousEmpty) {
       // Stale-while-revalidate: if we already have a chart to show, keep it and
       // flag "couldn't refresh" instead of surfacing a blocking error (or, for a
@@ -747,14 +788,17 @@ export function usePortfolioScreenModel({
     // The ref normally follows state in an effect; a fetch landing before that
     // runs must already see this range as selected.
     selectedRangeRef.current = range;
+    setBusyRange(null);
     if (loadedRangesRef.current.has(range) || applyStagedRange(range)) {
       return;
     }
+    // Whatever else was loading is for a range the user just left.
+    abortRangeRequests(range);
     setLoadingRange(range);
     void fetchRange(range).finally(() => {
       setLoadingRange((current) => (current === range ? null : current));
     });
-  }, [applyStagedRange, fetchRange]);
+  }, [abortRangeRequests, applyStagedRange, fetchRange]);
 
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -968,14 +1012,18 @@ export function usePortfolioScreenModel({
     recentSalesExpanded,
     searchQuery,
     selectedRange,
-    // The balance header's change must follow the pill the user tapped, so it
-    // reads the selected range's own summary rather than `dashboard.summary`
-    // (which only ever carries the open range). Null on a payload predating
-    // per-range summaries — the header falls back to `dashboard.summary`.
-    selectedRangeSummary: dashboard.ranges[selectedRange]?.summary ?? null,
+    // The balance header takes its value AND change from ONE source: the
+    // selected range's own summary once that range has points, otherwise
+    // `dashboard.summary` for both. Null while the range is still loading (or
+    // on a payload predating per-range summaries).
+    selectedRangeSummary: (dashboard.ranges[selectedRange]?.portfolio.length ?? 0) > 0
+      ? dashboard.ranges[selectedRange]?.summary ?? null
+      : null,
     // The chart shows its skeleton while the currently-selected range is being
     // fetched on demand.
     isLoadingSelectedRange: loadingRange === selectedRange,
+    // The selected range's read was shed (503) even after its one retry.
+    isSelectedRangeBusy: busyRange === selectedRange,
     isRefreshing,
     closeSaleEditor,
     confirmSalePriceEdit,

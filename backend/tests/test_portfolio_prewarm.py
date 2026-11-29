@@ -99,8 +99,9 @@ class PortfolioPrewarmTests(unittest.TestCase):
 
         # Stronger: the prewarm itself created the exact cache keys.
         self.assertIn(
-            # 4-tuple since the collections-scope change: "" = the unscoped dashboard.
-            (USER, "America/Los_Angeles", "1W", ""), self.service._dashboard_cache
+            # 4-tuple since the collections-scope change: "" = the unscoped
+            # dashboard; "all" since every payload carries all six ranges.
+            (USER, "America/Los_Angeles", "all", ""), self.service._dashboard_cache
         )
         self.assertIn((USER, "performance"), self.service._dashboard_cache)
         self.assertIn(
@@ -112,7 +113,7 @@ class PortfolioPrewarmTests(unittest.TestCase):
         # Snapshot the cached payload objects created by the prewarm, then
         # confirm the first real client call serves those exact objects.
         dashboard_cached = self.service._dashboard_cache[
-            (USER, "America/Los_Angeles", "1W", "")
+            (USER, "America/Los_Angeles", "all", "")
         ][1]
         performance_cached = self.service._dashboard_cache[(USER, "performance")][1]
         entries_cached = self.service._deck_entries_cache[
@@ -120,7 +121,7 @@ class PortfolioPrewarmTests(unittest.TestCase):
         ][1]
         with self.service.request_identity_context(self._identity()):
             self.assertIs(
-                self.service.portfolio_dashboard(range_key="1W"), dashboard_cached
+                self.service.portfolio_dashboard(range_key="1M"), dashboard_cached
             )
             self.assertIs(self.service.deck_entries(limit=1000), entries_cached)
             self.assertIs(self.service.portfolio_performance(), performance_cached)

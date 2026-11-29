@@ -1,4 +1,8 @@
-import { HttpSpotlightRepository } from '../../../../packages/api-client/src/spotlight/repository';
+import {
+  HttpSpotlightRepository,
+  heavyReadRetryDelayMs,
+  isServerBusyError,
+} from '../../../../packages/api-client/src/spotlight/repository';
 import type { ScannerArtifactUploadResult } from '../../../../packages/api-client/src/spotlight/types';
 
 function jsonResponse(status: number, body?: unknown) {
@@ -13,6 +17,15 @@ function jsonResponse(status: number, body?: unknown) {
       return typeof body === 'string' ? body : JSON.stringify(body);
     },
   } as Response;
+}
+
+function busyResponse(retryAfter?: string) {
+  return {
+    ok: false,
+    status: 503,
+    headers: { get: (name: string) => (name.toLowerCase() === 'retry-after' ? retryAfter ?? null : null) },
+    text: async () => JSON.stringify({ error: 'busy', errorType: 'ServerBusy' }),
+  } as unknown as Response;
 }
 
 describe('HttpSpotlightRepository', () => {
@@ -571,6 +584,10 @@ describe('HttpSpotlightRepository', () => {
 
   it('keeps the dashboard fresh when only secondary ledger ranges fail (partial tolerance)', async () => {
     global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      // An older backend without the consolidated endpoint → per-section fan-out.
+      if (url.includes('/api/v1/portfolio/dashboard')) {
+        return jsonResponse(404, { error: 'not found' });
+      }
       if (url.includes('/api/v1/deck/entries')) {
         return jsonResponse(200, {
           entries: [
@@ -625,6 +642,10 @@ describe('HttpSpotlightRepository', () => {
 
   it('still reports an error when the critical inventory request fails', async () => {
     global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      // An older backend without the consolidated endpoint → per-section fan-out.
+      if (url.includes('/api/v1/portfolio/dashboard')) {
+        return jsonResponse(404, { error: 'not found' });
+      }
       if (url.includes('/api/v1/deck/entries')) {
         return jsonResponse(503, { error: 'inventory unavailable' });
       }
@@ -806,6 +827,115 @@ describe('HttpSpotlightRepository', () => {
     expect(fetchedUrls.some((url) => url.includes('/api/v1/deck/entries'))).toBe(true);
   });
 
+  /*
+    A 503 is the backend shedding load. Answering it with the 13-request
+    fan-out is what turned one shed dashboard read into a 15-30s stall, so a
+    busy/timeout/network failure retries the consolidated call ONCE (after
+    Retry-After) and then reports 'error' — the screen keeps its cached data.
+  */
+  it('never fans out when the consolidated dashboard 503s; retries once after Retry-After', async () => {
+    jest.useFakeTimers();
+    global.fetch = jest.fn().mockImplementation(async () => busyResponse('2')) as typeof fetch;
+    const repository = new HttpSpotlightRepository('http://example.test');
+
+    const pending = repository.loadPortfolioDashboard({ range: '1M' });
+    await jest.advanceTimersByTimeAsync(1999);
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1);
+    const loadResult = await pending;
+
+    expect(loadResult.state).toBe('error');
+    expect(loadResult.errorMessage).toMatch(/busy/i);
+    const fetchedUrls = (global.fetch as jest.Mock).mock.calls.map((call) => String(call[0]));
+    expect(fetchedUrls).toHaveLength(2);
+    expect(fetchedUrls.every((url) => url.includes('/api/v1/portfolio/dashboard'))).toBe(true);
+  });
+
+  it('never fans out when the consolidated dashboard times out or the network fails', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error('Network request failed')) as typeof fetch;
+    const repository = new HttpSpotlightRepository('http://example.test');
+
+    const loadResult = await repository.loadPortfolioDashboard();
+
+    expect(loadResult.state).toBe('error');
+    const fetchedUrls = (global.fetch as jest.Mock).mock.calls.map((call) => String(call[0]));
+    expect(fetchedUrls.length).toBeGreaterThan(0);
+    expect(fetchedUrls.every((url) => url.includes('/api/v1/portfolio/dashboard'))).toBe(true);
+  });
+
+  it('skips the account-wide fan-out on a 404 when the read is collection-scoped', async () => {
+    global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/v1/portfolio/dashboard')) {
+        return jsonResponse(404, { error: 'not found' });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as typeof fetch;
+    const repository = new HttpSpotlightRepository('http://example.test');
+
+    const loadResult = await repository.loadPortfolioDashboard({ collectionID: 'collection:abc' });
+
+    // Never whole-account numbers under a collection's name.
+    expect(loadResult.state).toBe('error');
+    expect(loadResult.data?.summary.currentValue).toBe(0);
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(1);
+  });
+
+  it('gives a range read exactly 2 attempts, honouring Retry-After, then throws a busy error', async () => {
+    jest.useFakeTimers();
+    let historyCalls = 0;
+    global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/v1/portfolio/history')) {
+        historyCalls += 1;
+        return busyResponse('3');
+      }
+      return jsonResponse(200, { transactions: [], dailySeries: [] });
+    }) as typeof fetch;
+    const repository = new HttpSpotlightRepository('http://example.test');
+
+    const pending = repository.getPortfolioRange('3M');
+    const settled = pending.then(() => null, (error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(2999);
+    expect(historyCalls).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await jest.advanceTimersByTimeAsync(10000);
+    const error = await settled;
+
+    expect(historyCalls).toBe(2);
+    expect(isServerBusyError(error)).toBe(true);
+  });
+
+  it('defaults the single range-read retry to ~1.5s without Retry-After', () => {
+    expect(heavyReadRetryDelayMs(null)).toBe(1500);
+    expect(heavyReadRetryDelayMs(2000)).toBe(2000);
+    // A huge Retry-After is capped rather than holding a range tap hostage.
+    expect(heavyReadRetryDelayMs(60000)).toBe(5000);
+  });
+
+  it('stops a range read (and its retry) when its signal aborts', async () => {
+    jest.useFakeTimers();
+    let historyCalls = 0;
+    global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/api/v1/portfolio/history')) {
+        historyCalls += 1;
+        return busyResponse('2');
+      }
+      return jsonResponse(200, { transactions: [], dailySeries: [] });
+    }) as typeof fetch;
+    const repository = new HttpSpotlightRepository('http://example.test');
+    const controller = new AbortController();
+
+    const settled = repository
+      .getPortfolioRange('1Y', { signal: controller.signal })
+      .then(() => null, (error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(500);
+    controller.abort();
+    await jest.advanceTimersByTimeAsync(5000);
+    const error = await settled;
+
+    expect(historyCalls).toBe(1);
+    expect((error as Error).name).toBe('AbortError');
+  });
+
   it('passes per-day add rollups (addedCount/addedValue) through to the portfolio chart points', async () => {
     global.fetch = jest.fn().mockImplementation(async (url: string) => {
       if (url.includes('/api/v1/portfolio/dashboard')) {
@@ -853,6 +983,10 @@ describe('HttpSpotlightRepository', () => {
 
   it('prefers small image URLs for portfolio thumbnails while preserving large image URLs for detail previews', async () => {
     global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      // An older backend without the consolidated endpoint → per-section fan-out.
+      if (url.includes('/api/v1/portfolio/dashboard')) {
+        return jsonResponse(404, { error: 'not found' });
+      }
       if (url.includes('/api/v1/deck/entries')) {
         return jsonResponse(200, {
           entries: [
@@ -1676,6 +1810,11 @@ describe('HttpSpotlightRepository', () => {
         throw new Error('backend offline');
       }
 
+      // An older backend without the consolidated endpoint → per-section fan-out.
+      if (url.includes('/api/v1/portfolio/dashboard')) {
+        return jsonResponse(404, { error: 'not found' });
+      }
+
       if (url.startsWith('http://192.168.1.146:8788/api/v1/deck/entries')) {
         return jsonResponse(200, { entries: [] });
       }
@@ -1714,7 +1853,10 @@ describe('HttpSpotlightRepository', () => {
     });
 
     const fetchCallsAfterDashboard = (global.fetch as jest.Mock).mock.calls.map(([url]) => String(url));
-    expect(fetchCallsAfterDashboard.some((url) => url.startsWith('http://bad.local:8788/api/v1/deck/entries'))).toBe(true);
+    // The consolidated call is the one that walks past the dead host (its 404
+    // still promotes the live one), so the fan-out goes straight to the live host.
+    expect(fetchCallsAfterDashboard.some((url) => url.startsWith('http://bad.local:8788/api/v1/portfolio/dashboard'))).toBe(true);
+    expect(fetchCallsAfterDashboard.some((url) => url.startsWith('http://bad.local:8788/api/v1/deck/entries'))).toBe(false);
     expect(fetchCallsAfterDashboard.some((url) => url.startsWith('http://192.168.1.146:8788/api/v1/deck/entries'))).toBe(true);
 
     (global.fetch as jest.Mock).mockClear();
@@ -1763,6 +1905,10 @@ describe('HttpSpotlightRepository', () => {
     } as const;
 
     global.fetch = jest.fn().mockImplementation(async (url: string) => {
+      // An older backend without the consolidated endpoint → per-section fan-out.
+      if (url.includes('/api/v1/portfolio/dashboard')) {
+        return jsonResponse(404, { error: 'not found' });
+      }
       if (url.includes('/api/v1/deck/entries')) {
         return jsonResponse(200, { entries: [] });
       }

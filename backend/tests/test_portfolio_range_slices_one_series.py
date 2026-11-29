@@ -220,18 +220,17 @@ class PortfolioRangeSliceTests(unittest.TestCase):
             self.assertTrue(payload["ranges"][key]["history"]["points"])
 
 
-class SeriesIsNeverBuiltOnARequestTests(PortfolioRangeSliceTests):
-    """Building the series must never be charged to a user's request.
+class RequestBuildsTheSeriesOnceTests(PortfolioRangeSliceTests):
+    """A dashboard request builds the series once and answers all six ranges.
 
-    Slicing is free, but BUILDING reads the widest window — ~136 days of prices
-    where an open 1W range needs 7 (228ms against 4.9s on staging). Charging
-    every request for it took dashboard misses to 20-26s and made the backend
-    shed the card list with 503s. The prewarm after a restart or a price sync is
-    what pays; a request either finds the series ready or computes only the range
-    it was asked for.
+    Until 2026-11-29 a request refused to build the series (it reads the widest
+    window: 4.9s vs 228ms for 1W on staging) and the app then fetched every
+    other range on its own — one cold replay each, up to 28s collection-scoped.
+    One series per request is the cheaper total, so the request path now pays
+    it once (and the prewarm usually already has).
     """
 
-    def _deck_history_calls(self, **kwargs) -> list[str | None]:
+    def _deck_history_calls(self, fn) -> list[str | None]:
         calls: list[str | None] = []
         original = self.service.deck_history
 
@@ -242,41 +241,35 @@ class SeriesIsNeverBuiltOnARequestTests(PortfolioRangeSliceTests):
         self.service.deck_history = counting  # type: ignore[method-assign]
         try:
             with self.service.request_identity_context(self._identity()):
-                self.service._compute_portfolio_dashboard(time_zone_name="UTC", **kwargs)
+                fn()
         finally:
             self.service.deck_history = original  # type: ignore[method-assign]
         return calls
 
-    def test_a_cold_request_never_pays_to_build_the_series(self) -> None:
-        calls = self._deck_history_calls(range_keys=["1W"])
-        self.assertEqual(calls, ["1W"], f"a cold request must compute only 1W, got {calls}")
+    def test_a_cold_request_builds_one_series_for_all_six(self) -> None:
+        calls = self._deck_history_calls(
+            lambda: self.service.portfolio_dashboard(time_zone_name="UTC", range_key="1M")
+        )
+        self.assertEqual(calls, ["ALL"], f"expected one series computation, got {calls}")
 
-    def test_a_cold_request_returns_only_what_it_asked_for(self) -> None:
-        with self.service.request_identity_context(self._identity()):
-            payload = self.service._compute_portfolio_dashboard(
-                time_zone_name="UTC", range_keys=["1W"]
-            )
-        self.assertEqual(list(payload["ranges"].keys()), ["1W"])
-
-    def test_once_warm_the_same_request_answers_every_range_for_free(self) -> None:
-        with self.service.request_identity_context(self._identity()):
-            # The prewarm's call is the one allowed to build it.
-            self.service._compute_portfolio_dashboard(
-                time_zone_name="UTC", range_keys=["1W"], allow_series_compute=True
-            )
-
-        calls = self._deck_history_calls(range_keys=["1W"])
+    def test_a_warm_request_replays_nothing(self) -> None:
+        self._deck_history_calls(
+            lambda: self.service.portfolio_dashboard(time_zone_name="UTC", range_key="1M")
+        )
+        calls = self._deck_history_calls(
+            lambda: self.service.portfolio_dashboard(time_zone_name="UTC", range_key="3M")
+        )
         self.assertEqual(calls, [], f"a warm request must replay nothing, got {calls}")
 
-        with self.service.request_identity_context(self._identity()):
-            payload = self.service._compute_portfolio_dashboard(
+    def test_the_internal_compute_still_honours_a_scoped_request(self) -> None:
+        # `_compute_portfolio_dashboard` without allow_series_compute keeps the
+        # old per-range fallback (used only if a caller opts out).
+        calls = self._deck_history_calls(
+            lambda: self.service._compute_portfolio_dashboard(
                 time_zone_name="UTC", range_keys=["1W"]
             )
-        self.assertEqual(
-            sorted(payload["ranges"].keys()), ["1M", "1W", "1Y", "3M", "ALL", "YTD"]
         )
-        for key, bucket in payload["ranges"].items():
-            self.assertTrue(bucket["history"]["points"], f"{key} came back with no points")
+        self.assertEqual(calls, ["1W"])
 
 
 class PerRangeHistoryEndpointIsCachedTests(PortfolioRangeSliceTests):

@@ -16,6 +16,7 @@ export {
   MockSpotlightRepository,
   SpotlightRepositoryRequestError,
   buildWatchKey,
+  isServerBusyError,
   isSpotlightRepositoryRequestError,
 } from '../../../packages/api-client/src/spotlight/repository';
 export type { SpotlightRepository } from '../../../packages/api-client/src/spotlight/repository';

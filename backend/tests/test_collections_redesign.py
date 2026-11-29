@@ -99,23 +99,26 @@ class CollectionsRedesignTests(unittest.TestCase):
         self.assertIn("profit_cents", columns)
         self.assertIn("last_listing_snapshot", columns)
 
-    def test_dashboard_computes_only_requested_range(self) -> None:
-        # Open-range optimization: portfolio_dashboard(range_key=...) returns a
-        # partial ranges map (just that range), while no range computes all six.
+    def test_dashboard_returns_every_range_whatever_range_is_requested(self) -> None:
+        # Since 2026-11-29 every dashboard carries all six ranges (history AND
+        # ledger) sliced from one series, so a range tap needs no network call.
+        # `range` no longer changes the payload, so both calls share one entry.
         self._insert_card()
         self._seed_deck_entry(quantity=1)
         with self.service.request_identity_context(self._identity()):
             single = self.service.portfolio_dashboard(range_key="1W")
             full = self.service.portfolio_dashboard()
-        self.assertEqual(set(single["ranges"].keys()), {"1W"})
-        self.assertEqual(
-            set(full["ranges"].keys()),
-            {"1W", "1M", "3M", "YTD", "1Y", "ALL"},
-        )
-        # Inventory + insights are still bundled in the scoped response.
+        all_six = {"1W", "1M", "3M", "YTD", "1Y", "ALL"}
+        self.assertEqual(set(single["ranges"].keys()), all_six)
+        self.assertIs(single, full)
+        for key in all_six:
+            self.assertEqual(single["sections"][f"history.{key}"], "ok")
+            self.assertEqual(single["sections"][f"ledger.{key}"], "ok")
+            self.assertIsNotNone(single["ranges"][key]["history"])
+            self.assertIsNotNone(single["ranges"][key]["ledger"])
+        # Inventory + insights are still bundled in the response.
         self.assertIn("inventory", single)
         self.assertIn("insights", single)
-        self.assertIsNotNone(single["ranges"]["1W"]["history"])
 
     def test_deck_entries_surfaces_favorited_at_for_favorited_cards(self) -> None:
         self._insert_card()
@@ -712,8 +715,8 @@ class PortfolioDashboardPrewarmTests(unittest.TestCase):
         )
         try:
             with self.service.request_identity_context(self._identity("vendor-a")):
-                # The prewarm warms the key clients actually request (range=1W).
-                self.service.portfolio_dashboard(range_key="1W")
+                # The app opens on range=1M; the key no longer depends on range.
+                self.service.portfolio_dashboard(range_key="1M")
         finally:
             self.service._log_dashboard_timing = original  # type: ignore[method-assign]
 

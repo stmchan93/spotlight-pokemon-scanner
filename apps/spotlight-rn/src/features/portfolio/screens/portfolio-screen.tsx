@@ -1633,7 +1633,18 @@ export function PortfolioScreen({
             />
           </View>
 
-          {model.loadError || model.isDashboardStale ? (
+          {model.isSelectedRangeBusy ? (
+            <Text
+              style={[
+                theme.typography.captionMedium,
+                styles.staleHint,
+                { color: theme.colors.gray500 },
+              ]}
+              testID="portfolio-range-busy-hint"
+            >
+              The server is busy. Tap the range again in a moment.
+            </Text>
+          ) : model.loadError || model.isDashboardStale ? (
             <Text
               style={[
                 theme.typography.captionMedium,

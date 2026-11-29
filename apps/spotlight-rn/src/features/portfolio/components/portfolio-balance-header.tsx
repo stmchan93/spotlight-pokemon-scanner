@@ -22,12 +22,12 @@ import type { PortfolioChartActivePoint } from './portfolio-chart-card';
 type PortfolioBalanceHeaderProps = {
   summary: PortfolioSummary;
   /**
-   * The change for the range the chart is currently showing.
+   * The value AND change for the range the chart is currently showing.
    *
-   * `summary` carries the open range's change only, so reading it here left
-   * the same number under the balance no matter which pill was selected.
-   * Absent on a cached payload from before per-range summaries existed — then
-   * `summary` is still the best available answer.
+   * `summary` carries the open range only, so reading it here left the same
+   * number under the balance no matter which pill was selected. Null while the
+   * selected range is loading (or on a payload predating per-range summaries)
+   * — then `summary` supplies both the value and the change.
    */
   rangeSummary?: PortfolioRangeSummary | null;
   /**
@@ -81,10 +81,15 @@ export function PortfolioBalanceHeader({
 }: PortfolioBalanceHeaderProps) {
   const theme = useSpotlightTheme();
 
+  // Value and change come from ONE source so they move together: a scrubbed
+  // point, else the selected range's summary, else the open-range summary.
+  // Reading the value from `summary` and the change from `rangeSummary` let
+  // them land seconds apart on a range switch.
+  const restingChange = rangeSummary ?? summary;
   // Scrubbing the chart always shows the scrubbed point — you cannot scrub a
   // chart that has not loaded.
   const rawValueLabel = activeChartPoint?.valueLabel
-    ?? (isValueKnown ? formatCurrency(summary.currentValue) : unknownValueMask);
+    ?? (isValueKnown ? formatCurrency(restingChange.currentValue) : unknownValueMask);
   const valueLabel = isSummaryHidden ? hiddenValueMask : rawValueLabel;
 
   // Per Figma the resting delta row omits the date; the label only appears
@@ -92,10 +97,6 @@ export function PortfolioBalanceHeader({
   // a clamped window can say how far back it really goes.
   const scrubDateLabel = activeChartPoint?.dateLabel ?? rangeCaption;
 
-  // Taken whole from one source: a scrubbed point, else the selected range,
-  // else the open-range summary. Mixing them would pair one range's dollars
-  // with another's percent.
-  const restingChange = rangeSummary ?? summary;
   const changeAmount = activeChartPoint ? activeChartPoint.changeAmount : restingChange.changeAmount;
   const changePercent = activeChartPoint ? activeChartPoint.changePercent : restingChange.changePercent;
   const direction = directionFromValue(changeAmount);

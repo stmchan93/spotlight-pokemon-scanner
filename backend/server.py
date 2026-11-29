@@ -557,6 +557,79 @@ HEAVY_READ_ACQUIRE_TIMEOUT_S = float(
 )
 _heavy_read_semaphore = threading.BoundedSemaphore(HEAVY_READ_MAX_CONCURRENCY)
 
+# Which heavy-read slot (semaphore object) the CURRENT thread holds, if any, and
+# how many per-key compute locks it is inside. A request that only waits on
+# another request's compute must not sit on a slot meanwhile: a duplicate
+# dashboard call held one of staging's 2 slots for 25s ("hit_after_wait
+# 25778ms") and everyone else got 503s (2026-11-29). See `_dogpile_lock`.
+_heavy_read_slot_state = threading.local()
+
+
+def _mark_heavy_read_slot_held(semaphore: Any) -> None:
+    _heavy_read_slot_state.semaphore = semaphore
+
+
+def _release_heavy_read_slot() -> None:
+    """Release the slot this thread holds — if it still holds one.
+
+    A thread may have handed its slot back while waiting on a compute lock, so
+    callers release through here rather than on the semaphore directly."""
+    semaphore = getattr(_heavy_read_slot_state, "semaphore", None)
+    _heavy_read_slot_state.semaphore = None
+    if semaphore is not None:
+        semaphore.release()
+
+
+class _DogpileHold:
+    """Handle yielded by `_dogpile_lock`; `before_compute()` takes the handed-back
+    slot again when the waiter turns out to have work of its own to do."""
+
+    def __init__(self, suspended: Any = None) -> None:
+        self.suspended = suspended
+
+    def before_compute(self) -> None:
+        if self.suspended is None:
+            return
+        semaphore, self.suspended = self.suspended, None
+        # Blocking: this request already passed admission; it queues for a
+        # slot rather than 503ing after having waited on someone else's work.
+        semaphore.acquire()
+        _mark_heavy_read_slot_held(semaphore)
+
+
+@contextmanager
+def _dogpile_lock(lock: "threading.Lock") -> Iterator[_DogpileHold]:
+    """Take a per-key compute lock without holding a heavy-read slot while waiting.
+
+    Uncontended: plain acquire. Contended: hand this thread's slot back to the
+    pool, wait for the computing request, then re-check the cache (the caller
+    does that). Only if the waiter must compute after all does it take a slot
+    again (`before_compute`). A nested wait (one compute calling another cached
+    read) gets its slot back on exit, since the outer compute still runs."""
+    depth = getattr(_heavy_read_slot_state, "depth", 0)
+    if lock.acquire(blocking=False):
+        _heavy_read_slot_state.depth = depth + 1
+        try:
+            yield _DogpileHold()
+        finally:
+            _heavy_read_slot_state.depth = depth
+            lock.release()
+        return
+    suspended = getattr(_heavy_read_slot_state, "semaphore", None)
+    if suspended is not None:
+        _heavy_read_slot_state.semaphore = None
+        suspended.release()
+    lock.acquire()
+    hold = _DogpileHold(suspended)
+    _heavy_read_slot_state.depth = depth + 1
+    try:
+        yield hold
+    finally:
+        _heavy_read_slot_state.depth = depth
+        lock.release()
+        if depth > 0:
+            hold.before_compute()
+
 
 @contextmanager
 def _background_heavy_read_slot(
@@ -581,11 +654,15 @@ def _background_heavy_read_slot(
     should skip the work.
     """
     for attempt in range(max(1, attempts)):
-        if _heavy_read_semaphore.acquire(blocking=False):
+        semaphore = _heavy_read_semaphore
+        if semaphore.acquire(blocking=False):
+            _mark_heavy_read_slot_held(semaphore)
             try:
                 yield True
             finally:
-                _heavy_read_semaphore.release()
+                # The slot may have been handed back while waiting on a
+                # compute lock; release only what is still held.
+                _release_heavy_read_slot()
             return
         if attempt + 1 < attempts:
             threading.Event().wait(retry_wait_s)
@@ -2283,6 +2360,19 @@ _CARD_FAVORITES_SOURCE_OUTCOMES = {"memory": "hit", "disk": "restored", "compute
 PORTFOLIO_DASHBOARD_PREWARM_DELAY_ENV = "PORTFOLIO_DASHBOARD_PREWARM_DELAY_SECONDS"
 DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS = 50
 DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_DELAY_SECONDS = 3.0
+# Per-owner cap on collection-scoped warms (each is a full series build), so one
+# account with dozens of collections cannot monopolise a prewarm run.
+PORTFOLIO_DASHBOARD_PREWARM_MAX_COLLECTIONS_ENV = "PORTFOLIO_DASHBOARD_PREWARM_MAX_COLLECTIONS"
+DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_MAX_COLLECTIONS = 8
+# The range the app opens the Collection chart on (DEFAULT_PORTFOLIO_RANGE in
+# use-portfolio-screen-model.ts). Every dashboard payload carries all six, so
+# this only labels the call; it is not part of the cache key.
+CLIENT_DEFAULT_PORTFOLIO_RANGE = "1M"
+# Startup, the TCGCSV sync and the Scrydex sync can each trigger a prewarm. One
+# runs and at most one more queues behind it (it re-warms against the newer
+# prices); further triggers are dropped rather than stacking serial warms.
+_portfolio_prewarm_run_lock = threading.Lock()
+_portfolio_prewarm_admission = threading.BoundedSemaphore(2)
 
 
 @dataclass
@@ -12908,7 +12998,7 @@ class SpotlightScanService:
             if cached is not None and cached[0] == version:
                 return cached[1]
         lock = self._dashboard_cache_lock_for(cache_key)
-        with lock:
+        with _dogpile_lock(lock) as hold:
             if version is not None:
                 cached = self._dashboard_cache.get(cache_key)
                 if cached is not None and cached[0] == version:
@@ -12917,6 +13007,7 @@ class SpotlightScanService:
             if restored is not None:
                 self._store_dashboard_cache(cache_key, version, restored)
                 return restored
+            hold.before_compute()
             payload = self._compute_transaction_insights(time_zone_name=time_zone_name)
             if version is not None:
                 self._store_dashboard_cache(cache_key, version, payload)
@@ -22450,29 +22541,52 @@ class SpotlightScanService:
         exceed the client timeout (the exact failure seen after a VM resize).
         The daily price sync has the same effect: it moves the global
         MAX(price_date), which invalidates every owner's version-token caches,
-        so the first user per owner afterwards pays a ~24.5s cold recompute.
-        We proactively compute the payloads clients actually request —
-        portfolio_dashboard(range=1W), deck_entries at the CLIENT's page size, and
-        portfolio_performance() — populating both the in-process caches AND the
-        OS page cache for their rows, so the first real refresh is a ~1ms cache
-        hit. Runs in a background daemon thread on its own connection; every
-        owner/section is best-effort and never blocks request serving or
-        startup. Tunable via PORTFOLIO_DASHBOARD_PREWARM* env vars."""
+        so the first user per owner afterwards pays a cold recompute. Runs at
+        startup and from POST /api/v1/ops/prewarm-portfolio, which both daily
+        sync scripts (run_sync_vm.sh, run_tcgcsv_sync_vm.sh) call when they
+        finish.
+
+        Warms exactly what the app requests, per owner: the dashboard (all six
+        ranges, from one series) for the whole account AND for each of their
+        collections, the Collection grid's deck_entries per scope at the
+        client's page size, portfolio_performance, and favorites. Serial, one
+        spare heavy-read slot at a time (never queues ahead of a user), capped by
+        PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS / _MAX_COLLECTIONS, and at most one
+        run in flight with one queued behind it."""
         if delay_seconds > 0:
             # Let the server finish coming up (and the visual prewarm grab the
             # disk first) before we start cold-reading owner rows.
             threading.Event().wait(delay_seconds)
 
-        started_at = perf_counter()
-        max_owners_raw = os.environ.get(PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS_ENV)
-        try:
-            max_owners = (
-                max(1, int(max_owners_raw))
-                if max_owners_raw
-                else DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS
+        if not _portfolio_prewarm_admission.acquire(blocking=False):
+            result = {"skipped": "already_running_and_queued"}
+            self._emit_structured_log(
+                {"severity": "INFO", "event": "portfolio_dashboard_prewarm", "source": source, **result}
             )
-        except (TypeError, ValueError):
-            max_owners = DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS
+            return result
+        try:
+            with _portfolio_prewarm_run_lock:
+                return self._prewarm_portfolio_dashboards_serial(source=source)
+        finally:
+            _portfolio_prewarm_admission.release()
+
+    def _prewarm_portfolio_dashboards_serial(self, *, source: str) -> dict[str, Any]:
+        started_at = perf_counter()
+
+        def _env_cap(name: str, default: int) -> int:
+            raw = os.environ.get(name)
+            try:
+                return max(0, int(raw)) if raw else default
+            except (TypeError, ValueError):
+                return default
+
+        max_owners = max(
+            1, _env_cap(PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS_ENV, DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_MAX_OWNERS)
+        )
+        max_collections = _env_cap(
+            PORTFOLIO_DASHBOARD_PREWARM_MAX_COLLECTIONS_ENV,
+            DEFAULT_PORTFOLIO_DASHBOARD_PREWARM_MAX_COLLECTIONS,
+        )
 
         owners: list[str] = []
         try:
@@ -22491,81 +22605,84 @@ class SpotlightScanService:
         except Exception:  # noqa: BLE001 - prewarm is best-effort, never fatal
             traceback.print_exc()
 
-        warmed_dashboards = 0
-        warmed_entries = 0
-        warmed_performance = 0
-        warmed_favorites = 0
-        # Sections we declined to warm because the box was serving real traffic.
-        skipped_busy = 0
+        counts = {
+            "warmedDashboards": 0,
+            "warmedCollectionDashboards": 0,
+            "warmedEntries": 0,
+            "warmedPerformance": 0,
+            "warmedFavorites": 0,
+            # Sections we declined to warm because the box was serving real traffic.
+            "skippedBusy": 0,
+        }
+
+        def _warm(counter: str, fn: Any) -> None:
+            # Each section is independently best-effort and takes a SPARE
+            # heavy-read slot, so warming yields to anyone actually using the app.
+            try:
+                with _background_heavy_read_slot() as slot:
+                    if slot:
+                        fn()
+                        counts[counter] += 1
+                    else:
+                        counts["skippedBusy"] += 1
+            except Exception:  # noqa: BLE001 - best-effort per section
+                traceback.print_exc()
+
         for owner_user_id in owners:
             try:
+                collection_ids: list[str] = []
+                if max_collections > 0:
+                    collection_ids = [
+                        str(row["id"])
+                        for row in self.connection.execute(
+                            """
+                            SELECT id FROM collections
+                            WHERE owner_user_id = ?
+                            ORDER BY sort_order, created_at
+                            LIMIT ?
+                            """,
+                            (owner_user_id, max_collections),
+                        ).fetchall()
+                    ]
                 identity = RequestIdentity(
                     user_id=owner_user_id, auth_source="startup_prewarm"
                 )
                 with self.request_identity_context(identity):
-                    # Warm the exact cache keys clients request. Each section is
-                    # independently best-effort: one failing must not stop the
-                    # others (or the remaining owners). Each also takes a SPARE
-                    # heavy-read slot, so warming yields to anyone actually using
-                    # the app instead of competing with them for the disk.
-                    try:
-                        # Collection screen opens on range=1W → key (owner, tz, "1W").
-                        with _background_heavy_read_slot() as slot:
-                            if slot:
-                                # Builds the widest series too, so the ranges a
-                                # user taps are already sliced and waiting. This
-                                # is the one place that should pay for it.
-                                self.portfolio_dashboard(
-                                    range_key="1W", allow_series_compute=True
-                                )
-                                warmed_dashboards += 1
-                            else:
-                                skipped_busy += 1
-                    except Exception:  # noqa: BLE001 - best-effort per section
-                        traceback.print_exc()
-                    try:
-                        # Inventory grid call — the SAME limit the client sends,
-                        # or the key warmed is not the key requested.
-                        with _background_heavy_read_slot() as slot:
-                            if slot:
-                                self.deck_entries(limit=CLIENT_INVENTORY_PAGE_SIZE, offset=0)
-                                warmed_entries += 1
-                            else:
-                                skipped_busy += 1
-                    except Exception:  # noqa: BLE001 - best-effort per section
-                        traceback.print_exc()
-                    try:
-                        # Insights table → key (owner, "performance").
-                        with _background_heavy_read_slot() as slot:
-                            if slot:
-                                self.portfolio_performance()
-                                warmed_performance += 1
-                            else:
-                                skipped_busy += 1
-                    except Exception:  # noqa: BLE001 - best-effort per section
-                        traceback.print_exc()
-                    try:
-                        # Wishlist list call → key (owner, "card_favorites", 200, 0).
-                        # Uncached+unwarmed this cold-read the sparkline batch and
-                        # timed clients out post-deploy (2026-07-16).
-                        with _background_heavy_read_slot() as slot:
-                            if slot:
-                                self.card_favorites(limit=200, offset=0)
-                                warmed_favorites += 1
-                            else:
-                                skipped_busy += 1
-                    except Exception:  # noqa: BLE001 - best-effort per section
-                        traceback.print_exc()
+                    # None = the whole account (no collectionId), then each
+                    # collection — the exact scopes the app's switcher requests.
+                    for collection_id in [None, *collection_ids]:
+                        _warm(
+                            "warmedDashboards" if collection_id is None else "warmedCollectionDashboards",
+                            lambda collection_id=collection_id: self.portfolio_dashboard(
+                                range_key=CLIENT_DEFAULT_PORTFOLIO_RANGE,
+                                collection_id=collection_id,
+                                allow_series_compute=True,
+                            ),
+                        )
+                        # The grid's own /deck/entries call — the SAME limit the
+                        # client sends, with series, or the key warmed is not the
+                        # key requested. Usually already a hit: the dashboard
+                        # computes its inventory under this key.
+                        _warm(
+                            "warmedEntries",
+                            lambda collection_id=collection_id: self.deck_entries(
+                                limit=CLIENT_INVENTORY_PAGE_SIZE,
+                                offset=0,
+                                collection_id=collection_id,
+                            ),
+                        )
+                    # Insights table → key (owner, "performance").
+                    _warm("warmedPerformance", self.portfolio_performance)
+                    # Wishlist list call → key (owner, "card_favorites", 200, 0).
+                    # Uncached+unwarmed this cold-read the sparkline batch and
+                    # timed clients out post-deploy (2026-07-16).
+                    _warm("warmedFavorites", lambda: self.card_favorites(limit=200, offset=0))
             except Exception:  # noqa: BLE001 - one owner failing must not stop the rest
                 traceback.print_exc()
 
         result = {
             "ownerCount": len(owners),
-            "warmedDashboards": warmed_dashboards,
-            "warmedEntries": warmed_entries,
-            "warmedPerformance": warmed_performance,
-            "warmedFavorites": warmed_favorites,
-            "skippedBusy": skipped_busy,
+            **counts,
             "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
         }
         self._emit_structured_log(
@@ -22967,15 +23084,17 @@ class SpotlightScanService:
         time_zone_name: str | None = None,
         range_key: str | None = None,
         collection_id: str | None = None,
-        allow_series_compute: bool = False,
+        allow_series_compute: bool = True,
     ) -> dict[str, Any]:
         """Cache-and-dogpile wrapper over the heavy dashboard computation.
 
-        ``range_key`` (the chart's open range, e.g. "1W"/"ALL") scopes the heavy
-        history/ledger work to just that range; the client fetches other ranges
-        on demand. ``None`` computes all six ranges (legacy / prewarm). The cache
-        is keyed per (owner, tz, range) so each range is computed at most once per
-        data-version.
+        Returns EVERY range (history + ledger) for the scope, sliced from one
+        full series, so a range tap in the app needs no network call. Each range
+        used to be its own request (dashboard for the open one, then
+        /portfolio/history + /portfolio/ledger per tap), and a cold
+        collection-scoped tap cost up to 28s on staging (2026-11-29).
+        ``range_key`` is accepted for compatibility but no longer changes the
+        payload, so the cache is keyed per (owner, tz, scope) only.
 
         The computed dashboard is a pure function of the owner's portfolio data
         plus the latest daily price snapshot — it only changes when the user
@@ -22997,10 +23116,11 @@ class SpotlightScanService:
             traceback.print_exc()
             version = None
 
-        # The collection belongs in the key for the same reason the range does:
-        # each scope is a different payload, and without it switching collections
-        # would be served the previous one's balance and chart.
-        cache_key = (owner_user_id, resolved_tz, range_key or "all", collection_id or "")
+        # Without the collection in the key, switching collections would be
+        # served the previous one's balance and chart.
+        cache_key = self._portfolio_dashboard_cache_key(
+            owner_user_id, resolved_tz, collection_id
+        )
         if version is not None:
             cached = self._dashboard_cache.get(cache_key)
             if cached is not None and cached[0] == version:
@@ -23008,7 +23128,7 @@ class SpotlightScanService:
                 return cached[1]
 
         lock = self._dashboard_cache_lock_for(cache_key)
-        with lock:
+        with _dogpile_lock(lock) as hold:
             # Re-check after acquiring: another thread in the same burst may have
             # already computed this exact version while we waited on the lock.
             if version is not None:
@@ -23021,9 +23141,10 @@ class SpotlightScanService:
                 self._store_dashboard_cache(cache_key, version, restored)
                 self._log_dashboard_timing(started_at, outcome="restored")
                 return restored
+            hold.before_compute()
             payload = self._compute_portfolio_dashboard(
                 time_zone_name=resolved_tz,
-                range_keys=[range_key] if range_key else None,
+                range_keys=None,
                 collection_id=collection_id,
                 allow_series_compute=allow_series_compute,
             )
@@ -23031,6 +23152,42 @@ class SpotlightScanService:
                 self._store_dashboard_cache(cache_key, version, payload)
             self._log_dashboard_timing(started_at, outcome="miss")
             return payload
+
+    @staticmethod
+    def _portfolio_dashboard_cache_key(
+        owner_user_id: str, resolved_tz: str, collection_id: str | None
+    ) -> tuple[str, str, str, str]:
+        # The collection belongs in the key (each scope is its own payload); the
+        # range does not, since every payload carries all six ranges.
+        return (owner_user_id, resolved_tz, "all", collection_id or "")
+
+    def portfolio_dashboard_if_cached(
+        self,
+        *,
+        time_zone_name: str | None = None,
+        collection_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """The dashboard if it is already in memory for the current data version.
+
+        Checked by the HTTP handler BEFORE it takes a heavy-read slot, so a
+        repeat/duplicate request is served without competing for one."""
+        owner_user_id = self._current_owner_user_id()
+        resolved_tz = time_zone_name or "America/Los_Angeles"
+        started_at = perf_counter()
+        cached = self._dashboard_cache.get(
+            self._portfolio_dashboard_cache_key(owner_user_id, resolved_tz, collection_id)
+        )
+        if cached is None:
+            return None
+        try:
+            version = self._portfolio_dashboard_version_token(owner_user_id, resolved_tz)
+        except Exception:  # noqa: BLE001 - fall through to the normal path
+            traceback.print_exc()
+            return None
+        if cached[0] != version:
+            return None
+        self._log_dashboard_timing(started_at, outcome="hit_before_slot")
+        return cached[1]
 
     def portfolio_history_cached(
         self,
@@ -23087,7 +23244,7 @@ class SpotlightScanService:
                 return cached[1]
 
         lock = self._dashboard_cache_lock_for(cache_key)
-        with lock:
+        with _dogpile_lock(lock) as hold:
             if version is not None:
                 cached = self._dashboard_cache.get(cache_key)
                 if cached is not None and cached[0] == version:
@@ -23096,6 +23253,7 @@ class SpotlightScanService:
                 if restored is not None:
                     self._store_dashboard_cache(cache_key, version, restored)
                     return restored
+            hold.before_compute()
             payload = self.deck_history(
                 days=days,
                 range_label=range_label,
@@ -23148,11 +23306,11 @@ class SpotlightScanService:
     ) -> dict[str, Any]:
         """The widest history series, computed once per data-version.
 
-        The dashboard payload is cached PER RANGE, so without this a user who
-        opens 1W and then taps 3M and 1Y would recompute the series once per
-        range and gain nothing. Keyed on the same version token as the dashboard
-        — the series is a pure function of the same inputs — so it invalidates
-        with them and survives in the same cache.
+        Cached per scope — the whole account AND each collection, keyed by
+        collection id — on the same version token as the dashboard (the series
+        is a pure function of the same inputs), so a sync or any inventory
+        change invalidates every scope at once. Mirrored to disk like the
+        dashboard, and dogpile-locked so a burst builds it once.
         """
         owner_user_id = self._current_owner_user_id()
         cache_key = self._portfolio_all_history_cache_key(
@@ -23167,16 +23325,27 @@ class SpotlightScanService:
             cached = self._dashboard_cache.get(cache_key)
             if cached is not None and cached[0] == version:
                 return cached[1]
-        payload = self.deck_history(
-            days=365,
-            range_label="ALL",
-            time_zone_name=time_zone_name,
-            shared_inputs=shared_inputs,
-            collection_id=collection_id,
-        )
-        if version is not None:
-            self._store_dashboard_cache(cache_key, version, payload)
-        return payload
+        lock = self._dashboard_cache_lock_for(cache_key)
+        with _dogpile_lock(lock) as hold:
+            if version is not None:
+                cached = self._dashboard_cache.get(cache_key)
+                if cached is not None and cached[0] == version:
+                    return cached[1]
+                restored = self._hydrate_from_disk("dashboard", cache_key, version)
+                if restored is not None:
+                    self._store_dashboard_cache(cache_key, version, restored)
+                    return restored
+            hold.before_compute()
+            payload = self.deck_history(
+                days=365,
+                range_label="ALL",
+                time_zone_name=time_zone_name,
+                shared_inputs=shared_inputs,
+                collection_id=collection_id,
+            )
+            if version is not None:
+                self._store_dashboard_cache(cache_key, version, payload)
+            return payload
 
     def _portfolio_dashboard_version_token(
         self, owner_user_id: str, resolved_tz: str
@@ -23502,21 +23671,20 @@ class SpotlightScanService:
             "1Y": "1Y",
             "ALL": "ALL",
         }
-        # Only compute the requested range(s) — the client fetches the rest on
-        # demand. Unknown keys are ignored; None means all six (legacy/prewarm).
+        # None means all six (what `portfolio_dashboard` always asks for).
+        # Unknown keys are ignored.
         if range_keys is None:
             keys_to_compute = list(range_labels.keys())
         else:
             keys_to_compute = [key for key in range_keys if key in range_labels]
 
-        # THE SERIES IS A BONUS, NOT A TOLL. Slicing one widest-window series
-        # answers all six ranges, but BUILDING it reads ~136 days of prices where
-        # an open 1W range needs 7 — measured 228ms against 4.9s on staging.
-        # Charging every request for it turned a 3s dashboard into 20-26s misses
-        # and started shedding the card list with 503s (user, 2026-09-11). So the
-        # request path uses the series only when it is ALREADY built; the prewarm
-        # that runs after a restart or a price sync is what builds it, off the
-        # request path.
+        # Building the widest series reads more days of prices than one short
+        # range does (228ms vs 4.9s on staging, 2026-09-11), which is why a
+        # request once refused to build it. But the client then fetched every
+        # other range separately — one cold replay each, 28s collection-scoped
+        # on staging (2026-11-29) — so the series is the CHEAPER total.
+        # `portfolio_dashboard` passes allow_series_compute=True; the prewarm
+        # after restarts and price syncs builds it before anyone asks.
         series_is_ready = allow_series_compute or self._portfolio_all_history_is_cached(
             time_zone_name=resolved_tz, collection_id=collection_id
         )
@@ -23566,13 +23734,14 @@ class SpotlightScanService:
             except Exception:  # noqa: BLE001 - slicing must not break on bookkeeping
                 traceback.print_exc()
 
-        # HISTORY FOR EVERY RANGE, always. Slicing one series costs nothing, and
-        # the client's headline delta reads the OPEN range's summary — when the
-        # payload carried only the requested range, switching ranges left the
-        # headline showing the range it was first loaded with, so every range
-        # appeared to have the same change (user, 2026-09-11). The LEDGER stays
-        # scoped to the requested range; it is a real query and the client
-        # fetches the others on demand.
+        # HISTORY AND LEDGER FOR EVERY RANGE. Slicing one series costs nothing,
+        # and the client's headline delta reads the OPEN range's summary — when
+        # the payload carried only the requested range, switching ranges left the
+        # headline showing the range it was first loaded with (user, 2026-09-11).
+        # The ledger rides along for every returned range too (two indexed
+        # owner-scoped reads each; its inventory summary is a cached
+        # deck_entries hit), so a range tap redraws from state with no
+        # /portfolio/ledger round trip (2026-11-29).
         ranges: dict[str, Any] = {}
         # With a series every range is free, so send all six and the client never
         # refetches. Without one, only what was asked for.
@@ -23613,8 +23782,6 @@ class SpotlightScanService:
                         offset=0,
                     ),
                 )
-                if key in keys_to_compute
-                else None
             )
             ranges[key] = {"history": history, "ledger": ledger}
 
@@ -24042,7 +24209,7 @@ class SpotlightScanService:
                 return cached[1]
 
         lock = self._deck_entries_cache_lock_for(cache_key)
-        with lock:
+        with _dogpile_lock(lock) as hold:
             if version is not None:
                 cached = self._deck_entries_cache.get(cache_key)
                 if cached is not None and cached[0] == version:
@@ -24063,6 +24230,7 @@ class SpotlightScanService:
                     include_series=include_series,
                 )
                 return restored
+            hold.before_compute()
             payload = self._compute_deck_entries_for_owner(
                 owner_user_id,
                 limit=limit,
@@ -25947,7 +26115,7 @@ class SpotlightScanService:
                 self._log_portfolio_performance_timing(started_at, outcome="hit")
                 return cached[1]
         lock = self._dashboard_cache_lock_for(cache_key)
-        with lock:
+        with _dogpile_lock(lock) as hold:
             if version is not None:
                 cached = self._dashboard_cache.get(cache_key)
                 if cached is not None and cached[0] == version:
@@ -25957,6 +26125,7 @@ class SpotlightScanService:
             if restored is not None:
                 self._store_dashboard_cache(cache_key, version, restored)
                 return restored
+            hold.before_compute()
             payload = self._compute_portfolio_performance()
             if version is not None:
                 self._store_dashboard_cache(cache_key, version, payload)
@@ -26381,7 +26550,7 @@ class SpotlightScanService:
                 return cached[1], "memory"
 
         lock = self._deck_entries_cache_lock_for(cache_key)
-        with lock:
+        with _dogpile_lock(lock) as hold:
             if version is not None:
                 cached = self._deck_entries_cache.get(cache_key)
                 if cached is not None and cached[0] == version:
@@ -26390,6 +26559,7 @@ class SpotlightScanService:
             if restored is not None:
                 self._store_deck_entries_cache(cache_key, version, restored)
                 return restored, "disk"
+            hold.before_compute()
             payload = self._compute_card_favorites_for_owner(
                 owner_user_id, limit=limit, offset=offset, include_series=include_series
             )
@@ -26423,7 +26593,7 @@ class SpotlightScanService:
         rows = self.connection.execute(
             """
             SELECT card_id, variant_key, created_at, added_market_price, added_market_date,
-                   target_price_cents
+                   target_price_cents, target_set_at
             FROM card_favorites
             WHERE owner_user_id = ?
             ORDER BY created_at DESC, card_id ASC, variant_key ASC
@@ -26724,6 +26894,8 @@ class SpotlightScanService:
                         if row["target_price_cents"] is not None
                         else None
                     ),
+                    # When the target was set: a hit must cross down AFTER it.
+                    "targetSetAt": row["target_set_at"] if row["target_price_cents"] is not None else None,
                 }
             )
             if not printing_points:
@@ -26780,6 +26952,8 @@ class SpotlightScanService:
                 start_usd=target_start_by_key.get(key),
                 series=series_30d,
                 listings=listings_by_watch.get((card_id, variant_key)),
+                target_set_at=entry.get("targetSetAt"),
+                dated_series=dated_30d,
             )
 
         return {"entries": entries, "limit": safe_limit, "offset": safe_offset}
@@ -27432,7 +27606,9 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         without a free slot WAITS up to the acquire timeout; on success the
         caller MUST release the slot in a ``finally``.
         """
-        if _heavy_read_semaphore.acquire(timeout=HEAVY_READ_ACQUIRE_TIMEOUT_S):
+        semaphore = _heavy_read_semaphore
+        if semaphore.acquire(timeout=HEAVY_READ_ACQUIRE_TIMEOUT_S):
+            _mark_heavy_read_slot_held(semaphore)
             return True
         self._write_json(
             HTTPStatus.SERVICE_UNAVAILABLE,
@@ -28796,7 +28972,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_csv(
                 HTTPStatus.OK,
                 csv_text,
@@ -28847,7 +29023,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                         ),
                     )
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             return
 
         if parsed.path == "/api/v1/collections":
@@ -28868,7 +29044,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     {"error": f"Collections read failed: {error}"},
                 )
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             return
 
         # Search's PEOPLE cards: the most valuable holdings of up to
@@ -28919,7 +29095,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -28968,7 +29144,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29019,7 +29195,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29051,7 +29227,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29085,7 +29261,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.BAD_GATEWAY, {"error": f"Deck history failed: {error}"})
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29185,10 +29361,22 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             query = parse_qs(parsed.query)
             time_zone_name = query.get("timeZone", [""])[0].strip() or None
-            # The chart's open range — compute only this one; the client fetches
-            # the rest on demand via /portfolio/history. Absent → all six (legacy).
+            # Accepted for compatibility; every response carries all six ranges.
             range_key = query.get("range", [""])[0].strip() or None
             collection_id = _normalized_collection_query_param(query)
+            # A warm payload needs no heavy-read slot — serve it before queueing
+            # for one, so repeat/duplicate opens never compete with real work.
+            try:
+                with self.service.request_identity_context(identity):
+                    warm = self.service.portfolio_dashboard_if_cached(
+                        time_zone_name=time_zone_name, collection_id=collection_id
+                    )
+            except Exception:  # noqa: BLE001 - fall through to the slotted path
+                traceback.print_exc()
+                warm = None
+            if warm is not None:
+                self._write_json(HTTPStatus.OK, warm)
+                return
             if not self._acquire_heavy_read_slot():
                 return
             try:
@@ -29206,7 +29394,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29229,7 +29417,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29307,7 +29495,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.BAD_GATEWAY, {"error": f"Portfolio ledger failed: {error}"})
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29381,7 +29569,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29564,7 +29752,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set search failed: {error}"})
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29601,7 +29789,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set summary failed: {error}"})
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -29627,7 +29815,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             if payload is None:
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
                 return
@@ -29660,7 +29848,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _heavy_read_semaphore.release()
+                _release_heavy_read_slot()
             if payload is None:
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
                 return
