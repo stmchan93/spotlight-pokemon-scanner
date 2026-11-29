@@ -2126,7 +2126,7 @@ function normalizeDealLiquidityTier(value: unknown): DealLiquidityTier {
     : 'often';
 }
 
-const WATCH_TARGET_STATES: readonly WatchTargetState[] = ['hit', 'below', 'close', 'far', 'none'];
+const WATCH_TARGET_STATES: readonly WatchTargetState[] = ['hit', 'close', 'far', 'none'];
 
 /**
  * The favorites row's `target` read. undefined = the field is absent (older
@@ -2137,10 +2137,19 @@ export function normalizeWatchTarget(value: unknown): WatchTarget | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
-  const state = normalizeString(value.state)?.toLowerCase() as WatchTargetState | undefined;
+  const rawState = normalizeString(value.state)?.toLowerCase();
+  const servedDirection = value.direction === 'up' || value.direction === 'down' ? value.direction : undefined;
+  /*
+    A server from before up targets (2026-11-29) has no `direction`. Its
+    'below' meant "set at/above the price": an up target, not yet reached. Its
+    'hit' was only ever a downward one.
+  */
+  const legacyBelow = rawState === 'below' && !servedDirection;
+  const state = (legacyBelow ? 'far' : rawState) as WatchTargetState | undefined;
   if (!state || !WATCH_TARGET_STATES.includes(state)) {
     return undefined;
   }
+  const direction = servedDirection ?? (legacyBelow ? 'up' : state === 'hit' ? 'down' : undefined);
   const hitBy = value.hitBy === 'market' || value.hitBy === 'listing' ? value.hitBy : null;
   const suggestions: WatchTargetSuggestion[] = Array.isArray(value.suggestions)
     ? value.suggestions.flatMap((item) => {
@@ -2159,6 +2168,7 @@ export function normalizeWatchTarget(value: unknown): WatchTarget | undefined {
   return {
     state,
     hitBy,
+    ...(direction ? { direction } : {}),
     ...(echoCents !== null && echoCents > 0 ? { targetPriceCents: Math.round(echoCents) } : {}),
     distanceUsd: normalizeNumber(value.distanceUsd),
     distancePct: normalizeNumber(value.distancePct),

@@ -64,21 +64,33 @@ describe('watch-change', () => {
     expect(watchPillContent('price', watched, target)).toEqual({ text: '$49.00', tone: 'up', accessibilityLabel: '$49.00' });
     expect(watchPillContent('change7d', watched, target)).toMatchObject({ text: '−2.00%', tone: 'down' });
     expect(watchPillContent('change30d', watched, target)).toMatchObject({ text: '+5.00%', tone: 'up' });
-    expect(watchPillContent('toTarget', watched, target)).toMatchObject({ text: '−$9', accessibilityLabel: '$9 to target' });
+    // A down target $9 under the price: the signed gap.
+    expect(watchPillContent('toTarget', watched, target)).toMatchObject({ text: '↓ $9', accessibilityLabel: '$9 to drop' });
 
-    const hit = entry({ marketPrice: 38, targetPriceCents: 4000 });
-    expect(watchPillContent('toTarget', hit, resolveWatchTarget(hit))).toMatchObject({ text: 'Hit', tone: 'up' });
-    // Set while already under it: no "Hit", no green.
-    const below = entry({
+    const hit = entry({
       marketPrice: 38,
       targetPriceCents: 4000,
       target: {
-        state: 'below', hitBy: null, targetPriceCents: 4000, distanceUsd: -2, distancePct: -5.3,
+        state: 'hit', hitBy: 'market', direction: 'down', targetPriceCents: 4000, distanceUsd: -2, distancePct: -5.3,
         startPriceUsd: null, momentum30dUsd: null, suggestions: [], cheapestListing: null,
       },
     });
-    expect(watchPillContent('toTarget', below, resolveWatchTarget(below)))
-      .toEqual({ text: 'Below', tone: 'neutral', accessibilityLabel: 'Below target' });
+    expect(watchPillContent('toTarget', hit, resolveWatchTarget(hit))).toEqual({ text: 'Hit', tone: 'up', accessibilityLabel: 'At target' });
+    // Rebecca: $128 set while she was $122 = an up target, $6 to go.
+    const rebecca = entry({
+      marketPrice: 122,
+      targetPriceCents: 12800,
+      change30dPct: -1,
+      target: {
+        state: 'close', hitBy: null, direction: 'up', targetPriceCents: 12800, distanceUsd: 6, distancePct: 4.9,
+        startPriceUsd: null, momentum30dUsd: null, suggestions: [], cheapestListing: null,
+      },
+    });
+    expect(watchPillContent('toTarget', rebecca, resolveWatchTarget(rebecca)))
+      .toEqual({ text: '↑ $6', tone: 'down', accessibilityLabel: '$6 to go up' });
+    // An up target the price climbed to is a hit.
+    const climbed = { ...rebecca, marketPrice: 129 };
+    expect(watchPillContent('toTarget', climbed, resolveWatchTarget(climbed))).toMatchObject({ text: 'Hit', tone: 'up' });
     const plain = entry();
     expect(watchPillContent('toTarget', plain, resolveWatchTarget(plain))).toMatchObject({ text: '—', tone: 'neutral' });
     expect(watchPillContent('change7d', plain, resolveWatchTarget(plain))).toMatchObject({ text: '—', tone: 'neutral' });

@@ -1774,6 +1774,9 @@ def _apply_watch_deal_radar_schema_patch(connection: sqlite3.Connection) -> None
     _sqlite_add_column_if_missing(connection, "card_favorites", "target_currency", "TEXT")
     _sqlite_add_column_if_missing(connection, "card_favorites", "target_set_at", "TEXT")
     _sqlite_add_column_if_missing(connection, "card_favorites", "target_triggered_at", "TEXT")
+    # Market price (USD cents) when the target was set: above it = an "up"
+    # target (watch_targets). NULL until derived from history and pinned.
+    _sqlite_add_column_if_missing(connection, "card_favorites", "target_set_price_cents", "INTEGER")
     # Reserved seam for a future priority lane. v1 writes no slot accounting and
     # never reads this: every watched card is scanned on one schedule, free.
     _sqlite_add_column_if_missing(
@@ -4859,6 +4862,8 @@ class SpotlightScanService:
                SET target_price_cents = ?,
                    target_currency = ?,
                    target_set_at = ?,
+                   -- Re-derived from today's price on the next read (direction).
+                   target_set_price_cents = NULL,
                    target_triggered_at = CASE WHEN ? = 1 THEN NULL ELSE target_triggered_at END
              WHERE owner_user_id = ? AND card_id = ? AND variant_key = ?
             """,
@@ -26910,7 +26915,7 @@ class SpotlightScanService:
         rows = self.connection.execute(
             """
             SELECT card_id, variant_key, created_at, added_market_price, added_market_date,
-                   target_price_cents, target_set_at
+                   target_price_cents, target_set_at, target_set_price_cents
             FROM card_favorites
             WHERE owner_user_id = ?
             ORDER BY created_at DESC, card_id ASC, variant_key ASC
@@ -27014,6 +27019,8 @@ class SpotlightScanService:
         entries: list[dict[str, Any]] = []
         # The target bar's left end: the price when watched, on the row's lane.
         target_start_by_key: dict[str, float | None] = {}
+        # Stored set-time price per watch (target direction); None = derive.
+        target_set_price_by_key: dict[str, int | None] = {}
         # Day change is resolved after the loop, in bulk: (entry, kwargs) pairs.
         day_change_jobs: list[tuple[dict[str, Any], dict[str, Any]]] = []
         # 30-day row sparklines: one batched history request per favorite
@@ -27211,9 +27218,15 @@ class SpotlightScanService:
                         if row["target_price_cents"] is not None
                         else None
                     ),
-                    # When the target was set: a hit must cross down AFTER it.
+                    # When the target was set: with the set-time price, it
+                    # fixes the target's direction (up vs down).
                     "targetSetAt": row["target_set_at"] if row["target_price_cents"] is not None else None,
                 }
+            )
+            target_set_price_by_key[entry_key] = (
+                int(row["target_set_price_cents"])
+                if row["target_price_cents"] is not None and row["target_set_price_cents"] is not None
+                else None
             )
             if not printing_points:
                 day_change_jobs.append((entries[-1], day_change_kwargs))
@@ -27242,6 +27255,7 @@ class SpotlightScanService:
         # Watchlist price targets (docs/watchlist-price-targets-plan-2026-11-28.md):
         # stored data only — the listing is the deal radar's own validated row.
         listings_by_watch = watch_targets.listings_by_watch(self.connection, owner_user_id)
+        set_price_pins: list[tuple[tuple[str, str, str], int, int]] = []
         for entry in entries:
             key = str(entry.get("watchKey") or "")
             spark = spark_by_key.get(key)
@@ -27263,15 +27277,38 @@ class SpotlightScanService:
             entry["change7dPct"] = change_7d
             entry["change30dPct"] = change_30d
             card_id, _, variant_key = key.partition("|")
+            target_cents = entry.get("targetPriceCents")
+            set_price_cents = target_set_price_by_key.get(key)
+            if target_cents and set_price_cents is None:
+                # First read of a target without a set-time price: derive it
+                # from this row's own history and pin it, so the direction
+                # never drifts as the 30-day window slides.
+                set_price_cents = watch_targets.derive_set_price_cents(
+                    target_set_at=entry.get("targetSetAt"),
+                    dated_series=dated_30d,
+                    market_usd=entry.get("marketPrice"),
+                )
+                if set_price_cents is not None:
+                    set_price_pins.append(
+                        ((owner_user_id, card_id, variant_key), int(target_cents), set_price_cents)
+                    )
             entry["target"] = watch_targets.build_target(
-                target_cents=entry.get("targetPriceCents"),
+                target_cents=target_cents,
                 market_usd=entry.get("marketPrice"),
                 start_usd=target_start_by_key.get(key),
                 series=series_30d,
                 listings=listings_by_watch.get((card_id, variant_key)),
                 target_set_at=entry.get("targetSetAt"),
                 dated_series=dated_30d,
+                target_set_price_cents=set_price_cents,
             )
+        if set_price_pins:
+            try:
+                for pin_key, pin_target, pin_cents in set_price_pins:
+                    watch_targets.pin_set_price(self.connection, pin_key, pin_target, pin_cents)
+                self.connection.commit()
+            except sqlite3.Error:  # a missed pin only means deriving again next read
+                traceback.print_exc()
 
         return {"entries": entries, "limit": safe_limit, "offset": safe_offset}
 

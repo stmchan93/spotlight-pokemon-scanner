@@ -90,6 +90,7 @@ from catalog_tools import (
     pricing_provider,
 )
 from fx_rates import convert_price
+import watch_targets
 
 # --- guardrail constants -----------------------------------------------------
 
@@ -282,6 +283,9 @@ class WatchBaseline:
     points: tuple[PricePoint, ...] = ()
     target_price_cents: int | None = None
     target_triggered_at: str | None = None
+    # Direction inputs (watch_targets.baseline_direction): up vs down target.
+    target_set_at: str | None = None
+    target_set_price_cents: int | None = None
     # --- per printing (2026-09-24) ---
     variant_key: str = ""  # the watch's printing; '' = main printing
     printing: str | None = None  # resolved printing ('' -> card's main printing)
@@ -854,10 +858,14 @@ def evaluate_target_listing(
     user named the price, so there is no % or liquidity bar; the card fences,
     the floor, the too-good suppression and re-arm still apply. Skipped while
     the market itself is at/under the target: the market-price target alert
-    (watch_targets) already said so, and every listing would qualify."""
+    (watch_targets) already said so, and every listing would qualify. An UP
+    (sell) target never takes a listing hit: nearly every listing sits under
+    it, and its news is the market rising (watch_targets' market alert)."""
     target = baseline.target_price_cents
     if target is None or int(target) <= 0:
         return GuardrailResult(False, "no_target")
+    if watch_targets.baseline_direction(baseline) == watch_targets.DIRECTION_UP:
+        return GuardrailResult(False, "up_target")
     if not passes_language_fence(baseline.language, lane=baseline.lane):
         return GuardrailResult(False, "language_fence")
     total = candidate.total_cents
@@ -1104,12 +1112,13 @@ def target_hit_signal(
     target_triggered_at: str | None = None,
     today: date | None = None,
 ) -> HistorySignal | None:
-    """Market crossed BELOW the user's target.
+    """Market crossed the user's target in its direction: BELOW a down (buy)
+    target, ABOVE an up (sell) one (watch_targets.baseline_direction).
 
-    Crossing, not "is under": the previous same-source point must have been at
-    or above the target, so a card that has sat under its target for a month
-    does not re-announce itself every run. A 30-day re-arm covers the case where
-    the price oscillates across the line.
+    Crossing, not "is past": the previous same-source point must have been on
+    the far side of the target, so a card that has sat past its target for a
+    month does not re-announce itself every run. A 30-day re-arm covers the
+    case where the price oscillates across the line.
 
     The target is a PARAMETER, not a column read: ``card_favorites`` has no
     target column yet (a later agent adds ``target_price_cents``), so nothing
@@ -1123,10 +1132,17 @@ def target_hit_signal(
     if not points:
         return None
     current = baseline.current_market_cents
-    if current is None or current > int(target):
+    up = (
+        watch_targets.baseline_direction(baseline, target_cents=int(target))
+        == watch_targets.DIRECTION_UP
+    )
+    if current is None or (current < int(target) if up else current > int(target)):
         return None
-    if len(points) < 2 or points[-2].price_cents < int(target):
-        return None  # already below the line on the previous point: not a crossing
+    if len(points) < 2:
+        return None
+    previous = points[-2].price_cents
+    if previous > int(target) if up else previous < int(target):
+        return None  # already past the line on the previous point: not a crossing
     last = _parse_date(triggered_at)
     if last is not None:
         anchor = _parse_date(points[-1].price_date) or (today or datetime.now(timezone.utc).date())
@@ -1264,6 +1280,8 @@ def watched_cards(
             _favorite("added_market_date"),
             _favorite("target_price_cents"),
             _favorite("target_triggered_at"),
+            _favorite("target_set_at"),
+            _favorite("target_set_price_cents"),
             _card("language"),
             _card("game", "'pokemon'"),
         ]
@@ -1424,6 +1442,12 @@ def watched_card_baselines(
                 points=points,
                 target_price_cents=int(target) if target not in (None, "") else None,
                 target_triggered_at=row.get("target_triggered_at"),
+                target_set_at=row.get("target_set_at"),
+                target_set_price_cents=(
+                    int(row["target_set_price_cents"])
+                    if row.get("target_set_price_cents") not in (None, "")
+                    else None
+                ),
                 variant_key=variant_key,
                 printing=printing,
                 card_printings=card_printings,

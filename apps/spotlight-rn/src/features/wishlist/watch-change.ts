@@ -2,6 +2,8 @@ import type { CardFavoriteEntry } from '@spotlight/api-client';
 
 import {
   formatTargetUsd,
+  targetArrow,
+  targetGapPhrase,
   type ResolvedWatchTarget,
 } from '@/features/wishlist/watch-target';
 
@@ -135,15 +137,13 @@ export function watchPillContent(
       if (target.state === 'hit') {
         return { text: 'Hit', tone: 'up', accessibilityLabel: 'At target' };
       }
-      // Set while already under it: not a hit, so no green.
-      if (target.state === 'below') {
-        return { text: 'Below', tone: 'neutral', accessibilityLabel: 'Below target' };
-      }
-      if (target.distanceUsd === null || target.distanceUsd <= 0) {
+      const gap = targetGapPhrase(target);
+      if (gap === null || target.distanceUsd === null) {
         return { text: DASH, tone: 'neutral', accessibilityLabel: 'No price yet' };
       }
+      // The signed gap: "↑ $6" still to climb (up target), "↓ $7" still to drop.
       const amount = formatTargetUsd(target.distanceUsd);
-      return { text: `−${amount}`, tone: windowTone, accessibilityLabel: `${amount} to target` };
+      return { text: `${targetArrow(target.direction)} ${amount}`, tone: windowTone, accessibilityLabel: gap };
     }
     case 'price':
     default: {

@@ -89,6 +89,7 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     target: {
       state: 'close',
       hitBy: null,
+      direction: 'down',
       distanceUsd: 50,
       distancePct: 4.5,
       startPriceUsd: 1240.5,
@@ -115,6 +116,7 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     target: {
       state: 'far',
       hitBy: null,
+      direction: 'down',
       distanceUsd: 3.4,
       distancePct: 27.4,
       startPriceUsd: 10.5,
@@ -144,6 +146,8 @@ const devFavoriteOverrides: Record<string, Partial<CardFavoriteEntry>> = {
     target: {
       state: 'hit',
       hitBy: 'market',
+      // Set while it was above $40: a down target the price fell through.
+      direction: 'down',
       distanceUsd: -2.46,
       distancePct: -6.6,
       startPriceUsd: 37.2,

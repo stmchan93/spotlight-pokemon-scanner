@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -168,93 +169,105 @@ class BuildTargetTests(unittest.TestCase):
         self.assertEqual(target["suggestions"], [])
 
 
-class HitAfterSetTests(unittest.TestCase):
-    """A hit needs a DOWNWARD crossing after the target was set."""
+class DirectionTests(unittest.TestCase):
+    """Owner rule (2026-11-29): where the target sat versus the market price
+    WHEN IT WAS SET decides its direction. Above = up (hits rising to it);
+    at/below = down (hits falling to it)."""
 
     SET = "2026-11-10T18:00:00+00:00"
 
     def listing(self, cents: int, created: str) -> wt.WatchListing:
         return wt.WatchListing(total_cents=cents, url=f"https://www.ebay.com/itm/{cents}", created_at=created)
 
-    def build(self, *, target: int, market: float, series, set_at=SET, listings=None) -> dict:
+    def build(self, *, target: int, market: float, series, set_at=SET, listings=None, set_price=None) -> dict:
         return wt.build_target(
             target_cents=target, market_usd=market, start_usd=None,
             series=[value for _, value in series], dated_series=series,
-            target_set_at=set_at, listings=listings,
+            target_set_at=set_at, listings=listings, target_set_price_cents=set_price,
         )
 
-    def test_target_set_above_the_market_is_below_not_hit(self) -> None:
-        series = [("2026-11-08", 38.0), ("2026-11-10", 37.0)]
-        target = self.build(target=4000, market=37.0, series=series)
-        self.assertEqual((target["state"], target["hitBy"]), ("below", None))
-        self.assertEqual(target["targetPriceCents"], 4000)
-        # Still under it days later, never above: still not a hit.
-        series += [("2026-11-12", 36.0), ("2026-11-14", 39.5)]
-        self.assertEqual(self.build(target=4000, market=39.5, series=series)["state"], "below")
+    def test_rebecca_target_above_the_price_is_an_up_target_not_below(self) -> None:
+        # $128 target set while Rebecca was $122: "$6 to go up", not "below".
+        target = self.build(target=12_800, market=122.0, series=[("2026-11-10", 122.0)])
+        self.assertEqual(target["direction"], "up")
+        self.assertEqual((target["state"], target["hitBy"]), ("close", None))
+        self.assertEqual(target["distanceUsd"], 6.0)
+        self.assertEqual(target["distancePct"], 4.9)
 
-    def test_set_above_then_rises_above_then_falls_back_is_a_hit(self) -> None:
-        series = [
-            ("2026-11-10", 37.0),  # set while under the $40 target
-            ("2026-11-12", 44.0),  # climbs past the 3% re-arm line ($41.20)
-            ("2026-11-14", 39.0),  # and comes back down: a real crossing
-        ]
-        target = self.build(target=4000, market=39.0, series=series)
-        self.assertEqual((target["state"], target["hitBy"]), ("hit", "market"))
+    def test_up_target_far_close_and_hit(self) -> None:
+        series = [("2026-11-09", 30.0), ("2026-11-10", 30.0)]
+        far = self.build(target=4000, market=30.0, series=series)
+        self.assertEqual((far["direction"], far["state"], far["distanceUsd"]), ("up", "far", 10.0))
+        close = self.build(target=4000, market=37.0, series=series + [("2026-11-12", 37.0)])
+        self.assertEqual((close["state"], close["distanceUsd"]), ("close", 3.0))  # 37 x 1.10 >= 40
+        hit = self.build(target=4000, market=41.0, series=series + [("2026-11-12", 41.0)])
+        self.assertEqual((hit["direction"], hit["state"], hit["hitBy"]), ("up", "hit", "market"))
+        self.assertEqual(hit["distanceUsd"], -1.0)
+        # Exactly at the target counts.
+        at = self.build(target=4000, market=40.0, series=series + [("2026-11-12", 40.0)])
+        self.assertEqual(at["state"], "hit")
 
-    def test_a_wobble_inside_the_re_arm_band_does_not_count(self) -> None:
-        # Same hysteresis as the push alert: $40.80 is under the $41.20 line.
-        series = [("2026-11-10", 37.0), ("2026-11-12", 40.8), ("2026-11-14", 39.0)]
-        self.assertEqual(self.build(target=4000, market=39.0, series=series)["state"], "below")
+    def test_up_target_never_takes_a_listing_hit(self) -> None:
+        series = [("2026-11-10", 30.0), ("2026-11-12", 31.0)]
+        new = self.listing(2500, "2026-11-11T10:00:00+00:00")
+        target = self.build(target=4000, market=31.0, series=series, listings=[new])
+        self.assertEqual((target["state"], target["hitBy"]), ("far", None))
 
-    def test_set_below_the_market_then_falls_under_is_a_hit(self) -> None:
+    def test_down_target_unchanged(self) -> None:
         series = [("2026-11-09", 50.0), ("2026-11-10", 48.0), ("2026-11-13", 39.0)]
         target = self.build(target=4000, market=39.0, series=series)
-        self.assertEqual((target["state"], target["hitBy"]), ("hit", "market"))
-        # Back above: no longer a hit, just close.
+        self.assertEqual((target["direction"], target["state"], target["hitBy"]), ("down", "hit", "market"))
         series.append(("2026-11-15", 43.0))
-        self.assertEqual(self.build(target=4000, market=43.0, series=series)["state"], "close")
+        back = self.build(target=4000, market=43.0, series=series)
+        self.assertEqual((back["state"], back["distanceUsd"]), ("close", 3.0))
+        far = self.build(target=4000, market=48.0, series=series[:2])
+        self.assertEqual((far["direction"], far["state"], far["distanceUsd"]), ("down", "far", 8.0))
 
-    def test_set_today_reads_against_todays_market(self) -> None:
-        # Newest priced day predates the set: the market is what the user saw.
-        series = [("2026-11-09", 50.0)]
-        self.assertEqual(self.build(target=4000, market=38.0, series=series)["state"], "below")
-        self.assertEqual(self.build(target=4000, market=46.0, series=series)["state"], "far")
+    def test_stored_set_price_wins_over_history(self) -> None:
+        # History says $37 on the set day, but the stored price the user saw was $45.
+        series = [("2026-11-10", 37.0), ("2026-11-12", 39.0)]
+        target = self.build(target=4000, market=39.0, series=series, set_price=4500)
+        self.assertEqual((target["direction"], target["state"]), ("down", "hit"))
+        target = self.build(target=4000, market=39.0, series=series)
+        self.assertEqual((target["direction"], target["state"]), ("up", "close"))
 
-    def test_listing_hits_need_an_armed_watch_and_a_listing_after_the_set(self) -> None:
+    def test_set_price_derivation(self) -> None:
+        derive = wt.derive_set_price_cents
+        # No priced day after the set: today's market is what the user saw.
+        self.assertEqual(derive(target_set_at=self.SET, dated_series=[("2026-11-09", 50.0)], market_usd=38.0), 3800)
+        # Else the last priced day on/before the set day...
+        series = [("2026-11-08", 50.0), ("2026-11-10", 48.0), ("2026-11-13", 39.0)]
+        self.assertEqual(derive(target_set_at=self.SET, dated_series=series, market_usd=39.0), 4800)
+        # ...else (set before the window) the oldest priced day.
+        self.assertEqual(derive(target_set_at="2026-10-01T00:00:00Z", dated_series=series, market_usd=39.0), 5000)
+        # Unknown set time or no history: None (caller uses today's price, unpinned).
+        self.assertIsNone(derive(target_set_at=None, dated_series=series, market_usd=39.0))
+        self.assertIsNone(derive(target_set_at=self.SET, dated_series=[], market_usd=39.0))
+
+    def test_no_history_falls_back_to_todays_price(self) -> None:
+        target = self.build(target=4000, market=39.0, series=[])
+        self.assertEqual((target["direction"], target["state"]), ("up", "close"))
+        # A legacy row with no set time keeps the buy-price reading.
+        legacy = self.build(target=4000, market=39.0, series=[], set_at=None)
+        self.assertEqual((legacy["direction"], legacy["state"]), ("down", "hit"))
+
+    def test_listing_hits_need_a_listing_after_the_set(self) -> None:
         series = [("2026-11-09", 50.0), ("2026-11-10", 48.0), ("2026-11-12", 47.0)]
         old = self.listing(3800, "2026-11-09T10:00:00+00:00")
         new = self.listing(3900, "2026-11-11T10:00:00+00:00")
-        # Armed (market above target): a listing found after the set is a hit...
         target = self.build(target=4000, market=47.0, series=series, listings=[new, old])
         self.assertEqual((target["state"], target["hitBy"]), ("hit", "listing"))
         self.assertEqual(target["cheapestListing"]["priceUsd"], 39.0)
-        # ...one found before it is not.
         target = self.build(target=4000, market=47.0, series=series, listings=[old])
         self.assertEqual(target["state"], "far")
         self.assertIsNone(target["cheapestListing"])
-        # Unarmed (set while already under): no listing makes it a hit.
-        under = [("2026-11-10", 37.0), ("2026-11-12", 36.0)]
-        target = self.build(target=4000, market=36.0, series=under, listings=[new])
-        self.assertEqual((target["state"], target["hitBy"]), ("below", None))
 
-    def test_unknown_set_time_keeps_the_plain_read(self) -> None:
-        target = self.build(target=4000, market=39.0, series=[("2026-11-10", 39.0)], set_at=None)
-        self.assertEqual(target["state"], "hit")
-        # No history read at all: unknown too, not "below".
-        self.assertEqual(self.build(target=4000, market=39.0, series=[])["state"], "hit")
-        # Set before the series and under the target the whole window: unknown.
-        series = [("2026-11-12", 39.0), ("2026-11-14", 38.0)]
-        self.assertIsNone(
-            wt.target_crossing(target_cents=4000, target_set_at=self.SET.replace("11-10", "10-01"),
-                               dated_series=series, market_usd=38.0)
-        )
-        # ...but a re-arm inside the window settles it.
-        series = [("2026-11-12", 39.0), ("2026-11-13", 45.0), ("2026-11-14", 38.0)]
-        self.assertEqual(
-            wt.target_crossing(target_cents=4000, target_set_at="2026-10-01T00:00:00Z",
-                               dated_series=series, market_usd=38.0),
-            wt.CROSSING_CROSSED,
-        )
+    def test_no_below_state_anywhere(self) -> None:
+        self.assertFalse(hasattr(wt, "STATE_BELOW"))
+        for market in (30.0, 37.0, 39.0, 40.0, 41.0, 46.0):
+            for day_price in (30.0, 50.0):
+                state = self.build(target=4000, market=market, series=[("2026-11-10", day_price), ("2026-11-12", market)])["state"]
+                self.assertIn(state, {"hit", "close", "far"})
 
 
 class CrossingRuleTests(unittest.TestCase):
@@ -269,6 +282,16 @@ class CrossingRuleTests(unittest.TestCase):
         self.assertEqual(wt.next_side(prior_side="below", target_cents=4000, market_cents=3900), ("below", False))
         # Back above target x 1.03 re-arms.
         self.assertEqual(wt.next_side(prior_side="below", target_cents=4000, market_cents=4121), ("above", False))
+
+    def test_up_target_alerts_on_the_upward_crossing_then_re_arms_below(self) -> None:
+        up = {"target_cents": 4000, "direction": wt.DIRECTION_UP}
+        self.assertEqual(wt.next_side(prior_side=None, market_cents=3900, **up), ("below", False))
+        self.assertEqual(wt.next_side(prior_side="below", market_cents=3990, **up), ("below", False))
+        self.assertEqual(wt.next_side(prior_side="below", market_cents=4000, **up), ("above", True))
+        # Wobbling just under the line stays above (3880 is the 3% floor).
+        self.assertEqual(wt.next_side(prior_side="above", market_cents=3880, **up), ("above", False))
+        self.assertEqual(wt.next_side(prior_side="above", market_cents=3879, **up), ("below", False))
+        self.assertEqual(wt.next_side(prior_side="below", market_cents=4200, **up), ("above", True))
 
 
 # --- the post-sync job + its push ---------------------------------------------
@@ -410,6 +433,39 @@ class TargetAlertJobTests(MarketAlertsTestCase):
         ma.run_market_alerts(self.connection, now=ALERT_NOW, sender=self.sender, check_receipts=False)
         self.assertEqual(self.sender.messages, [])
 
+    def test_up_target_alerts_and_pushes_on_the_rise(self) -> None:
+        self.token("alice", TOKEN_A)
+        self.favorite("alice", "mew", 4000)
+        # Set while Mew was $30: an up target.
+        self.connection.execute("UPDATE card_favorites SET target_set_price_cents = 3000")
+        self.connection.commit()
+        self.assertEqual(self.run_alerts([_baseline("alice", "mew", target=4000, prices=[3500, 3600])])["alerts"], 0)
+        self.assertEqual(self.run_alerts([_baseline("alice", "mew", target=4000, prices=[3600, 4100])])["alerts"], 1)
+        (hit,) = wt.pending_target_hits(self.connection, "alice", ALERT_NOW)
+        self.assertEqual((hit.direction, hit.market_cents), ("up", 4100))
+        ma.run_market_alerts(self.connection, now=ALERT_NOW, sender=self.sender, check_receipts=False)
+        (message,) = self.sender.messages
+        self.assertEqual(message.data["type"], "target_hit")
+        self.assertIn("$41", message.body)
+        self.assertNotIn("under", message.body)
+
+    def test_a_falling_price_never_hits_an_up_target(self) -> None:
+        self.favorite("alice", "mew", 4000)
+        self.connection.execute("UPDATE card_favorites SET target_set_price_cents = 3000")
+        self.connection.commit()
+        self.assertEqual(self.run_alerts([_baseline("alice", "mew", target=4000, prices=[3500, 2000])])["alerts"], 0)
+        state = self.connection.execute("SELECT side, direction FROM watch_target_state").fetchone()
+        self.assertEqual((state[0], state[1]), ("below", "up"))
+
+    def test_derived_direction_is_pinned_and_kept(self) -> None:
+        # No stored price: derived from the oldest point ($42, set before the
+        # window) = down, then pinned so a later window cannot flip it.
+        self.favorite("alice", "mew", 4000)
+        self.run_alerts([_baseline("alice", "mew", target=4000, prices=[4200, 4100])])
+        pinned = self.connection.execute("SELECT target_set_price_cents FROM card_favorites").fetchone()[0]
+        self.assertEqual(pinned, 4200)
+        self.assertEqual(self.run_alerts([_baseline("alice", "mew", target=4000, prices=[3900, 3800])])["alerts"], 1)
+
     def test_owner_scoped(self) -> None:
         self.token("bob", TOKEN_A)
         self.cross("alice")
@@ -460,6 +516,34 @@ class ListingTargetHitTests(unittest.TestCase):
     def test_skipped_while_the_market_itself_is_at_target(self) -> None:
         result = ws.evaluate_target_listing(self.candidate(9_500), self.baseline(target=10_000))
         self.assertEqual(result.rejected_by, "market_at_target")
+
+    def test_up_target_never_takes_a_listing_hit(self) -> None:
+        baseline = replace(
+            self.baseline(target=11_000),
+            target_set_at="2026-09-05T12:00:00+00:00",
+            target_set_price_cents=10_000,
+        )
+        result = ws.evaluate_target_listing(self.candidate(9_500), baseline)
+        self.assertEqual(result.rejected_by, "up_target")
+
+    def test_history_target_hit_fires_on_an_upward_crossing(self) -> None:
+        points = tuple(
+            ws.PricePoint(price_date=f"2026-09-{day:02d}", price_cents=cents, source_key="USD|normal|nm||")
+            for day, cents in zip(range(1, 11), (10_000, 10_100, 10_050, 10_200, 10_300, 10_250, 10_400, 10_500, 10_800, 11_200))
+        )
+        baseline = replace(
+            self.baseline(target=11_000),
+            points=points,
+            current_market_cents=11_200,
+            target_set_at="2026-09-01T12:00:00+00:00",
+            target_set_price_cents=10_000,
+        )
+        signal = ws.target_hit_signal(baseline)
+        self.assertIsNotNone(signal)
+        self.assertEqual(signal.kind, ws.KIND_TARGET_HIT)
+        # The same rise is no hit for a down target (set above it).
+        down = replace(baseline, target_set_price_cents=12_000)
+        self.assertIsNone(ws.target_hit_signal(down))
 
     def test_a_real_deal_keeps_its_deal_kind(self) -> None:
         result = ws.evaluate_watch_listing(self.candidate(8_500), self.baseline(target=9_700))
@@ -528,6 +612,7 @@ class FavoritesTargetTests(WatchWiringTestCase):
             {
                 "state": "far",
                 "hitBy": None,
+                "direction": "down",
                 "targetPriceCents": 8_000,
                 "distanceUsd": 10.0,
                 "distancePct": 11.1,
@@ -553,6 +638,27 @@ class FavoritesTargetTests(WatchWiringTestCase):
             },
         )
         self.assertEqual((target["state"], target["hitBy"]), ("hit", "listing"))
+
+    def test_target_set_above_the_price_reads_up_and_pins_the_set_price(self) -> None:
+        self._card()
+        self._tcg_cells()  # $101 eleven days ago -> $90 today
+        self.watch_normal(9_800)
+        set_at = f"{self._day(5)}T18:00:00+00:00"  # that day's cell: $95
+        self.connection.execute("UPDATE card_favorites SET target_set_at = ?", (set_at,))
+        self.connection.commit()
+        target = self.entry()["target"]
+        self.assertEqual(target["direction"], "up")
+        self.assertEqual((target["state"], target["distanceUsd"]), ("close", 8.0))
+        pinned = self.connection.execute(
+            "SELECT target_set_price_cents FROM card_favorites"
+        ).fetchone()[0]
+        self.assertEqual(pinned, 9_500)
+        # Re-saving the target clears the pin (re-derived from that day's price).
+        with self.service.request_identity_context(self._identity("owner-a")):
+            self.service.set_card_favorite_target(CARD_ID, target_price_cents=9_800, variant="Normal")
+        self.assertIsNone(
+            self.connection.execute("SELECT target_set_price_cents FROM card_favorites").fetchone()[0]
+        )
 
     def test_public_watchlist_never_carries_the_target(self) -> None:
         self._card()

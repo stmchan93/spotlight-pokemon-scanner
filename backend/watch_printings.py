@@ -40,6 +40,7 @@ CARD_FAVORITES_COLUMNS: tuple[tuple[str, str], ...] = (
     ("target_currency", "TEXT"),
     ("target_set_at", "TEXT"),
     ("target_triggered_at", "TEXT"),
+    ("target_set_price_cents", "INTEGER"),
     ("fast_lane", "INTEGER NOT NULL DEFAULT 0"),
 )
 CARD_FAVORITES_PK = ("owner_user_id", "card_id", "variant_key")

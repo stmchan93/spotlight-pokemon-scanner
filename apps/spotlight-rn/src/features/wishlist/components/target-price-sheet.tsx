@@ -271,7 +271,7 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
             </View>
 
             <TextField
-              helperText="Optional. Name your price and we'll also alert you when it drops below it."
+              helperText="Optional. Name your price, under or over market, and we'll also alert you when the market reaches it."
               keyboardType="decimal-pad"
               label="Target"
               onChangeText={setPriceText}

@@ -2,6 +2,8 @@ import type { CardFavoriteEntry, WatchTarget } from '@spotlight/api-client';
 import { normalizeWatchTarget } from '@spotlight/api-client';
 
 import {
+  TARGET_STATE_ORDER,
+  compareTargetDistance,
   formatTargetUsd,
   resolveWatchTarget,
   targetDistanceLabel,
@@ -47,7 +49,7 @@ describe('resolveWatchTarget', () => {
     const far = resolveWatchTarget(entry({ marketPrice: 52, targetPriceCents: 4600 }));
     expect(far).toMatchObject({ state: 'far', hitBy: null, distanceUsd: 6, momentumUsd: null, listing: null });
     // Percent of today's market price, as the server computes it.
-    expect(targetDistanceLabel(far)).toBe('$6 away · 12%');
+    expect(targetDistanceLabel(far)).toBe('$6 to drop · 12%');
     // Older server: no momentum, listing or suggestions.
     expect(targetMomentumLabel(far)).toBeNull();
     expect(far.suggestions).toEqual([]);
@@ -102,7 +104,7 @@ describe('resolveWatchTarget', () => {
       target: serverTarget({ startPriceUsd: null }),
     }));
     expect(target.fraction).toBeNull();
-    expect(targetDistanceLabel(target)).toBe('$6 away · 12%');
+    expect(targetDistanceLabel(target)).toBe('$6 to drop · 12%');
   });
 
   it('calls it a market hit when market AND a listing are at/under target', () => {
@@ -110,6 +112,7 @@ describe('resolveWatchTarget', () => {
       marketPrice: 39,
       targetPriceCents: 4000,
       target: serverTarget({
+        direction: 'down',
         cheapestListing: { priceUsd: 35, url: 'https://www.ebay.com/itm/1', source: 'ebay', seenAt: null },
       }),
     }));
@@ -137,50 +140,92 @@ describe('resolveWatchTarget', () => {
   });
 });
 
-describe('hit only after a crossing since the target was set', () => {
-  it('trusts the server\'s "below" for a target set while already under it: neutral, no bar, no momentum', () => {
+describe('direction: up and down targets', () => {
+  it("reads Rebecca's $128 target at $122 as an up target: \"$6 to go up\", never below", () => {
     const target = resolveWatchTarget(entry({
-      marketPrice: 37,
-      targetPriceCents: 4000,
-      target: serverTarget({ state: 'below', targetPriceCents: 4000, distanceUsd: -3, momentum30dUsd: -1 }),
+      marketPrice: 122,
+      targetPriceCents: 12800,
+      target: serverTarget({ state: 'close', direction: 'up', targetPriceCents: 12800, distanceUsd: 6, distancePct: 4.9 }),
     }));
-    expect(target).toMatchObject({ state: 'below', hitBy: null, fraction: null });
-    expect(targetDistanceLabel(target)).toBe('Below target');
-    expect(targetMomentumLabel(target)).toBeNull();
+    expect(target).toMatchObject({ state: 'close', direction: 'up', hitBy: null, distanceUsd: 6 });
+    expect(targetDistanceLabel(target)).toBe('$6 to go up · 5%');
+    expect(targetDistanceLabel(target, { withPercent: false })).toBe('$6 to go up');
   });
 
-  it('trusts the server\'s hit for the same target (a real crossing)', () => {
+  it('reads an up target far, close, then hit as the price climbs', () => {
+    const up = (marketPrice: number) => resolveWatchTarget(entry({
+      marketPrice,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'far', direction: 'up', targetPriceCents: 4000 }),
+    }));
+    expect(up(30)).toMatchObject({ state: 'far', distanceUsd: 10 });
+    expect(targetDistanceLabel(up(30))).toBe('$10 to go up · 33%');
+    expect(up(37)).toMatchObject({ state: 'close', distanceUsd: 3 });
+    expect(up(40)).toMatchObject({ state: 'hit', hitBy: 'market', fraction: 1 });
+    expect(up(45)).toMatchObject({ state: 'hit', hitBy: 'market' });
+    expect(targetDistanceLabel(up(45))).toBe('At target');
+  });
+
+  it('keeps a down target as before: "$7 to drop", hit at/under', () => {
+    const down = (marketPrice: number) => resolveWatchTarget(entry({
+      marketPrice,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'far', direction: 'down', targetPriceCents: 4000 }),
+    }));
+    expect(down(47)).toMatchObject({ state: 'far', direction: 'down', distanceUsd: 7 });
+    expect(targetDistanceLabel(down(47))).toBe('$7 to drop · 15%');
+    expect(down(43).state).toBe('close');
+    expect(down(40)).toMatchObject({ state: 'hit', hitBy: 'market' });
+    expect(down(30)).toMatchObject({ state: 'hit', hitBy: 'market' });
+  });
+
+  it('never resolves to a "below" state', () => {
+    for (const direction of ['up', 'down'] as const) {
+      for (const marketPrice of [20, 37, 40, 43, 60]) {
+        const target = resolveWatchTarget(entry({
+          marketPrice,
+          targetPriceCents: 4000,
+          target: serverTarget({ direction, targetPriceCents: 4000 }),
+        }));
+        expect(['hit', 'close', 'far']).toContain(target.state);
+        expect(targetDistanceLabel(target)).not.toMatch(/below/i);
+      }
+    }
+  });
+
+  it('sets a target saved since the fetch by today\'s price', () => {
+    // Server read was for the old $30 target; the user just set $40 with the market at $37.
+    const up = resolveWatchTarget(entry({
+      marketPrice: 37,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'far', direction: 'down', targetPriceCents: 3000 }),
+    }));
+    expect(up).toMatchObject({ state: 'close', direction: 'up', distanceUsd: 3 });
+    // First target ever (server read had none), below the price: down.
+    expect(resolveWatchTarget(entry({
+      marketPrice: 52,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'none' }),
+    }))).toMatchObject({ state: 'far', direction: 'down', distanceUsd: 12 });
+  });
+
+  it('trusts the server direction over today\'s price for the same target', () => {
+    // Set at $45 (down), now $39: a real downward hit even though $40 > $39.
     const target = resolveWatchTarget(entry({
       marketPrice: 39,
       targetPriceCents: 4000,
-      target: serverTarget({ state: 'hit', hitBy: 'market', targetPriceCents: 4000 }),
+      target: serverTarget({ state: 'hit', hitBy: 'market', direction: 'down', targetPriceCents: 4000 }),
     }));
-    expect(target).toMatchObject({ state: 'hit', hitBy: 'market' });
+    expect(target).toMatchObject({ state: 'hit', hitBy: 'market', direction: 'down' });
   });
 
-  it('reads a target saved since the fetch at/above the market as below, not hit', () => {
-    // Server read was for the old $30 target; the user just set $40 with the market at $37.
-    const target = resolveWatchTarget(entry({
-      marketPrice: 37,
-      targetPriceCents: 4000,
-      target: serverTarget({ state: 'far', targetPriceCents: 3000 }),
-    }));
-    expect(target.state).toBe('below');
-    // First target ever (server read had none): same.
-    expect(resolveWatchTarget(entry({
-      marketPrice: 37,
-      targetPriceCents: 4000,
-      target: serverTarget({ state: 'none' }),
-    })).state).toBe('below');
-  });
-
-  it('counts a listing only when the server does (armed watch, listing after the set)', () => {
+  it('counts a listing only for a down target, and only when the server does', () => {
     const listing = { priceUsd: 38, url: 'https://www.ebay.com/itm/1', source: 'ebay', seenAt: null };
     // Server says far: the under-target listing predates the target.
     expect(resolveWatchTarget(entry({
       marketPrice: 52,
       targetPriceCents: 4000,
-      target: serverTarget({ state: 'far', targetPriceCents: 4000, cheapestListing: listing }),
+      target: serverTarget({ state: 'far', direction: 'down', targetPriceCents: 4000, cheapestListing: listing }),
     })).state).toBe('far');
     // A target saved since the fetch: no listing seen so far counts.
     expect(resolveWatchTarget(entry({
@@ -191,23 +236,52 @@ describe('hit only after a crossing since the target was set', () => {
     expect(resolveWatchTarget(entry({
       marketPrice: 52,
       targetPriceCents: 4000,
-      target: serverTarget({ state: 'hit', hitBy: 'listing', targetPriceCents: 4000, cheapestListing: listing }),
+      target: serverTarget({ state: 'hit', hitBy: 'listing', direction: 'down', targetPriceCents: 4000, cheapestListing: listing }),
     })).hitBy).toBe('listing');
+    // Up target on an older server: a cheap listing is not a hit.
+    expect(resolveWatchTarget(entry({
+      marketPrice: 30,
+      targetPriceCents: 4000,
+      target: serverTarget({ cheapestListing: listing }),
+    }))).toMatchObject({ state: 'far', direction: 'up', hitBy: null });
   });
 
-  it('parses the echo and the below state from the wire', () => {
+  it('parses direction and maps an older server\'s "below" to an up target', () => {
+    expect(normalizeWatchTarget({ state: 'close', direction: 'up', targetPriceCents: 12800, suggestions: [] }))
+      .toMatchObject({ state: 'close', direction: 'up', targetPriceCents: 12800 });
     expect(normalizeWatchTarget({ state: 'below', targetPriceCents: 4000, suggestions: [] }))
-      .toMatchObject({ state: 'below', targetPriceCents: 4000 });
+      .toMatchObject({ state: 'far', direction: 'up', targetPriceCents: 4000 });
+    expect(normalizeWatchTarget({ state: 'hit', hitBy: 'market', targetPriceCents: 4000, suggestions: [] }))
+      .toMatchObject({ state: 'hit', direction: 'down' });
+    // An older server's below, resolved: Rebecca's $128 at $122.
+    const target = resolveWatchTarget(entry({
+      marketPrice: 122,
+      targetPriceCents: 12800,
+      target: normalizeWatchTarget({ state: 'below', targetPriceCents: 12800, distanceUsd: -6, suggestions: [] }),
+    }));
+    expect(target).toMatchObject({ state: 'close', direction: 'up', distanceUsd: 6 });
+    expect(targetDistanceLabel(target, { withPercent: false })).toBe('$6 to go up');
   });
 });
 
 describe('labels', () => {
   it('words momentum as closer / further, and drops noise', () => {
     const base = resolveWatchTarget(entry({ targetPriceCents: 4600, target: serverTarget() }));
+    expect(base.direction).toBe('down');
     expect(targetMomentumLabel(base)).toBe('↓ $4 closer this month');
     expect(targetMomentumLabel({ ...base, momentumUsd: 3 })).toBe('↑ $3 further this month');
     expect(targetMomentumLabel({ ...base, momentumUsd: 0.2 })).toBeNull();
     expect(targetMomentumLabel({ ...base, state: 'hit' })).toBeNull();
+  });
+
+  it('flips momentum for an up target: a rise is closer', () => {
+    const up = resolveWatchTarget(entry({
+      marketPrice: 122,
+      targetPriceCents: 12800,
+      target: serverTarget({ direction: 'up', targetPriceCents: 12800, momentum30dUsd: 4 }),
+    }));
+    expect(targetMomentumLabel(up)).toBe('↑ $4 closer this month');
+    expect(targetMomentumLabel({ ...up, momentumUsd: -3 })).toBe('↓ $3 further this month');
   });
 
   it('formats short dollars: whole from $10, cents below when they matter', () => {
@@ -218,11 +292,45 @@ describe('labels', () => {
   });
 });
 
+describe('sorting', () => {
+  it('ranks up and down targets on one direction-aware distance', () => {
+    const up = resolveWatchTarget(entry({
+      marketPrice: 122,
+      targetPriceCents: 12800,
+      target: serverTarget({ direction: 'up', targetPriceCents: 12800 }),
+    }));
+    const down = resolveWatchTarget(entry({
+      marketPrice: 47,
+      targetPriceCents: 4000,
+      target: serverTarget({ direction: 'down', targetPriceCents: 4000 }),
+    }));
+    expect(up.distancePct).toBeCloseTo(4.92, 1);
+    expect(down.distancePct).toBeCloseTo(14.9, 1);
+    expect(compareTargetDistance(up.distancePct, down.distancePct)).toBeLessThan(0);
+    expect(TARGET_STATE_ORDER).toEqual(['hit', 'close', 'far', 'none']);
+  });
+});
+
 describe('targetFraction', () => {
   it('runs start → target, clamped', () => {
     expect(targetFraction('far', 60, 52, 44)).toBeCloseTo(0.5);
     expect(targetFraction('far', 60, 70, 44)).toBe(0);
     expect(targetFraction('hit', 60, 40, 44)).toBe(1);
+  });
+
+  it('runs start → target upward for an up target', () => {
+    // Watched at $100, target $128, now $122: 22 of 28 travelled.
+    expect(targetFraction('close', 100, 122, 128, 'up')).toBeCloseTo(22 / 28);
+    expect(targetFraction('far', 100, 90, 128, 'up')).toBe(0);
+    expect(targetFraction('hit', 100, 130, 128, 'up')).toBe(1);
+    // No start below the target to measure from: no bar.
+    expect(targetFraction('far', 130, 122, 128, 'up')).toBeNull();
+    const resolved = resolveWatchTarget(entry({
+      marketPrice: 122,
+      targetPriceCents: 12800,
+      target: serverTarget({ direction: 'up', targetPriceCents: 12800, startPriceUsd: 100 }),
+    }));
+    expect(resolved.fraction).toBeCloseTo(22 / 28);
   });
 
   it('is null (no bar) without a usable start or price', () => {

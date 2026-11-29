@@ -2311,12 +2311,15 @@ export type CardFavoriteEntry = {
   target?: WatchTarget | null;
 } & PrintingImageFields;
 
+/** `none` = no target set (the entry still carries suggestions). */
+export type WatchTargetState = 'hit' | 'close' | 'far' | 'none';
+
 /**
- * `none` = no target set (the entry still carries suggestions). `below` = at/
- * under a target that was set while the price was already there: no crossing
- * since setting, so not a hit (rendered neutral).
+ * Where the target sat versus the market price when it was set: `up` = above
+ * it (hits when the price rises to it), `down` = at/below it (hits when the
+ * price falls to it).
  */
-export type WatchTargetState = 'hit' | 'below' | 'close' | 'far' | 'none';
+export type WatchTargetDirection = 'up' | 'down';
 
 /** Server-owned vocabulary; an unknown kind still renders with a generic label. */
 export type WatchTargetSuggestionKind = 'low_30d' | 'under_market_10' | (string & {});
@@ -2337,17 +2340,22 @@ export type WatchTarget = {
   state: WatchTargetState;
   /** What reached the target: the market price or a live listing. */
   hitBy: 'market' | 'listing' | null;
+  /** undefined = older server (the client derives it from today's price). */
+  direction?: WatchTargetDirection;
   /**
    * The target (USD cents) this read was computed for. undefined = older
    * server; a mismatch with the entry's `targetPriceCents` = a stale read.
    */
   targetPriceCents?: number | null;
-  /** market price - target; >= 0 = still above. null when there is no price. */
+  /**
+   * How far the price still has to move toward the target, in the target's
+   * direction; <= 0 = there. null when there is no price.
+   */
   distanceUsd: number | null;
   distancePct: number | null;
   /** Price when watched — the bar's left end. */
   startPriceUsd: number | null;
-  /** Change in distance over 30 days; negative = closer. */
+  /** 30-day PRICE change: closer when it moves in the target's direction. */
   momentum30dUsd: number | null;
   suggestions: WatchTargetSuggestion[];
   cheapestListing: WatchTargetListing | null;

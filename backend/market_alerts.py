@@ -771,21 +771,27 @@ def build_milestone_push(crossing: MilestoneCrossing | None) -> PlannedPush | No
 def build_target_push(
     hits: Sequence[watch_targets.PendingTargetHit], seed: str = ""
 ) -> PlannedPush | None:
-    """Market price at/under the user's target. One push for every crossing
-    pending today; the lead is the one furthest under its target."""
+    """Market price reached the user's target: at/under a down (buy) target,
+    at/over an up (sell) one. One push for every crossing pending today; the
+    lead is the one furthest past its target."""
     if not hits:
         return None
-    ranked = sorted(
-        hits, key=lambda h: (h.market_cents - h.target_cents, h.alert_id)
-    )
+
+    def past(hit: watch_targets.PendingTargetHit) -> int:
+        if hit.direction == watch_targets.DIRECTION_UP:
+            return hit.market_cents - hit.target_cents
+        return hit.target_cents - hit.market_cents
+
+    ranked = sorted(hits, key=lambda h: (-past(h), h.alert_id))
     lead = ranked[0]
     name = _name(lead.card_name, "A watched card")
     label = f"{name} · {lead.variant_key}" if lead.variant_key else name
     price = _usd(lead.market_cents / 100)
     target = _usd(lead.target_cents / 100)
+    relation = "at or above" if lead.direction == watch_targets.DIRECTION_UP else "at or under"
     title, body = _pick_pair((
         (f"{label} hit your target \U0001F3AF", f"Market price is {price} (your target: {target})."),
-        (f"Your target price is here \U0001F3AF", f"{label} is at {price}, at or under your {target} target."),
+        (f"Your target price is here \U0001F3AF", f"{label} is at {price}, {relation} your {target} target."),
     ), seed)
     if len(ranked) > 1:
         more = len(ranked) - 1

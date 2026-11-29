@@ -108,7 +108,13 @@ const MIXED: CardFavoriteEntry[] = [
       cheapestListing: { priceUsd: 49, url: 'https://www.ebay.com/itm/49', source: 'ebay', seenAt: null },
     }),
   }),
-  favorite({ cardId: 'hit', name: 'Zubat', marketPrice: 39, targetPriceCents: 4000 }),
+  favorite({
+    cardId: 'hit',
+    name: 'Zubat',
+    marketPrice: 39,
+    targetPriceCents: 4000,
+    target: target({ state: 'hit', hitBy: 'market', direction: 'down', targetPriceCents: 4000 }),
+  }),
   favorite({ cardId: 'close', name: 'Charmander', marketPrice: 48, targetPriceCents: 4500 }),
 ];
 
@@ -187,7 +193,7 @@ describe('Watchlist price targets', () => {
     // No caption under the pill (the hit moment aside).
     const pillColumn = screen.getByTestId('wishlist-row-far-col-pill');
     expect(screen.queryByTestId('wishlist-row-far-target-label')).toBeNull();
-    expect(within(pillColumn).queryByText(/Target|away/)).toBeNull();
+    expect(within(pillColumn).queryByText(/Target|to drop|to go up/)).toBeNull();
     // No third line in the card column.
     const cardColumn = screen.getByTestId('wishlist-row-far-col-card');
     expect(within(cardColumn).queryByText(/\$46/)).toBeNull();
@@ -219,14 +225,14 @@ describe('Watchlist price targets', () => {
   it('reads each row as one combined accessibility label', async () => {
     setup();
     const row = await screen.findByTestId('wishlist-row-far');
-    expect(row.props.accessibilityLabel).toBe('Abra, #4 · Base Set, $52.00, target $46, $6 away');
+    expect(row.props.accessibilityLabel).toBe('Abra, #4 · Base Set, $52.00, target $46, $6 to drop');
     expect(screen.getByTestId('wishlist-row-none').props.accessibilityLabel).toBe('Bulbasaur, #4 · Base Set, $50.00, no target');
   });
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
     expect((await screen.findByTestId('wishlist-row-old')).props.accessibilityLabel)
-      .toBe('Mew, #4 · Base Set, $52.00, target $46, $6 away');
+      .toBe('Mew, #4 · Base Set, $52.00, target $46, $6 to drop');
     expect(screen.queryByTestId('wishlist-row-old-target-label')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
@@ -413,7 +419,14 @@ describe('Watchlist price targets', () => {
         favorite({ cardId: 'close-9', name: 'B', marketPrice: 100, targetPriceCents: 9100 }),
         favorite({ cardId: 'far-15', name: 'D', marketPrice: 100, targetPriceCents: 8500 }),
         favorite({ cardId: 'close-2', name: 'E', marketPrice: 100, targetPriceCents: 9800 }),
-        favorite({ cardId: 'hit-under', name: 'F', marketPrice: 80, targetPriceCents: 9000 }),
+        favorite({
+          cardId: 'hit-under',
+          name: 'F',
+          marketPrice: 80,
+          targetPriceCents: 9000,
+          // Set while the price was above $90: a down target the price fell through.
+          target: target({ state: 'hit', hitBy: 'market', direction: 'down', targetPriceCents: 9000 }),
+        }),
         favorite({ cardId: 'hit-at', name: 'G', marketPrice: 90, targetPriceCents: 9000 }),
       ],
     });
@@ -444,26 +457,33 @@ describe('Watchlist price targets', () => {
     expect(screen.getByTestId('wishlist-row-far-price-d0', { includeHiddenElements: true })).toBeTruthy();
   });
 
-  it('renders a target set while already under it as neutral: no green, no badge, no hit moment', async () => {
+  it('renders a target set above the price as an up target: the gap to climb, no hit', async () => {
     setup({
       favorites: [
         favorite({
-          cardId: 'below',
-          name: 'Oddish',
-          marketPrice: 37,
-          targetPriceCents: 4000,
-          sparkPoints: [38, 37.5, 37],
-          target: target({ state: 'below', targetPriceCents: 4000, distanceUsd: -3, distancePct: -8.1 }),
+          cardId: 'rebecca',
+          name: 'Rebecca',
+          marketPrice: 122,
+          targetPriceCents: 12800,
+          sparkPoints: [120, 121, 122],
+          target: target({ state: 'close', direction: 'up', targetPriceCents: 12800, distanceUsd: 6, distancePct: 4.9 }),
         }),
       ],
     });
-    const row = await screen.findByTestId('wishlist-row-below');
+    const row = await screen.findByTestId('wishlist-row-rebecca');
     await act(async () => {});
-    expect(screen.queryByTestId('wishlist-row-below-accent')).toBeNull();
-    expect(screen.queryByTestId('wishlist-row-below-pill-hit-badge')).toBeNull();
-    expect(screen.queryByTestId('wishlist-row-below-hit-moment')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-rebecca-pill-hit-badge')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-rebecca-hit-moment')).toBeNull();
     expect(Haptics.notificationAsync).not.toHaveBeenCalled();
-    expect(row.props.accessibilityLabel).toMatch(/, target \$40, Below target$/);
+    expect(row.props.accessibilityLabel).toMatch(/, target \$128, \$6 to go up$/);
+    expect(row.props.accessibilityLabel).not.toMatch(/below/i);
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('wishlist-column-header-mode'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('wishlist-pill-mode-menu-toTarget'));
+    });
+    await waitFor(() => expect(screen.getByTestId('wishlist-row-rebecca-pill-text')).toHaveTextContent(/^↑ \$6$/));
   });
 
   it('draws the target line in the Ekalight purple', () => {
@@ -563,7 +583,15 @@ describe('Watchlist price targets', () => {
         change7dPct: -1.5,
         change30dPct: 8.33,
       }),
-      favorite({ cardId: 'down', name: 'Zubat', marketPrice: 39, targetPriceCents: 4000, sparkPoints: [45, 41, 39], change30dPct: -13.33 }),
+      favorite({
+        cardId: 'down',
+        name: 'Zubat',
+        marketPrice: 39,
+        targetPriceCents: 4000,
+        sparkPoints: [45, 41, 39],
+        change30dPct: -13.33,
+        target: target({ state: 'hit', hitBy: 'market', direction: 'down', targetPriceCents: 4000 }),
+      }),
       favorite({ cardId: 'flat', name: 'Bulbasaur', marketPrice: 10 }),
     ];
     const MODE_KEY = '@spotlight/watchlist/pill-mode/anonymous';
@@ -626,7 +654,7 @@ describe('Watchlist price targets', () => {
     it('speaks the 1M change in the row label', async () => {
       setup({ favorites: CHANGES });
       expect((await screen.findByTestId('wishlist-row-up')).props.accessibilityLabel)
-        .toBe('Abra, #4 · Base Set, $52.00, 1M +8.33%, target $46, $6 away');
+        .toBe('Abra, #4 · Base Set, $52.00, 1M +8.33%, target $46, $6 to drop');
     });
 
     it('tapping any pill flips every row: price → 7D % → 1M % → to target → price', async () => {
@@ -652,7 +680,7 @@ describe('Watchlist price targets', () => {
 
       await press('wishlist-row-flat-pill');
       expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('TO TARGET');
-      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent(/^−\$6$/);
+      expect(screen.getByTestId('wishlist-row-up-pill-text')).toHaveTextContent(/^↓ \$6$/);
       expect(screen.getByTestId('wishlist-row-down-pill-text')).toHaveTextContent(/^Hit$/);
       expect(screen.getByTestId('wishlist-row-flat-pill-text')).toHaveTextContent('—');
 
