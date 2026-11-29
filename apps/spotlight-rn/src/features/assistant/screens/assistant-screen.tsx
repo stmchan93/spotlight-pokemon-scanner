@@ -55,7 +55,6 @@ import {
   assistantRemainingCaption,
   assistantStarterPrompts,
 } from '@/features/assistant/assistant-prompts';
-import { AssistantPageChip } from '@/features/assistant/components/assistant-page-chip';
 import { assistantPageKey } from '@/features/assistant/page-context/assistant-page-context';
 import {
   readThreadPageKey,
@@ -126,7 +125,7 @@ export type AssistantScreenProps = {
   onOpenWatchlist?: () => void;
   /**
    * The page the Chat pill opened the chat from: rides every turn as
-   * `context.page`, shapes the starter chips and the "Looking at" chip, and
+   * `context.page`, shapes the starter chips, and
    * decides whether to continue the latest chat (same page) or start fresh.
    */
   page?: AssistantPageContext | null;
@@ -187,9 +186,8 @@ export function AssistantScreen({
   const sheetKeyboardInset = useSheetKeyboardInset(sheetKeyboardManaged);
   const { currentUser, getAccessToken } = useAuth();
 
-  // "Looking at …" can be dismissed: the rest of this chat then goes without the page.
-  const [pageDismissed, setPageDismissed] = useState(false);
-  const activePage = pageDismissed ? null : page;
+  // The page rides every turn in the background; no "Looking at" chip (owner, 2026-11-29).
+  const activePage = page;
   const pageKey = page ? assistantPageKey(page) : null;
   const pageJson = activePage ? JSON.stringify(activePage) : '';
   const context = useMemo(
@@ -813,7 +811,7 @@ export function AssistantScreen({
   const fromScanTray = source === 'scanner' && cardIds.length > 0 && page?.params.view === ASSISTANT_TRAY_VIEW;
   const starterPrompts = fromScanTray
     ? assistantScanTrayPrompts(cardIds.length)
-    : page && !pageDismissed && cardIds.length === 0
+    : page && cardIds.length === 0
       ? assistantPagePrompts(page)
       : assistantStarterPrompts(cardIds.length, source);
   const greeting = assistantGreeting(currentUser?.displayName, isGuest);
@@ -1035,13 +1033,6 @@ export function AssistantScreen({
               limitBlock
             ) : (
               <>
-                {activePage?.label ? (
-                  <AssistantPageChip
-                    label={activePage.label}
-                    onDismiss={() => setPageDismissed(true)}
-                    testID="assistant-page-chip"
-                  />
-                ) : null}
                 {remainingCaption ? (
                   <Text
                     style={[theme.typography.caption, styles.remaining, { color: theme.colors.gray600 }]}

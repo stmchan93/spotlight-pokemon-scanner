@@ -189,12 +189,12 @@ describe('AssistantScreen with a page', () => {
     return repository;
   }
 
-  it('shows the Looking-at chip and page chips, and sends the page on every turn until dismissed', async () => {
+  it('shows the page chips with no Looking-at chip, and sends the page on every turn', async () => {
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
     renderScreen({ sendAssistantMessage });
-    expect(await screen.findByTestId('assistant-page-chip')).toBeTruthy();
-    expect(screen.getByLabelText('Looking at Charizard ex · 151')).toBeTruthy();
-    expect(screen.getByText('Is this a good buy?')).toBeTruthy();
+    expect(await screen.findByText('Is this a good buy?')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-page-chip')).not.toBeOnTheScreen();
+    expect(screen.queryByLabelText('Looking at Charizard ex · 151')).not.toBeOnTheScreen();
 
     fireEvent.press(screen.getByText('Is this a good buy?'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
@@ -204,13 +204,6 @@ describe('AssistantScreen with a page', () => {
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(2));
     expect(sendAssistantMessage.mock.calls[1][0]).toMatchObject({ threadId: 'thr_new', context: { page: CARD_PAGE } });
-
-    fireEvent.press(screen.getByTestId('assistant-page-chip-dismiss'));
-    expect(screen.queryByTestId('assistant-page-chip')).not.toBeOnTheScreen();
-    fireEvent.changeText(screen.getByTestId('assistant-input'), 'anything else?');
-    fireEvent.press(screen.getByTestId('assistant-send'));
-    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(3));
-    expect(sendAssistantMessage.mock.calls[2][0].context?.page).toBeUndefined();
   });
 
   it('a chat started here is remembered as this page\'s', async () => {
