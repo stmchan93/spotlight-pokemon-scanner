@@ -7,6 +7,8 @@ import {
   MockSpotlightRepository,
   mockCollectionGradingPlan,
   mockCollectionGradingPlanBestValue,
+  type CollectionGradingPlan,
+  type CollectionGradingPlanJob,
   type SpotlightRepository,
 } from '@spotlight/api-client';
 import {
@@ -16,6 +18,7 @@ import {
 } from '@/features/cards/components/grading-analysis-sheet';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
+import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
 import { gradingPreferStorageKey, resetGradingPreferForTests } from '@/features/grading/grading-prefer-store';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
@@ -43,8 +46,34 @@ function gradingRepository(overrides: Partial<SpotlightRepository> = {}) {
     getCardGradingPlan: jest.fn((query: Parameters<SpotlightRepository['getCardGradingPlan']>[0]) => base.getCardGradingPlan(query)),
     getCollectionGradingPlan: jest.fn((query?: Parameters<SpotlightRepository['getCollectionGradingPlan']>[0]) => base.getCollectionGradingPlan(query)),
   };
-  return { repository: createTestSpotlightRepository({ ...spies, ...overrides }), spies };
+  // Unless a test drives the job itself, the job is done at once with whatever
+  // getCollectionGradingPlan answers (null = no job routes, so the screen falls back).
+  const getPlan = overrides.getCollectionGradingPlan ?? spies.getCollectionGradingPlan;
+  const startCollectionGradingPlanJob = jest.fn(async (query?: Parameters<SpotlightRepository['startCollectionGradingPlanJob']>[0]) => {
+    const plan = await getPlan(query);
+    return plan ? doneJob(plan, `job-${query?.prefer ?? 'psa'}`) : null;
+  });
+  return {
+    repository: createTestSpotlightRepository({ ...spies, startCollectionGradingPlanJob, ...overrides }),
+    spies,
+  };
 }
+
+function doneJob(plan: CollectionGradingPlan, jobId = 'job-1'): CollectionGradingPlanJob {
+  return { jobId, status: 'done', checked: plan.checkedCount, total: plan.checkedCount, plan };
+}
+
+function runningJob(checked: number, total: number, plan: CollectionGradingPlan | null, jobId = 'job-1'): CollectionGradingPlanJob {
+  return { jobId, status: 'running', checked, total, plan };
+}
+
+const partialPlan: CollectionGradingPlan = {
+  ...mockCollectionGradingPlan,
+  checkedCount: 50,
+  headline: '1 card worth grading at PSA · about +$120',
+  groups: { ...mockCollectionGradingPlan.groups, grade: mockCollectionGradingPlan.groups.grade.slice(0, 1) },
+  summary: null,
+};
 
 function renderCard(repository: SpotlightRepository, cardId = 'sv2-232', source: 'card' | 'collection' = 'card') {
   return renderWithProviders(
@@ -71,6 +100,7 @@ afterEach(() => {
   mockStorage = {};
   resetGradingPreferForTests();
   resetGradingPlanAvailability();
+  resetGradingPlanJobs();
   clearGradingAnalysisCache();
   jest.clearAllMocks();
 });
@@ -359,6 +389,114 @@ describe('GradingPlanScreen', () => {
     expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
     fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
     expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
+  });
+
+  describe('background job', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    async function tick(ms: number) {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    }
+
+    it('polls every 2s: progress and the partial plan, then the final plan', async () => {
+      const startCollectionGradingPlanJob = jest.fn(async () => runningJob(0, 120, null));
+      const getCollectionGradingPlanJob = jest.fn()
+        .mockResolvedValueOnce(runningJob(50, 120, partialPlan))
+        .mockResolvedValueOnce(doneJob({ ...mockCollectionGradingPlan, checkedCount: 120 }));
+      const { repository, spies } = gradingRepository({ startCollectionGradingPlanJob, getCollectionGradingPlanJob });
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-checked')).toHaveTextContent('Checked 0 of 120 cards');
+      expect(startCollectionGradingPlanJob).toHaveBeenCalledWith({ prefer: 'psa' });
+      expect(screen.getByText('Checking 120 cards · 5 graders…')).toBeTruthy();
+
+      await tick(2000);
+      expect(getCollectionGradingPlanJob).toHaveBeenCalledWith('job-1');
+      expect(screen.getByTestId('grading-plan-checked')).toHaveTextContent('Checked 50 of 120 cards');
+      expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(partialPlan.headline));
+      expect(screen.getByTestId('grading-plan-progress')).toBeTruthy();
+
+      await tick(2000);
+      expect(screen.queryByTestId('grading-plan-checked')).toBeNull();
+      expect(screen.queryByTestId('grading-plan-progress')).toBeNull();
+      expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlan.headline));
+      expect(capturePostHogEvent).toHaveBeenCalledWith('grading_plan_generated', { checked_count: 120, grade_count: 4, prefer: 'psa' });
+      expect(spies.getCollectionGradingPlan).not.toHaveBeenCalled();
+      await tick(10000);
+      expect(getCollectionGradingPlanJob).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the rotating lines while running, ending on "you can leave"', async () => {
+      const { repository } = gradingRepository({
+        startCollectionGradingPlanJob: async () => runningJob(0, 900, null),
+        getCollectionGradingPlanJob: async () => runningJob(100, 900, partialPlan),
+      });
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-checked')).toBeTruthy();
+      await tick(3600 * 10);
+      expect(screen.getByText("You can leave this page. Your plan will be ready when you're back.")).toBeTruthy();
+      expect(screen.getByTestId('grading-plan-checked')).toHaveTextContent('Checked 100 of 900 cards');
+    });
+
+    it('stops polling on unmount and rejoins the same job when reopened', async () => {
+      const startCollectionGradingPlanJob = jest.fn(async () => runningJob(0, 300, null, 'job-big'));
+      const getCollectionGradingPlanJob = jest.fn(async () => runningJob(150, 300, partialPlan, 'job-big'));
+      const { repository } = gradingRepository({ startCollectionGradingPlanJob, getCollectionGradingPlanJob });
+      const first = renderWithProviders(
+        <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} source="collection" />,
+        { spotlightRepository: repository },
+      );
+      expect(await screen.findByTestId('grading-plan-checked')).toHaveTextContent('Checked 0 of 300 cards');
+      first.unmount();
+      await tick(10000);
+      expect(getCollectionGradingPlanJob).not.toHaveBeenCalled();
+
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-checked')).toHaveTextContent('Checked 150 of 300 cards');
+      expect(getCollectionGradingPlanJob).toHaveBeenCalledWith('job-big');
+      expect(startCollectionGradingPlanJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts again when the remembered job is gone', async () => {
+      const startCollectionGradingPlanJob = jest.fn()
+        .mockResolvedValueOnce(runningJob(0, 10, null, 'old'))
+        .mockResolvedValueOnce(doneJob(mockCollectionGradingPlan, 'new'));
+      const getCollectionGradingPlanJob = jest.fn(async () => null);
+      const { repository } = gradingRepository({ startCollectionGradingPlanJob, getCollectionGradingPlanJob });
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-checked')).toBeTruthy();
+      await tick(2000);
+      expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlan.headline));
+      expect(startCollectionGradingPlanJob).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the retry card when the job fails, and retry starts a new one', async () => {
+      const startCollectionGradingPlanJob = jest.fn()
+        .mockResolvedValueOnce({ ...runningJob(0, 10, null), status: 'failed', error: 'Grading plan failed. Please try again.' })
+        .mockResolvedValueOnce(doneJob(mockCollectionGradingPlan, 'job-2'));
+      const { repository } = gradingRepository({ startCollectionGradingPlanJob });
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-error')).toBeTruthy();
+      fireEvent.press(screen.getByTestId('grading-plan-retry'));
+      expect(await screen.findByTestId('grading-plan-headline')).toBeTruthy();
+      expect(startCollectionGradingPlanJob).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('falls back to the one-shot read when the job routes 404, and stays supported', async () => {
+    const { repository, spies } = gradingRepository({ startCollectionGradingPlanJob: async () => null });
+    renderWithProviders(
+      <>
+        <GradingCollectionActions onOpenPlan={jest.fn()} rawCardCount={5} />
+        <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} source="collection" />
+      </>,
+      { spotlightRepository: repository },
+    );
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlan.headline));
+    expect(spies.getCollectionGradingPlan).toHaveBeenCalledWith({ prefer: 'psa' });
+    expect(screen.getByTestId('collection-plan-grading')).toBeTruthy();
   });
 
   it('shows not-available on an older server', async () => {

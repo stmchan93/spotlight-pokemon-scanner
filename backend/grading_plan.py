@@ -53,7 +53,10 @@ CARD_MAX_TOKENS = 700
 COLLECTION_TIMEOUT_SECONDS = 12.0
 COLLECTION_AI_ROWS = 12
 COLLECTION_MAX_TOKENS = 1600
-MAX_COLLECTION_CARDS = 150
+# The app's plan runs as a background job (grading_plan_jobs), so it can check a big binder.
+MAX_COLLECTION_CARDS = 1000
+# The chat's numbers-only read stays synchronous: the most valuable cards only.
+CHAT_MAX_COLLECTION_CARDS = 150
 
 GENERIC_CHECKLIST = (
     "Corners: look for whitening on the back corners",

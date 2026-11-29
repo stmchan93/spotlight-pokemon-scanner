@@ -183,3 +183,27 @@ v1.1 as built (backend, 2026-11-29; `grading_plan.py` constants `ALT_*`, `TIE_BR
 - Chat `worth_grading`: PSA-first; `plans[]` adds `grader_preference`, `fallback_from_psa`, `alternative`,
   `graders[].wait_business_days` (`best_grader` = the verdict's grader); `plan_summary` adds
   `grader_preference`, `grade_group_expected_profit_usd`, `grade_group_grader`, `top_grade[].alternativeLine`.
+
+## Job flow — big binders (2026-11-29)
+
+"Grade my collection" now covers up to 1,000 raw singles (`grading_plan.MAX_COLLECTION_CARDS`). That takes minutes
+on staging (~150-250 ms a card, mostly cold disk reads), past the app's 60 s timeout, so the app runs it as a job.
+
+- `POST /api/v1/collection/grading-plan/jobs` body `{ "prefer"? }` → `{ jobId, status: running|done|failed, checked,
+  total, plan }` (`error` when failed, always the generic "Grading plan failed. Please try again."). 400 bad prefer,
+  204 unusable fee file, 503 (retryable, Retry-After) when 200 jobs are in memory and none finished.
+- `GET /api/v1/collection/grading-plan/jobs/{jobId}` → same shape; 404 for an unknown, expired or other owner's job.
+- Same auth as the old route. The old `POST /api/v1/collection/grading-plan` stays (older builds): serves the day
+  cache, else runs synchronously. The chat's numbers-only read stays synchronous over the 150 most valuable cards.
+- Backend (`backend/grading_plan_jobs.py`): one in-memory job per (owner, prefer, collection fingerprint, UTC day);
+  starting again while it runs rejoins it; a plan already in the day cache comes back as a done job. A background
+  thread checks cards most valuable first in chunks of 50; each chunk takes a SPARE heavy-read slot
+  (`_background_heavy_read_slot`, never queues ahead of users) and gives it back. After each chunk the job publishes
+  `checked` and a partial plan (same payload, rules lines). At the end: the one AI call for the top 12, then the day
+  cache (same key as the old route, so either path serves the other's plan). Ids are `secrets.token_urlsafe`;
+  finished jobs expire after 30 min; a crash marks the job failed.
+- Per-card reads: raw and graded trend lists share one daily-history + cell read (`history_memo`); numbers unchanged
+  (equality test in `backend/tests/test_grading_plan_jobs.py`).
+- App: start (or rejoin the job id remembered per account + switch, in memory), poll every 2 s, show
+  "Checked X of Y cards" with the rotating lines and the partial plan under them; stop polling on unmount. Failed →
+  retry card. Job routes 404 → the old one-shot read; only that read's 404 hides the button.

@@ -1,6 +1,7 @@
 import { HttpSpotlightRepository } from '../../../../packages/api-client/src/spotlight/repository';
 import {
   parseCardGradingPlanPayload,
+  parseCollectionGradingPlanJobPayload,
   parseCollectionGradingPlanPayload,
 } from '../../../../packages/api-client/src/spotlight/grading-plan-wire';
 
@@ -187,5 +188,52 @@ describe('HttpSpotlightRepository grading plan routes', () => {
     expect(plan?.checkedCount).toBe(0);
     expect(fetchMock.mock.calls[0][0]).toBe('http://example.test/api/v1/collection/grading-plan');
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', body: '{}' });
+  });
+});
+
+describe('collection grading plan jobs', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('parses jobs defensively', () => {
+    expect(parseCollectionGradingPlanJobPayload(null)).toBeNull();
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'queued' })).toBeNull();
+    expect(parseCollectionGradingPlanJobPayload({ status: 'running' })).toBeNull();
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'running', checked: 900, total: '120', plan: 'x' }))
+      .toEqual({ jobId: 'j', status: 'running', checked: 120, total: 120, plan: null, error: null });
+    const done = parseCollectionGradingPlanJobPayload({
+      jobId: 'j', status: 'done', checked: 2, total: 2, plan: { checkedCount: 2, groups: { grade: [{ cardId: 'a' }] } },
+    });
+    expect(done?.plan?.checkedCount).toBe(2);
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'failed', error: 'Grading plan failed.' })?.error)
+      .toBe('Grading plan failed.');
+  });
+
+  it('starts with prefer, polls by id, and maps 404s to null', async () => {
+    const fetchMock = mockFetch(
+      jsonResponse(200, { jobId: 'abc/1', status: 'running', checked: 0, total: 10, plan: null }),
+      jsonResponse(200, { jobId: 'abc/1', status: 'done', checked: 10, total: 10, plan: { checkedCount: 8, groups: {} } }),
+      jsonResponse(404),
+      jsonResponse(404),
+    );
+    const repository = new HttpSpotlightRepository('http://example.test');
+    expect((await repository.startCollectionGradingPlanJob({ prefer: 'best' }))?.status).toBe('running');
+    expect((await repository.getCollectionGradingPlanJob('abc/1'))?.plan?.checkedCount).toBe(8);
+    expect(await repository.getCollectionGradingPlanJob('gone')).toBeNull();
+    expect(await repository.startCollectionGradingPlanJob()).toBeNull();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://example.test/api/v1/collection/grading-plan/jobs');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', body: '{"prefer":"best"}' });
+    expect(fetchMock.mock.calls[1][0]).toBe('http://example.test/api/v1/collection/grading-plan/jobs/abc%2F1');
+  });
+
+  it('reads 204 as a done job with no plan, and throws on an unusable or failed response', async () => {
+    mockFetch(jsonResponse(204), jsonResponse(200, { nope: true }), jsonResponse(500, { error: 'x' }));
+    const repository = new HttpSpotlightRepository('http://example.test');
+    expect(await repository.startCollectionGradingPlanJob()).toEqual({ jobId: '', status: 'done', checked: 0, total: 0, plan: null });
+    await expect(repository.getCollectionGradingPlanJob('j')).rejects.toBeTruthy();
+    await expect(repository.getCollectionGradingPlanJob('j')).rejects.toBeTruthy();
   });
 });

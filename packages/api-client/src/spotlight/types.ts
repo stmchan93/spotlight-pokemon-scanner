@@ -4058,6 +4058,20 @@ export type CollectionGradingPlan = {
   } | null;
 };
 
+export type CollectionGradingPlanJobStatus = 'running' | 'done' | 'failed';
+
+/** POST /api/v1/collection/grading-plan/jobs and GET …/jobs/{jobId}: a background plan run. */
+export type CollectionGradingPlanJob = {
+  jobId: string;
+  status: CollectionGradingPlanJobStatus;
+  /** Cards checked so far, of `total` (the owner's raw singles, most valuable first). */
+  checked: number;
+  total: number;
+  /** The partial plan while running, the final plan when done; null before the first chunk. */
+  plan: CollectionGradingPlan | null;
+  error?: string | null;
+};
+
 /*
   Natural-language search (POST /api/v1/assistant/search). `search` = the
   server turned the text into a filter and ran it; `question` = advice the chat

@@ -277,6 +277,16 @@ export function createTestSpotlightRepository(
         ? overrides.getCollectionGradingPlan(...args)
         : baseRepository.getCollectionGradingPlan(...args);
     },
+    startCollectionGradingPlanJob: (...args) => {
+      return overrides.startCollectionGradingPlanJob
+        ? overrides.startCollectionGradingPlanJob(...args)
+        : baseRepository.startCollectionGradingPlanJob(...args);
+    },
+    getCollectionGradingPlanJob: (...args) => {
+      return overrides.getCollectionGradingPlanJob
+        ? overrides.getCollectionGradingPlanJob(...args)
+        : baseRepository.getCollectionGradingPlanJob(...args);
+    },
     fetchMetaPulse: (...args) => {
       return overrides.fetchMetaPulse?.(...args)
         ?? baseRepository.fetchMetaPulse(...args);

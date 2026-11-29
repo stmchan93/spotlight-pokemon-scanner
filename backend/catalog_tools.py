@@ -8127,8 +8127,12 @@ def card_price_trend_list(
     variant: str | None = None,
     grader: str | None = None,
     days: int = 90,
+    history_memo: dict[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a CardPriceTrendList for a card from cached pricing rows.
+
+    ``history_memo`` (optional, caller-owned dict) shares the daily-history + cell
+    reads between calls for the same card (raw and graded read the same rows).
 
     Read-only: reads daily history (oldest->newest point series) plus the
     current snapshot (currentPrice / trendsPct) from SQLite. No provider fetch.
@@ -8152,6 +8156,20 @@ def card_price_trend_list(
 
     def _load_history(limit: int) -> tuple[list[Any], dict[str, list[Any]]]:
         """The NEWEST `limit` daily rows, served oldest->newest, plus their cells."""
+        memo_key = (card_id, provider, use_cells)
+        if history_memo is not None:
+            held = history_memo.get(memo_key)
+            if held is not None and held[0] >= limit:
+                # The newest `limit` of a longer newest-first load are its tail.
+                rows_held, cells_held = held[1][-limit:], held[2]
+                dates = {str(r["price_date"]) for r in rows_held}
+                return list(rows_held), {d: c for d, c in cells_held.items() if d in dates}
+        fetched_pair = _load_history_uncached(limit)
+        if history_memo is not None:
+            history_memo[memo_key] = (limit, fetched_pair[0], fetched_pair[1])
+        return fetched_pair
+
+    def _load_history_uncached(limit: int) -> tuple[list[Any], dict[str, list[Any]]]:
         columns = "price_date" if use_cells else "price_date, raw_contexts_json, graded_contexts_json"
         fetched = connection.execute(
             f"""

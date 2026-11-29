@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import {
   GRADING_ACTIONS,
   type CollectionGradingPlan,
+  type CollectionGradingPlanJob,
   type CollectionGradingPlanRow,
   type GradingAction,
   type GradingPrefer,
@@ -32,6 +33,11 @@ import {
   usd,
 } from '@/features/grading/grading-format';
 import { useGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
+import {
+  forgetGradingPlanJob,
+  rememberGradingPlanJob,
+  rememberedGradingPlanJob,
+} from '@/features/grading/grading-plan-jobs';
 import { useGradingPrefer } from '@/features/grading/grading-prefer-store';
 import type { GradingPlanSource } from '@/features/grading/screens/grading-card-screen';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -40,7 +46,7 @@ import { useAppServices } from '@/providers/app-providers';
 
 type GradingPlanScreenProps = {
   source: GradingPlanSource;
-  /** Raw cards the Collection holds, for the progress line (capped at 150 server-side). */
+  /** Raw cards the Collection holds, for the progress line (capped at 1,000 server-side). */
   rawCardCount?: number | null;
   onClose: () => void;
   onOpenCard: (row: CollectionGradingPlanRow) => void;
@@ -50,9 +56,18 @@ type State =
   | { kind: 'loading' }
   | { kind: 'error' }
   | { kind: 'unavailable' }
+  /** A background job: the partial plan grows as chunks finish. */
+  | { kind: 'running'; checked: number; total: number; plan: CollectionGradingPlan | null }
   | { kind: 'ready'; plan: CollectionGradingPlan };
 
-const PLAN_CARD_CAP = 150;
+const PLAN_CARD_CAP = 1000;
+export const JOB_POLL_MS = 2000;
+// Consecutive failed polls before the error card (one blip shouldn't end the wait).
+const JOB_POLL_MAX_FAILURES = 3;
+
+export function checkedLine(checked: number, total: number): string {
+  return `Checked ${checked.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} card${total === 1 ? '' : 's'}`;
+}
 
 const PREFER_ITEMS: readonly { label: string; value: GradingPrefer }[] = [
   { label: 'PSA only', value: 'psa' },
@@ -76,7 +91,7 @@ export function progressLines(rawCardCount: number | null | undefined): string[]
     progressLine(rawCardCount),
     'Comparing graded prices to raw…',
     'Adding grading fees and shipping…',
-    'Big collections can take up to a minute.',
+    'Big collections can take a few minutes.',
     "You can leave this page. Your plan will be ready when you're back.",
   ];
 }
@@ -149,11 +164,12 @@ function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () 
 
 export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }: GradingPlanScreenProps) {
   const theme = useSpotlightTheme();
-  const { spotlightRepository } = useAppServices();
+  const { spotlightRepository, sessionOwnerKey } = useAppServices();
   const { markUnsupported } = useGradingPlanAvailability();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [filter, setFilter] = useState<GradingAction>('grade');
   const requestRef = useRef(0);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [prefer, setPrefer, preferLoaded] = useGradingPrefer();
 
   const load = useCallback(() => {
@@ -162,42 +178,122 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       return;
     }
     const request = ++requestRef.current;
-    setState({ kind: 'loading' });
-    spotlightRepository
-      .getCollectionGradingPlan({ prefer })
-      .then((plan) => {
-        if (request !== requestRef.current) {
-          return;
-        }
-        if (!plan) {
-          markUnsupported();
-          setState({ kind: 'unavailable' });
-          return;
-        }
-        capturePostHogEvent(AnalyticsEvent.gradingPlanGenerated, {
-          checked_count: plan.checkedCount,
-          grade_count: planGradeCount(plan),
-          prefer,
-        });
-        setState({ kind: 'ready', plan });
-      })
-      .catch(() => {
-        if (request === requestRef.current) {
-          setState({ kind: 'error' });
-        }
+    const live = () => request === requestRef.current;
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+    }
+    const wait = (ms: number) => new Promise<void>((resolve) => {
+      pollTimerRef.current = setTimeout(resolve, ms);
+    });
+    const showPlan = (plan: CollectionGradingPlan) => {
+      capturePostHogEvent(AnalyticsEvent.gradingPlanGenerated, {
+        checked_count: plan.checkedCount,
+        grade_count: planGradeCount(plan),
+        prefer,
       });
-  }, [markUnsupported, prefer, preferLoaded, spotlightRepository]);
+      setState({ kind: 'ready', plan });
+    };
+    // Older backend without the job routes: the one-shot read; only its 404 hides the feature.
+    const legacy = async () => {
+      const plan = await spotlightRepository.getCollectionGradingPlan({ prefer });
+      if (!live()) {
+        return;
+      }
+      if (!plan) {
+        markUnsupported();
+        setState({ kind: 'unavailable' });
+        return;
+      }
+      showPlan(plan);
+    };
+    const start = () => spotlightRepository.startCollectionGradingPlanJob({ prefer });
+
+    const run = async () => {
+      // Rejoin a job this screen started earlier; an expired one (null) starts again.
+      const remembered = rememberedGradingPlanJob(sessionOwnerKey, prefer);
+      let job = remembered ? await spotlightRepository.getCollectionGradingPlanJob(remembered).catch(() => null) : null;
+      if (!live()) {
+        return;
+      }
+      if (!job) {
+        job = await start();
+        if (!live()) {
+          return;
+        }
+        if (!job) {
+          await legacy();
+          return;
+        }
+      }
+      let failures = 0;
+      for (;;) {
+        if (job.status === 'done') {
+          forgetGradingPlanJob(sessionOwnerKey, prefer);
+          if (job.plan) {
+            showPlan(job.plan);
+          } else {
+            setState({ kind: 'unavailable' });
+          }
+          return;
+        }
+        if (job.status === 'failed') {
+          forgetGradingPlanJob(sessionOwnerKey, prefer);
+          setState({ kind: 'error' });
+          return;
+        }
+        rememberGradingPlanJob(sessionOwnerKey, prefer, job.jobId);
+        setState({ kind: 'running', checked: job.checked, total: job.total, plan: job.plan });
+        await wait(JOB_POLL_MS);
+        if (!live()) {
+          return;
+        }
+        try {
+          // null = the job is gone (server restart / expired): start again (it rejoins or restarts).
+          const next: CollectionGradingPlanJob | null = (await spotlightRepository.getCollectionGradingPlanJob(job.jobId)) ?? (await start());
+          if (!live()) {
+            return;
+          }
+          if (!next) {
+            await legacy();
+            return;
+          }
+          job = next;
+          failures = 0;
+        } catch (error) {
+          failures += 1;
+          if (failures >= JOB_POLL_MAX_FAILURES) {
+            throw error;
+          }
+        }
+      }
+    };
+
+    setState({ kind: 'loading' });
+    run().catch(() => {
+      if (live()) {
+        setState({ kind: 'error' });
+      }
+    });
+  }, [markUnsupported, prefer, preferLoaded, sessionOwnerKey, spotlightRepository]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Leaving stops polling; the server keeps running the job.
+  useEffect(() => () => {
+    requestRef.current += 1;
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+    }
+  }, []);
 
   const sourceRef = useRef(source);
   useEffect(() => {
     capturePostHogEvent(AnalyticsEvent.gradingPlanOpened, { source: sourceRef.current });
   }, []);
 
-  const plan = state.kind === 'ready' ? state.plan : null;
+  const plan = state.kind === 'ready' || state.kind === 'running' ? state.plan : null;
   const chips = useMemo<FilterChipItem<GradingAction>[]>(() => {
     if (!plan) {
       return [];
@@ -231,8 +327,15 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           value={prefer}
         />
       ) : null}
-      {state.kind === 'loading' ? (
-        <GradingProgress rawCardCount={rawCardCount} />
+      {state.kind === 'loading' || state.kind === 'running' ? (
+        <View style={styles.progress}>
+          <GradingProgress rawCardCount={state.kind === 'running' && state.total > 0 ? state.total : rawCardCount} />
+          {state.kind === 'running' && state.total > 0 ? (
+            <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-checked">
+              {checkedLine(state.checked, state.total)}
+            </Text>
+          ) : null}
+        </View>
       ) : null}
       {state.kind === 'error' ? (
         <StateCard
@@ -288,6 +391,9 @@ const styles = StyleSheet.create({
   },
   headline: {
     gap: spacing.sm,
+  },
+  progress: {
+    gap: spacing.xxxs,
   },
   row: {
     alignItems: 'center',

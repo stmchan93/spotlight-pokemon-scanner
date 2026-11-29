@@ -6,6 +6,8 @@ import {
   type CardGradingPlanMarket,
   type CardGradingPlanOutcome,
   type CollectionGradingPlan,
+  type CollectionGradingPlanJob,
+  type CollectionGradingPlanJobStatus,
   type CollectionGradingPlanRow,
   type CollectionGradingPlanSummary,
   type GradingAction,
@@ -307,5 +309,30 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
         hopedGrade: str(suggestedRaw.hopedGrade),
       }
       : null,
+  };
+}
+
+const JOB_STATUSES: readonly CollectionGradingPlanJobStatus[] = ['running', 'done', 'failed'];
+
+/** A grading-plan job; null when unusable (no id or unknown status). */
+export function parseCollectionGradingPlanJobPayload(value: unknown): CollectionGradingPlanJob | null {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const raw = asRecord(value);
+  const jobId = str(raw.jobId);
+  const status = JOB_STATUSES.find((item) => item === raw.status);
+  if (!jobId || !status) {
+    return null;
+  }
+  const total = Math.max(0, Math.round(numOrNull(raw.total) ?? 0));
+  const checked = Math.min(total, Math.max(0, Math.round(numOrNull(raw.checked) ?? 0)));
+  return {
+    jobId,
+    status,
+    checked,
+    total,
+    plan: parseCollectionGradingPlanPayload(raw.plan),
+    error: str(raw.error),
   };
 }

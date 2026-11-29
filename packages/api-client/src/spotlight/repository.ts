@@ -70,6 +70,7 @@ import {
 } from './grading-plan-mock-data';
 import {
   parseCardGradingPlanPayload,
+  parseCollectionGradingPlanJobPayload,
   parseCollectionGradingPlanPayload,
 } from './grading-plan-wire';
 import {
@@ -236,6 +237,7 @@ import type {
   CardGradingPlan,
   CardGradingPlanQuery,
   CollectionGradingPlan,
+  CollectionGradingPlanJob,
   CollectionGradingPlanQuery,
   MarketAnalytics,
   MarketAnalyticsQuery,
@@ -688,6 +690,14 @@ export interface SpotlightRepository {
   getCardGradingPlan(query: CardGradingPlanQuery): Promise<CardGradingPlan | null>;
   getCollectionGradingPlan(query?: CollectionGradingPlanQuery): Promise<CollectionGradingPlan | null>;
   /*
+    Background plan run (big binders). start: starts or rejoins the owner's job;
+    NULL = the server predates the job routes (404, use getCollectionGradingPlan);
+    204 = a done job with no plan. get: NULL = unknown/expired job (start again).
+    Both THROW on other failures.
+  */
+  startCollectionGradingPlanJob(query?: CollectionGradingPlanQuery): Promise<CollectionGradingPlanJob | null>;
+  getCollectionGradingPlanJob(jobId: string): Promise<CollectionGradingPlanJob | null>;
+  /*
     Social feed "meta" blocks (docs/meta-feed-api-contracts-2026-09-23.md).
     Each resolves NULL when the server reports the feature disabled (404) so
     the block hides, and THROWS on any other transport/HTTP failure so callers
@@ -1057,6 +1067,14 @@ export function heavyReadRetryDelayMs(retryAfterMs?: number | null) {
 /** A 503 from a read that shed load — the UI's "busy, try again" state. */
 export function isServerBusyError(error: unknown) {
   return error instanceof SpotlightRepositoryRequestError && error.status === 503;
+}
+
+function requireGradingPlanJob(value: unknown): CollectionGradingPlanJob {
+  const job = parseCollectionGradingPlanJobPayload(value);
+  if (!job) {
+    throw new SpotlightRepositoryRequestError('The grading plan job response was unusable.', 'request_failed');
+  }
+  return job;
 }
 
 /** Resolve after `ms`, or immediately when `signal` aborts. */
@@ -4867,6 +4885,20 @@ export class MockSpotlightRepository implements SpotlightRepository {
         ? { ...plan.suggestedSubmission, cardIds: [...plan.suggestedSubmission.cardIds] }
         : null,
     };
+  }
+
+  async startCollectionGradingPlanJob(query: CollectionGradingPlanQuery = {}): Promise<CollectionGradingPlanJob | null> {
+    const plan = await this.getCollectionGradingPlan(query);
+    if (!plan) {
+      return null;
+    }
+    const total = plan.checkedCount;
+    return { jobId: `mock-grading-plan-${query.prefer ?? 'psa'}`, status: 'done', checked: total, total, plan };
+  }
+
+  async getCollectionGradingPlanJob(jobId: string): Promise<CollectionGradingPlanJob | null> {
+    const prefer = jobId === 'mock-grading-plan-best' ? 'best' : jobId === 'mock-grading-plan-psa' ? 'psa' : null;
+    return prefer ? this.startCollectionGradingPlanJob({ prefer }) : null;
   }
 
   // Meta feed blocks: fixed payloads shaped like the Social feed mockup,
@@ -10109,7 +10141,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(query.prefer ? { prefer: query.prefer } : {}),
       },
-      // Up to 150 cards and one model call.
+      // Older path (the app now runs the plan as a job); up to 1,000 cards and one model call.
       { allowNotFound: true, timeoutMs: 60000 },
     );
     if (response.kind === 'not_found') {
@@ -10119,6 +10151,44 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       throw response.error;
     }
     return parseCollectionGradingPlanPayload(response.data);
+  }
+
+  async startCollectionGradingPlanJob(query: CollectionGradingPlanQuery = {}): Promise<CollectionGradingPlanJob | null> {
+    // Start is idempotent (the server rejoins a running job), so a busy 503 is retried.
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/collection/grading-plan/jobs`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(query.prefer ? { prefer: query.prefer } : {}),
+      },
+      { allowNotFound: true, timeoutMs: 20000 },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    if (response.data == null) {
+      return { jobId: '', status: 'done', checked: 0, total: 0, plan: null };
+    }
+    return requireGradingPlanJob(response.data);
+  }
+
+  async getCollectionGradingPlanJob(jobId: string): Promise<CollectionGradingPlanJob | null> {
+    const response = await this.requestJson<unknown>(
+      `${this.baseUrl}/api/v1/collection/grading-plan/jobs/${encodeURIComponent(jobId)}`,
+      { method: 'GET' },
+      { allowNotFound: true, timeoutMs: 15000 },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    return requireGradingPlanJob(response.data);
   }
 
   // Meta feed reads. `allowNotFound` turns the flag-off 404 into a `null`

@@ -36,9 +36,10 @@ describe('plan helpers', () => {
     expect(rowNetLine(mockCollectionGradingPlan.groups.sell_raw[1])).toEqual({ text: '+$42 at a 10', positive: true });
   });
 
-  it('caps the progress count at 150', () => {
+  it('caps the progress count at 1000', () => {
     expect(progressLine(87)).toBe('Checking 87 cards · 5 graders…');
-    expect(progressLine(400)).toBe('Checking 150 cards · 5 graders…');
+    expect(progressLine(400)).toBe('Checking 400 cards · 5 graders…');
+    expect(progressLine(1400)).toBe('Checking 1000 cards · 5 graders…');
     expect(progressLine(null)).toBe('Checking your cards · 5 graders…');
   });
 });

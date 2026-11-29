@@ -217,6 +217,7 @@ import vendor_offers
 import watch_printings
 import grading_analysis
 import grading_plan
+import grading_plan_jobs
 import grading_submissions
 import collection_grading
 import meta_pulse
@@ -2727,6 +2728,7 @@ class SpotlightScanService:
         # "Should I grade this?" / "Plan my grading" (docs/grading-agent-plan-2026-11-29.md).
         self._grading_plan_cache = grading_analysis.GradingAnalysisCache()
         self._collection_grading_plan_cache = grading_analysis.GradingAnalysisCache(max_entries=500)
+        self._grading_plan_jobs = grading_plan_jobs.GradingPlanJobs(self, slot=_background_heavy_read_slot)
         # Payloads run up to ~1.3MB of JSON (several MB as Python objects), and a
         # miss reloads from the disk mirror, so keep the in-memory set small.
         self._dashboard_cache_max_entries = _env_int("SPOTLIGHT_DASHBOARD_CACHE_MAX", 64)
@@ -8528,6 +8530,7 @@ class SpotlightScanService:
         mode: str,
         variant: str | None = None,
         grader: str | None = None,
+        history_memo: dict[Any, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Per-condition (raw) / per-grade (graded) price-trend list for a card.
 
@@ -8543,6 +8546,7 @@ class SpotlightScanService:
             provider=pricing_provider(),
             variant=variant,
             grader=grader,
+            history_memo=history_memo,
         )
         converted = convert_price_trend_list_with_fx(self.connection, trend_list)
         # Raw rows only; graded rows are never touched by the main-lane rules.
@@ -8642,8 +8646,11 @@ class SpotlightScanService:
     ) -> tuple[float | None, dict[str, dict[str, float]], dict[str, dict[str, float | None]]]:
         """(raw NM USD, {grader: {grade: USD}}, {grader: {grade: 90d trend %}}) from the same
         card_price_trends rows the card page shows. SQLite only; half grades ignored."""
-        raw_trends = self.card_price_trends(card_id, mode="raw", variant=variant) or {}
-        graded_trends = self.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant) or {}
+        memo: dict[Any, Any] = {}  # raw + graded read the same history rows once
+        raw_trends = self.card_price_trends(card_id, mode="raw", variant=variant, history_memo=memo) or {}
+        graded_trends = self.card_price_trends(
+            card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant, history_memo=memo
+        ) or {}
         raw_price = self._usd_trend_price(raw_trends, DEFAULT_RAW_CONDITION)
         prices: dict[str, dict[str, float]] = {}
         trends: dict[str, dict[str, float | None]] = {}
@@ -8791,10 +8798,82 @@ class SpotlightScanService:
                 }
             )
 
+    def collection_grading_plan_context(self, owner_user_id: str, prefer: str) -> dict[str, Any]:
+        """Inputs of one collection plan run: fees, the owner's raw singles (most valuable
+        first, capped) and the day-cache key. Raises ``NoGradingData`` on an unusable fee file."""
+        fees = grading_analysis.load_all_fees()
+        singles = collection_grading.owned_raw_singles_by_value(
+            self.connection, owner_user_id, grading_plan.MAX_COLLECTION_CARDS
+        )
+        today = datetime.now(timezone.utc).date().isoformat()
+        try:
+            price_version = price_lows.price_lows_version_token(self.connection)
+        except Exception:  # noqa: BLE001 - bookkeeping must never break the read
+            price_version = None
+        fingerprint = grading_plan.collection_fingerprint(singles)
+        return {
+            "fees": fees,
+            "singles": singles,
+            "today": today,
+            "prefer": prefer,
+            "fingerprint": fingerprint,
+            "cacheKey": (owner_user_id, prefer, fingerprint, price_version, next(iter(fees.values())).as_of, today),
+        }
+
+    def cached_collection_grading_plan(self, context: dict[str, Any]) -> dict[str, Any] | None:
+        cached = self._collection_grading_plan_cache.get(context["cacheKey"])
+        return copy.deepcopy(cached) if cached is not None else None
+
+    def collection_grading_entries(
+        self, singles: list[tuple[str, str | None]], fees: dict[str, Any], prefer: str
+    ) -> list[tuple[dict[str, Any], str | None, dict[str, Any], dict[str, dict[str, float]]]]:
+        """Per-card evaluations for a slice of the owner's singles (cards without grading data dropped)."""
+        cards = cards_by_ids(self.connection, [card_id for card_id, _ in singles], include_source_payload=False)
+        entries = []
+        for card_id, variant in singles:
+            card = cards.get(card_id)
+            if card is None:
+                continue
+            # Sales are read lazily: only a best-mode near-tie looks them up.
+            sales_lookup = self._grading_sales_lookup(card, variant)
+            try:
+                raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
+                card_eval = grading_plan.evaluate_card(
+                    raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees,
+                    prefer=prefer,
+                    sales90d=lambda grader, lookup=sales_lookup: self._sales90d_total(lookup(grader)),
+                )
+            except grading_analysis.NoGradingData:
+                continue
+            entries.append((card, variant, card_eval, prices))
+        return entries
+
+    def finish_collection_grading_plan(
+        self, context: dict[str, Any], entries: list[Any]
+    ) -> dict[str, Any]:
+        """The one AI call (top rows' one-liners), then the payload goes into the day cache."""
+        payload, ai_rows = grading_plan.build_collection_plan(
+            entries, context["fees"], as_of=context["today"], prefer=context["prefer"]
+        )
+        lines = grading_plan.ai_collection_lines(ai_rows)
+        for index, row in enumerate(ai_rows):
+            line = lines.get(str(index + 1))
+            if line:
+                row["reason"] = line
+        ai_ok = bool(lines) or not ai_rows
+        if lines:
+            payload["reasonSource"] = "ai"
+        self._collection_grading_plan_cache.put(
+            context["cacheKey"], copy.deepcopy(payload),
+            ttl_seconds=None if ai_ok else grading_analysis.FALLBACK_CACHE_TTL_SECONDS,
+        )
+        return payload
+
     def collection_grading_plan(
         self, owner_user_id: str, *, with_ai: bool = True, prefer: str = grading_plan.DEFAULT_PREFER
     ) -> dict[str, Any]:
-        """"Plan my grading" over the owner's raw singles (most valuable first, capped).
+        """"Plan my grading" over the owner's raw singles (most valuable first, capped),
+        synchronously. The app runs it as a background job (``grading_plan_jobs``).
 
         Owner-scoped: reads only ``deck_entries`` of ``owner_user_id``; the cache key
         carries the owner, so one user's plan is never served to another. Raises
@@ -8806,66 +8885,29 @@ class SpotlightScanService:
         checked = 0
         prefer = grading_plan.normalize_prefer(prefer) or grading_plan.DEFAULT_PREFER
         try:
-            fees = grading_analysis.load_all_fees()
-            singles = collection_grading.owned_raw_singles_by_value(
-                self.connection, owner_user_id, grading_plan.MAX_COLLECTION_CARDS
-            )
-            today = datetime.now(timezone.utc).date().isoformat()
-            try:
-                price_version = price_lows.price_lows_version_token(self.connection)
-            except Exception:  # noqa: BLE001 - bookkeeping must never break the read
-                price_version = None
-            cache_key = (
-                owner_user_id,
-                prefer,
-                grading_plan.collection_fingerprint(singles),
-                price_version,
-                next(iter(fees.values())).as_of,
-                today,
-            )
-            cached = self._collection_grading_plan_cache.get(cache_key)
+            context = self.collection_grading_plan_context(owner_user_id, prefer)
+            cached = self.cached_collection_grading_plan(context)
             if cached is not None:
                 cache_hit = True
                 source = cached.get("reasonSource")
                 checked = int(cached.get("checkedCount") or 0)
-                return copy.deepcopy(cached)
-            cards = cards_by_ids(self.connection, [card_id for card_id, _ in singles], include_source_payload=False)
-            entries = []
-            for card_id, variant in singles:
-                card = cards.get(card_id)
-                if card is None:
-                    continue
-                # Sales are read lazily: only a best-mode near-tie looks them up.
-                sales_lookup = self._grading_sales_lookup(card, variant)
-                try:
-                    raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
-                    card_eval = grading_plan.evaluate_card(
-                        raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees,
-                        prefer=prefer,
-                        sales90d=lambda grader, lookup=sales_lookup: self._sales90d_total(lookup(grader)),
-                    )
-                except grading_analysis.NoGradingData:
-                    continue
-                entries.append((card, variant, card_eval, prices))
-            checked = len(entries)
-            payload, ai_rows = grading_plan.build_collection_plan(entries, fees, as_of=today, prefer=prefer)
+                return cached
             if not with_ai:
-                # The chat reads numbers only: rules lines, no AI call, not cached.
+                # The chat reads numbers only: rules lines, no AI call, not cached, and
+                # only the most valuable cards so a tool call stays quick.
+                entries = self.collection_grading_entries(
+                    context["singles"][: grading_plan.CHAT_MAX_COLLECTION_CARDS], context["fees"], prefer
+                )
+                checked = len(entries)
+                payload, _ = grading_plan.build_collection_plan(
+                    entries, context["fees"], as_of=context["today"], prefer=prefer
+                )
                 source = payload["reasonSource"]
                 return payload
-            lines = grading_plan.ai_collection_lines(ai_rows)
-            for index, row in enumerate(ai_rows):
-                line = lines.get(str(index + 1))
-                if line:
-                    row["reason"] = line
-            ai_ok = bool(lines) or not ai_rows
-            if lines:
-                payload["reasonSource"] = "ai"
+            entries = self.collection_grading_entries(context["singles"], context["fees"], prefer)
+            checked = len(entries)
+            payload = self.finish_collection_grading_plan(context, entries)
             source = payload["reasonSource"]
-            self._collection_grading_plan_cache.put(
-                cache_key, copy.deepcopy(payload),
-                ttl_seconds=None if ai_ok else grading_analysis.FALLBACK_CACHE_TTL_SECONDS,
-            )
             return payload
         except grading_analysis.NoGradingData:
             outcome = "no_content"
@@ -8886,6 +8928,22 @@ class SpotlightScanService:
                     "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
                 }
             )
+
+    def start_collection_grading_plan_job(self, owner_user_id: str, prefer: str) -> dict[str, Any]:
+        return self._grading_plan_jobs.start(owner_user_id, prefer)
+
+    def collection_grading_plan_job(self, owner_user_id: str, job_id: str) -> dict[str, Any] | None:
+        return self._grading_plan_jobs.get(owner_user_id, job_id)
+
+    def close_thread_connection(self) -> None:
+        """Close this thread's SQLite connection (background threads that are about to exit)."""
+        connection = getattr(self._thread_local, "connection", None)
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:  # noqa: BLE001
+                pass
+            del self._thread_local.connection
 
     @staticmethod
     def _usd_trend_price(trend_list: dict[str, Any], key: Any) -> float | None:
@@ -30648,6 +30706,19 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             self._write_json(HTTPStatus.OK, payload)
             return
 
+        if parsed.path.startswith("/api/v1/collection/grading-plan/jobs/"):
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            job_id = unquote(parsed.path.removeprefix("/api/v1/collection/grading-plan/jobs/").strip("/"))
+            with self.service.request_identity_context(identity):
+                job = self.service.collection_grading_plan_job(self.service._current_owner_user_id(), job_id)
+            if job is None:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "Grading plan job not found"})
+                return
+            self._write_json(HTTPStatus.OK, job)
+            return
+
         if parsed.path.startswith("/api/v1/cards/") and parsed.path.endswith("/grading-plan"):
             card_id = unquote(parsed.path.removeprefix("/api/v1/cards/").removesuffix("/grading-plan").rstrip("/"))
             if not card_id:
@@ -30927,6 +30998,42 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if grading_submissions.handle_http(self, "POST", parsed):
+            return
+
+        if parsed.path == "/api/v1/collection/grading-plan/jobs":
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            body = self._read_json_body()  # `{ "prefer"? }`
+            if body is None:
+                self._write_json(
+                    getattr(self, "_json_body_error_status", None) or HTTPStatus.BAD_REQUEST,
+                    {"error": getattr(self, "_json_body_error_message", None) or "Invalid JSON body"},
+                )
+                return
+            prefer = grading_plan.normalize_prefer(body.get("prefer") if isinstance(body, dict) else None)
+            if prefer is None:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "prefer must be psa or best"})
+                return
+            try:
+                with self.service.request_identity_context(identity):
+                    job = self.service.start_collection_grading_plan_job(
+                        self.service._current_owner_user_id(), prefer
+                    )
+            except grading_analysis.NoGradingData:
+                self._write_no_content()
+                return
+            except grading_plan_jobs.JobsBusy:
+                self._write_json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "The server is busy right now. Please try again.", "errorType": "ServerBusy", "retryable": True},
+                )
+                return
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": grading_plan_jobs.FAILED_MESSAGE})
+                return
+            self._write_json(HTTPStatus.OK, job)
             return
 
         if parsed.path == "/api/v1/collection/grading-plan":
