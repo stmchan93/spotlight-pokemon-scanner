@@ -13,6 +13,11 @@ export type CheckboxProps = {
    * white ring plus a soft halo keep it legible on any art.
    */
   tone?: 'plain' | 'overlay';
+  /**
+   * Checked fill: `brand` (default) is the primary purple; `dark` is gray-900,
+   * the filter sheet's checklists (Figma 6808:13374).
+   */
+  variant?: 'brand' | 'dark';
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
   /** Root id; the check glyph is `${testID}-check`. */
@@ -28,14 +33,16 @@ export function Checkbox({
   checked,
   size = 20,
   tone = 'plain',
+  variant = 'brand',
   accessibilityLabel,
   style,
   testID,
 }: CheckboxProps) {
   const theme = useSpotlightTheme();
   const overlay = tone === 'overlay';
-  const fill = checked ? theme.colors.brandStrong : theme.colors.gray0;
-  const borderColor = overlay ? theme.colors.gray0 : checked ? theme.colors.brandStrong : theme.colors.gray300;
+  const checkedFill = variant === 'dark' ? theme.colors.gray900 : theme.colors.brandStrong;
+  const fill = checked ? checkedFill : theme.colors.gray0;
+  const borderColor = overlay ? theme.colors.gray0 : checked ? checkedFill : theme.colors.gray300;
   const glyph = Math.round(size * 0.7);
 
   return (

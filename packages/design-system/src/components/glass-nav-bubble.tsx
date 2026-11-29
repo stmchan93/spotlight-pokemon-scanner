@@ -58,6 +58,18 @@ export const glassNavBubbleGlyphStrokeWidth = 2;
  */
 export type GlassNavBubbleSurface = 'onLight' | 'onDark';
 
+export type FrostTone = 'white' | 'onLight';
+
+/**
+ * Tint, fallback fill and lift for a `material="frost"` surface. 'onLight' has
+ * no drop shadow: on a white header it smudged a gray band onto the tab rail.
+ */
+export function frostStyle(theme: ReturnType<typeof useSpotlightTheme>, tone: FrostTone) {
+  return tone === 'onLight'
+    ? { tint: theme.colors.frostTintOnLight, fallback: theme.colors.gray50, shadow: null }
+    : { tint: theme.colors.frostTint, fallback: theme.colors.gray0, shadow: theme.shadows.glassPill };
+}
+
 export type GlassNavBubbleProps = {
   accessibilityLabel: string;
   children: ReactNode;
@@ -72,6 +84,8 @@ export type GlassNavBubbleProps = {
    * gray0 on fallback targets. 'solid' paints opaque gray0 everywhere.
    */
   material?: 'glass' | 'solid' | 'frost';
+  /** 'onLight' = frost on a white header: light-gray tint, softer lift. */
+  frostTone?: FrostTone;
   /**
    * Positioning is owned by the consumer (typically absolute, pinned to a
    * corner). The primitive only renders the circular shell + its content.
@@ -119,6 +133,7 @@ export function GlassNavBubble({
   size = 'medium',
   surface = 'onLight',
   material = 'glass',
+  frostTone = 'white',
   style,
   testID,
 }: GlassNavBubbleProps) {
@@ -127,6 +142,7 @@ export function GlassNavBubble({
   const radius = diameter / 2;
   const onDark = surface === 'onDark';
   const hasGlass = isLiquidGlassAvailable();
+  const frost = frostStyle(theme, frostTone);
 
   // Only applied when the real material is absent — on glass, a hairline ring or
   // an opaque fill would fight the material's own edge and refraction.
@@ -146,7 +162,7 @@ export function GlassNavBubble({
         { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter },
         hasGlass ? null : fallbackShell,
         // Frost keeps its lift on real glass too (Figma 6502:7672: 0 8 40, 15%).
-        hasGlass && material === 'frost' ? theme.shadows.glassPill : null,
+        hasGlass && material === 'frost' ? frost.shadow : null,
         { opacity: disabled ? 0.45 : pressed ? 0.84 : 1 },
         style,
       ]}
@@ -180,14 +196,14 @@ export function GlassNavBubble({
         </View>
       ) : material === 'frost' ? (
         <GlassSurface
-          fallbackColor={theme.colors.gray0}
+          fallbackColor={frost.fallback}
           glassColorScheme="light"
           glassEffectStyle="regular"
-          glassTintColor={theme.colors.frostTint}
+          glassTintColor={frost.tint}
           interactive
           style={[
             styles.glass,
-            hasGlass ? null : theme.shadows.glassPill,
+            hasGlass ? null : frost.shadow,
             { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter },
           ]}
         >

@@ -92,7 +92,7 @@ const NEWS_PAGE_SIZE = 20;
 const MAX_ADVANCE_ROUNDS = 4;
 
 /**
- * Social's tabs (Figma 6769:6887): FOR YOU (posts + news), NEWS (news alone),
+ * Social's tabs (Figma 6769:6887): FOR YOU (people's posts), NEWS (news alone),
  * POST (the viewer's own posts and reposts — the old YOUR POSTS page, so its
  * `yourPosts` deep-link value stays), EVENTS.
  */
@@ -190,11 +190,9 @@ async function readFeed(source: FeedSource, showId: string | null, before?: stri
  * Social (Figma 6769:6687): a floating bar ("+", wordmark, bell) over four
  * tabs.
  *
- * FOR YOU — posts and news articles in ONE timeline by publish time, newest
- * first. Posts (with reposts) come from `fetchGlobalFeedItems`, news from the
- * backend's news feed; each pages on its own cursor and `for-you-feed.ts`
- * merges them without ever splicing a row above one already shown. During a
- * show, chips swap FOR YOU's posts for the Following or show feed (posts only).
+ * FOR YOU — people's posts (with reposts) from `fetchGlobalFeedItems`, newest
+ * first; no news (that's the NEWS tab). During a show, chips swap them for the
+ * Following or show feed.
  *
  * NEWS — the news lane alone (`NewsPage`).
  *
@@ -251,9 +249,9 @@ export function FeedScreen({
   const [selectedSource, setSelectedSource] = useState<FeedSource>('forYou');
   const source: FeedSource = feedShow ? selectedSource : 'forYou';
   const showId = source === 'show' ? (feedShow?.id ?? null) : null;
-  // News rides along only on FOR YOU proper; the Following / show chips are
-  // people's posts.
-  const includeNews = source === 'forYou';
+  // FOR YOU is people's posts only; news lives on its own NEWS tab (owner,
+  // 2026-11-28). The merge path stays for a future mixed source.
+  const includeNews = false;
   // The reads below are stable callbacks; they read the current source here.
   const readPostsRef = useRef((before?: string) => readFeed(source, showId, before));
   readPostsRef.current = (before?: string) => readFeed(source, showId, before);

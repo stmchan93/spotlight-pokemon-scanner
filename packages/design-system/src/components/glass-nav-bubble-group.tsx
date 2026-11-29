@@ -8,7 +8,7 @@ import {
   glassButtonGroupHeight,
   glassButtonGroupPaddingHorizontal,
 } from './glass-button-group';
-import type { GlassNavBubbleSurface } from './glass-nav-bubble';
+import { frostStyle, type FrostTone, type GlassNavBubbleSurface } from './glass-nav-bubble';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
 
 /**
@@ -115,6 +115,8 @@ export type GlassNavBubbleGroupProps = {
   surface?: GlassNavBubbleSurface;
   /** 'solid' = opaque gray0 capsule instead of Liquid Glass (see GlassNavBubble). */
   material?: 'glass' | 'solid' | 'frost';
+  /** Same as `GlassNavBubble`'s: 'onLight' = light-gray frost on a white header. */
+  frostTone?: FrostTone;
   /** Positioning/layout is the consumer's; the primitive only draws the shell. */
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -155,12 +157,14 @@ export function GlassNavBubbleGroup({
   size = 'compact',
   surface = 'onLight',
   material = 'glass',
+  frostTone = 'white',
   style,
   testID,
 }: GlassNavBubbleGroupProps) {
   const theme = useSpotlightTheme();
   const onDark = surface === 'onDark';
   const hasGlass = isLiquidGlassAvailable();
+  const frost = frostStyle(theme, frostTone);
   const metrics = glassNavBubbleGroupSizes[size];
   const radius = metrics.height / 2;
   const lastIndex = items.length - 1;
@@ -187,17 +191,17 @@ export function GlassNavBubbleGroup({
         },
         hasGlass ? null : fallbackShell,
         // Frost keeps its lift on real glass too (Figma 6502:7681: 0 8 40, 15%).
-        hasGlass && material === 'frost' ? theme.shadows.glassPill : null,
+        hasGlass && material === 'frost' ? frost.shadow : null,
         style,
       ]}
       testID={testID}
     >
       <GlassSurface
-        fallbackColor={material === 'glass' ? (onDark ? 'transparent' : theme.colors.glassFallback) : theme.colors.gray0}
+        fallbackColor={material === 'glass' ? (onDark ? 'transparent' : theme.colors.glassFallback) : material === 'frost' ? frost.fallback : theme.colors.gray0}
         forceFallback={material === 'solid'}
         glassColorScheme={material === 'frost' ? 'light' : onDark ? 'dark' : 'auto'}
         glassEffectStyle="regular"
-        glassTintColor={material === 'frost' ? theme.colors.frostTint : undefined}
+        glassTintColor={material === 'frost' ? frost.tint : undefined}
         // 'frost' pins light + white tint: see GlassNavBubble.
         pointerEvents="none"
         style={[styles.glass, { borderCurve: 'continuous', borderRadius: radius }]}

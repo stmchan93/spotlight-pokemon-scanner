@@ -387,3 +387,82 @@ def search_sealed_products(
     ids = [str(row[0]) for row in rows]
     by_id = cards_by_ids(connection, ids)
     return [by_id[card_id] for card_id in ids if card_id in by_id]
+
+
+_SEALED_PRICE_COLUMNS = (
+    "card_id, main_raw_market_price, main_raw_low_price, main_raw_mid_price, main_raw_high_price, "
+    "main_raw_direct_low_price, main_raw_variant, main_raw_updated_at"
+)
+
+
+def sealed_market_prices_usd(connection: sqlite3.Connection, card_ids: list[str]) -> dict[str, float]:
+    """USD market price per sealed product: the TCGCSV main lane, gated exactly
+    like the tile's pricing summary (flag + freshness). Absent = unpriced."""
+    from catalog_tools import _table_exists, resolve_main_raw_summary_from_row
+
+    prices: dict[str, float] = {}
+    if not card_ids or not _table_exists(connection, "card_price_snapshots"):
+        return prices
+    for start in range(0, len(card_ids), 500):
+        chunk = card_ids[start : start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        for row in connection.execute(
+            f"SELECT {_SEALED_PRICE_COLUMNS} FROM card_price_snapshots WHERE card_id IN ({placeholders})",
+            chunk,
+        ):
+            summary = resolve_main_raw_summary_from_row(row)
+            market = summary.get("market") if summary else None
+            if isinstance(market, (int, float)) and not isinstance(market, bool) and market > 0:
+                prices[str(row["card_id"])] = float(market)
+    return prices
+
+
+def search_sealed_products_filtered(
+    connection: sqlite3.Connection,
+    query: str,
+    *,
+    games: tuple[str, ...] | None,
+    price_min: float | None,
+    price_max: float | None,
+    sort: str,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """`search_sealed_products` with a market-price range and sort
+    (price_asc / price_desc / newest; anything else keeps its order). The
+    sealed catalog is small (~7k rows), so the whole match set is priced and
+    ordered in Python. Returns (page cards, {card_id: USD market})."""
+    tokens = [token for token in re.split(r"\s+", str(query or "").strip().lower()) if token]
+    where = ["supertype = ?"]
+    params: list[Any] = [SEALED_SUPERTYPE]
+    if games is not None:
+        where.append(f"+game IN ({','.join('?' for _ in games)})")
+        params.extend(games)
+    for token in tokens:
+        where.append("(LOWER(name) LIKE ? OR LOWER(set_name) LIKE ?)")
+        params.extend([f"%{token}%", f"%{token}%"])
+    ids = [
+        str(row[0])
+        for row in connection.execute(
+            f"SELECT id FROM cards WHERE {' AND '.join(where)} "
+            "ORDER BY set_release_date DESC, name ASC, id ASC",
+            params,
+        )
+    ]
+    prices = sealed_market_prices_usd(connection, ids)
+    if price_min is not None or price_max is not None:
+        ids = [
+            card_id for card_id in ids
+            if card_id in prices
+            and (price_min is None or prices[card_id] >= price_min - 1e-9)
+            and (price_max is None or prices[card_id] <= price_max + 1e-9)
+        ]
+    order = {card_id: index for index, card_id in enumerate(ids)}
+    if sort == "price_asc":
+        ids.sort(key=lambda card_id: (card_id not in prices, prices.get(card_id, 0.0), order[card_id]))
+    elif sort == "price_desc":
+        ids.sort(key=lambda card_id: (card_id not in prices, -prices.get(card_id, 0.0), order[card_id]))
+    # newest / relevance: the base order already is release date desc, name, id.
+    page_ids = ids[max(0, int(offset)) : max(0, int(offset)) + max(1, min(int(limit), 101))]
+    by_id = cards_by_ids(connection, page_ids)
+    return [by_id[card_id] for card_id in page_ids if card_id in by_id], prices

@@ -3,7 +3,7 @@ import { FlatList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { InventoryCardEntry } from '@spotlight/api-client';
-import { StateCard, layout, spacing } from '@spotlight/design-system';
+import { StateCard, cardGrid, layout, spacing } from '@spotlight/design-system';
 
 import type { UserProfile } from '@/features/auth/auth-models';
 import { PersonSearchCard } from '@/features/profile/components/person-search-card';
@@ -154,8 +154,8 @@ export function PeopleSearchResults({
   return (
     <FlatList
       {...scrollProps}
-      // Figma 6725:9509: the first person sits 4 under the white search header.
-      contentContainerStyle={{ paddingBottom: (bottomInset ?? insets.bottom) + spacing.lg, paddingTop: spacing.xxxs }}
+      // Figma 6813:13917: the first person sits right under the tabs, 4 apart on gray-50.
+      contentContainerStyle={{ paddingBottom: (bottomInset ?? insets.bottom) + spacing.lg }}
       data={list}
       ItemSeparatorComponent={Separator}
       keyboardShouldPersistTaps="handled"
@@ -163,7 +163,7 @@ export function PeopleSearchResults({
       ListEmptyComponent={<View style={styles.emptyWrap}>{emptyState()}</View>}
       renderItem={renderItem}
       showsVerticalScrollIndicator={false}
-      style={styles.list}
+      style={[styles.list, list.length > 0 ? styles.listFilled : null]}
       testID={testID}
     />
   );
@@ -180,6 +180,9 @@ const styles = StyleSheet.create({
   },
   list: {
     flex: 1,
+  },
+  listFilled: {
+    backgroundColor: cardGrid.background,
   },
   separator: {
     height: spacing.xxxs,

@@ -2,22 +2,20 @@ import { fireEvent, screen } from '@testing-library/react-native';
 
 import type { CardGame } from '@spotlight/api-client';
 
-import {
-  CatalogSearchFilterSheet,
-  type SearchFilters,
-} from '@/features/catalog/components/catalog-search-filter-sheet';
+import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
+import { DEFAULT_SEARCH_FILTERS, type SearchFilters } from '@/features/catalog/search-filters';
 
 import { renderWithProviders } from '../test-utils';
 
 const GAMES: readonly CardGame[] = ['pokemon', 'onepiece', 'lorcana'];
-const DEFAULT_FILTERS: SearchFilters = { game: 'all', rarity: null };
+const ID = 'search-filter-sheet';
 
 function renderSheet(props: Partial<React.ComponentProps<typeof CatalogSearchFilterSheet>> = {}) {
   const onApply = jest.fn();
   const onClose = jest.fn();
   const element = (overrides: Partial<React.ComponentProps<typeof CatalogSearchFilterSheet>> = {}) => (
     <CatalogSearchFilterSheet
-      active={DEFAULT_FILTERS}
+      active={DEFAULT_SEARCH_FILTERS}
       games={GAMES}
       onApply={onApply}
       onClose={onClose}
@@ -31,73 +29,153 @@ function renderSheet(props: Partial<React.ComponentProps<typeof CatalogSearchFil
 }
 
 const isSelected = (testID: string) => screen.getByTestId(testID).props.accessibilityState?.selected === true;
+const isChecked = (testID: string) => screen.getByTestId(testID).props.accessibilityState?.checked === true;
+const isDisabled = (testID: string) => screen.getByTestId(testID).props.accessibilityState?.disabled === true;
+const press = (suffix: string) => fireEvent.press(screen.getByTestId(`${ID}-${suffix}`));
 
 describe('CatalogSearchFilterSheet', () => {
-  it('shows All plus each game, with All selected by default', () => {
+  it('shows CANCEL · FILTER · RESET, SORT BY, CATEGORY with the rarity row, CONDITION and PRICE', () => {
     renderSheet();
-    expect(screen.getByText('GAME')).toBeTruthy();
-    for (const option of ['all', ...GAMES]) {
-      expect(screen.getByTestId(`search-filter-sheet-game-${option}`)).toBeTruthy();
+    for (const label of ['CANCEL', 'FILTER', 'RESET', 'SORT BY', 'CATEGORY', 'CONDITION', 'PRICE', 'CONFIRM']) {
+      expect(screen.getByText(label)).toBeTruthy();
     }
-    expect(isSelected('search-filter-sheet-game-all')).toBe(true);
+    for (const sort of ['price_asc', 'price_desc', 'trending', 'newest']) {
+      expect(isSelected(`${ID}-sort-${sort}`)).toBe(false);
+    }
     for (const game of GAMES) {
-      expect(isSelected(`search-filter-sheet-game-${game}`)).toBe(false);
+      expect(screen.getByTestId(`${ID}-game-${game}`)).toBeTruthy();
     }
+    // Owner: rarity stays, as a second CATEGORY row.
+    expect(screen.getByTestId(`${ID}-rarity-chip-sir`)).toBeTruthy();
+    expect(screen.queryByText(/sealed/i)).toBeNull();
+    expect(isSelected(`${ID}-condition-all`)).toBe(true);
+    // Nothing changed yet: CONFIRM is off.
+    expect(isDisabled(`${ID}-confirm`)).toBe(true);
   });
 
-  it('APPLY sends the picked game with the unchanged rarity', () => {
-    const { onApply } = renderSheet({ active: { game: 'all', rarity: 'sir' } });
-    fireEvent.press(screen.getByTestId('search-filter-sheet-game-onepiece'));
-    expect(isSelected('search-filter-sheet-game-onepiece')).toBe(true);
-    expect(isSelected('search-filter-sheet-game-all')).toBe(false);
+  it('CONFIRM applies the draft: single-select sort, multi-select games, rarity and a price range', () => {
+    const { onApply } = renderSheet();
+    press('sort-price_asc');
+    press('sort-trending');
+    expect(isSelected(`${ID}-sort-price_asc`)).toBe(false);
+    expect(isSelected(`${ID}-sort-trending`)).toBe(true);
+    press('game-pokemon');
+    press('game-onepiece');
+    press('rarity-chip-secret');
+    fireEvent.changeText(screen.getByTestId(`${ID}-price-min`), '$10');
+    fireEvent.changeText(screen.getByTestId(`${ID}-price-max`), '1,255');
+    expect(screen.getByTestId(`${ID}-price-min`).props.value).toBe('$10');
     expect(onApply).not.toHaveBeenCalled();
 
-    fireEvent.press(screen.getByTestId('search-filter-sheet-apply'));
-    expect(onApply).toHaveBeenCalledTimes(1);
-    expect(onApply).toHaveBeenCalledWith({ game: 'onepiece', rarity: 'sir' });
+    press('confirm');
+    expect(onApply).toHaveBeenCalledWith({
+      ...DEFAULT_SEARCH_FILTERS,
+      games: ['pokemon', 'onepiece'],
+      priceMax: 1255,
+      priceMin: 10,
+      rarity: 'secret',
+      sort: 'trending',
+    });
   });
 
-  it('toggling a rarity chip twice clears it', () => {
+  it('UNGRADED lists the conditions; SELECT ALL checks every one', () => {
     const { onApply } = renderSheet();
-    const chip = 'search-filter-sheet-rarity-chip-secret';
-    fireEvent.press(screen.getByTestId(chip));
-    expect(isSelected(chip)).toBe(true);
-    fireEvent.press(screen.getByTestId(chip));
-    expect(isSelected(chip)).toBe(false);
+    expect(screen.queryByTestId(`${ID}-conditions`)).toBeNull();
+    press('condition-ungraded');
+    for (const label of ['SELECT ALL', 'NEAR MINT', 'LIGHTLY PLAYED', 'MODERATELY PLAYED', 'HEAVILY PLAYED', 'DAMAGED']) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    press('condition-NM');
+    press('condition-LP');
+    expect(isChecked(`${ID}-condition-NM`)).toBe(true);
+    expect(isChecked(`${ID}-condition-select-all`)).toBe(false);
+    press('condition-select-all');
+    for (const code of ['NM', 'LP', 'MP', 'HP', 'DMG']) {
+      expect(isChecked(`${ID}-condition-${code}`)).toBe(true);
+    }
+    press('condition-select-all');
+    expect(isChecked(`${ID}-condition-NM`)).toBe(false);
 
-    fireEvent.press(screen.getByTestId('search-filter-sheet-apply'));
-    expect(onApply).toHaveBeenCalledWith({ game: 'all', rarity: null });
+    press('condition-MP');
+    press('confirm');
+    expect(onApply).toHaveBeenCalledWith({ ...DEFAULT_SEARCH_FILTERS, condition: 'ungraded', conditions: ['MP'] });
   });
 
-  it('CANCEL discards the draft; reopening shows the committed values', () => {
-    const active: SearchFilters = { game: 'pokemon', rarity: 'shiny' };
+  it('GRADED lists PSA, CGC and BGS (no TAG); checking a grader reveals its grade chips', () => {
+    const { onApply } = renderSheet();
+    press('condition-graded');
+    expect(screen.getByText('PSA')).toBeTruthy();
+    expect(screen.getByText('CGC')).toBeTruthy();
+    expect(screen.getByText('BGS')).toBeTruthy();
+    expect(screen.queryByText('TAG')).toBeNull();
+    expect(screen.queryByTestId(`${ID}-grades-PSA`)).toBeNull();
+
+    press('grader-PSA');
+    expect(isChecked(`${ID}-grader-PSA`)).toBe(true);
+    for (const grade of ['10', '9.5', '9', '8.5', '8', '7-']) {
+      expect(screen.getByTestId(`${ID}-grade-PSA-${grade}`)).toBeTruthy();
+    }
+    expect(screen.getByText('≤7')).toBeTruthy();
+    expect(screen.queryByTestId(`${ID}-grades-CGC`)).toBeNull();
+    press('grade-PSA-10');
+    press('grade-PSA-9.5');
+    expect(isSelected(`${ID}-grade-PSA-10`)).toBe(true);
+
+    // Unchecking hides the chips; SELECT ALL checks all three graders.
+    press('grader-PSA');
+    expect(screen.queryByTestId(`${ID}-grades-PSA`)).toBeNull();
+    press('grader-select-all');
+    for (const grader of ['PSA', 'CGC', 'BGS']) {
+      expect(isChecked(`${ID}-grader-${grader}`)).toBe(true);
+    }
+    press('grader-select-all');
+    press('grader-PSA');
+    press('grade-PSA-10');
+    press('grade-PSA-9.5');
+
+    press('confirm');
+    expect(onApply).toHaveBeenCalledWith({ ...DEFAULT_SEARCH_FILTERS, condition: 'graded', grades: { PSA: ['10', '9.5'] } });
+  });
+
+  it('CANCEL discards the draft; reopening shows the applied values', () => {
+    const active: SearchFilters = { ...DEFAULT_SEARCH_FILTERS, games: ['pokemon'], rarity: 'shiny', sort: 'newest' };
     const { onApply, onClose, rerender, element } = renderSheet({ active });
 
-    fireEvent.press(screen.getByTestId('search-filter-sheet-game-lorcana'));
-    fireEvent.press(screen.getByTestId('search-filter-sheet-rarity-chip-sir'));
-    expect(isSelected('search-filter-sheet-game-lorcana')).toBe(true);
-
-    fireEvent.press(screen.getByTestId('search-filter-sheet-cancel'));
+    press('game-lorcana');
+    press('rarity-chip-sir');
+    press('condition-graded');
+    press('cancel');
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onApply).not.toHaveBeenCalled();
 
-    // The parent closes then reopens the sheet with the same committed filters.
     rerender(element({ visible: false }));
     rerender(element({ visible: true }));
-
-    expect(isSelected('search-filter-sheet-game-pokemon')).toBe(true);
-    expect(isSelected('search-filter-sheet-game-lorcana')).toBe(false);
-    expect(isSelected('search-filter-sheet-rarity-chip-shiny')).toBe(true);
-    expect(isSelected('search-filter-sheet-rarity-chip-sir')).toBe(false);
-
-    fireEvent.press(screen.getByTestId('search-filter-sheet-apply'));
-    expect(onApply).toHaveBeenCalledWith(active);
+    expect(isSelected(`${ID}-game-pokemon`)).toBe(true);
+    expect(isSelected(`${ID}-game-lorcana`)).toBe(false);
+    expect(isSelected(`${ID}-rarity-chip-shiny`)).toBe(true);
+    expect(isSelected(`${ID}-sort-newest`)).toBe(true);
+    expect(isSelected(`${ID}-condition-all`)).toBe(true);
+    expect(isDisabled(`${ID}-confirm`)).toBe(true);
   });
 
-  it('has no Sealed chip', () => {
-    renderSheet();
-    expect(screen.queryByTestId('search-filter-sheet-sealed-chip')).toBeNull();
-    expect(screen.queryByText(/sealed/i)).toBeNull();
-    expect(screen.getByTestId('search-filter-sheet-rarity-chip-sir')).toBeTruthy();
+  it('RESET clears the draft; CONFIRM then applies no filters', () => {
+    const active: SearchFilters = {
+      ...DEFAULT_SEARCH_FILTERS,
+      condition: 'graded',
+      games: ['onepiece'],
+      grades: { PSA: ['10'] },
+      priceMin: 5,
+      sort: 'price_asc',
+    };
+    const { onApply } = renderSheet({ active });
+    expect(screen.getByTestId(`${ID}-price-min`).props.value).toBe('$5');
+    press('reset');
+    expect(isSelected(`${ID}-sort-price_asc`)).toBe(false);
+    expect(isSelected(`${ID}-game-onepiece`)).toBe(false);
+    expect(isSelected(`${ID}-condition-all`)).toBe(true);
+    expect(screen.getByTestId(`${ID}-price-min`).props.value).toBe('');
+    expect(onApply).not.toHaveBeenCalled();
+    press('confirm');
+    expect(onApply).toHaveBeenCalledWith(DEFAULT_SEARCH_FILTERS);
   });
 });

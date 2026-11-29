@@ -78,7 +78,7 @@ export const PersonSearchCard = memo(function PersonSearchCard({
             <View style={styles.nameRow}>
               <Text
                 numberOfLines={1}
-                style={[theme.typography.bodyMedium, styles.name, { color: theme.colors.gray900 }]}
+                style={[theme.typography.postBody, styles.name, { color: theme.colors.gray900 }]}
                 testID={`${testID}-name`}
               >
                 {getProfileDisplayName(profile)}
@@ -111,8 +111,8 @@ export const PersonSearchCard = memo(function PersonSearchCard({
 
       {holdings?.status === 'loading' ? (
         <View style={styles.railSkeleton} testID={`${testID}-holdings-loading`}>
-          <SkeletonBlock height={SKELETON_TILE_HEIGHT} radius={radii.xs} width={HOLDING_TILE_WIDTH} />
-          <SkeletonBlock height={SKELETON_TILE_HEIGHT} radius={radii.xs} width={HOLDING_TILE_WIDTH} />
+          <SkeletonBlock height={SKELETON_TILE_HEIGHT} radius={radii.sm} width={HOLDING_TILE_WIDTH} />
+          <SkeletonBlock height={SKELETON_TILE_HEIGHT} radius={radii.sm} width={HOLDING_TILE_WIDTH} />
         </View>
       ) : entries.length > 0 ? (
         <ScrollView
@@ -128,6 +128,7 @@ export const PersonSearchCard = memo(function PersonSearchCard({
             return (
               <View key={entry.id} style={[styles.tile, { backgroundColor: theme.colors.gray50 }]}>
                 <InventoryCardTile
+                  artAspect="grid"
                   bordered={false}
                   cardNumber={entry.cardNumber ?? null}
                   conditionLabel={kind === 'raw' ? entry.conditionLabel ?? null : null}
@@ -141,6 +142,7 @@ export const PersonSearchCard = memo(function PersonSearchCard({
                   onPress={() => onPressHolding(profile, entry)}
                   priceLabel={formatOptionalCurrency(entry.marketPrice, 'USD')}
                   quantity={entry.quantity}
+                  quantityIcon="leading"
                   setName={entry.setName ?? ''}
                   showFavorite={false}
                   testID={`${testID}-holding-${entry.id}`}
@@ -202,10 +204,10 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: spacing.sm,
   },
-  // Figma 6642:15541: gray-50 tile, radius 4, no border (the tile draws its own 16 padding).
+  // Figma 6813:13939: gray-50 tile, radius 8, no border (the tile draws its own 16 padding).
   tile: {
     borderCurve: 'continuous',
-    borderRadius: radii.xs,
+    borderRadius: radii.sm,
     overflow: 'hidden',
     width: HOLDING_TILE_WIDTH,
   },

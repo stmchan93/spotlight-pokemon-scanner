@@ -5004,6 +5004,33 @@ def _manual_search_score(
     return score
 
 
+def manual_search_rarity_labels(
+    connection: sqlite3.Connection,
+    rarity_clauses: tuple[str, ...],
+    *,
+    game: str,
+) -> tuple[list[str], bool]:
+    """(stored rarity labels in the bucket(s), whether NULL rarity matches) for
+    one game — buckets are computed in Python over the small DISTINCT set."""
+    rarity_rows = connection.execute(
+        "SELECT DISTINCT rarity FROM cards WHERE +game = ?", (game,)
+    ).fetchall()
+    matching_labels: list[str] = []
+    include_null = False
+    for row in rarity_rows:
+        raw_label = row["rarity"]
+        probe = {"rarity": raw_label}
+        if all(
+            _manual_search_clause_matches_rarity(probe, clause, game=game)
+            for clause in rarity_clauses
+        ):
+            if raw_label is None:
+                include_null = True
+            else:
+                matching_labels.append(str(raw_label))
+    return matching_labels, include_null
+
+
 def _manual_search_rarity_browse(
     connection: sqlite3.Connection,
     rarity_clauses: tuple[str, ...],
@@ -5029,22 +5056,7 @@ def _manual_search_rarity_browse(
     `SEARCH … USING INDEX idx_cards_game`. `+game` keeps every existing plan
     byte-for-byte and applies the game as a row filter, which is all we want.
     """
-    rarity_rows = connection.execute(
-        "SELECT DISTINCT rarity FROM cards WHERE +game = ?", (game,)
-    ).fetchall()
-    matching_labels: list[str] = []
-    include_null = False
-    for row in rarity_rows:
-        raw_label = row["rarity"]
-        probe = {"rarity": raw_label}
-        if all(
-            _manual_search_clause_matches_rarity(probe, clause, game=game)
-            for clause in rarity_clauses
-        ):
-            if raw_label is None:
-                include_null = True
-            else:
-                matching_labels.append(str(raw_label))
+    matching_labels, include_null = manual_search_rarity_labels(connection, rarity_clauses, game=game)
     if not matching_labels and not include_null:
         return []
 
@@ -5238,6 +5250,7 @@ def search_cards(
     offset: int = 0,
     pool_ceiling: int | None = None,
     rarity_bucket_filter: str | None = None,
+    full_pool: bool = False,
 ) -> list[dict[str, Any]]:
     """Manual catalog search, scoped to ONE game.
 
@@ -5257,6 +5270,12 @@ def search_cards(
     `rarity_bucket_filter` applies a structured rarity filter regardless of the
     query text (the `rarityBucket` query param on the search endpoint).
 
+    `full_pool` (filtered search, search_price_index) returns EVERY scored card
+    in relevance order, lite-hydrated (no source payload), ignoring
+    limit/offset — the caller filters/sorts the bounded pool, pages it, and
+    hydrates only the page. Name-less queries return [] in this mode (the
+    filtered path browses those itself).
+
     A free-text query whose retrieval finds ZERO candidates gets one bounded
     typo-correction retry; when it fires the returned list is a
     ManualSearchResults carrying ``corrected_query``.
@@ -5270,6 +5289,7 @@ def search_cards(
         offset=offset,
         pool_ceiling=pool_ceiling,
         rarity_bucket_filter=rarity_bucket_filter,
+        full_pool=full_pool,
     )
     if not correctable_miss:
         return results
@@ -5284,6 +5304,7 @@ def search_cards(
         offset=offset,
         pool_ceiling=pool_ceiling,
         rarity_bucket_filter=rarity_bucket_filter,
+        full_pool=full_pool,
     )
     annotated = ManualSearchResults(corrected_results)
     annotated.corrected_query = corrected
@@ -5299,6 +5320,7 @@ def _search_cards_attempt(
     offset: int = 0,
     pool_ceiling: int | None = None,
     rarity_bucket_filter: str | None = None,
+    full_pool: bool = False,
 ) -> tuple[list[dict[str, Any]], bool]:
     """One retrieval+scoring pass, scoped to `game` (required — see search_cards).
     Second element: True only when retrieval ran and produced zero candidates —
@@ -5312,7 +5334,7 @@ def _search_cards_attempt(
     normalized_query = _normalized_alias_text(search_text)
     if not normalized_query:
         # No name terms left: a rarity filter alone becomes a bucket browse.
-        if structured_filters.get("rarity"):
+        if structured_filters.get("rarity") and not full_pool:
             return (
                 _manual_search_rarity_browse(
                     connection,
@@ -5527,6 +5549,8 @@ def _search_cards_attempt(
             str(item[1]["number"]),
         )
     )
+    if full_pool:
+        return [card for _, card in scored_cards], False
     page = [card for _, card in scored_cards[offset : offset + requested_limit]]
     full_map = cards_by_ids(connection, [str(card.get("id") or "") for card in page])
     return [full_map.get(str(card.get("id") or ""), card) for card in page], False
@@ -8179,6 +8203,24 @@ def card_price_trend_list(
             _graded_contexts_payload(snapshot_row["graded_contexts_json"]) if snapshot_row is not None else _empty_graded_contexts()
         )
         snapshot_graders = snapshot_graded.get("graders") if isinstance(snapshot_graded.get("graders"), dict) else {}
+        # Junk graded prices (999999 placeholders, a grade that dwarfs all its
+        # siblings) are dropped here, judged against EVERY grader before the
+        # grader filter, so search facets and "Worth grading?" see the same rows.
+        from price_quality import graded_price_guard  # local: price_quality imports this module
+
+        usd_rates: dict[str, float | None] = {}
+
+        def _to_usd(amount: Any, currency: Any) -> float | None:
+            value = _price_trend_float(amount)
+            if value is None:
+                return None
+            code = str(currency or "USD").strip().upper() or "USD"
+            if code not in usd_rates:  # one FX lookup per currency, not per point
+                usd_rates[code] = _amount_to_usd(connection, 1.0, code)
+            rate = usd_rates[code]
+            return value * rate if rate is not None else None
+
+        junk_guard = graded_price_guard(snapshot_graded, variant=graded_variant, to_usd=_to_usd)
 
         # Collect the (grader, grade) pairs that appear in the snapshot, in a
         # stable grader order with grades high->low.
@@ -8190,10 +8232,18 @@ def card_price_trend_list(
             if not isinstance(grade_map, dict):
                 continue
             for grade_key in sorted(grade_map.keys(), key=_grade_sort_key):
+                if junk_guard.is_rejected(grader_key, grade_key):
+                    continue
                 ordered_pairs.append((grader_key, grade_key))
 
         def _graded_points(source_rows: list[Any], source_cells: dict[str, list[Any]], grader_key: str, grade_key: str) -> list[float]:
             points: list[float] = []
+            point_currency = None
+            current_entry = _resolve_graded_context_entry(
+                snapshot_graded, grader=grader_key, grade=grade_key, variant=graded_variant
+            )
+            if isinstance(current_entry, dict):
+                point_currency = current_entry.get("currencyCode")
             for row in source_rows:
                 if use_cells:
                     cell = resolve_graded_entry_from_cells(
@@ -8211,7 +8261,9 @@ def card_price_trend_list(
                         variant=graded_variant,
                     )
                     market = _price_trend_float(entry.get("market")) if isinstance(entry, dict) else None
-                if market is not None:
+                if market is not None and not junk_guard.rejects_amount(
+                    grader_key, grade_key, market, _to_usd(market, point_currency)
+                ):
                     points.append(market)
             return points
 

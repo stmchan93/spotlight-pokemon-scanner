@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { CardGame, CatalogSearchResult, RarityFilterBucket } from '@spotlight/api-client';
+import type { CardGame, CatalogSearchOptions, CatalogSearchResult, RarityFilterBucket } from '@spotlight/api-client';
 
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -41,6 +41,8 @@ export type CatalogCardSearch = {
   hasSearched: boolean;
   errorMessage: string;
   hasMore: boolean;
+  /** The server is still building its price index: filtered results come later, not "none". */
+  priceIndexPending: boolean;
   loadMore: () => void;
   /** Re-run the current query after a failure. */
   retry: () => void;
@@ -59,13 +61,23 @@ export type UseCatalogCardSearchOptions = {
   /** Search sealed product instead of cards; ignores `rarityBucket`. */
   sealed?: boolean;
   initialQuery?: string;
+  /** Search's filter sheet: sort, games, price range, condition / grades. */
+  filters?: SearchFilterOptions;
 };
+
+/** The filter-sheet options the hook passes through to the repository untouched. */
+export type SearchFilterOptions = Pick<
+  CatalogSearchOptions,
+  'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades'
+>;
+const NO_FILTERS: SearchFilterOptions = {};
 
 export function useCatalogCardSearch({
   scope,
   rarityBucket: requestedRarityBucket = null,
   sealed = false,
   initialQuery = '',
+  filters = NO_FILTERS,
 }: UseCatalogCardSearchOptions): CatalogCardSearch {
   // Sealed product has no rarity, so the two never combine.
   const rarityBucket = sealed ? null : requestedRarityBucket;
@@ -78,6 +90,7 @@ export function useCatalogCardSearch({
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [hasMore, setHasMore] = useState(false);
+  const [priceIndexPending, setPriceIndexPending] = useState(false);
   const [revision, setRevision] = useState(0);
   // The query the loaded results belong to — guards against a late page from a
   // previous query being appended after the query changed.
@@ -92,7 +105,11 @@ export function useCatalogCardSearch({
   const hasActiveQuery = trimmed.length >= MIN_QUERY_LENGTH || rarityBucket != null || sealed;
   // Text and chip form ONE logical search; the key is what a late page is
   // checked against.
-  const searchKey = `${scope}::${trimmed}::${sealed ? 'sealed' : rarityBucket ?? ''}`;
+  const filtersKey = JSON.stringify(filters);
+  const searchKey = `${scope}::${trimmed}::${sealed ? 'sealed' : rarityBucket ?? ''}::${filtersKey}`;
+  // Callers rebuild the filter object each render; the key keeps it stable.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by its JSON.
+  const stableFilters = useMemo(() => filters, [filtersKey]);
 
   useEffect(() => {
     if (!hasActiveQuery) {
@@ -102,6 +119,7 @@ export function useCatalogCardSearch({
       setIsLoadingMore(false);
       setErrorMessage('');
       setHasMore(false);
+      setPriceIndexPending(false);
       activeQueryRef.current = '';
       return;
     }
@@ -116,6 +134,7 @@ export function useCatalogCardSearch({
       void withLoadDeadline(spotlightRepository
         .searchCatalogCardsPage(trimmed, PAGE_SIZE, 0, {
           game: scope,
+          ...stableFilters,
           ...(rarityBucket ? { rarityBucket } : {}),
           ...(sealed ? { kind: 'sealed' as const } : {}),
         }))
@@ -133,6 +152,7 @@ export function useCatalogCardSearch({
           */
           capturePostHogEvent('catalog_search_performed', {
             has_rarity_filter: rarityBucket != null,
+            has_search_filters: Object.keys(stableFilters).length > 0,
             is_sealed: sealed,
             query_length: trimmed.length,
             result_count: page.cards.length,
@@ -140,6 +160,7 @@ export function useCatalogCardSearch({
           });
           setResults(page.cards);
           setHasMore(page.hasMore);
+          setPriceIndexPending(page.priceIndexPending === true);
           setIsLoadingMore(false);
           setHasSearched(true);
           setIsLoading(false);
@@ -150,6 +171,7 @@ export function useCatalogCardSearch({
           }
           setResults([]);
           setHasMore(false);
+          setPriceIndexPending(false);
           setIsLoadingMore(false);
           setHasSearched(true);
           setIsLoading(false);
@@ -162,7 +184,7 @@ export function useCatalogCardSearch({
       clearTimeout(timeout);
     };
     // `searchKey` already folds in scope, text and chip.
-  }, [hasActiveQuery, revision, searchKey, rarityBucket, scope, sealed, spotlightRepository, trimmed]);
+  }, [hasActiveQuery, revision, searchKey, rarityBucket, scope, sealed, spotlightRepository, stableFilters, trimmed]);
 
   const loadMore = useCallback(() => {
     if (!hasActiveQuery || isLoading || isLoadingMore || !hasMore) {
@@ -173,6 +195,7 @@ export function useCatalogCardSearch({
     void spotlightRepository
       .searchCatalogCardsPage(trimmed, PAGE_SIZE, offset, {
         game: scope,
+        ...stableFilters,
         ...(rarityBucket ? { rarityBucket } : {}),
         ...(sealed ? { kind: 'sealed' as const } : {}),
       })
@@ -207,6 +230,7 @@ export function useCatalogCardSearch({
     sealed,
     searchKey,
     spotlightRepository,
+    stableFilters,
     trimmed,
   ]);
 
@@ -229,6 +253,7 @@ export function useCatalogCardSearch({
     isLoading,
     isLoadingMore,
     loadMore,
+    priceIndexPending,
     query,
     results,
     retry,

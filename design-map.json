@@ -601,6 +601,45 @@
           "how": "seeded saved thread"
         }
       ]
+    },
+    {
+      "figmaNodeId": "6813:16067",
+      "figmaUrl": "https://www.figma.com/design/XRUD89H31ESUrvf9fGMtjW/Spotlight-App?node-id=6813-16067",
+      "screenName": "Search",
+      "notes": "SYNCED 2026-11-25. Flow: landing 6813:13461 (= 16172), focused 6813:16128, typing 6813:16068; results CARDS 6813:13617, SEALED 6813:13782, COLLECTORS 6813:13905. Dev routes seed recent searches (device store), trending chips, future-dated shows, a 'Gengar' results fixture and 'Collectibles' collectors (dev-social-data). Owner decisions: bottom bar stays HOME/SEARCH/SCAN/WATCHLIST/SOCIAL (frames draw TRENDS); results tabs stay CARDS/SEALED/COLLECTORS/EVENTS (13782/13905 draw FOR YOU); sealed tiles show name + price only (Figma's '230 · Promo / NEAR MINT' is mock text). Known deviations: no VIEW ALL on TRENDING CARDS and no count on SEALED (no destination / no total in the data); collector rows draw no ⋯ menu (no action defined); text sits 1-2pt lower per line (token line heights 20/17 vs Figma 'normal' 19/16). The dev-tools gear FAB overlaps the filter button in screenshots. On iPhone 16 Plus spotlight:// deep links work; on a fresh iPhone 16 sim use com.ekalight.app.staging://dev/<route> (spotlight:// opens the dev launcher).",
+      "componentPaths": [
+        "apps/spotlight-rn/src/features/catalog/screens/search-screen.tsx",
+        "apps/spotlight-rn/src/features/catalog/components/search-section-header.tsx",
+        "apps/spotlight-rn/src/features/catalog/components/search-rail-tile.tsx",
+        "apps/spotlight-rn/src/features/catalog/components/catalog-results-grid.tsx",
+        "apps/spotlight-rn/src/features/events/components/event-list-card.tsx",
+        "apps/spotlight-rn/src/features/profile/components/people-search-results.tsx",
+        "apps/spotlight-rn/src/features/profile/components/person-search-card.tsx",
+        "packages/design-system/src/components/inventory-card-tile.tsx"
+      ],
+      "deepLink": "spotlight://dev/search",
+      "mockData": "apps/spotlight-rn/src/dev/dev-repository.ts",
+      "states": [
+        { "name": "landing", "figmaNodeId": "6813:13461", "deepLink": "spotlight://dev/search", "how": "default" },
+        { "name": "focused", "figmaNodeId": "6813:16128", "deepLink": "spotlight://dev/search-focused", "how": "tap the field" },
+        { "name": "typing", "figmaNodeId": "6813:16068", "deepLink": "spotlight://dev/search-typing", "how": "type 'Gen'" },
+        { "name": "results-cards", "figmaNodeId": "6813:13617", "deepLink": "spotlight://dev/search-results", "how": "submit 'Gengar'" },
+        { "name": "results-sealed", "figmaNodeId": "6813:13782", "deepLink": "spotlight://dev/search-results-sealed", "how": "SEALED tab" },
+        { "name": "results-collectors", "figmaNodeId": "6813:13905", "deepLink": "spotlight://dev/search-results-collectors", "how": "COLLECTORS tab" }
+      ]
+    },
+    {
+      "figmaNodeId": "6813:15189",
+      "figmaUrl": "https://www.figma.com/design/XRUD89H31ESUrvf9fGMtjW/Spotlight-App?node-id=6813-15189",
+      "screenName": "SearchFilters",
+      "notes": "Filter sheet states 6808:13144 (default) / 6808:13146 (ungraded) / 6808:13333 (graded, PSA grades) and results with applied chips 6813:15572. Owner: TAG hidden; RARITY kept as a second CATEGORY row. Dev route opens the GRADED state over Search.",
+      "componentPaths": [
+        "apps/spotlight-rn/src/features/catalog/components/catalog-search-filter-sheet.tsx",
+        "apps/spotlight-rn/src/features/catalog/components/applied-filter-chips.tsx",
+        "apps/spotlight-rn/src/features/catalog/search-filters.ts"
+      ],
+      "deepLink": "spotlight://dev/search-filter-sheet",
+      "mockData": "apps/spotlight-rn/src/dev/dev-repository.ts"
     }
   ]
 }

@@ -90,6 +90,7 @@ designer; keep using them where the frame does):
 - `cardMeta` / `cardMetaStrong` — 11/400 and 11/600, a news row's "Source · 2h"
 - `chipLabel` — 11/600, `DeltaPill`, `RankBadge`, `OwnedTag`, `TrendPill` sm, outlined tag chips
 - `tag` — 10/700, `LaneTag` and the video duration badge
+- `countBadge` — SemiBold 10, `CountBadge`
 - `navLabel` / `navLabelSelected` — 11, native tabs own the real bar
 - `tabLabel` — SemiBold 9/12, -0.1 tracking; the Scanner's JS tab bar (Figma 6145:5694)
 
@@ -174,6 +175,7 @@ Current API concepts:
   - `ghost`
   - `outlined` (white fill, `gray300` hairline border)
   - `filled` (borderless `gray100` — the Collection / Insights / Wishlist toolbar buttons, Figma 5722:21021)
+  - `dark` (solid `gray900`; caller draws a white glyph — Search's filter button with filters on, Figma 6813:15715)
 - `shape`: `circle` (default) or `rounded` (rounded square at `radii.sm`)
 - `size` defaults to `iconButtonDefaultSize` (34); size a glyph in a default
   button with `iconButtonDefaultGlyphSize` (17) instead of a literal
@@ -623,6 +625,9 @@ Current API concepts:
   the slab-case thumbnail frame (Wishlist, where copy-specific condition isn't
   shown)
 - `priceLabel` (14 Bold)
+- `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;
+  `quantityIcon="leading"` puts the box before the count, as Search's grids
+  draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459)
 - optional `dayChangeAmount` + `formatDayChange` — the day-over-day DOLLAR move
   as a tinted pill beside the price (Figma 1263:3132 / 1263:3381): an arrow plus
   the ABSOLUTE amount on the `deltaUp*` / `deltaDown*` ramp. Opt-in, so a screen
@@ -889,8 +894,10 @@ File: `src/components/checkbox.tsx`. Display-only square checkbox
 primary-Button purple) with a white check; unchecked = white box, gray-300
 border. `tone="overlay"` adds a 1.5pt white ring + `shadows.halo` so it reads
 on card art (the set page's owned marker).
-Props: `checked`, `size` (default 20), `tone` (`plain` | `overlay`),
-`accessibilityLabel`, `style`, `testID` (derives `-check`).
+`variant="dark"` fills the checked box gray-900 instead (Search filter sheet
+checklists, Figma 6808:13374).
+Props: `checked`, `size` (default 20), `tone` (`plain` | `overlay`), `variant`
+(`brand` | `dark`), `accessibilityLabel`, `style`, `testID` (derives `-check`).
 
 #### CalendarEventRow
 
@@ -1093,6 +1100,15 @@ Current label role:
   - `option` — compact 24pt printing/variant chip at radius 8 (8/4 padding) for the scanner change-card rail: gray-50 when unselected, purple500 with a white label when selected
 - `leading?: ReactNode` — optional icon before the label (e.g. the Insights Likes heart / Price arrows); caller owns the icon color so it can follow `selected`
 - `trailing?: ReactNode` — optional icon after the label (the Collection PRICE / DATE sort-direction arrows, Figma 6502:7752); same color contract as `leading`
+- `size` (`filter` / `filled` / `secondary` only): `md` (default, 16 a side) or `sm` (12 a side — the Search filter sheet's option chips, Figma 6808:13342)
+
+### CountBadge
+
+File: `src/components/count-badge.tsx`
+
+A 16pt purple500 count (`typography.countBadge`, SemiBold 10, white) pinned to a
+control's corner — Search's filter button shows how many filters are on (Figma
+6813:15745). Renders nothing at 0; the caller positions it.
 
 ### SegmentedControl
 
@@ -1102,7 +1118,9 @@ Use for mutually exclusive short option groups.
 
 Current label role:
 
-- `typography.bodyMedium` (`md` / `lg`); `typography.captionMedium` for `size="scanner"`
+- `typography.bodyMedium` (`sm` / `md` / `lg`); `typography.captionMedium` for `size="scanner"`
+- tones: `default` (brand pill), `inverted` (gray100 track, white selected segment, radius 12/10), `muted` (the same at radius 8/6 — Search filter CONDITION, Figma 6797:11920)
+- sizes: `sm` (4 track padding, 8/6 segment padding) / `md` / `lg` / `scanner`
 
 ### PageTabs
 

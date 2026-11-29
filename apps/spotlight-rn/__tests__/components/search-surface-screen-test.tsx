@@ -1,8 +1,10 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
+import { StyleSheet } from 'react-native';
 import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from '@spotlight/api-client';
 
-import { clearRecentSearches } from '@/features/catalog/recent-searches-store';
+import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
+import { resetSessionSearchFilters } from '@/features/catalog/search-filters';
 import { SearchSurface } from '@/features/catalog/search-surface';
 import { searchUsers } from '@/features/profile/profile-service';
 import * as authProvider from '@/providers/auth-provider';
@@ -96,6 +98,7 @@ describe('Search', () => {
 
   afterEach(() => {
     act(() => clearRecentSearches('anonymous'));
+    act(() => resetSessionSearchFilters());
     jest.restoreAllMocks();
     jest.clearAllMocks();
   });
@@ -111,6 +114,9 @@ describe('Search', () => {
     expect(screen.queryByTestId('search-recent')).toBeNull();
     expect(screen.queryByTestId('game-sets-game-chips')).toBeNull();
     expect(screen.queryByTestId('search-tabs')).toBeNull();
+    // Figma 6769:10710: SCAN top-left, the filter button beside it on the toolbar.
+    expect(screen.getByTestId('search-scan')).toBeTruthy();
+    expect(screen.getByTestId('search-filter')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('event-card-future-show'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'future-show' } });
@@ -119,6 +125,29 @@ describe('Search', () => {
 
     fireEvent.press(await screen.findByTestId('search-sealed-header-view-all'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/catalog/game/[game]', params: { game: 'all', view: 'sealed' } });
+  });
+
+  // Owner, 2026-11-28: SHOWS, then CARDS, then SEALED. With no trending data
+  // the cards are the newest set's priciest, and the filter is the glass circle.
+  it('landing without trending data still shows CARDS, between SHOWS and SEALED', async () => {
+    mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
+    jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
+      { id: 'sv8', name: 'Surging Sparks', series: null, code: null, language: 'English', releaseDate: '2024-11-08', imageUrl: null, cardCount: 2 } as never,
+    ]);
+    jest.spyOn(MockSpotlightRepository.prototype, 'listCardsInExpansion').mockResolvedValue([
+      { ...sealedProduct('pika', 'Pikachu ex'), productKind: 'card', cardId: 'sv8-238', marketPrice: 300 },
+    ] as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    expect(await screen.findByTestId('search-cards')).toBeTruthy();
+    expect(screen.getByTestId('search-card-sv8-238')).toBeTruthy();
+    expect(await screen.findByTestId('search-sealed')).toBeTruthy();
+    const order = screen
+      .getAllByTestId(/^search-(shows|cards|sealed)$/)
+      .map((node) => node.props.testID);
+    expect(order).toEqual(['search-shows', 'search-cards', 'search-sealed']);
+    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(44);
   });
 
   it('a submit shows CARDS | SEALED | COLLECTORS | EVENTS, searches ALL games, logs it and saves it to RECENT', async () => {
@@ -188,11 +217,150 @@ describe('Search', () => {
     );
     fireEvent.press(screen.getByTestId('search-filter'));
     fireEvent.press(await screen.findByTestId('search-filter-sheet-game-pokemon'));
-    fireEvent.press(screen.getByTestId('search-filter-sheet-apply'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-confirm'));
     await waitFor(() =>
       expect(searchPage).toHaveBeenCalledWith('gengar', expect.any(Number), 0, expect.objectContaining({ game: 'pokemon' })),
     );
     expect(screen.getByLabelText('Filters, 1 on')).toBeTruthy();
+    expect(screen.getByTestId('search-applied-filters-game:pokemon')).toBeTruthy();
+  });
+
+  it('applied filters show as chips and a badge; removing one chip re-runs the search without it', async () => {
+    const { searchPage } = mockCatalog();
+    renderWithProviders(<SearchSurface mode="tab" />);
+    await submit('gengar');
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    expect(screen.queryByTestId('search-filter-badge')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('search-filter'));
+    fireEvent.press(await screen.findByTestId('search-filter-sheet-sort-price_asc'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-game-pokemon'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-condition-graded'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-grader-PSA'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-grade-PSA-10'));
+    fireEvent.changeText(screen.getByTestId('search-filter-sheet-price-min'), '10');
+    fireEvent.press(screen.getByTestId('search-filter-sheet-confirm'));
+
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenLastCalledWith('gengar', expect.any(Number), 0, {
+        condition: 'graded',
+        game: 'pokemon',
+        grades: [{ grade: '10', grader: 'PSA' }],
+        priceMin: 10,
+        sort: 'price_asc',
+      }),
+    );
+    for (const id of ['sort', 'game:pokemon', 'condition', 'price']) {
+      expect(screen.getByTestId(`search-applied-filters-${id}`)).toBeTruthy();
+    }
+    expect(screen.getByText('PRICE: LOW TO HIGH')).toBeTruthy();
+    expect(screen.getByText('GRADED · PSA 10')).toBeTruthy();
+    expect(screen.getByLabelText('Filters, 4 on')).toBeTruthy();
+    expect(screen.getByTestId('search-filter-badge')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('search-applied-filters-price'));
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenLastCalledWith('gengar', expect.any(Number), 0, {
+        condition: 'graded',
+        game: 'pokemon',
+        grades: [{ grade: '10', grader: 'PSA' }],
+        sort: 'price_asc',
+      }),
+    );
+    expect(screen.queryByTestId('search-applied-filters-price')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('search-applied-filters-game:pokemon'));
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenLastCalledWith('gengar', expect.any(Number), 0, {
+        condition: 'graded',
+        game: 'all',
+        grades: [{ grade: '10', grader: 'PSA' }],
+        sort: 'price_asc',
+      }),
+    );
+    expect(screen.getByLabelText('Filters, 2 on')).toBeTruthy();
+  });
+
+  it('applied filters last for the session: a remounted Search keeps them', async () => {
+    const { searchPage } = mockCatalog();
+    const first = renderWithProviders(<SearchSurface mode="tab" />);
+    fireEvent.press(await screen.findByTestId('search-filter'));
+    fireEvent.press(await screen.findByTestId('search-filter-sheet-sort-newest'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-confirm'));
+    first.unmount();
+
+    renderWithProviders(<SearchSurface mode="tab" />);
+    expect(await screen.findByLabelText('Filters, 1 on')).toBeTruthy();
+    await submit('gengar');
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenCalledWith('gengar', expect.any(Number), 0, expect.objectContaining({ sort: 'newest' })),
+    );
+  });
+
+  it('a result tile shows the matched price and what it is for; old payloads fall back to the market price', async () => {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'searchCatalogCardsPage').mockResolvedValue({
+      cards: [
+        {
+          ...sealedProduct('gengar-psa', 'Gengar'),
+          displayPrice: { amountUsd: 1450.12, condition: null, grade: '10', grader: 'PSA', kind: 'graded', label: 'PSA 10' },
+          productKind: undefined,
+        } as CatalogSearchResult,
+        { ...sealedProduct('ludicolo', 'Ludicolo'), marketPrice: 10.56, productKind: undefined } as CatalogSearchResult,
+      ],
+      hasMore: false,
+    });
+    renderWithProviders(<SearchSurface mode="tab" />);
+    await submit('gengar');
+
+    expect(await screen.findByTestId('catalog-result-gengar-psa', {}, WAIT)).toBeTruthy();
+    expect(screen.getByText('PSA 10')).toBeTruthy();
+    expect(screen.getByText('$1,450.12')).toBeTruthy();
+    expect(screen.getByText('$10.56')).toBeTruthy();
+  });
+
+  it('while the server builds its price index, results say so instead of "No matching cards"', async () => {
+    mockCatalog();
+    const page = jest
+      .spyOn(MockSpotlightRepository.prototype, 'searchCatalogCardsPage')
+      .mockResolvedValue({ cards: [], hasMore: false, priceIndexPending: true });
+    renderWithProviders(<SearchSurface mode="tab" />);
+    await submit('gengar');
+    expect(await screen.findByTestId('search-cards-pending', {}, WAIT)).toBeTruthy();
+    expect(screen.getByText('Preparing filters… try again in a moment.')).toBeTruthy();
+    expect(screen.queryByTestId('search-cards-empty')).toBeNull();
+
+    page.mockResolvedValue({ cards: [], hasMore: false });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Try again'));
+    });
+    expect(await screen.findByTestId('search-cards-empty', {}, WAIT)).toBeTruthy();
+  });
+
+  it('focused: a back chevron with RECENT and TRENDING only; typing adds suggestion rows above them', async () => {
+    mockCatalog();
+    act(() => addRecentSearch('anonymous', 'gengar psa 10'));
+    renderWithProviders(<SearchSurface mode="tab" />);
+    expect(await screen.findByText('UPCOMING SHOWS')).toBeTruthy();
+    expect(screen.queryByTestId('search-back')).toBeNull();
+
+    const field = screen.getByTestId('search-field');
+    fireEvent(field, 'focus');
+    expect(screen.getByTestId('search-back')).toBeTruthy();
+    expect(screen.getByTestId('search-recent-gengar psa 10')).toBeTruthy();
+    expect(await screen.findByTestId('search-trending-umbreon')).toBeTruthy();
+    expect(screen.queryByText('UPCOMING SHOWS')).toBeNull();
+    expect(screen.queryByTestId('search-suggestion-gengar psa 10')).toBeNull();
+
+    fireEvent.changeText(field, 'gen');
+    expect(await screen.findByTestId('search-suggestion-gengar psa 10')).toBeTruthy();
+    // RECENT and TRENDING stay under the suggestions.
+    expect(screen.getByTestId('search-recent')).toBeTruthy();
+    expect(screen.getByTestId('search-trending')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('search-back'));
+    expect(await screen.findByText('UPCOMING SHOWS')).toBeTruthy();
+    expect(screen.getByTestId('search-field').props.value).toBe('');
   });
 
   it('SEALED searches sealed product for the query; COLLECTORS searches people; EVENTS matches shows', async () => {
@@ -275,5 +443,33 @@ describe('Search', () => {
       fireEvent.press(peopleTab);
     });
     expect(screen.getByTestId('search-people')).toBeTruthy();
+  });
+  it('SEALED (Figma 6813:13782): the card grid tile with name + price, no set or number line', async () => {
+    mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
+    renderWithProviders(<SearchSurface initialQuery="sparks" initialTab="sealed" mode="tab" />);
+
+    expect(await screen.findByText('Surging Sparks ETB', {}, WAIT)).toBeTruthy();
+    expect(screen.getByText('$120.00')).toBeTruthy();
+    expect(screen.queryByText('Surging Sparks')).toBeNull();
+  });
+
+  it('CARDS: one game in the results draws no per-tile game tag', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async () => ({
+      cards: [{ ...sealedProduct('sm7-1', 'Gengar'), cardNumber: '1/168', game: 'pokemon', productKind: undefined }],
+      hasMore: false,
+    }));
+    renderWithProviders(<SearchSurface initialQuery="gengar" mode="tab" />);
+
+    expect(await screen.findByText('Gengar', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByText('Pokémon')).toBeNull();
+  });
+
+  it('UPCOMING SHOWS draws the rail card: no save heart, no tags', async () => {
+    mockCatalog();
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    expect(await screen.findByTestId('event-card-future-show', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId('event-card-future-show-save')).toBeNull();
   });
 });

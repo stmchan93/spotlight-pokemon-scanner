@@ -15,12 +15,16 @@ import { useAppServices } from '@/providers/app-providers';
  * `<SearchSurface mode="tab" />`. One place owns where a result, a person or
  * one of their cards goes, so the two entry points cannot drift.
  */
-export function SearchSurface({ mode }: { mode: SearchScreenProps['mode'] }) {
+export function SearchSurface({
+  mode,
+  ...initial
+}: Pick<SearchScreenProps, 'mode' | 'initialQuery' | 'initialTab' | 'initialFocusText'>) {
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
 
   return (
     <SearchScreen
+      {...initial}
       mode={mode}
       onAskAssistant={(question, game) => {
         router.push(assistantHref('home', [], game, null, question));

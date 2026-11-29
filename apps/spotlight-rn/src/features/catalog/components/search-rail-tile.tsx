@@ -9,6 +9,11 @@ import { formatCurrency } from '@/features/portfolio/components/portfolio-format
 type SearchRailTileProps = {
   result: CatalogSearchResult;
   onPress: (result: CatalogSearchResult) => void;
+  /**
+   * `rail` (default): a white tile in a gray scrolling rail. `grid`: a gray-50
+   * tile filling its column on a white page (Search's SEALED, Figma 6813:16297).
+   */
+  placement?: 'rail' | 'grid';
   testID: string;
 };
 
@@ -32,13 +37,14 @@ export function railCardSubtitle(result: CatalogSearchResult): string | null {
  * a white rounded box, the art, then name, (card only) number · set, and price,
  * all centred. Unpriced items drop the price line.
  */
-export const SearchRailTile = memo(function SearchRailTile({ result, onPress, testID }: SearchRailTileProps) {
+export const SearchRailTile = memo(function SearchRailTile({ result, onPress, placement = 'rail', testID }: SearchRailTileProps) {
   const theme = useSpotlightTheme();
   const [hasImageError, setHasImageError] = useState(false);
   const isSealed = result.productKind === 'sealed';
   const imageUrl = result.smallImageUrl ?? result.imageUrl ?? null;
   const subtitle = isSealed ? null : railCardSubtitle(result);
-  const textWidth = isSealed ? SEALED_TEXT_WIDTH : CARD_ART_WIDTH;
+  const isGrid = placement === 'grid';
+  const textWidth = isGrid ? '100%' : isSealed ? SEALED_TEXT_WIDTH : CARD_ART_WIDTH;
 
   return (
     <Pressable
@@ -48,14 +54,15 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, te
       style={({ pressed }) => [
         styles.tile,
         isSealed ? styles.sealedTile : styles.cardTile,
-        { backgroundColor: theme.colors.gray0, opacity: pressed ? 0.88 : 1 },
+        isGrid ? styles.gridTile : null,
+        { backgroundColor: isGrid ? theme.colors.gray50 : theme.colors.gray0, opacity: pressed ? 0.88 : 1 },
       ]}
       testID={testID}
     >
       <View
         style={[
           isSealed ? styles.sealedArt : styles.cardArt,
-          { backgroundColor: isSealed ? theme.colors.gray0 : theme.colors.gray100 },
+          { backgroundColor: isSealed ? 'transparent' : theme.colors.gray100 },
         ]}
         testID={`${testID}-art`}
       >
@@ -84,13 +91,13 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, te
             {subtitle}
           </Text>
         ) : null}
-        {result.marketPrice != null ? (
+        {result.marketPrice != null && (result.currencyCode ?? 'USD') === 'USD' ? (
           <Text
             numberOfLines={1}
             style={[styles.centered, theme.typography.captionStrong, { color: theme.colors.gray900 }]}
             testID={`${testID}-price`}
           >
-            {formatCurrency(result.marketPrice, result.currencyCode ?? 'USD')}
+            {formatCurrency(result.marketPrice, 'USD')}
           </Text>
         ) : null}
       </View>
@@ -117,6 +124,11 @@ const styles = StyleSheet.create({
   centered: {
     textAlign: 'center',
     width: '100%',
+  },
+  // The name line spans the tile, 12 in from each edge.
+  gridTile: {
+    flex: 1,
+    paddingHorizontal: spacing.xs,
   },
   sealedArt: {
     height: SEALED_ART_HEIGHT,

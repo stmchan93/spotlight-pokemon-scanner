@@ -120,6 +120,8 @@ export type InventoryCardTileProps = {
    * omitted.
    */
   showQuantity?: boolean;
+  /** `leading`: box icon before the count, as Search's grids draw it (Figma 6813:13630). */
+  quantityIcon?: 'trailing' | 'leading';
   selected?: boolean;
   /**
    * When true, a selection check-circle renders in the tile's top-right corner
@@ -227,6 +229,7 @@ export function InventoryCardTile({
   isFavorite,
   showFavorite = true,
   showQuantity = true,
+  quantityIcon = 'trailing',
   selected = false,
   selectable = false,
   bordered = true,
@@ -499,7 +502,7 @@ export function InventoryCardTile({
                 count + box icon, replacing the old top-left overlay chip. */}
             {showQuantity ? (
               <View
-                style={styles.quantityGroup}
+                style={[styles.quantityGroup, quantityIcon === 'leading' ? styles.quantityGroupLeading : null]}
                 testID={testID ? `${testID}-quantity` : undefined}
               >
                 <AppText color="gray700" variant="label">
@@ -699,6 +702,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 2,
     minHeight: 21,
+  },
+  quantityGroupLeading: {
+    flexDirection: 'row-reverse',
   },
   imagePlaceholder: {
     alignItems: 'center',

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-nat
 
 import { useSpotlightTheme } from '../theme';
 
-export type IconButtonVariant = 'elevated' | 'brand' | 'ghost' | 'outlined' | 'filled' | 'subtle';
+export type IconButtonVariant = 'elevated' | 'brand' | 'ghost' | 'outlined' | 'filled' | 'subtle' | 'dark';
 export type IconButtonShape = 'circle' | 'rounded';
 
 type IconButtonProps = {
@@ -67,6 +67,13 @@ export function IconButton({
               // Borderless gray-100 square (Figma 5722:21021 view toggle).
               backgroundColor: theme.colors.gray100,
               borderColor: 'transparent',
+            }
+        : variant === 'dark'
+          ? {
+              // Solid gray-900 square: Search's filter button with filters on
+              // (Figma 6813:15715). The caller draws its glyph white.
+              backgroundColor: theme.colors.gray900,
+              borderColor: theme.colors.gray900,
             }
         : variant === 'outlined'
           ? {

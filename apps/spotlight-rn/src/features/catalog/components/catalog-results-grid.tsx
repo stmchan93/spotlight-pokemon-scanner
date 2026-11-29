@@ -15,7 +15,7 @@ import {
   type CardGame,
   type CatalogSearchResult,
 } from '@spotlight/api-client';
-import { InventoryCardTile, colors } from '@spotlight/design-system';
+import { InventoryCardTile, cardGrid, colors, layout } from '@spotlight/design-system';
 
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 
@@ -57,11 +57,32 @@ export function resultsSpanMultipleGames(results: CatalogSearchResult[]): boolea
 }
 
 /** One result tile — the grid's cell, and the sealed row's item on the search screen. */
+/**
+ * The price a result tile shows and what it is for. A filtered search's
+ * `displayPrice` ("PSA 10" $1,450) wins; without one (older backends, no
+ * match) the market price shows with no label. USD only, never another currency.
+ */
+export function resultTilePrice(result: CatalogSearchResult): { priceLabel: string | null; qualityLabel: string | null } {
+  if (result.displayPrice) {
+    return {
+      priceLabel: formatCurrency(result.displayPrice.amountUsd, 'USD'),
+      // Sealed has one price ("MARKET PRICE"); the label only means something for a card's condition / grade.
+      qualityLabel: result.productKind === 'sealed' ? null : result.displayPrice.label,
+    };
+  }
+  const isUsd = (result.currencyCode ?? 'USD') === 'USD';
+  return {
+    priceLabel: result.marketPrice != null && isUsd ? formatCurrency(result.marketPrice, 'USD') : null,
+    qualityLabel: null,
+  };
+}
+
 export function SearchResultTile({
   result,
   onPress,
   showGameTag = false,
   artAspect = 'card',
+  variant = 'default',
   style = styles.gridCell,
   testIDPrefix = 'catalog-result',
 }: {
@@ -69,16 +90,25 @@ export function SearchResultTile({
   onPress: () => void;
   showGameTag?: boolean;
   artAspect?: 'square' | 'card';
+  /** `cardGrid`: the flush white tile of the Collection-style card grid (Figma 6813:15575). */
+  variant?: 'default' | 'cardGrid';
   style?: StyleProp<ViewStyle>;
   /** Wrapper is `${prefix}-${id}`, the tile `${prefix}-smoke-${cardId}`. */
   testIDPrefix?: string;
 }) {
+  const { priceLabel, qualityLabel } = resultTilePrice(result);
+  const isCardGrid = variant === 'cardGrid';
+  const isSealed = result.productKind === 'sealed';
+  // Sealed has no number or condition: on the card grid it is name + price only.
+  const bareSealed = isCardGrid && isSealed;
   return (
     <View style={style} testID={`${testIDPrefix}-${result.id}`}>
       <InventoryCardTile
-        artAspect={artAspect}
+        artAspect={isCardGrid && artAspect === 'card' ? 'grid' : artAspect}
+        bordered={!isCardGrid}
+        conditionLabel={qualityLabel}
         // Sealed product has no number; its type ("Elite Trainer Box") takes the slot.
-        cardNumber={result.productKind === 'sealed' ? result.sealedProductType ?? null : result.cardNumber}
+        cardNumber={bareSealed ? null : isSealed ? result.sealedProductType ?? null : result.cardNumber}
         /*
           Game UNDER THE PRICE, inside the tile's caption — it used to render
           after the tile entirely, which put it past the tile's padding where it
@@ -90,18 +120,17 @@ export function SearchResultTile({
         kind="raw"
         name={result.name}
         onPress={onPress}
-        priceLabel={
-          result.marketPrice != null
-            ? formatCurrency(result.marketPrice, result.currencyCode ?? 'USD')
-            : null
-        }
+        priceLabel={priceLabel}
         quantity={result.ownedQuantity ?? 0}
         // Set name only — no per-row rarity tag; the chips above already say it.
-        setName={result.subtitle?.trim() ? result.subtitle : result.setName}
+        setName={bareSealed ? '' : result.subtitle?.trim() ? result.subtitle : result.setName}
         showFavorite={false}
-        showQualityLine={false}
+        // What the price is for ("PSA 10", "NEAR MINT"), under the set line.
+        showQualityLine={qualityLabel != null}
+        textPreset={isCardGrid ? 'collection' : 'default'}
         // The tile's quantity readout IS the "Owned N" signal; hidden when 0.
         showQuantity={Boolean(result.ownedQuantity)}
+        quantityIcon={isCardGrid ? 'leading' : 'trailing'}
         testID={`${testIDPrefix}-smoke-${result.cardId}`}
       />
     </View>
@@ -123,6 +152,12 @@ export type CatalogResultsGridProps = {
   showGameTags?: boolean;
   /** Tile art shape: `square` for a sealed-only list. */
   artAspect?: 'square' | 'card';
+  /**
+   * `cardGrid`: Search's results (Figma 6813:15573) — white tiles flush to the
+   * screen edges on a gray-50 grid with 4pt gaps, like Collection's card view.
+   * The header and footer keep the page gutter.
+   */
+  variant?: 'default' | 'cardGrid';
   /** Scrolls with the rows, above the first one (the sealed row on search). */
   header?: ReactElement | null;
   /** Scrolls with the rows, below the last one (sealed on the Search landing). */
@@ -143,20 +178,23 @@ export function CatalogResultsGrid({
   onEndReached,
   showGameTags = false,
   artAspect = 'card',
+  variant = 'default',
   header = null,
   footer = null,
   scrollProps,
   testID = 'catalog-results-list',
 }: CatalogResultsGridProps) {
+  const isCardGrid = variant === 'cardGrid';
+  const rows = chunkResultRows(results);
   return (
     <FlatList
       {...scrollProps}
-      contentContainerStyle={styles.listContent}
-      data={chunkResultRows(results)}
+      contentContainerStyle={isCardGrid ? styles.cardGridContent : styles.listContent}
+      data={rows}
       key="results"
       keyExtractor={(row) => row[0].id}
       keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={header}
+      ListHeaderComponent={isCardGrid && header ? <View style={styles.cardGridHeader}>{header}</View> : header}
       ListFooterComponent={isLoadingMore || footer ? (
         <>
           {isLoadingMore ? (
@@ -169,12 +207,29 @@ export function CatalogResultsGrid({
       ) : null}
       onEndReached={onEndReached}
       onEndReachedThreshold={0.5}
-      renderItem={({ item: row }) => (
-        <View style={styles.gridRow}>
-          {row.map((result) => (
+      renderItem={({ item: row, index }) => (
+        <View
+          style={
+            isCardGrid
+              ? [
+                  styles.cardGridRow,
+                  // Without a header the first row sits right under the tabs (Figma 6813:13618).
+                  index === 0 && !header ? styles.cardGridFirstRow : null,
+                  index === rows.length - 1 ? styles.cardGridLastRow : null,
+                ]
+              : styles.gridRow
+          }
+        >
+          {row.map((result, column) => (
             <SearchResultTile
               artAspect={artAspect}
               key={result.id}
+              style={
+                isCardGrid
+                  ? [styles.gridCell, styles.cardGridCell, column === 0 ? styles.cardGridLeading : styles.cardGridTrailing]
+                  : styles.gridCell
+              }
+              variant={variant}
               onPress={() => {
                 if (openingResultId === result.id) {
                   return;
@@ -199,6 +254,41 @@ export function CatalogResultsGrid({
 const styles = StyleSheet.create({
   body: {
     flex: 1,
+  },
+  cardGridCell: {
+    backgroundColor: cardGrid.tileFill,
+    overflow: 'hidden',
+  },
+  cardGridContent: {
+    paddingBottom: 48,
+  },
+  cardGridHeader: {
+    paddingBottom: 12,
+    paddingHorizontal: layout.pageGutter,
+  },
+  cardGridFirstRow: {
+    paddingTop: 0,
+  },
+  cardGridLastRow: {
+    paddingBottom: cardGrid.gap,
+  },
+  // Tiles run flush to the screen edges, so only the corners facing the centre gap round.
+  cardGridLeading: {
+    borderBottomRightRadius: cardGrid.tileRadius,
+    borderCurve: 'continuous',
+    borderTopRightRadius: cardGrid.tileRadius,
+  },
+  cardGridRow: {
+    alignItems: 'stretch',
+    backgroundColor: cardGrid.background,
+    flexDirection: 'row',
+    gap: cardGrid.gap,
+    paddingTop: cardGrid.gap,
+  },
+  cardGridTrailing: {
+    borderBottomLeftRadius: cardGrid.tileRadius,
+    borderCurve: 'continuous',
+    borderTopLeftRadius: cardGrid.tileRadius,
   },
   gridCell: {
     flex: 1,

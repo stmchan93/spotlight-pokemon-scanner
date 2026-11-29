@@ -11,6 +11,9 @@ One rule set shared by the chat/MCP tools and the app's collection endpoints:
 - UNTRUSTED: a raw price above the same card's own PSA 10 for the same printing
   (``RAW_OVER_PSA10_MARGIN``, JPY converted to USD) — a raw copy can't be worth
   more than its own gem-mint slab (Scrydex raw-JP anchors).
+- JUNK GRADED: a stored graded price that is a placeholder (``999999``) or
+  dwarfs every other grade of the same card (``graded_price_guard``). Search
+  facets, the Price Trend graded rows and "Worth grading?" all drop it.
 
 Both are withheld: the caller shows no price and leaves the holding out of
 totals. ``load_price_quality`` reads every card's facts in one query per chunk
@@ -21,13 +24,15 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable
 
 from catalog_tools import (
     RAW_MAIN_PRICE_SOURCE_TCGCSV,
     _amount_to_usd,
     _chunked_sql_values,
     _normalized_variant_label,
+    _resolve_graded_context_entry,
     _variant_match_key,
     pricing_provider,
 )
@@ -218,3 +223,117 @@ def apply_price_quality(
     if verdict is None or pricing is None or verdict.get("status") == STATUS_STALE:
         return pricing, None
     return withheld_pricing(pricing, verdict), verdict
+
+
+# --- junk graded prices ----------------------------------------------------------
+#
+# Scrydex graded markets occasionally carry an unsold listing's placeholder ask
+# (np-37 Kyogre ex PSA 10 = 999999.0 on staging, 2026-11-25, while its PSA 9 is
+# ~$1.1k and every other grade is under $500). Two class-level rules, judged on
+# the entries the card page resolves (one per grader/grade for the printing):
+#
+# 1. SENTINEL: an all-nines amount of five or more digits (99999, 999999,
+#    99999.99, ...). Nobody sells a slab for exactly that; it is a "not for
+#    sale" / make-offer placeholder.
+# 2. DWARFS ITS SIBLINGS: above GRADED_OUTLIER_FLOOR_USD and more than
+#    GRADED_OUTLIER_RATIO x the HIGHEST other grade (any grader) of the same
+#    printing, when at least GRADED_OUTLIER_MIN_SIBLINGS others are priced.
+#    Measured on the local snapshot DB (28,980 cards with graded prices): the
+#    15x-60x band holds real pop-scarce gem premiums (JP Shining Charizard PSA
+#    10 17x, Mew np-40 36x; 1st-ed Charizard is ~8x) mixed with doubtful ones,
+#    so the line sits well above it; every entry >= $10k above 100x is junk
+#    (Whimsicott PSA 7 $45k vs $40, Pikachu svp-190 CGC 8 $50k vs $173, Base
+#    Set 2 Wigglytuff PSA 10 $39,999.99 vs $225).
+#    A lone high grade with no or one sibling (No.2 Trainer PSA 10 $444k, the
+#    card's only entry) is never judged: there is nothing to judge it against.
+GRADED_SENTINEL_MIN = 99_999.0
+GRADED_OUTLIER_RATIO = 100.0
+GRADED_OUTLIER_FLOOR_USD = 10_000.0
+GRADED_OUTLIER_MIN_SIBLINGS = 2
+
+
+def is_sentinel_price(amount: Any) -> bool:
+    """99999 / 999999 / 99999.99 / 999999.99 ... (all nines, >= 5 digits)."""
+    if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+        return False
+    value = float(amount)
+    if value != value or value < GRADED_SENTINEL_MIN:
+        return False
+    whole = int(value)
+    cents = int(round((value - whole) * 100))
+    return set(str(whole)) == {"9"} and cents in (0, 99)
+
+
+def graded_key(grader: Any, grade: Any) -> tuple[str, str]:
+    return str(grader or "").strip().upper(), str(grade or "").strip().upper()
+
+
+@dataclass(frozen=True)
+class GradedPriceGuard:
+    """Per-(grader, grade) verdicts for one card's resolved graded entries.
+
+    ``references`` holds the highest OTHER priced grade (USD) when enough
+    siblings exist; ``rejected`` the keys whose current price is junk."""
+
+    references: dict[tuple[str, str], float | None]
+    rejected: frozenset[tuple[str, str]]
+
+    def is_rejected(self, grader: Any, grade: Any) -> bool:
+        return graded_key(grader, grade) in self.rejected
+
+    def rejects_amount(self, grader: Any, grade: Any, amount: Any, amount_usd: float | None) -> bool:
+        """Would this amount (native + USD) be junk for that grade? Used on
+        history points of a kept row, against the same sibling reference."""
+        if is_sentinel_price(amount):
+            return True
+        return graded_price_dwarfs_siblings(amount_usd, self.references.get(graded_key(grader, grade)))
+
+
+def graded_price_dwarfs_siblings(amount_usd: float | None, reference_usd: float | None) -> bool:
+    if amount_usd is None or reference_usd is None or reference_usd <= 0:
+        return False
+    return amount_usd >= GRADED_OUTLIER_FLOOR_USD and amount_usd > GRADED_OUTLIER_RATIO * reference_usd
+
+
+def graded_price_guard(
+    graded_contexts: dict[str, Any] | None,
+    *,
+    variant: str | None,
+    to_usd: Callable[[Any, Any], float | None],
+) -> GradedPriceGuard:
+    """Judge every grader/grade of a card the way its resolvers serve them
+    (``_resolve_graded_context_entry`` for ``variant``). ``to_usd(amount,
+    currency)`` converts for the dollar floor; ratios compare USD to USD."""
+    graders = graded_contexts.get("graders") if isinstance(graded_contexts, dict) else None
+    if not isinstance(graders, dict):
+        return GradedPriceGuard({}, frozenset())
+    resolved: dict[tuple[str, str], tuple[Any, float | None, bool]] = {}
+    for grader, grade_map in graders.items():
+        if not isinstance(grade_map, dict):
+            continue
+        for grade in grade_map:
+            entry = _resolve_graded_context_entry(graded_contexts, grader=grader, grade=grade, variant=variant)
+            if not isinstance(entry, dict):
+                continue
+            market = entry.get("market")
+            if not isinstance(market, (int, float)) or isinstance(market, bool) or market <= 0:
+                continue
+            special = any(bool(entry.get(flag)) for flag in ("isPerfect", "isSigned", "isError"))
+            resolved[graded_key(grader, grade)] = (market, to_usd(market, entry.get("currencyCode")), special)
+
+    # Siblings: priced, non-special, non-sentinel entries (a placeholder must not
+    # vouch for another placeholder).
+    usable = {
+        key: usd
+        for key, (market, usd, special) in resolved.items()
+        if usd is not None and usd > 0 and not special and not is_sentinel_price(market)
+    }
+    references: dict[tuple[str, str], float | None] = {}
+    rejected: set[tuple[str, str]] = set()
+    for key, (market, usd, _special) in resolved.items():
+        others = [value for other, value in usable.items() if other != key]
+        reference = max(others) if len(others) >= GRADED_OUTLIER_MIN_SIBLINGS else None
+        references[key] = reference
+        if is_sentinel_price(market) or graded_price_dwarfs_siblings(usd, reference):
+            rejected.add(key)
+    return GradedPriceGuard(references, frozenset(rejected))

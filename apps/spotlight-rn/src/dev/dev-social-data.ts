@@ -83,6 +83,28 @@ export const devProfileOverrides: DevProfileOverrides = {
   following: devFollowing,
 };
 
+// Search's COLLECTORS tab (Figma 6813:13905): each row shape — bio + cards,
+// name only, bio without cards — under one query ("Collectibles").
+export const DEV_COLLECTORS_QUERY = 'Collectibles';
+const COLLECTOR_BIO = 'I buy and sell graded and non graded trading cards and collectables, hit me up!';
+export const devSearchCollectors: UserProfile[] = [
+  person(20, 'Wabi-Sabi Collectibles', 'wabisabicollectibles', { bio: COLLECTOR_BIO, isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+  person(21, 'Kanto Collectibles', 'kantocollectibles', { isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+  person(22, 'Pallet Town Collectibles', 'pallettown', { bio: COLLECTOR_BIO, isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+  person(23, 'Cerulean Collectibles', 'cerulean', { isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+  person(24, 'Saffron Collectibles', 'saffron', { bio: COLLECTOR_BIO, isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+  person(25, 'Viridian Collectibles', 'viridian', { isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+  person(26, 'Lavender Collectibles', 'lavender', { isVerified: true, followerCount: 2, followingCount: 2, reputation: 2 }),
+];
+/** Rows that draw no cards: only the first and third collectors show their holdings. */
+export const devCollectorsWithoutHoldings = new Set(
+  devSearchCollectors.filter((_, index) => index !== 0 && index !== 2).map((profile) => profile.userID),
+);
+export const devSearchCollectorOverrides: DevProfileOverrides = {
+  ...devProfileOverrides,
+  profiles: devSearchCollectors,
+};
+
 /** The post the post-detail route opens — the feed's hero image post. */
 export const DEV_POST_ID = devFeedItems[0].post.id;
 

@@ -159,6 +159,9 @@ export const colors = {
    */
   // Figma 6502:7672 "Fill + Shadow": white 65% over the glass.
   frostTint: 'rgba(255, 255, 255, 0.65)',
+  // Frost on a WHITE header (Search / Watchlist SCAN + filter, Figma 6769:10724):
+  // the glass reads light gray there; the white floor glowed against the gray field.
+  frostTintOnLight: 'rgba(247, 247, 247, 0.85)',
   // Tappable link text over dark/photo backgrounds (profile header cover).
   linkOnDark: '#D6E8FF',
   // Chrome drawn over video thumbnails (VideoTile): the duration badge's
@@ -631,6 +634,13 @@ export const textStyles = {
   tag: {
     ...numericFontVariant,
     fontFamily: fontFamilies.bodyBold,
+    fontSize: 10,
+    lineHeight: 13,
+  } satisfies TextStyle,
+  // Raw SemiBold 10 — the count on a CountBadge (Search's filter button, Figma 6813:15746).
+  countBadge: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodySemiBold,
     fontSize: 10,
     lineHeight: 13,
   } satisfies TextStyle,

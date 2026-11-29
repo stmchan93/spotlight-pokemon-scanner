@@ -12,6 +12,8 @@ import { EventFlyer } from './event-flyer';
 const FLYER_HEIGHT = 123;
 // The flyers are 4:5 portrait; a squarer box cropped their top and bottom.
 const FLYER_WIDTH = Math.round((FLYER_HEIGHT * 4) / 5);
+// Search's UPCOMING SHOWS card (Figma 6813:13499) draws the flyer 117 wide.
+const RAIL_FLYER_WIDTH = 117;
 const FLYER_RADIUS = 6;
 const HEART_SIZE = 20;
 const PIN_SIZE = 16;
@@ -25,11 +27,18 @@ type EventListCardProps = {
   onPress: () => void;
   /** Absent = no save heart (guests). */
   onToggleSaved?: () => void;
+  /**
+   * `list` (default): the Events page row (Figma 6771:15146). `rail`: Search's
+   * UPCOMING SHOWS card (Figma 6813:13499) — gray-50, 12 corners, 8 padding,
+   * no tags or save heart.
+   */
+  variant?: 'list' | 'rail';
 };
 
 /** One show in the Events list (Figma 6771:15146). Copy renders uppercase, as drawn. */
-export function EventListCard({ event, saved, onPress, onToggleSaved }: EventListCardProps) {
+export function EventListCard({ event, saved, onPress, onToggleSaved, variant = 'list' }: EventListCardProps) {
   const theme = useSpotlightTheme();
+  const isRail = variant === 'rail';
   const hours = formatEventHours(event);
   const meta = [theme.typography.caption, { color: theme.colors.gray700 }];
   const tag = [theme.typography.overline, { color: theme.colors.gray900 }];
@@ -41,11 +50,20 @@ export function EventListCard({ event, saved, onPress, onToggleSaved }: EventLis
       accessibilityLabel={`${event.shortTitle}, ${formatEventDateRange(event)}, ${event.city}`}
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [styles.card, { backgroundColor: theme.colors.gray0, opacity: pressed ? 0.85 : 1 }]}
+      style={({ pressed }) => [
+        styles.card,
+        isRail ? styles.cardRail : null,
+        { backgroundColor: isRail ? theme.colors.gray50 : theme.colors.gray0, opacity: pressed ? 0.85 : 1 },
+      ]}
       testID={`event-card-${event.id}`}
     >
-      <EventFlyer height={FLYER_HEIGHT} radius={FLYER_RADIUS} uri={event.flyerUrl} width={FLYER_WIDTH} />
-      <View style={styles.summary}>
+      <EventFlyer
+        height={FLYER_HEIGHT}
+        radius={FLYER_RADIUS}
+        uri={event.flyerUrl}
+        width={isRail ? RAIL_FLYER_WIDTH : FLYER_WIDTH}
+      />
+      <View style={isRail ? styles.summaryRail : styles.summary}>
         <Text numberOfLines={1} style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
           {event.shortTitle.toUpperCase()}
         </Text>
@@ -64,7 +82,7 @@ export function EventListCard({ event, saved, onPress, onToggleSaved }: EventLis
             {event.city.toUpperCase()}
           </Text>
         </View>
-        {event.tableCount || ticketsOnSale ? (
+        {!isRail && (event.tableCount || ticketsOnSale) ? (
           <View style={styles.tags}>
             {event.tableCount ? (
               <View style={[styles.tag, { backgroundColor: theme.colors.gray100 }]} testID={`event-card-${event.id}-tables`}>
@@ -79,7 +97,7 @@ export function EventListCard({ event, saved, onPress, onToggleSaved }: EventLis
           </View>
         ) : null}
       </View>
-      {onToggleSaved ? (
+      {onToggleSaved && !isRail ? (
         <Pressable
           accessibilityLabel={saved ? `Remove ${event.shortTitle} from saved events` : `Save ${event.shortTitle}`}
           accessibilityRole="button"
@@ -106,6 +124,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xxs,
     padding: spacing.md,
+  },
+  cardRail: {
+    borderCurve: 'continuous',
+    borderRadius: radii.md,
+    padding: spacing.xxs,
+  },
+  summaryRail: {
+    flex: 1,
+    gap: spacing.xxxs,
+    minWidth: 0,
   },
   summary: {
     flex: 1,

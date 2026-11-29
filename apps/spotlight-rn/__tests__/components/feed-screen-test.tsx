@@ -421,7 +421,24 @@ describe('FeedScreen', () => {
 
       expect(await screen.findByTestId('feed-news-page-news-pic-image')).toBeTruthy();
       expect(screen.getByTestId('feed-news-page-news-txt-title')).toBeTruthy();
+      // Art is the image lead; a story without art draws as text, no frame.
+      expect(screen.queryByTestId('feed-news-page-news-txt-image')).toBeNull();
+      expect(screen.queryByTestId('feed-news-page-news-txt-thumbnail')).toBeNull();
       expect(within(screen.getByTestId('feed-news-page')).queryByText('Feed post')).toBeNull();
+    });
+
+    it('reads reactions for the visible NEWS articles in one batch', async () => {
+      fetchNewsFeed.mockResolvedValue({
+        items: [buildArticle({ id: 'a1' }), buildArticle({ id: 'a2' })],
+        nextCursor: null,
+      });
+      renderFeed();
+      await waitFor(() => expect(screen.getByText('Feed post')).toBeTruthy());
+      fireEvent.press(screen.getByTestId('feed-tabs-tab-news'));
+
+      await screen.findByTestId('feed-news-page-news-a1-title');
+      await waitFor(() => expect(fetchNewsThreads).toHaveBeenCalledWith(['a1', 'a2']));
+      expect(fetchNewsThreads).toHaveBeenCalledTimes(1);
     });
 
     it('pages NEWS on its cursor', async () => {
@@ -537,17 +554,16 @@ describe('FeedScreen', () => {
   });
 
   /*
-    FOR YOU MIXES POSTS AND NEWS BY DATE. Two sources, two cursors, one
-    timeline; the merge rules themselves are covered in for-you-feed-test.
+    FOR YOU IS PEOPLE'S POSTS ONLY (owner, 2026-11-28): news lives on the NEWS
+    tab, so this list never reads the news feed. The mixed-merge rules stay
+    covered in for-you-feed-test.
   */
-  describe('news in FOR YOU', () => {
-    function rowOrder(): string[] {
-      return screen
-        .getAllByTestId(/^feed-(post-body|news-[^-]+-title)$/)
-        .map((node) => String(node.props.children));
-    }
+  describe('FOR YOU is posts only', () => {
+    // The list virtualises past its first screen, so read the rows it was handed.
+    const listKeys = () =>
+      (screen.getByTestId('feed-list').props.data as { key: string }[]).map((row) => row.key);
 
-    it('interleaves articles with posts by publish time, newest first', async () => {
+    it('renders posts only and never reads news, even when news exists', async () => {
       (fetchGlobalFeed as jest.Mock).mockResolvedValue([
         buildPost({ id: 'new', body: 'Newer post', createdAt: '2026-05-03T00:00:00.000+00:00' }),
         buildPost({ id: 'old', body: 'Older post', createdAt: '2026-05-01T00:00:00.000+00:00' }),
@@ -558,37 +574,27 @@ describe('FeedScreen', () => {
       });
       renderFeed();
 
-      await screen.findByText('Middle story');
-      expect(rowOrder()).toEqual(['Newer post', 'Middle story', 'Older post']);
-      expect(fetchNewsFeed).toHaveBeenCalledWith(expect.objectContaining({ cursor: null }));
+      await screen.findByText('Newer post');
+      expect(listKeys()).toEqual(['post:new', 'post:old']);
+      expect(screen.queryByText('Middle story')).toBeNull();
+      expect(screen.queryAllByTestId(/^feed-news-[^-]+-title$/)).toHaveLength(0);
+      expect(fetchNewsFeed).not.toHaveBeenCalled();
+      expect(fetchNewsThreads).not.toHaveBeenCalled();
     });
 
-    it('reads reactions for the visible articles in one batch', async () => {
-      fetchNewsFeed.mockResolvedValue({
-        items: [buildArticle({ id: 'a1' }), buildArticle({ id: 'a2' })],
-        nextCursor: null,
-      });
+    it('does not read news on a pull-to-refresh', async () => {
+      fetchNewsFeed.mockResolvedValue({ items: [buildArticle({ id: 'n' })], nextCursor: null });
       renderFeed();
+      await screen.findByText('Feed post');
+      const readsBefore = (fetchGlobalFeed as jest.Mock).mock.calls.length;
 
-      await screen.findByText('Story a1');
-      await waitFor(() => expect(fetchNewsThreads).toHaveBeenCalledWith(['a1', 'a2']));
-      expect(fetchNewsThreads).toHaveBeenCalledTimes(1);
-    });
-
-    it('draws an article with art as the image lead and one without as text', async () => {
-      fetchNewsFeed.mockResolvedValue({
-        items: [
-          buildArticle({ id: 'pic', imageUrl: 'https://img.test/pic.jpg' }),
-          buildArticle({ id: 'txt', imageUrl: null }),
-        ],
-        nextCursor: null,
+      await act(async () => {
+        await screen.getByTestId('feed-list').props.refreshControl.props.onRefresh?.();
       });
-      renderFeed();
 
-      await screen.findByText('Story pic');
-      expect(screen.getByTestId('feed-news-pic-image')).toBeTruthy();
-      expect(screen.queryByTestId('feed-news-txt-image')).toBeNull();
-      expect(screen.queryByTestId('feed-news-txt-thumbnail')).toBeNull();
+      await waitFor(() => expect((fetchGlobalFeed as jest.Mock).mock.calls.length).toBeGreaterThan(readsBefore));
+      expect(fetchNewsFeed).not.toHaveBeenCalled();
+      expect(screen.queryByText('Story n')).toBeNull();
     });
 
     it('shows a reposted article once', async () => {
@@ -626,7 +632,7 @@ describe('FeedScreen', () => {
       expect(screen.queryByTestId('feed-error')).toBeNull();
     });
 
-    it('pages the source that ran out first, and only that one', async () => {
+    it('pages posts on their own cursor, with no news read', async () => {
       const page = Array.from({ length: 20 }, (_, index) =>
         buildPost({
           id: `p${index}`,
@@ -638,44 +644,23 @@ describe('FeedScreen', () => {
         before ? [buildPost({ id: 'next', body: 'Next page post', createdAt: '2026-04-29T00:00:00.000Z' })] : page,
       );
       fetchNewsFeed.mockResolvedValue({
-        // Older than every post: held back until posts page past it.
         items: [buildArticle({ id: 'early', title: 'Early story', publishedAt: '2026-04-30T00:00:00Z' })],
-        nextCursor: null,
+        nextCursor: 'more',
       });
       renderFeed();
 
       await screen.findByText('Post 0');
-      // The list virtualises past its first screen, so read the rows it was handed.
-      const listKeys = () =>
-        (screen.getByTestId('feed-list').props.data as { key: string }[]).map((row) => row.key);
-      expect(listKeys()).not.toContain('news:early');
       expect(listKeys()).toHaveLength(20);
 
       await act(async () => {
         screen.getByTestId('feed-list').props.onEndReached?.();
       });
 
-      await waitFor(() => expect(listKeys()).toHaveLength(22));
-      expect(listKeys().slice(-2)).toEqual(['news:early', 'post:next']);
+      await waitFor(() => expect(listKeys()).toHaveLength(21));
+      expect(listKeys()[20]).toBe('post:next');
+      expect(listKeys()).not.toContain('news:early');
       expect(fetchGlobalFeed).toHaveBeenLastCalledWith(20, page[19].createdAt);
-      // News had no cursor left: it was read once, on the first page.
-      expect(fetchNewsFeed).toHaveBeenCalledTimes(1);
-    });
-
-    it('leaves news out of the Following and show chips', async () => {
-      (useFeedShow as jest.Mock).mockReturnValue({ id: 'show-1', shortTitle: 'Show' });
-      (fetchFollowingFeed as jest.Mock).mockResolvedValue([buildPost({ id: 'f', body: 'Followed post' })]);
-      fetchNewsFeed.mockResolvedValue({ items: [buildArticle({ id: 'n' })], nextCursor: null });
-      try {
-        renderFeed();
-        await screen.findByText('Story n');
-
-        fireEvent.press(screen.getByTestId('feed-source-following'));
-        expect(await screen.findByText('Followed post')).toBeTruthy();
-        expect(screen.queryByText('Story n')).toBeNull();
-      } finally {
-        (useFeedShow as jest.Mock).mockReturnValue(null);
-      }
+      expect(fetchNewsFeed).not.toHaveBeenCalled();
     });
   });
 

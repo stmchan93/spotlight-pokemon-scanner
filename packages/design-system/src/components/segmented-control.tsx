@@ -13,9 +13,14 @@ type SegmentedControlProps<T extends string> = {
   disabledValues?: readonly T[];
   items: readonly SegmentedControlItem<T>[];
   onChange: (value: T) => void;
-  size?: 'md' | 'lg' | 'scanner';
+  size?: 'sm' | 'md' | 'lg' | 'scanner';
   testID?: string;
-  tone?: 'default' | 'inverted';
+  /**
+   * 'inverted' and 'muted' are both gray-100 tracks with a white selected
+   * segment; 'muted' has the tighter radius-8 track and radius-6 segment
+   * (the search filter sheet's CONDITION, Figma 6797:11920).
+   */
+  tone?: 'default' | 'inverted' | 'muted';
   value: T;
 };
 
@@ -25,6 +30,12 @@ const sizeMetrics = {
     minHeight: 50,
     paddingHorizontal: 22,
     paddingVertical: 10,
+  },
+  sm: {
+    containerPadding: 4,
+    minHeight: undefined,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
   },
   md: {
     containerPadding: 4,
@@ -51,14 +62,14 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const theme = useSpotlightTheme();
   const metrics = sizeMetrics[size];
-  const shell = tone === 'inverted'
+  const shell = tone === 'inverted' || tone === 'muted'
     ? {
         backgroundColor: theme.colors.gray100,
         borderColor: 'transparent' as const,
         borderWidth: 0,
-        containerBorderRadius: 12,
+        containerBorderRadius: tone === 'muted' ? theme.radii.sm : 12,
         gap: 0,
-        segmentBorderRadius: 10,
+        segmentBorderRadius: tone === 'muted' ? 6 : 10,
         selectedBackgroundColor: theme.colors.gray0,
         selectedTextColor: theme.colors.gray900,
         textColor: theme.colors.gray900,

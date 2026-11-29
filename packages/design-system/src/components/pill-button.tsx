@@ -55,6 +55,11 @@ type PillButtonProps = {
    * from the untransformed text, so capitals clip inside a content-sized pill.
    */
   uppercase?: boolean;
+  /**
+   * 'filter' / 'filled' / 'secondary' chips only. 'md' (default) pads 16 a
+   * side; 'sm' pads 12, the filter sheet's option chips (Figma 6808:13342).
+   */
+  size?: 'md' | 'sm';
 };
 
 export function PillButton({
@@ -65,6 +70,7 @@ export function PillButton({
   minWidth,
   onPress,
   selected = false,
+  size = 'md',
   style,
   testID,
   tone = 'default',
@@ -86,6 +92,9 @@ export function PillButton({
       : tone === 'option'
         ? styles.optionContainer
         : styles.container;
+  const sizeStyle = isFilterChip && size === 'sm'
+    ? (tone === 'filter' ? styles.filterSmall : styles.borderlessSmall)
+    : null;
 
   // Figma: chips are Label 14, the compact option chip Caption-medium 13,
   // everything else Body-medium 14.
@@ -136,6 +145,7 @@ export function PillButton({
       testID={testID}
       style={({ pressed }) => [
         containerStyle,
+        sizeStyle,
         {
           minWidth,
           backgroundColor,
@@ -192,6 +202,12 @@ const styles = StyleSheet.create({
     borderWidth: 0,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xxs,
+  },
+  borderlessSmall: {
+    paddingHorizontal: spacing.xs,
+  },
+  filterSmall: {
+    paddingHorizontal: spacing.xs - borderWidths.containerRule,
   },
   label: {
     textAlign: 'center',
