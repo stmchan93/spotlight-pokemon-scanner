@@ -776,7 +776,7 @@ describe('Watchlist deal radar', () => {
       });
       // The row's distance footer: $46 market vs a $40 target.
       expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('Target $40');
-      expect(screen.getByTestId('wishlist-row-charizard-distance-label')).toHaveTextContent('$6 away · 13%');
+      expect(screen.getByTestId('wishlist-row-charizard-distance-label')).toHaveTextContent(/^\$6 away$/);
     });
 
     it('clears a target by sending null', async () => {

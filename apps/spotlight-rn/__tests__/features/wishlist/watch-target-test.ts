@@ -9,7 +9,6 @@ import {
   targetListingLabel,
   targetMomentumLabel,
   targetSuggestionLabel,
-  targetSummaryLine,
 } from '@/features/wishlist/watch-target';
 
 function entry(overrides: Partial<CardFavoriteEntry> = {}): CardFavoriteEntry {
@@ -152,12 +151,6 @@ describe('labels', () => {
     expect(formatTargetUsd(6.5)).toBe('$6.50');
     expect(formatTargetUsd(-12.4)).toBe('$12');
     expect(formatTargetUsd(1240)).toBe('$1,240');
-  });
-
-  it('builds the summary line, leaving out empty groups', () => {
-    expect(targetSummaryLine({ hit: 2, close: 3, far: 12, none: 0 })).toBe('2 at target · 3 close · 12 watching');
-    expect(targetSummaryLine({ hit: 0, close: 0, far: 0, none: 4 })).toBe('4 no target');
-    expect(targetSummaryLine({ hit: 0, close: 0, far: 0, none: 0 })).toBeNull();
   });
 });
 

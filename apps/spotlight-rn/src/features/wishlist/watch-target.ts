@@ -131,8 +131,11 @@ export function formatTargetUsd(amount: number): string {
   }).format(wholeOnly ? Math.round(value) : value);
 }
 
-/** The row's headline: "$6 away · 13%", "At target", "Listing at target". */
-export function targetDistanceLabel(target: ResolvedWatchTarget): string | null {
+/** The headline: "$6 away · 13%" ("$6 away" with `withPercent: false`), "At target", "Listing at target". */
+export function targetDistanceLabel(
+  target: ResolvedWatchTarget,
+  { withPercent = true }: { withPercent?: boolean } = {},
+): string | null {
   if (target.state === 'none') {
     return null;
   }
@@ -142,7 +145,7 @@ export function targetDistanceLabel(target: ResolvedWatchTarget): string | null 
   if (target.distanceUsd === null || target.distanceUsd <= 0) {
     return 'No price yet';
   }
-  const pct = target.distancePct !== null ? ` · ${Math.max(1, Math.round(target.distancePct))}%` : '';
+  const pct = withPercent && target.distancePct !== null ? ` · ${Math.max(1, Math.round(target.distancePct))}%` : '';
   return `${formatTargetUsd(target.distanceUsd)} away${pct}`;
 }
 
@@ -195,16 +198,3 @@ export const TARGET_SECTION_TITLES: Record<WatchTargetState, string> = {
   far: 'Watching',
   none: 'No target',
 };
-
-export type TargetCounts = Record<WatchTargetState, number>;
-
-/** "2 at target · 3 close · 12 watching · 4 no target"; zero groups are left out. */
-export function targetSummaryLine(counts: TargetCounts): string | null {
-  const parts = [
-    counts.hit > 0 ? `${counts.hit} at target` : null,
-    counts.close > 0 ? `${counts.close} close` : null,
-    counts.far > 0 ? `${counts.far} watching` : null,
-    counts.none > 0 ? `${counts.none} no target` : null,
-  ].filter((part): part is string => part !== null);
-  return parts.length > 0 ? parts.join(' · ') : null;
-}

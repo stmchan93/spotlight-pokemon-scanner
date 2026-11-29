@@ -135,10 +135,10 @@ describe('Watchlist price targets', () => {
     (useRouter as jest.Mock).mockReturnValue({ back: jest.fn(), push, replace: jest.fn() });
   });
 
-  it('groups rows At target · Close · Watching · No target under a summary line', async () => {
+  it('groups rows At target · Close · Watching · No target, with no summary line (owner, 2026-11-28)', async () => {
     setup();
-    expect(await screen.findByTestId('wishlist-target-summary'))
-      .toHaveTextContent('1 at target · 1 close · 1 watching · 1 no target');
+    await screen.findByTestId('wishlist-section-hit');
+    expect(screen.queryByTestId('wishlist-target-summary')).toBeNull();
 
     const order = screen.getAllByTestId(/^wishlist-(section-(hit|close|far|none)|row-(hit|close|far|none))$/)
       .map((node) => node.props.testID);
@@ -165,10 +165,10 @@ describe('Watchlist price targets', () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
     setup();
 
-    expect(await screen.findByTestId('wishlist-row-far-distance-label')).toHaveTextContent('$6 away · 12%');
+    expect(await screen.findByTestId('wishlist-row-far-distance-label')).toHaveTextContent(/^\$6 away$/);
     expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('Target $46');
     expect(screen.getByTestId('wishlist-row-far-momentum')).toHaveTextContent('↓ $4 closer this month');
-    expect(screen.getByTestId('wishlist-row-close-distance-label')).toHaveTextContent('$3 away · 6%');
+    expect(screen.getByTestId('wishlist-row-close-distance-label')).toHaveTextContent(/^\$3 away$/);
     expect(screen.getByTestId('wishlist-row-hit-distance-label')).toHaveTextContent('At target');
     // Start price known → bar; no start price → distance only.
     expect(screen.getByTestId('wishlist-row-far-bar')).toBeTruthy();
@@ -189,23 +189,18 @@ describe('Watchlist price targets', () => {
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
-    expect(await screen.findByTestId('wishlist-row-old-distance-label')).toHaveTextContent('$6 away · 12%');
+    expect(await screen.findByTestId('wishlist-row-old-distance-label')).toHaveTextContent(/^\$6 away$/);
     expect(screen.getByTestId('wishlist-section-far')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
   });
 
-  it('saves a row suggestion in one tap', async () => {
-    const { setCardFavoriteTarget } = setup();
-    await act(async () => {
-      fireEvent.press(await screen.findByTestId('wishlist-row-none-suggestion-low_30d'));
-    });
-    expect(setCardFavoriteTarget).toHaveBeenCalledWith('none', 4100, { variant: null });
-    await waitFor(() => expect(targetSetEvents()).toEqual([
-      ['watch_target_set', { source: 'watchlist', target_source: 'suggestion', cleared: false }],
-    ]));
-    // The row moved out of "No target" with its new $41 target ($50 market → far).
-    expect(await screen.findByTestId('wishlist-row-none-distance-label')).toHaveTextContent('$9 away · 18%');
+  // Owner, 2026-11-28: no suggestion pills on a no-target row, only "Set a target".
+  it('a no-target row offers only "Set a target", no suggestion pills', async () => {
+    setup();
+    expect(await screen.findByTestId('wishlist-row-none-set-target')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-none-suggestion-low_30d')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-none-suggestion-under_market_10')).toBeNull();
   });
 
   it('opens the sheet from "Set a target" and reports row_prompt', async () => {

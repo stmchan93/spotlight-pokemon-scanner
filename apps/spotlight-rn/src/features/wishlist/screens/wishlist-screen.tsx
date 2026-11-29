@@ -26,7 +26,6 @@ import {
   type DealAlert,
   type RarityFilterBucket,
   type WatchTargetState,
-  type WatchTargetSuggestion,
 } from '@spotlight/api-client';
 import {
   CardListRow,
@@ -83,10 +82,7 @@ import {
   TARGET_SECTION_ORDER,
   TARGET_SECTION_TITLES,
   resolveWatchTarget,
-  suggestionCents,
-  targetSummaryLine,
   type ResolvedWatchTarget,
-  type TargetCounts,
 } from '@/features/wishlist/watch-target';
 import { useDealAlerts } from '@/features/wishlist/use-deal-alerts';
 import {
@@ -605,14 +601,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   }, [saveTarget, targetEntry, targetSheetOrigin]);
 
   // A row suggestion chip saves in one tap; a failure opens the sheet to say why.
-  const handlePickSuggestion = useCallback((entry: CardFavoriteEntry, suggestion: WatchTargetSuggestion) => {
-    void saveTarget(entry, suggestionCents(suggestion), 'suggestion').then((result) => {
-      if (result !== 'saved' && result !== 'not_found') {
-        openTargetSheet(entry, 'row_prompt');
-      }
-    });
-  }, [openTargetSheet, saveTarget]);
-
   // Same open path as a deal: hand the URL to the OS browser / eBay app.
   const handleOpenTargetListing = useCallback((target: ResolvedWatchTarget, surface: 'list' | 'grid') => {
     const listing = target.listing;
@@ -668,14 +656,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     return byKey;
   }, [favorites]);
 
-  const targetCounts = useMemo<TargetCounts>(() => {
-    const counts: TargetCounts = { hit: 0, close: 0, far: 0, none: 0 };
-    targetsByKey.forEach((target) => {
-      counts[target.state] += 1;
-    });
-    return counts;
-  }, [targetsByKey]);
-  const summaryLine = targetSummaryLine(targetCounts);
 
   const handleOpenDetail = useCallback((entry: CardFavoriteEntry) => {
     // Favorites carry no owned slab → warm the default raw lane + hero image.
@@ -883,9 +863,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const targetActions = useMemo<TargetActions>(() => ({
     onEditTarget: openTargetSheet,
     onOpenListing: handleOpenTargetListing,
-    onPickSuggestion: handlePickSuggestion,
     targetsByKey,
-  }), [handleOpenTargetListing, handlePickSuggestion, openTargetSheet, targetsByKey]);
+  }), [handleOpenTargetListing, openTargetSheet, targetsByKey]);
 
   const renderItem = useCallback(
     ({ item }: { item: WishlistRow }) => {
@@ -1074,18 +1053,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         />
       ) : null}
 
-      {summaryLine && hasContent ? (
-        <Text
-          style={[
-            theme.typography.caption,
-            styles.summaryLine,
-            { color: theme.colors.gray600, paddingHorizontal: theme.layout.pageGutter },
-          ]}
-          testID="wishlist-target-summary"
-        >
-          {summaryLine}
-        </Text>
-      ) : null}
 
       <View style={styles.listTopSpacer} />
     </View>
@@ -1303,7 +1270,6 @@ type TargetActions = {
   /** Long-press / distance tap → sheet; the "Set a target" prompt passes `row_prompt`. */
   onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
   onOpenListing: (target: ResolvedWatchTarget, surface: 'list' | 'grid') => void;
-  onPickSuggestion: (entry: CardFavoriteEntry, suggestion: WatchTargetSuggestion) => void;
   targetsByKey: ReadonlyMap<string, ResolvedWatchTarget>;
 };
 
@@ -1362,7 +1328,6 @@ function WishlistListRow({
           interactive={!editMode}
           onEditTarget={() => onEditTarget(entry, target.state === 'none' ? 'row_prompt' : 'sheet')}
           onOpenListing={() => targetActions.onOpenListing(target, 'list')}
-          onPickSuggestion={(suggestion) => targetActions.onPickSuggestion(entry, suggestion)}
           target={target}
           testID={rowTestID}
         />
@@ -1667,9 +1632,6 @@ const styles = StyleSheet.create({
   sectionHeader: {
     paddingBottom: spacing.xxs,
     paddingTop: spacing.sm,
-  },
-  summaryLine: {
-    marginTop: spacing.xs,
   },
   errorCard: {
     marginTop: 16,

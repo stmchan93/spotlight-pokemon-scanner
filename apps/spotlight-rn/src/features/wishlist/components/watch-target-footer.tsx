@@ -1,7 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { ArrowUpRight } from 'iconoir-react-native';
 
-import type { WatchTargetSuggestion } from '@spotlight/api-client';
 import {
   AppText,
   PillButton,
@@ -18,7 +17,6 @@ import {
   targetDistanceLabel,
   targetListingLabel,
   targetMomentumLabel,
-  targetSuggestionLabel,
   type ResolvedWatchTarget,
 } from '@/features/wishlist/watch-target';
 
@@ -27,19 +25,17 @@ export type WatchTargetFooterProps = {
   /** Off in edit mode: the row is a selection target then, so nothing here takes a tap. */
   interactive: boolean;
   onEditTarget: () => void;
-  onPickSuggestion: (suggestion: WatchTargetSuggestion) => void;
   onOpenListing: () => void;
   testID: string;
 };
 
 const LISTING_ICON_SIZE = 12;
 
-/** List row: distance + bar + momentum/listing, or the "Set a target" prompt. */
+/** List row: distance + bar + momentum/listing, or just the "Set a target" button (no suggestion pills). */
 export function WatchTargetRowFooter({
   target,
   interactive,
   onEditTarget,
-  onPickSuggestion,
   onOpenListing,
   testID,
 }: WatchTargetFooterProps) {
@@ -57,23 +53,14 @@ export function WatchTargetRowFooter({
         >
           <AppText color="brandStrong" variant="captionMedium">Set a target</AppText>
         </Pressable>
-        {target.suggestions.map((suggestion) => (
-          <PillButton
-            accessibilityLabel={`Set target to ${targetSuggestionLabel(suggestion)}`}
-            key={suggestion.kind}
-            label={targetSuggestionLabel(suggestion)}
-            onPress={() => onPickSuggestion(suggestion)}
-            testID={`${testID}-suggestion-${suggestion.kind}`}
-            tone="option"
-          />
-        ))}
       </View>
     );
   }
 
   const state = target.state;
   const palette = targetStatePalette(theme.colors, state);
-  const distance = targetDistanceLabel(target);
+  // List rows read "$9 away" without the percent (owner, 2026-11-28).
+  const distance = targetDistanceLabel(target, { withPercent: false });
   const momentum = targetMomentumLabel(target);
   const targetText = target.targetUsd !== null ? `Target ${formatTargetUsd(target.targetUsd)}` : null;
 
