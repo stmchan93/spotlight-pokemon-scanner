@@ -413,7 +413,13 @@ export function SearchScreen({
         ) : null}
         <SearchField
           containerStyle={styles.field}
-          onBlur={() => setFocused(false)}
+          // A tap on a suggestion blurs the field first; with text typed, keep the
+          // list up so the tap lands and fills the field (back / commit leave it).
+          onBlur={() => {
+            if (!text.trim()) {
+              setFocused(false);
+            }
+          }}
           onChangeText={setText}
           onFocus={() => setFocused(true)}
           autoFocus={initialFocusText != null}
@@ -1060,8 +1066,10 @@ const styles = StyleSheet.create({
   tabsUnderField: {
     marginTop: spacing.xxs,
   },
+  // 8 under the chips, so scrolled results don't butt against them (owner, 2026-11-29).
   resultChips: {
     gap: spacing.xxs,
+    paddingBottom: spacing.xxs,
     paddingHorizontal: layout.pageGutter,
   },
   hidden: {

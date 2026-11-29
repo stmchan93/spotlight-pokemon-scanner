@@ -207,6 +207,23 @@ describe('Search', () => {
     expect(logSearchEvent).toHaveBeenCalledWith('mega charizard', null);
   });
 
+  it('a suggestion tap still fills the field when the tap blurs it first (device order)', async () => {
+    mockCatalog();
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    const field = await screen.findByTestId('search-field');
+    fireEvent(field, 'focus');
+    fireEvent.changeText(field, 'mega');
+    const suggestion = await screen.findByTestId('search-suggestion-mega charizard');
+    fireEvent(field, 'blur');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('search-suggestion-mega charizard'));
+    });
+    expect(suggestion).toBeTruthy();
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(screen.getByTestId('search-field').props.value).toBe('mega charizard');
+  });
+
   it('the filter sheet\'s POKEMON re-runs the current search for Pokémon only', async () => {
     const { searchPage } = mockCatalog();
     renderWithProviders(<SearchSurface mode="tab" />);
