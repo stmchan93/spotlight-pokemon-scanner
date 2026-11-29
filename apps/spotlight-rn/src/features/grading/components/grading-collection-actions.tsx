@@ -12,7 +12,7 @@ type GradingCollectionActionsProps = {
 };
 
 /**
- * Collection header row: "✦ What cards should I grade?" (owner, 2026-11-29; was "Plan my grading"). Hidden with no raw cards, or
+ * Collection header row: "✦ Grade my collection" (owner, 2026-11-29; was "Plan my grading"). Hidden with no raw cards, or
  * once a plan read 404s (an older server).
  */
 export function GradingCollectionActions({ rawCardCount, onOpenPlan }: GradingCollectionActionsProps) {
@@ -24,7 +24,7 @@ export function GradingCollectionActions({ rawCardCount, onOpenPlan }: GradingCo
   return (
     <View style={[styles.row, { paddingHorizontal: theme.layout.pageGutter }]} testID="collection-grading-actions">
       <PillButton
-        label="What cards should I grade?"
+        label="Grade my collection"
         leading={<EkalightAiSparkle size={16} />}
         onPress={onOpenPlan}
         size="sm"

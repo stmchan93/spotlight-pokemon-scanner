@@ -359,9 +359,9 @@ describe('Collection grading actions', () => {
     return { onOpenPlan };
   }
 
-  it('shows "What cards should I grade?" with raw cards, and no Submission pill', () => {
+  it('shows "Grade my collection" with raw cards, and no Submission pill', () => {
     const { onOpenPlan } = renderActions(5);
-    expect(screen.getByTestId('collection-plan-grading')).toHaveTextContent('What cards should I grade?');
+    expect(screen.getByTestId('collection-plan-grading')).toHaveTextContent('Grade my collection');
     fireEvent.press(screen.getByTestId('collection-plan-grading'));
     expect(onOpenPlan).toHaveBeenCalled();
     expect(screen.queryByTestId('collection-submission-pill')).toBeNull();
