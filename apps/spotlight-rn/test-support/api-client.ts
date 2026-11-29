@@ -12,3 +12,5 @@ export * from '../../../packages/api-client/src/spotlight/market-analytics-mock-
 export * from '../../../packages/api-client/src/spotlight/market-analytics-wire';
 export * from '../../../packages/api-client/src/spotlight/grading-analysis-mock-data';
 export * from '../../../packages/api-client/src/spotlight/grading-analysis-wire';
+export * from '../../../packages/api-client/src/spotlight/grading-plan-mock-data';
+export * from '../../../packages/api-client/src/spotlight/grading-plan-wire';

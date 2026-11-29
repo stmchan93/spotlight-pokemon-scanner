@@ -20,6 +20,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 SUPPORTED_GRADERS = ("PSA",)
+# Graders the multi-grader plan compares (docs/grading-agent-plan-2026-11-29.md); a grader
+# shows for a card only when the fee file has it AND we hold its graded prices.
+PLAN_GRADERS = ("PSA", "CGC", "BGS", "SGC", "TAG")
 OUTCOME_GRADES = ("10", "9", "8", "7")
 
 # Fees are read from backend/data/grading_fees.json, the single, hand-updated source
@@ -47,12 +50,23 @@ class NoGradingData(Exception):
 
 @dataclass(frozen=True)
 class PsaFees:
+    """One grader's fees (named for its first user, the PSA-only sheet)."""
+
     as_of: str | None
     source_url: str | None
     inbound_shipping_usd: float
     tiers: tuple[dict[str, Any], ...]  # open single-card tiers: name, feeUsd, valueCapUsd (None = unlimited), turnaroundText
     # ((insured value cap or None, return fee for one card), ...), lowest cap first
     return_fees: tuple[tuple[float | None, float], ...]
+    grader: str = "PSA"
+    # Open tiers with a card minimum (CGC Bulk, TAG Value/Base): submissions only, never one card.
+    bulk_tiers: tuple[dict[str, Any], ...] = ()
+    # Return fee by package size: ((insured cap or None, {"1-4": fee, "5-9": ..., "20_plus_per_extra_item": ...}), ...)
+    return_fee_brackets: tuple[tuple[float | None, dict[str, float]], ...] = ()
+    membership_note: str | None = None
+
+
+GraderFees = PsaFees
 
 
 def _number(value: Any) -> float | None:
@@ -74,36 +88,64 @@ def _turnaround_text(value: Any) -> str:
 _INSURED_KEY = re.compile(r"up_to_(\d+)_insured_usd$")
 
 
-def parse_psa_fees(raw: Any) -> PsaFees | None:
-    """PSA's open single-card tiers + return fees from the fee file, or None if unusable."""
+def _parse_tier(item: Any) -> dict[str, Any] | None:
+    if not isinstance(item, dict) or item.get("available") is False:
+        return None
+    fee = _number(item.get("price_usd"))
+    if fee is None or fee < 0:
+        return None
+    min_cards = _number(item.get("min_cards"))
+    name = str(item.get("name") or item.get("id") or "").strip()
+    note = " ".join(str(item.get(key) or "") for key in ("note", "membership_required")).strip()
+    return {
+        "id": str(item.get("id") or name).strip().lower().replace(" ", "_") or "tier",
+        "name": name,
+        "feeUsd": fee,
+        # CGC Unlimited Value: $300 + 1% of the card's value.
+        "pctOfValue": _number(item.get("price_plus_pct_of_value")) or 0.0,
+        "valueCapUsd": _number(item.get("max_declared_value_usd")),
+        "turnaroundText": _turnaround_text(item.get("turnaround_business_days")),
+        "turnaroundDays": _turnaround_upper_days(item.get("turnaround_business_days")),
+        "minCards": int(min_cards) if min_cards is not None and min_cards > 1 else 1,
+        "clubRequired": bool(re.search(r"\bclub\b", note, re.IGNORECASE)),
+    }
+
+
+def _turnaround_upper_days(value: Any) -> int | None:
+    numbers = [int(n) for n in re.findall(r"\d+", str(value or ""))]
+    return max(numbers) if numbers else None
+
+
+def parse_grader_fees(raw: Any, grader: str) -> PsaFees | None:
+    """A grader's open tiers + return fees from the fee file, or None if unusable.
+
+    ``tiers`` = open tiers one card can use (``min_cards`` <= 1) from ``tiers`` AND
+    ``other_tiers``; ``bulk_tiers`` = open minimum-count tiers (submissions only).
+    Paused/sold-out tiers (``available: false``) are never used."""
     if not isinstance(raw, dict) or not isinstance(raw.get("graders"), dict):
         return None
-    psa = raw["graders"].get("PSA")
-    if not isinstance(psa, dict) or not isinstance(psa.get("tiers"), list):
+    code = str(grader or "").strip().upper()
+    entry = raw["graders"].get(code)
+    if not isinstance(entry, dict) or not isinstance(entry.get("tiers"), list):
         return None
     tiers: list[dict[str, Any]] = []
-    for item in psa["tiers"]:
-        if not isinstance(item, dict) or item.get("available") is False:
-            continue
-        min_cards = _number(item.get("min_cards"))
-        if min_cards is not None and min_cards > 1:
-            continue
-        fee = _number(item.get("price_usd"))
-        if fee is None or fee < 0:
-            continue
-        tiers.append({
-            "name": str(item.get("name") or item.get("id") or "").strip() or "PSA",
-            "feeUsd": fee,
-            "valueCapUsd": _number(item.get("max_declared_value_usd")),
-            "turnaroundText": _turnaround_text(item.get("turnaround_business_days")),
-        })
+    bulk: list[dict[str, Any]] = []
+    for source in ("tiers", "other_tiers"):
+        for item in entry.get(source) or []:
+            tier = _parse_tier(item)
+            if tier is None:
+                continue
+            if not tier["name"]:
+                tier["name"] = code
+            (bulk if tier["minCards"] > 1 else tiers).append(tier)
     if not tiers:
         return None
     inbound = _number(raw.get("shipping_usd"))
     if inbound is None or inbound < 0:
         return None
     return_fees: list[tuple[float | None, float]] = []
-    shipping = psa.get("return_shipping")
+    brackets: list[tuple[float | None, dict[str, float]]] = []
+    shipping = entry.get("return_shipping")
     if isinstance(shipping, dict):
         for key, value in shipping.items():
             match = _INSURED_KEY.search(str(key))
@@ -111,14 +153,46 @@ def parse_psa_fees(raw: Any) -> PsaFees | None:
                 fee = _number(value.get("1-4") if value.get("1-4") is not None else value.get("1"))
                 if fee is not None and fee >= 0:
                     return_fees.append((float(match.group(1)), fee))
+                    brackets.append((float(match.group(1)), {
+                        str(k): float(v) for k, v in value.items() if _number(v) is not None
+                    }))
     as_of = raw.get("as_of")
     return PsaFees(
         as_of=str(as_of)[:10] if as_of else None,
-        source_url=str(psa.get("source_url") or "").strip() or None,
+        source_url=str(entry.get("source_url") or "").strip() or None,
         inbound_shipping_usd=inbound,
         tiers=tuple(tiers),
         return_fees=tuple(sorted(return_fees, key=lambda rate: (rate[0] is None, rate[0] or 0))),
+        grader=code,
+        bulk_tiers=tuple(bulk),
+        return_fee_brackets=tuple(sorted(brackets, key=lambda rate: (rate[0] is None, rate[0] or 0))),
+        membership_note=str(entry.get("membership_required") or "").strip() or None,
     )
+
+
+def parse_psa_fees(raw: Any) -> PsaFees | None:
+    """PSA's open single-card tiers + return fees (the card page's PSA-only sheet).
+
+    Kept exactly as before: only ``graders.PSA.tiers`` (never ``other_tiers``)."""
+    fees = parse_grader_fees(
+        {**raw, "graders": {"PSA": {**raw["graders"]["PSA"], "other_tiers": []}}}
+        if isinstance(raw, dict) and isinstance(raw.get("graders"), dict) and isinstance(raw["graders"].get("PSA"), dict)
+        else raw,
+        "PSA",
+    )
+    if fees is None:
+        return None
+    return PsaFees(
+        as_of=fees.as_of, source_url=fees.source_url, inbound_shipping_usd=fees.inbound_shipping_usd,
+        tiers=fees.tiers, return_fees=fees.return_fees, grader="PSA", bulk_tiers=(),
+        return_fee_brackets=fees.return_fee_brackets, membership_note=fees.membership_note,
+    )
+
+
+def parse_all_fees(raw: Any) -> dict[str, PsaFees]:
+    """Every plan grader with usable fees, in PLAN_GRADERS order."""
+    parsed = {grader: parse_grader_fees(raw, grader) for grader in PLAN_GRADERS}
+    return {grader: fees for grader, fees in parsed.items() if fees is not None}
 
 
 _fees_cache: tuple[str, float, PsaFees] | None = None
@@ -151,11 +225,41 @@ def load_psa_fees() -> PsaFees:
         return fees
 
 
+_all_fees_cache: tuple[str, float, dict[str, PsaFees]] | None = None
+
+
+def load_all_fees() -> dict[str, PsaFees]:
+    """{grader: fees} for every plan grader the fee file prices; re-read on mtime change.
+    Raises NoGradingData when the file is missing/unreadable or prices no grader."""
+    global _all_fees_cache
+    path = fees_path()
+    try:
+        mtime = path.stat().st_mtime
+    except OSError as error:
+        raise NoGradingData(f"grading fee file missing: {path}") from error
+    with _fees_lock:
+        if _all_fees_cache is not None and _all_fees_cache[0] == str(path) and _all_fees_cache[1] == mtime:
+            return _all_fees_cache[2]
+        try:
+            fees = parse_all_fees(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as error:
+            raise NoGradingData(f"grading fee file unreadable: {path}") from error
+        if not fees:
+            raise NoGradingData(f"grading fee file has no usable tiers: {path}")
+        _all_fees_cache = (str(path), mtime, fees)
+        return fees
+
+
+def tier_fee_usd(tier: dict[str, Any], declared_value_usd: float) -> float:
+    """The tier's per-card fee for this value (flat, or flat + % of value)."""
+    return float(tier["feeUsd"]) + float(tier.get("pctOfValue") or 0.0) / 100.0 * max(0.0, declared_value_usd)
+
+
 def select_tier(fees: PsaFees, declared_value_usd: float) -> dict[str, Any]:
     """Cheapest open tier whose cap covers the value (None = unlimited), else the highest tier."""
     fitting = [t for t in fees.tiers if t["valueCapUsd"] is None or t["valueCapUsd"] >= declared_value_usd]
     if fitting:
-        return dict(min(fitting, key=lambda t: t["feeUsd"]))
+        return dict(min(fitting, key=lambda t: tier_fee_usd(t, declared_value_usd)))
     return dict(max(fees.tiers, key=lambda t: (t["valueCapUsd"] is None, t["valueCapUsd"] or 0, t["feeUsd"])))
 
 
@@ -175,6 +279,36 @@ def shipping_usd(fees: PsaFees, declared_value_usd: float) -> float:
         covering = [fee for cap, fee in fees.return_fees if cap is None or declared_value_usd <= cap]
         return_fee = covering[0] if covering else fees.return_fees[-1][1]
     return fees.inbound_shipping_usd + return_fee
+
+
+def package_shipping_usd(fees: PsaFees, card_count: int, declared_total_usd: float) -> float:
+    """One package of ``card_count`` cards: inbound default once + the grader's published
+    return fee for that many cards at that insured total (largest cap above the top).
+    No published return fee -> inbound only. GRADING_SHIPPING_USD replaces it per card."""
+    count = max(1, int(card_count))
+    override = str(os.environ.get(SHIPPING_ENV) or "").strip()
+    if override:
+        try:
+            value = float(override)
+            if value >= 0:
+                return value * count
+        except ValueError:
+            pass
+    if not fees.return_fee_brackets:
+        return fees.inbound_shipping_usd
+    covering = [b for cap, b in fees.return_fee_brackets if cap is None or declared_total_usd <= cap]
+    bracket = covering[0] if covering else fees.return_fee_brackets[-1][1]
+    if count <= 4:
+        fee = bracket.get("1-4")
+    elif count <= 9:
+        fee = bracket.get("5-9")
+    else:
+        fee = bracket.get("10-19")
+    if fee is None:
+        fee = bracket.get("1-4") or 0.0
+    if count >= 20:
+        fee += float(bracket.get("20_plus_per_extra_item") or 0.0) * (count - 19)
+    return fees.inbound_shipping_usd + fee
 
 
 def normalize_grade(grade: Any) -> str | None:

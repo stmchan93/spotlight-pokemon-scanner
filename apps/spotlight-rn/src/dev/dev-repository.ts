@@ -1,6 +1,8 @@
 import {
   MockSpotlightRepository,
   buildWatchKey,
+  mockGradingSubmissionDraft,
+  mockGradingSubmissionSent,
   type CardConditionHistory,
   type CardDetailRecord,
   type CardFavoriteEntry,
@@ -1205,10 +1207,13 @@ export async function createDevRepository(
   {
     rawPricingMatrices,
     seedFavorites = true,
+    grading = false,
   }: {
     /** Printings served by card id ahead of the mock (scanner dev screens). */
     rawPricingMatrices?: Readonly<Record<string, RawPricingMatrix>>;
     seedFavorites?: boolean;
+    /** Grading agent on, with a draft + a sent submission (grading-* screens only). */
+    grading?: boolean;
   } = {},
 ): Promise<SpotlightRepository> {
   const mock = new MockSpotlightRepository();
@@ -1219,6 +1224,10 @@ export async function createDevRepository(
   ).favoriteCardTimestamps;
   for (const [cardId, variant, favoritedAt] of seedFavorites ? seededFavorites : []) {
     favoriteTimestamps.set(buildWatchKey(cardId, variant), favoritedAt);
+  }
+  if (grading) {
+    mock.gradingAgentEnabled = true;
+    mock.seedGradingSubmissions([mockGradingSubmissionDraft, mockGradingSubmissionSent]);
   }
   return withLocalImages(mock, rawPricingMatrices);
 }

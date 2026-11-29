@@ -266,6 +266,37 @@ export function createTestSpotlightRepository(
       return overrides.getCardGradingAnalysis?.(...args)
         ?? baseRepository.getCardGradingAnalysis(...args);
     },
+    // Grading agent: an override is used as-is (null is a real answer here).
+    getCardGradingPlan: (...args) => {
+      return overrides.getCardGradingPlan
+        ? overrides.getCardGradingPlan(...args)
+        : baseRepository.getCardGradingPlan(...args);
+    },
+    getCollectionGradingPlan: (...args) => {
+      return overrides.getCollectionGradingPlan
+        ? overrides.getCollectionGradingPlan(...args)
+        : baseRepository.getCollectionGradingPlan(...args);
+    },
+    listGradingSubmissions: (...args) => {
+      return overrides.listGradingSubmissions
+        ? overrides.listGradingSubmissions(...args)
+        : baseRepository.listGradingSubmissions(...args);
+    },
+    createGradingSubmission: (...args) => {
+      return overrides.createGradingSubmission
+        ? overrides.createGradingSubmission(...args)
+        : baseRepository.createGradingSubmission(...args);
+    },
+    updateGradingSubmission: (...args) => {
+      return overrides.updateGradingSubmission
+        ? overrides.updateGradingSubmission(...args)
+        : baseRepository.updateGradingSubmission(...args);
+    },
+    deleteGradingSubmission: (...args) => {
+      return overrides.deleteGradingSubmission
+        ? overrides.deleteGradingSubmission(...args)
+        : baseRepository.deleteGradingSubmission(...args);
+    },
     fetchMetaPulse: (...args) => {
       return overrides.fetchMetaPulse?.(...args)
         ?? baseRepository.fetchMetaPulse(...args);

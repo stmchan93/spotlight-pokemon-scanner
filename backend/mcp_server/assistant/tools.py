@@ -421,7 +421,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "ranked by gain_vs_raw_usd (what the best PSA grade adds over selling raw, after the PSA fee and shipping); "
             "worth_grading lists only cards that gain, worth_grading_count is how many. With card_ids: those cards (a "
             "scanned card, the scan tray). Each card has best_grade, gain_vs_raw_usd, next_grade with "
-            "next_grade_gain_vs_raw_usd (what the grade below does), grading_cost_usd and verdict."
+            "next_grade_gain_vs_raw_usd (what the grade below does), grading_cost_usd and verdict. Every grader we "
+            "price is compared too: with card_ids, plans[] gives each card's action (grade / sell_raw / hold / skip), "
+            "best_grader, break_even_grade and graders[] (tier, fee, wait, net_at_10_usd, net_at_9_usd per grader); "
+            "without, plan_summary gives grade_count and suggested_submission (grader, tier, card_count, "
+            "expected_profit_usd)."
         ),
         "input_schema": _obj(
             {
@@ -1961,8 +1965,14 @@ class AssistantToolbox:
         if card_ids:
             result = collection_grading.cards_candidates(service, self.conn, card_ids)
             lines = result["cards"]
+            plans = self._grading_plans(lambda: collection_grading.plans_for_cards(service, self.conn, card_ids))
+            if plans:
+                result = {**result, "plans": plans}
         else:
             result = collection_grading.collection_candidates(service, self.conn, owner_user_id)
+            summary = self._grading_plans(lambda: collection_grading.plan_summary(service, owner_user_id))
+            if summary:
+                result = {**result, "plan_summary": summary}
             # The list card shows every card; no tiles, and the AI reads only the top few.
             return ToolOutcome(
                 strip_for_model(collection_grading.for_model(result)),
@@ -1970,6 +1980,15 @@ class AssistantToolbox:
             )
         # Tiles are exactly the cards the answer names, best first.
         return ToolOutcome(strip_for_model(result), cards=card_refs(lines))
+
+    @staticmethod
+    def _grading_plans(build: Any) -> Any:
+        """The multi-grader plan rides along with the PSA lines; never breaks the PSA answer."""
+        try:
+            return build()
+        except Exception:  # noqa: BLE001
+            logger.exception("worth_grading plan failed")
+            return None
 
     # --- verdict tools (deal / trade) ------------------------------------------
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import grading_analysis
+import grading_plan
 from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, card_by_id
 
 # Enough for a real binder; each card is a couple of indexed reads.
@@ -145,3 +146,106 @@ def list_card(result: dict[str, Any]) -> dict[str, Any] | None:
 def for_model(result: dict[str, Any]) -> dict[str, Any]:
     """What the AI reads: the count and the top few (the app shows the rest)."""
     return {**result, "worth_grading": (result.get("worth_grading") or [])[:MODEL_TOP]}
+
+
+def owned_raw_singles_by_value(conn: Any, owner_user_id: str, limit: int = MAX_COLLECTION_CARDS) -> list[tuple[str, str | None]]:
+    """(card_id, printing) for the owner's raw singles, most valuable first (stored main
+    price, else a USD Scrydex default), capped at ``limit`` — the "Plan my grading" input."""
+    rows = conn.execute(
+        """
+        SELECT d.card_id, d.variant_name,
+               MAX(COALESCE(s.main_raw_market_price,
+                            CASE WHEN s.display_currency_code = 'USD' THEN s.default_raw_market_price END,
+                            0)) AS value_usd
+        FROM deck_entries d
+        JOIN cards c ON c.id = d.card_id
+        LEFT JOIN card_price_snapshots s ON s.card_id = d.card_id
+        WHERE d.owner_user_id = ? AND d.quantity > 0
+          AND COALESCE(d.item_kind, '') != 'slab' AND d.grader IS NULL
+          AND COALESCE(c.supertype, '') != 'Sealed'
+        GROUP BY d.card_id, d.variant_name
+        ORDER BY value_usd DESC, d.card_id
+        LIMIT ?
+        """,
+        (owner_user_id, int(limit)),
+    ).fetchall()
+    return [(str(row[0]), row[1]) for row in rows]
+
+
+# --- Multi-grader plan for the chat (docs/grading-agent-plan-2026-11-29.md) -------------
+
+
+def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, Any]) -> dict[str, Any]:
+    best = card_eval["best"]
+    return {
+        "card_id": card_id,
+        "name": (card or {}).get("name"),
+        "action": card_eval["action"],
+        "best_grader": best["grader"],
+        "best_tier": best["tierLabel"],
+        "break_even_grade": best["breakEvenGrade"],
+        "raw_price_usd": card_eval["rawPriceUsd"],
+        "price_trend_90d_pct": card_eval["trend90dPct"],
+        "graders": [
+            {
+                "grader": e["grader"],
+                "tier": e["tierLabel"],
+                "fee_usd": e["feeUsd"],
+                "shipping_usd": e["shippingUsd"],
+                "wait": e["waitText"],
+                "net_at_10_usd": e["netAt10Usd"],
+                "net_at_9_usd": e["netAt9Usd"],
+                "break_even_grade": e["breakEvenGrade"],
+            }
+            for e in card_eval["evaluations"]
+        ],
+        "rules_reason": grading_plan.rules_reason(card_eval),
+    }
+
+
+def plans_for_cards(service: Any, conn: Any, card_ids: list[str]) -> list[dict[str, Any]]:
+    """Every grader we price for each named card (same math as the card view); unpriced cards omitted."""
+    try:
+        fees = grading_analysis.load_all_fees()
+    except grading_analysis.NoGradingData:
+        return []
+    lines = []
+    for card_id in list(dict.fromkeys(card_ids))[:MAX_RETURNED]:
+        try:
+            raw, prices, trends = service.grading_plan_inputs(card_id, None)
+            card_eval = grading_plan.evaluate_card(
+                raw_price_usd=raw, grader_prices=prices, grader_trends=trends, fees_by_grader=fees
+            )
+        except grading_analysis.NoGradingData:
+            continue
+        lines.append(_plan_line(card_id, card_by_id(conn, card_id), card_eval))
+    return lines
+
+
+def plan_summary(service: Any, owner_user_id: str) -> dict[str, Any] | None:
+    """The collection plan's numbers for the chat (no AI call): counts per verdict, the
+    suggested submission and the top GRADE rows."""
+    try:
+        plan = service.collection_grading_plan(owner_user_id, with_ai=False)
+    except grading_analysis.NoGradingData:
+        return None
+    groups = plan.get("groups") or {}
+    suggestion = plan.get("suggestedSubmission")
+    keys = ("cardId", "name", "grader", "tier", "breakEvenGrade", "netAt10Usd", "netAt9Usd")
+    return {
+        "headline": plan.get("headline"),
+        "checked_count": plan.get("checkedCount"),
+        "grade_count": len(groups.get("grade") or []),
+        "sell_raw_count": len(groups.get("sell_raw") or []),
+        "hold_count": len(groups.get("hold") or []),
+        "skip_count": len(groups.get("skip") or []),
+        "suggested_submission": {
+            "grader": suggestion["grader"],
+            "tier": suggestion["tierLabel"],
+            "card_count": len(suggestion["cardIds"]),
+            "expected_profit_usd": suggestion["expectedProfitUsd"],
+            "profit_basis": "every card comes back a 9, after fees and shipping",
+            "wait": suggestion["waitText"],
+        } if suggestion else None,
+        "top_grade": [{key: row.get(key) for key in keys} for row in (groups.get("grade") or [])[:MODEL_TOP]],
+    }

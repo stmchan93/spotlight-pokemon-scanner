@@ -3907,6 +3907,172 @@ export type CardGradingAnalysisQuery = {
 };
 
 /*
+  Grading agent (docs/grading-agent-plan-2026-11-29.md). USD only. Facts come
+  from the server's data; the app never computes a verdict.
+*/
+export type GradingAction = 'grade' | 'sell_raw' | 'hold' | 'skip';
+
+export const GRADING_ACTIONS: readonly GradingAction[] = ['grade', 'sell_raw', 'hold', 'skip'];
+
+export type CardGradingPlanVerdict = {
+  action: GradingAction;
+  grader: string | null;
+  tier: string | null;
+  headline: string;
+  reason: string;
+  breakEvenGrade: string | null;
+  source: 'ai' | 'rules';
+  /** Facts the verdict used, when the server lists them. */
+  facts: string[];
+};
+
+/** Net after fee + shipping + the raw value given up, at the best grader. */
+export type CardGradingPlanOutcome = {
+  grade: string;
+  priceUsd: number;
+  netUsd: number;
+};
+
+export type CardGradingPlanGrader = {
+  grader: string;
+  tier: string;
+  tierLabel: string;
+  feeUsd: number;
+  waitText: string | null;
+  netAt10Usd: number | null;
+  netAt9Usd: number | null;
+  best: boolean;
+  shippingUsd?: number | null;
+  breakEvenGrade?: string | null;
+};
+
+export type CardGradingPlanMarket = {
+  trend90dPct: number | null;
+  /** Highest grade first. */
+  salesByGrade90d: { grade: string; count: number }[];
+  /** Graded 10 price ÷ raw price. */
+  gapRatio10: number | null;
+  /** Whose graded sales these are. */
+  grader?: string | null;
+};
+
+export type CardGradingPlan = {
+  cardId: string;
+  variant: string | null;
+  rawPriceUsd: number;
+  asOf: string | null;
+  verdict: CardGradingPlanVerdict;
+  /** Best grade first. */
+  outcomes: CardGradingPlanOutcome[];
+  graders: CardGradingPlanGrader[];
+  market: CardGradingPlanMarket | null;
+  checklist: string[];
+  feesAsOf: string | null;
+  pricesAsOf?: string | null;
+  owned: boolean | null;
+};
+
+export type CardGradingPlanQuery = {
+  cardId: string;
+  variant?: string | null;
+};
+
+export type CollectionGradingPlanRow = {
+  cardId: string;
+  variant: string | null;
+  name: string;
+  setName: string;
+  number: string;
+  imageUrl: string | null;
+  rawPriceUsd: number | null;
+  action: GradingAction;
+  grader: string | null;
+  tier: string | null;
+  breakEvenGrade: string | null;
+  netAt10Usd: number | null;
+  netAt9Usd: number | null;
+  reason: string;
+};
+
+export type CollectionGradingPlan = {
+  asOf: string | null;
+  checkedCount: number;
+  headline: string;
+  groups: Record<GradingAction, CollectionGradingPlanRow[]>;
+  suggestedSubmission: {
+    grader: string;
+    tier: string;
+    cardIds: string[];
+    expectedProfitUsd: number | null;
+    tierLabel?: string | null;
+    waitText?: string | null;
+    hopedGrade?: string | null;
+  } | null;
+};
+
+export type GradingSubmissionStatus = 'draft' | 'sent';
+
+export type GradingSubmissionItem = {
+  cardId: string;
+  variant: string | null;
+  name: string;
+  /** Not in the v1 contract; read when the server sends them. */
+  setName: string | null;
+  number: string | null;
+  imageUrl: string | null;
+  rawPriceUsd: number | null;
+  grader: string;
+  tier: string;
+  tierLabel?: string | null;
+  feeUsd: number | null;
+  expectedNetUsd: number | null;
+  /** The grade expected profit assumes (the server uses 9). */
+  hopedGrade?: string | null;
+};
+
+export type GradingSubmissionWarning = { kind: string; message: string };
+
+export type GradingSubmission = {
+  id: string;
+  status: GradingSubmissionStatus;
+  grader: string;
+  tier: string;
+  createdAt: string | null;
+  sentAt: string | null;
+  items: GradingSubmissionItem[];
+  totals: {
+    feesUsd: number | null;
+    shippingUsd: number | null;
+    expectedProfitUsd: number | null;
+    cardCount?: number | null;
+    /** The grade expected profit assumes (the server uses 9). */
+    hopedGrade?: string | null;
+  };
+  warnings: GradingSubmissionWarning[];
+};
+
+/** Per-item grader/tier override the submission's. */
+export type GradingSubmissionItemInput = {
+  cardId: string;
+  variant: string | null;
+  grader?: string | null;
+  tier?: string | null;
+};
+
+export type GradingSubmissionCreate = {
+  grader: string;
+  tier: string;
+  items: GradingSubmissionItemInput[];
+};
+
+export type GradingSubmissionPatch = {
+  items?: GradingSubmissionItemInput[];
+  grader?: string;
+  tier?: string;
+  status?: 'sent';
+};
+
+/*
   Natural-language search (POST /api/v1/assistant/search). `search` = the
   server turned the text into a filter and ran it; `question` = advice the chat
   should answer; `plain` = use the normal catalog search.

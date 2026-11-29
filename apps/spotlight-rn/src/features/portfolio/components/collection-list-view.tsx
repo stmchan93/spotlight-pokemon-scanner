@@ -39,6 +39,8 @@ type CollectionListRowProps = {
   selectable?: boolean;
   /** Whether this row is currently selected (edit mode). */
   selected?: boolean;
+  /** Extra footnote (e.g. "At PSA · sent Nov 4"); the price-withheld note wins. */
+  footnote?: string | null;
 };
 
 /**
@@ -53,6 +55,7 @@ export function CollectionListRow({
   delayLongPress,
   selectable = false,
   selected = false,
+  footnote = null,
 }: CollectionListRowProps) {
   return (
     <CardListRow
@@ -61,7 +64,7 @@ export function CollectionListRow({
       delayLongPress={delayLongPress}
       firstInSection={firstInSection}
       // A withheld (stale / untrusted) price: the row shows "—" and says why.
-      footnote={entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null}
+      footnote={entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : footnote}
       gradeLabel={gradeLabelFor(entry)}
       // Slab-case frame on the thumbnail (Figma 2609:6812) — keyed by THIS
       // entry's grader; the text line above stays plain "PSA 10".

@@ -216,6 +216,9 @@ import user_ai_settings
 import vendor_offers
 import watch_printings
 import grading_analysis
+import grading_plan
+import grading_submissions
+import collection_grading
 import meta_pulse
 import news_feed
 import printing_images
@@ -2690,6 +2693,8 @@ class SpotlightScanService:
             user_ai_settings.ensure_schema(bootstrap_connection)
             # Vendor price tags: buy/sell settings + the Bought log.
             vendor_offers.ensure_schema(bootstrap_connection)
+            # Grading submissions (draft/sent), owner-scoped; one small table + index.
+            grading_submissions.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
             bootstrap_connection.commit()
@@ -2719,6 +2724,9 @@ class SpotlightScanService:
         self._dashboard_cache_locks_guard = threading.Lock()
         # "Worth grading?" responses, keyed by card/printing/UTC day/price fingerprint.
         self._grading_analysis_cache = grading_analysis.GradingAnalysisCache()
+        # "Should I grade this?" / "Plan my grading" (docs/grading-agent-plan-2026-11-29.md).
+        self._grading_plan_cache = grading_analysis.GradingAnalysisCache()
+        self._collection_grading_plan_cache = grading_analysis.GradingAnalysisCache(max_entries=500)
         # Payloads run up to ~1.3MB of JSON (several MB as Python objects), and a
         # miss reloads from the disk mirror, so keep the in-memory set small.
         self._dashboard_cache_max_entries = _env_int("SPOTLIGHT_DASHBOARD_CACHE_MAX", 64)
@@ -8629,6 +8637,216 @@ class SpotlightScanService:
                 }
             )
 
+    def grading_plan_inputs(
+        self, card_id: str, variant: str | None = None
+    ) -> tuple[float | None, dict[str, dict[str, float]], dict[str, dict[str, float | None]]]:
+        """(raw NM USD, {grader: {grade: USD}}, {grader: {grade: 90d trend %}}) from the same
+        card_price_trends rows the card page shows. SQLite only; half grades ignored."""
+        raw_trends = self.card_price_trends(card_id, mode="raw", variant=variant) or {}
+        graded_trends = self.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant) or {}
+        raw_price = self._usd_trend_price(raw_trends, DEFAULT_RAW_CONDITION)
+        prices: dict[str, dict[str, float]] = {}
+        trends: dict[str, dict[str, float | None]] = {}
+        for row in graded_trends.get("rows") or []:
+            parts = str((row or {}).get("key") or "").split()
+            if len(parts) != 2 or parts[0].upper() not in grading_analysis.PLAN_GRADERS:
+                continue
+            grader = parts[0].upper()
+            grade = grading_analysis.normalize_grade(parts[1])
+            price = self._usd_trend_price({"rows": [row]}, row.get("key"))
+            if grade is None or price is None:
+                continue
+            prices.setdefault(grader, {})[grade] = price
+            trends.setdefault(grader, {})[grade] = grading_plan.trend_pct(row.get("points"))
+        return raw_price, prices, trends
+
+    def _grading_sales_counts(
+        self, card: dict[str, Any], grader: str, grades: list[str], variant: str | None
+    ) -> dict[str, int]:
+        """Sales per grade in the last 90 days from STORED sold comps (the cache the card
+        page's recent-sales panel fills; capped at its page size). Grades with no stored
+        comps are left out; never fetches."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=90)
+        counts: dict[str, int] = {}
+        for grade in grades:
+            cached = slab_recent_sales_cache(
+                self.connection, card_id=card["id"], grader=grader, grade=grade, source="ebay",
+                limit=RECENT_SALES_MAX_LIMIT,
+            )
+            if cached is None:
+                continue
+            filtered = _filter_recent_sales_rows(cached, variant_key=variant, limit=RECENT_SALES_MAX_LIMIT, card=card)
+            counts[grade] = sum(
+                1 for sale in (filtered or {}).get("sales") or []
+                if sale_sort_date(sale.get("soldAt") or sale.get("sold_at")) >= cutoff
+            )
+        return counts
+
+    def _owner_holds_card(self, owner_user_id: str, card_id: str) -> bool:
+        row = self.connection.execute(
+            "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND card_id = ? AND quantity > 0 LIMIT 1",
+            (owner_user_id, card_id),
+        ).fetchone()
+        return row is not None
+
+    def card_grading_plan(
+        self, card_id: str, *, variant: str | None = None, owner_user_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """"Should I grade this?" for a card/printing across every grader we price
+        (docs/grading-agent-plan-2026-11-29.md). None = unknown card; raises
+        ``grading_analysis.NoGradingData`` (204). One small-model call per card/printing/day."""
+        started_at = perf_counter()
+        cache_hit = False
+        source: str | None = None
+        outcome = "ok"
+        try:
+            card = card_by_id(self.connection, card_id)
+            if card is None:
+                outcome = "not_found"
+                return None
+            try:
+                fees = grading_analysis.load_all_fees()
+                raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
+                card_eval = grading_plan.evaluate_card(
+                    raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees
+                )
+            except grading_analysis.NoGradingData:
+                outcome = "no_content"
+                raise
+            best = card_eval["best"]
+            sales = self._grading_sales_counts(card, best["grader"], [o["grade"] for o in best["outcomes"]], variant)
+            snapshot_row = price_snapshot_row(self.connection, card_id)
+            prices_as_of = (
+                str(snapshot_row["updated_at"]) if snapshot_row is not None and snapshot_row["updated_at"] else None
+            )
+            today = datetime.now(timezone.utc).date().isoformat()
+            plan = grading_plan.build_card_plan(
+                card_id=card_id, variant=variant, card_eval=card_eval, sales_by_grade_90d=sales,
+                fees_as_of=next(iter(fees.values())).as_of, prices_as_of=prices_as_of, as_of=today,
+            )
+            cache_key = (card_id, str(variant or "").strip().lower(), today, grading_plan.card_cache_fingerprint(plan))
+            cached = self._grading_plan_cache.get(cache_key)
+            if cached is not None:
+                cache_hit = True
+                plan = copy.deepcopy(cached)
+            else:
+                reason, checklist = grading_plan.ai_card_text(plan, card)
+                if reason:
+                    plan["verdict"]["reason"], plan["verdict"]["source"] = reason, "ai"
+                if checklist:
+                    plan["checklist"], plan["checklistSource"] = checklist, "ai"
+                ttl = None if (reason and checklist) else grading_analysis.FALLBACK_CACHE_TTL_SECONDS
+                self._grading_plan_cache.put(cache_key, copy.deepcopy(plan), ttl_seconds=ttl)
+            source = plan["verdict"]["source"]
+            # Per caller, never cached: whether THIS caller holds the card.
+            plan["owned"] = self._owner_holds_card(owner_user_id, card_id) if owner_user_id else None
+            return plan
+        except grading_analysis.NoGradingData:
+            raise
+        except Exception:
+            outcome = "error"
+            raise
+        finally:
+            self._emit_structured_log(
+                {
+                    "severity": "INFO",
+                    "event": "grading_plan_request",
+                    "outcome": outcome,
+                    "cardId": card_id,
+                    "variant": variant,
+                    "cacheHit": cache_hit,
+                    "summarySource": source,
+                    "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
+                }
+            )
+
+    def collection_grading_plan(self, owner_user_id: str, *, with_ai: bool = True) -> dict[str, Any]:
+        """"Plan my grading" over the owner's raw singles (most valuable first, capped).
+
+        Owner-scoped: reads only ``deck_entries`` of ``owner_user_id``; the cache key
+        carries the owner, so one user's plan is never served to another. Raises
+        ``grading_analysis.NoGradingData`` (204) when the fee file is unusable."""
+        started_at = perf_counter()
+        cache_hit = False
+        source: str | None = None
+        outcome = "ok"
+        checked = 0
+        try:
+            fees = grading_analysis.load_all_fees()
+            singles = collection_grading.owned_raw_singles_by_value(
+                self.connection, owner_user_id, grading_plan.MAX_COLLECTION_CARDS
+            )
+            today = datetime.now(timezone.utc).date().isoformat()
+            try:
+                price_version = price_lows.price_lows_version_token(self.connection)
+            except Exception:  # noqa: BLE001 - bookkeeping must never break the read
+                price_version = None
+            cache_key = (
+                owner_user_id,
+                grading_plan.collection_fingerprint(singles),
+                price_version,
+                next(iter(fees.values())).as_of,
+                today,
+            )
+            cached = self._collection_grading_plan_cache.get(cache_key)
+            if cached is not None:
+                cache_hit = True
+                source = cached.get("reasonSource")
+                checked = int(cached.get("checkedCount") or 0)
+                return copy.deepcopy(cached)
+            cards = cards_by_ids(self.connection, [card_id for card_id, _ in singles], include_source_payload=False)
+            entries = []
+            for card_id, variant in singles:
+                card = cards.get(card_id)
+                if card is None:
+                    continue
+                try:
+                    raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
+                    card_eval = grading_plan.evaluate_card(
+                        raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees
+                    )
+                except grading_analysis.NoGradingData:
+                    continue
+                entries.append((card, variant, card_eval, prices))
+            checked = len(entries)
+            payload, ai_rows = grading_plan.build_collection_plan(entries, fees, as_of=today)
+            if not with_ai:
+                # The chat reads numbers only: rules lines, no AI call, not cached.
+                source = payload["reasonSource"]
+                return payload
+            lines = grading_plan.ai_collection_lines(ai_rows)
+            for index, row in enumerate(ai_rows):
+                line = lines.get(str(index + 1))
+                if line:
+                    row["reason"] = line
+            ai_ok = bool(lines) or not ai_rows
+            if lines:
+                payload["reasonSource"] = "ai"
+            source = payload["reasonSource"]
+            self._collection_grading_plan_cache.put(
+                cache_key, copy.deepcopy(payload),
+                ttl_seconds=None if ai_ok else grading_analysis.FALLBACK_CACHE_TTL_SECONDS,
+            )
+            return payload
+        except grading_analysis.NoGradingData:
+            outcome = "no_content"
+            raise
+        except Exception:
+            outcome = "error"
+            raise
+        finally:
+            self._emit_structured_log(
+                {
+                    "severity": "INFO",
+                    "event": "collection_grading_plan_request",
+                    "outcome": outcome,
+                    "cacheHit": cache_hit,
+                    "checkedCount": checked,
+                    "summarySource": source,
+                    "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
+                }
+            )
+
     @staticmethod
     def _usd_trend_price(trend_list: dict[str, Any], key: Any) -> float | None:
         """A trend row's shown price, only when it is a positive USD amount."""
@@ -11595,6 +11813,7 @@ class SpotlightScanService:
         ("user_ai_settings", "owner_user_id = :owner"),
         ("mcp_write_requests", "owner_user_id = :owner"),
         *vendor_offers.OWNER_SCOPED_TABLES,
+        *grading_submissions.OWNER_SCOPED_TABLES,
         ("card_views", "owner_user_id = :owner"),
         ("card_transactions", "owner_user_id = :owner"),
         ("collections", "owner_user_id = :owner"),
@@ -27410,6 +27629,17 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             record["reason"] = str(getattr(self, "_json_body_error_message", "") or "")[:120]
         print(json.dumps(record, separators=(",", ":")), flush=True)
 
+    def _optional_grading_owner(self) -> str | None:
+        """The caller's user id for the card grading plan's `owned` flag only; a
+        missing or bad token is just a guest here (the plan itself is public)."""
+        header = self.headers.get("Authorization") if getattr(self, "headers", None) is not None else None
+        if not str(header or "").strip():
+            return None
+        try:
+            return self.service.authenticator.resolve_identity(header).user_id
+        except RequestAuthError:
+            return None
+
     def _optional_market_owner(self) -> tuple[str | None, bool]:
         """(owner user id or None for a guest, ok). Public market reads: no
         header (or a dev fallback-less server) is a guest, an anonymous (guest)
@@ -28494,6 +28724,9 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
 
         # Vendor price tags: buy/sell settings + the Bought log (vendor_offers.py).
         if vendor_offers.handle_http(self, "GET", parsed):
+            return
+        # Grading submissions (grading_submissions.py).
+        if grading_submissions.handle_http(self, "GET", parsed):
             return
 
         # --- Public App Store ACCESS GATE: status (auth, never access-gated) ---
@@ -30375,6 +30608,29 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             self._write_json(HTTPStatus.OK, payload)
             return
 
+        if parsed.path.startswith("/api/v1/cards/") and parsed.path.endswith("/grading-plan"):
+            card_id = unquote(parsed.path.removeprefix("/api/v1/cards/").removesuffix("/grading-plan").rstrip("/"))
+            if not card_id:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+                return
+            variant = parse_qs(parsed.query).get("variant", [""])[0].strip() or None
+            try:
+                payload = self.service.card_grading_plan(
+                    card_id, variant=variant, owner_user_id=self._optional_grading_owner()
+                )
+            except grading_analysis.NoGradingData:
+                self._write_no_content()
+                return
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.BAD_GATEWAY, {"error": f"Grading plan failed: {error}"})
+                return
+            if payload is None:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "Card not found"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
         if parsed.path.startswith("/api/v1/cards/") and parsed.path.endswith("/grading-analysis"):
             card_id = unquote(
                 parsed.path.removeprefix("/api/v1/cards/").removesuffix("/grading-analysis").rstrip("/")
@@ -30623,6 +30879,32 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
 
         if vendor_offers.handle_http(self, "POST", parsed):
+            return
+
+        if grading_submissions.handle_http(self, "POST", parsed):
+            return
+
+        if parsed.path == "/api/v1/collection/grading-plan":
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            if self._read_json_body() is None:  # body is `{}`; drained so keep-alive stays in sync
+                self._write_json(
+                    getattr(self, "_json_body_error_status", None) or HTTPStatus.BAD_REQUEST,
+                    {"error": getattr(self, "_json_body_error_message", None) or "Invalid JSON body"},
+                )
+                return
+            try:
+                with self.service.request_identity_context(identity):
+                    payload = self.service.collection_grading_plan(self.service._current_owner_user_id())
+            except grading_analysis.NoGradingData:
+                self._write_no_content()
+                return
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Grading plan failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
             return
 
         if parsed.path.startswith("/api/v1/admin/events"):
@@ -32461,8 +32743,18 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         self._write_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
     @_instrument_http_request
+    def do_PATCH(self) -> None:
+        parsed = urlparse(self.path)
+        if grading_submissions.handle_http(self, "PATCH", parsed):
+            return
+        self._write_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+    @_instrument_http_request
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
+
+        if grading_submissions.handle_http(self, "DELETE", parsed):
+            return
 
         if parsed.path.startswith("/api/v1/admin/events/"):
             if not self._events_admin_authorized():

@@ -79,6 +79,8 @@ describe('GradingAnalysisSheet', () => {
     expect(screen.getByTestId('grading-analysis-sheet-calculating')).toBeTruthy();
     expect(screen.getByText('Pulling PSA 10 sales…')).toBeTruthy();
 
+    // The analysis is asked for once the plan read (null here: older server) settles.
+    await act(async () => {});
     await act(async () => resolve(mockCardGradingAnalysis));
     expect(screen.queryByTestId('grading-analysis-sheet-calculating')).toBeNull();
   });

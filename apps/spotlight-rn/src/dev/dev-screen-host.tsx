@@ -28,6 +28,10 @@ import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-
 import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-detail-screen';
 import { EventDetailScreen } from '@/features/events/screens/event-detail-screen';
 import { EventsScreen } from '@/features/events/screens/events-screen';
+import { resetGradingSubmissionStore } from '@/features/grading/grading-submission-store';
+import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
+import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
+import { GradingSubmissionScreen } from '@/features/grading/screens/grading-submission-screen';
 import { InsightsScreen } from '@/features/insights/screens/insights-screen';
 import { InventoryBrowserScreen } from '@/features/inventory/screens/inventory-browser-screen';
 import { ComingUpBlock } from '@/features/meta-feed/components/coming-up-block';
@@ -83,6 +87,7 @@ import {
   DEV_SEARCH_QUERY,
 } from '@/dev/dev-repository';
 import { DEV_FEED_FOLLOWED_AUTHOR_ID, devFeedItems, devFeedNews } from '@/dev/dev-feed-data';
+import { devImageUriForUrl } from '@/dev/dev-fixtures';
 import { candidateFor, DevScannerScreen, devScannerPricingMatrices } from '@/dev/dev-scanner-screen';
 import { DEV_SCAN_BINDER, DEV_SCAN_SINGLE } from '@/dev/dev-scanner-fixtures';
 import {
@@ -307,6 +312,36 @@ const devScreens: Record<string, () => ReactElement> = {
   // Labeled 20pt bar (Figma 6607:8860) across fill widths: label fully on the
   // track, straddling the fill edge, fully on the fill, and both ends.
   'progress-bar': () => <DevProgressBarScreen />,
+  // Grading agent (docs/grading-agent-plan-2026-11-29.md): card view per
+  // verdict, the collection plan, and a draft + sent submission.
+  'grading-card': () => (
+    <GradingCardScreen
+      cardId="sv2-232"
+      cardNumber="232/193"
+      imageUrl={devImageUriForUrl('https://images.pokemontcg.io/sv2/232.png')}
+      name="Mega Dragonite"
+      onClose={noop}
+      setName="Paldea Evolved"
+      source="card"
+      variant="Holofoil"
+    />
+  ),
+  'grading-card-sell-raw': () => (
+    <GradingCardScreen
+      cardId="sm7-1"
+      cardNumber="001/096"
+      imageUrl={devImageUriForUrl('https://images.pokemontcg.io/sm7/1.png')}
+      name="Treecko"
+      onClose={noop}
+      setName="Celestial Storm"
+      source="card"
+      variant={null}
+    />
+  ),
+  'grading-plan': () => (
+    <GradingPlanScreen onClose={noop} onOpenCard={noop} onReviewSubmission={noop} rawCardCount={87} source="collection" />
+  ),
+  'grading-submission': () => <GradingSubmissionScreen onClose={noop} />,
 };
 
 const DEV_PROGRESS_VALUES = [0, 0.08, 0.45, 0.5, 0.92, 1];
@@ -536,6 +571,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
     void createDevRepository({
       rawPricingMatrices: devScannerPricingMatrices,
       seedFavorites: screen !== 'watchlist-empty',
+      grading: screen.startsWith('grading-'),
     }).then((repo) => {
       if (!cancelled) {
         setRepository(screen === 'feed' || screen === 'feed-empty' ? withDevFeedNews(repo, screen) : repo);
@@ -544,6 +580,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
     return () => {
       cancelled = true;
       clearCardDetailCache();
+      resetGradingSubmissionStore();
       setDevFeedItemsOverride(null);
       setSocialOverridesInstalled(false);
       if (screen === 'feed' || screen === 'feed-empty' || screen === 'search-results-collectors') {

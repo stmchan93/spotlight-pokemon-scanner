@@ -33,6 +33,13 @@ export const AnalyticsEvent = {
   gradingAnalysisOpened: 'grading_analysis_opened',
   gradingAnalysisResult: 'grading_analysis_result',
   gradingAnalysisAskEkalight: 'grading_analysis_ask_ekalight',
+  // Grading agent (docs/grading-agent-plan-2026-11-29.md): plan opened {source:
+  // card | collection | chat}; generated {checked_count, grade_count};
+  // submission updated {action}; sent {count, grader}.
+  gradingPlanOpened: 'grading_plan_opened',
+  gradingPlanGenerated: 'grading_plan_generated',
+  gradingSubmissionUpdated: 'grading_submission_updated',
+  gradingSubmissionSent: 'grading_submission_sent',
 
   // Settings (the gear on Home; replaced the hamburger drawer and its
   // `drawer_opened` / `drawer_item_tapped`). `settings_item_tapped` carries `item`.

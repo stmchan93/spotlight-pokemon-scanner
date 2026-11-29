@@ -12,3 +12,5 @@ export * from './spotlight/market-analytics-mock-data';
 export * from './spotlight/market-analytics-wire';
 export * from './spotlight/grading-analysis-mock-data';
 export * from './spotlight/grading-analysis-wire';
+export * from './spotlight/grading-plan-mock-data';
+export * from './spotlight/grading-plan-wire';

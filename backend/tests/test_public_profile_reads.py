@@ -475,7 +475,8 @@ class PublicProfileRouteTests(unittest.TestCase):
             for name in dir(SpotlightRequestHandler)
             if name.startswith("do_") and name not in {"do_GET", "do_HEAD", "do_OPTIONS"}
         ]
-        self.assertEqual(sorted(write_verbs), ["do_DELETE", "do_POST", "do_PUT"])
+        # do_PATCH: owner-scoped grading submissions only (grading_submissions.py).
+        self.assertEqual(sorted(write_verbs), ["do_DELETE", "do_PATCH", "do_POST", "do_PUT"])
 
         forbidden = (
             "PUBLIC_PROFILE_PATH_PREFIX",

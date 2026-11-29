@@ -61,6 +61,19 @@ import {
 } from './grading-analysis-mock-data';
 import { parseCardGradingAnalysisPayload } from './grading-analysis-wire';
 import {
+  mockCardGradingPlanGrade,
+  mockCardGradingPlanSellRaw,
+  mockCollectionGradingPlan,
+} from './grading-plan-mock-data';
+import {
+  buildGradingSubmissionCreateBody,
+  buildGradingSubmissionPatchBody,
+  parseCardGradingPlanPayload,
+  parseCollectionGradingPlanPayload,
+  parseGradingSubmission,
+  parseGradingSubmissionList,
+} from './grading-plan-wire';
+import {
   mockSpotlightEventMap,
   mockSpotlightEventsFeed,
   parseSpotlightEventMap,
@@ -221,6 +234,13 @@ import type {
   CardPricePositionQuery,
   CardGradingAnalysis,
   CardGradingAnalysisQuery,
+  CardGradingPlan,
+  CardGradingPlanQuery,
+  CollectionGradingPlan,
+  GradingSubmission,
+  GradingSubmissionCreate,
+  GradingSubmissionItem,
+  GradingSubmissionPatch,
   MarketAnalytics,
   MarketAnalyticsQuery,
   MarketHeatmapSet,
@@ -664,6 +684,19 @@ export interface SpotlightRepository {
     throws on network/5xx so the sheet can offer a retry.
   */
   getCardGradingAnalysis(query: CardGradingAnalysisQuery): Promise<CardGradingAnalysis | null>;
+  /*
+    Grading agent (docs/grading-agent-plan-2026-11-29.md). The plan reads
+    resolve NULL when the server predates the route (404) or the payload is
+    unusable/empty (204), and THROW on other failures so screens can retry.
+    `listGradingSubmissions` resolves null on 404 (feature absent: hide the
+    Plan button and the Submission pill). Mutations throw on any failure.
+  */
+  getCardGradingPlan(query: CardGradingPlanQuery): Promise<CardGradingPlan | null>;
+  getCollectionGradingPlan(): Promise<CollectionGradingPlan | null>;
+  listGradingSubmissions(): Promise<GradingSubmission[] | null>;
+  createGradingSubmission(input: GradingSubmissionCreate): Promise<GradingSubmission>;
+  updateGradingSubmission(id: string, patch: GradingSubmissionPatch): Promise<GradingSubmission>;
+  deleteGradingSubmission(id: string): Promise<void>;
   /*
     Social feed "meta" blocks (docs/meta-feed-api-contracts-2026-09-23.md).
     Each resolves NULL when the server reports the feature disabled (404) so
@@ -4794,6 +4827,147 @@ export class MockSpotlightRepository implements SpotlightRepository {
       tier: { ...base.tier },
       outcomes: base.outcomes.map((item) => ({ ...item })),
     };
+  }
+
+  /*
+    Grading agent. OFF by default (an older server: every read resolves null)
+    so existing card/collection tests keep the legacy sheet; dev screens and
+    grading tests flip `gradingAgentEnabled`. sm7-1 = "sell raw", else "grade".
+  */
+  gradingAgentEnabled = false;
+  private gradingSubmissions: GradingSubmission[] = [];
+  private gradingSubmissionSeq = 0;
+
+  /** Dev/test seam: replace the stored submissions. */
+  seedGradingSubmissions(submissions: GradingSubmission[]) {
+    this.gradingSubmissions = submissions.map((submission) => ({
+      ...submission,
+      items: submission.items.map((item) => ({ ...item })),
+      warnings: submission.warnings.map((item) => ({ ...item })),
+    }));
+  }
+
+  async getCardGradingPlan(query: CardGradingPlanQuery): Promise<CardGradingPlan | null> {
+    if (!this.gradingAgentEnabled || !query.cardId) {
+      return null;
+    }
+    const base = query.cardId === mockCardGradingPlanSellRaw.cardId ? mockCardGradingPlanSellRaw : mockCardGradingPlanGrade;
+    return {
+      ...base,
+      cardId: query.cardId,
+      variant: query.variant ?? base.variant,
+      verdict: { ...base.verdict, facts: [...base.verdict.facts] },
+      outcomes: base.outcomes.map((item) => ({ ...item })),
+      graders: base.graders.map((item) => ({ ...item })),
+      checklist: [...base.checklist],
+    };
+  }
+
+  async getCollectionGradingPlan(): Promise<CollectionGradingPlan | null> {
+    if (!this.gradingAgentEnabled) {
+      return null;
+    }
+    const plan = mockCollectionGradingPlan;
+    return {
+      ...plan,
+      groups: {
+        grade: plan.groups.grade.map((row) => ({ ...row })),
+        sell_raw: plan.groups.sell_raw.map((row) => ({ ...row })),
+        hold: plan.groups.hold.map((row) => ({ ...row })),
+        skip: plan.groups.skip.map((row) => ({ ...row })),
+      },
+      suggestedSubmission: plan.suggestedSubmission
+        ? { ...plan.suggestedSubmission, cardIds: [...plan.suggestedSubmission.cardIds] }
+        : null,
+    };
+  }
+
+  async listGradingSubmissions(): Promise<GradingSubmission[] | null> {
+    return this.gradingAgentEnabled ? this.gradingSubmissions.map((submission) => ({ ...submission })) : null;
+  }
+
+  private mockGradingItem(
+    input: { cardId: string; variant: string | null; grader?: string | null; tier?: string | null },
+    grader: string,
+    tier: string,
+  ): GradingSubmissionItem {
+    const rows = Object.values(mockCollectionGradingPlan.groups).flat();
+    const known = rows.find((row) => row.cardId === input.cardId);
+    const itemGrader = input.grader || grader;
+    const itemTier = input.tier || tier;
+    return {
+      cardId: input.cardId,
+      variant: input.variant ?? null,
+      name: known?.name ?? input.cardId,
+      setName: known?.setName ?? null,
+      number: known?.number ?? null,
+      imageUrl: known?.imageUrl ?? null,
+      rawPriceUsd: known?.rawPriceUsd ?? null,
+      grader: itemGrader,
+      tier: itemTier,
+      feeUsd: itemGrader === 'PSA' ? 59.99 : itemGrader === 'CGC' && itemTier === 'economy' ? 20 : 55,
+      expectedNetUsd: known?.netAt10Usd ?? null,
+    };
+  }
+
+  private withMockGradingTotals(submission: GradingSubmission): GradingSubmission {
+    const feesUsd = Math.round(submission.items.reduce((sum, item) => sum + (item.feeUsd ?? 0), 0) * 100) / 100;
+    const graders = new Set(submission.items.map((item) => item.grader));
+    const shippingUsd = submission.items.length > 0 ? 25 * graders.size : 0;
+    const expectedProfitUsd = submission.items.reduce((sum, item) => sum + (item.expectedNetUsd ?? 0), 0);
+    return {
+      ...submission,
+      totals: { feesUsd, shippingUsd, expectedProfitUsd },
+      warnings: graders.size > 1
+        ? [{ kind: 'mixed_graders', message: `This list mixes ${[...graders].join(' and ')}. Each grader needs its own package and shipping.` }]
+        : [],
+    };
+  }
+
+  async createGradingSubmission(input: GradingSubmissionCreate): Promise<GradingSubmission> {
+    this.gradingSubmissionSeq += 1;
+    const submission = this.withMockGradingTotals({
+      id: `mock-sub-${this.gradingSubmissionSeq}`,
+      status: 'draft',
+      grader: input.grader,
+      tier: input.tier,
+      createdAt: '2026-11-29T18:00:00.000Z',
+      sentAt: null,
+      items: input.items.map((item) => this.mockGradingItem(item, input.grader, input.tier)),
+      totals: { feesUsd: null, shippingUsd: null, expectedProfitUsd: null },
+      warnings: [],
+    });
+    this.gradingSubmissions = [submission, ...this.gradingSubmissions];
+    return submission;
+  }
+
+  async updateGradingSubmission(id: string, patch: GradingSubmissionPatch): Promise<GradingSubmission> {
+    const current = this.gradingSubmissions.find((submission) => submission.id === id);
+    if (!current) {
+      throw new SpotlightRepositoryRequestError('Requested resource was not found.', 'not_found', 404);
+    }
+    const grader = patch.grader ?? current.grader;
+    const tier = patch.tier ?? current.tier;
+    const items = patch.items
+      ? patch.items.map((item) => {
+        const existing = current.items.find((entry) => entry.cardId === item.cardId && entry.variant === (item.variant ?? null));
+        return this.mockGradingItem({ ...item, grader: item.grader ?? existing?.grader, tier: item.tier ?? existing?.tier }, grader, tier);
+      })
+      : current.items;
+    const next = this.withMockGradingTotals({
+      ...current,
+      grader,
+      tier,
+      items,
+      status: patch.status ?? current.status,
+      sentAt: patch.status === 'sent' ? '2026-11-29T18:00:00.000Z' : current.sentAt,
+    });
+    this.gradingSubmissions = this.gradingSubmissions.map((submission) => (submission.id === id ? next : submission));
+    return next;
+  }
+
+  async deleteGradingSubmission(id: string): Promise<void> {
+    this.gradingSubmissions = this.gradingSubmissions.filter((submission) => submission.id !== id);
   }
 
   // Meta feed blocks: fixed payloads shaped like the Social feed mockup,
@@ -10002,6 +10176,98 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     }
     // 204 = not enough PSA sales: an empty body.
     return parseCardGradingAnalysisPayload(response.data);
+  }
+
+  async getCardGradingPlan(query: CardGradingPlanQuery): Promise<CardGradingPlan | null> {
+    const params = new URLSearchParams();
+    if (query.variant) {
+      params.set('variant', query.variant);
+    }
+    const search = params.toString();
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/cards/${encodeURIComponent(query.cardId)}/grading-plan${search ? `?${search}` : ''}`,
+      undefined,
+      // The reason is written by a model on a cache miss.
+      { allowNotFound: true, timeoutMs: 30000 },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    return parseCardGradingPlanPayload(response.data);
+  }
+
+  async getCollectionGradingPlan(): Promise<CollectionGradingPlan | null> {
+    const response = await this.requestJson<unknown>(
+      `${this.baseUrl}/api/v1/collection/grading-plan`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' },
+      // Up to 150 cards and one model call.
+      { allowNotFound: true, timeoutMs: 60000 },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    return parseCollectionGradingPlanPayload(response.data);
+  }
+
+  async listGradingSubmissions(): Promise<GradingSubmission[] | null> {
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/grading-submissions`,
+      undefined,
+      { allowNotFound: true },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    return parseGradingSubmissionList(response.data);
+  }
+
+  private async sendGradingSubmission(path: string, method: 'POST' | 'PATCH', body: unknown): Promise<GradingSubmission> {
+    const response = await this.requestJson<unknown>(`${this.baseUrl}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    const submission = parseGradingSubmission(response.data);
+    if (!submission) {
+      throw new SpotlightRepositoryRequestError('The server returned an invalid submission.', 'invalid_response');
+    }
+    return submission;
+  }
+
+  async createGradingSubmission(input: GradingSubmissionCreate): Promise<GradingSubmission> {
+    return this.sendGradingSubmission('/api/v1/grading-submissions', 'POST', buildGradingSubmissionCreateBody(input));
+  }
+
+  async updateGradingSubmission(id: string, patch: GradingSubmissionPatch): Promise<GradingSubmission> {
+    return this.sendGradingSubmission(
+      `/api/v1/grading-submissions/${encodeURIComponent(id)}`,
+      'PATCH',
+      buildGradingSubmissionPatchBody(patch),
+    );
+  }
+
+  async deleteGradingSubmission(id: string): Promise<void> {
+    const response = await this.requestJson<unknown>(
+      `${this.baseUrl}/api/v1/grading-submissions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      { allowNotFound: true },
+    );
+    // Already gone counts as deleted.
+    if (response.kind === 'error') {
+      throw response.error;
+    }
   }
 
   // Meta feed reads. `allowNotFound` turns the flag-off 404 into a `null`

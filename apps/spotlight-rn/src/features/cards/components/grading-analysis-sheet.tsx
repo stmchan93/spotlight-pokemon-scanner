@@ -6,6 +6,7 @@ import { useRouter } from 'expo-router';
 import type {
   CardGame,
   CardGradingAnalysis,
+  CardGradingPlan,
   CardGradingOutcome,
   CardGradingVerdict,
 } from '@spotlight/api-client';
@@ -14,6 +15,7 @@ import {
   SheetHeader,
   SheetSurface,
   Text,
+  Toast,
   borderWidths,
   radii,
   layout,
@@ -24,6 +26,8 @@ import {
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { assistantHref } from '@/features/assistant/assistant-route';
+import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
+import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -37,6 +41,8 @@ export const GRADING_VERDICT_HEADLINES: Record<CardGradingVerdict, string> = {
 
 // Session cache per card + printing; null = the server had too few sales.
 const analysisCache = new Map<string, CardGradingAnalysis | null>();
+// "Should I grade this?" plans; null = the server has no plan route or no plan.
+const planCache = new Map<string, CardGradingPlan | null>();
 
 function cacheKey(cardId: string, variant: string | null) {
   return `${cardId}|${variant ?? ''}`;
@@ -44,6 +50,7 @@ function cacheKey(cardId: string, variant: string | null) {
 
 export function clearGradingAnalysisCache() {
   analysisCache.clear();
+  planCache.clear();
 }
 
 // Estimates: whole dollars from $10 up, cents below.
@@ -99,7 +106,8 @@ type SheetState =
   | { kind: 'loading' }
   | { kind: 'error' }
   | { kind: 'empty' }
-  | { kind: 'result'; analysis: CardGradingAnalysis };
+  | { kind: 'result'; analysis: CardGradingAnalysis }
+  | { kind: 'plan'; plan: CardGradingPlan };
 
 type GradingAnalysisSheetProps = {
   visible: boolean;
@@ -226,15 +234,34 @@ export function GradingAnalysisSheet({
   const load = useCallback((force: boolean) => {
     const key = cacheKey(cardId, variant);
     const request = ++requestRef.current;
-    if (!force && analysisCache.has(key)) {
+    // The grading plan wins when the server has one; otherwise today's PSA analysis.
+    if (!force && planCache.get(key)) {
+      setState({ kind: 'plan', plan: planCache.get(key) as CardGradingPlan });
+      return;
+    }
+    if (!force && planCache.has(key) && analysisCache.has(key)) {
       const cached = analysisCache.get(key) ?? null;
       setState(cached ? { kind: 'result', analysis: cached } : { kind: 'empty' });
       return;
     }
     setState({ kind: 'loading' });
-    spotlightRepository
-      .getCardGradingAnalysis({ cardId, variant, grader: 'PSA' })
-      .then((analysis) => {
+    // Wrapped: a partial repository (tests, older builds) may lack the method.
+    Promise.resolve()
+      .then(() => spotlightRepository.getCardGradingPlan({ cardId, variant }))
+      .then((plan) => {
+        planCache.set(key, plan);
+        return plan;
+      })
+      // A failing plan route degrades to the analysis (not cached: retried next open).
+      .catch(() => null)
+      .then(async (plan) => {
+        if (plan) {
+          if (request === requestRef.current) {
+            setState({ kind: 'plan', plan });
+          }
+          return;
+        }
+        const analysis = await spotlightRepository.getCardGradingAnalysis({ cardId, variant, grader: 'PSA' });
         analysisCache.set(key, analysis);
         if (request === requestRef.current) {
           setState(analysis ? { kind: 'result', analysis } : { kind: 'empty' });
@@ -265,6 +292,20 @@ export function GradingAnalysisSheet({
     load(false);
   }, [load, visible]);
 
+  const plan = state.kind === 'plan' ? state.plan : null;
+  const planActions = useGradingCardActions(
+    plan,
+    { cardName, setName, cardNumber, game },
+    onClose,
+    visible && plan != null,
+  );
+  const planShown = visible && plan != null;
+  useEffect(() => {
+    if (planShown) {
+      capturePostHogEvent(AnalyticsEvent.gradingPlanOpened, { source: 'card' });
+    }
+  }, [planShown]);
+
   const resultVerdict = state.kind === 'result' ? state.analysis.verdict : null;
   const resultSource = state.kind === 'result' ? state.analysis.summarySource : null;
   useEffect(() => {
@@ -292,7 +333,7 @@ export function GradingAnalysisSheet({
   }
 
   const renderBody = () => {
-    if (state.kind === 'loading' || (state.kind === 'result' && !beatDone)) {
+    if (state.kind === 'loading' || ((state.kind === 'result' || state.kind === 'plan') && !beatDone)) {
       return <CalculatingSteps testID={`${testID}-calculating`} />;
     }
     switch (state.kind) {
@@ -311,6 +352,17 @@ export function GradingAnalysisSheet({
               variant="outline"
             />
           </View>
+        );
+      case 'plan':
+        return (
+          <GradingPlanCardView
+            addState={planActions.addState}
+            canSubmit={planActions.canSubmit}
+            onAddToSubmission={() => { void planActions.add(); }}
+            onAskWhy={planActions.askWhy}
+            plan={state.plan}
+            testID={`${testID}-plan`}
+          />
         );
       case 'empty':
         return (
@@ -386,12 +438,17 @@ export function GradingAnalysisSheet({
       />
       <SheetSurface
         padding={0}
-        style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}
+        style={[
+          styles.sheet,
+          plan ? styles.sheetTall : null,
+          { paddingBottom: Math.max(insets.bottom, spacing.sm) },
+        ]}
         testID={testID}
       >
-        <SheetHeader style={styles.header} title="✦ Worth grading?" />
+        <SheetHeader style={styles.header} title={plan ? '✦ Should I grade this?' : '✦ Worth grading?'} />
         <ScrollView contentContainerStyle={styles.body}>
           {renderBody()}
+          {plan ? null : (
           <Button
             label="Ask Ekalight"
             labelStyleVariant="label"
@@ -401,7 +458,17 @@ export function GradingAnalysisSheet({
             testID={`${testID}-ask`}
             variant="outline"
           />
+          )}
         </ScrollView>
+        <Toast
+          actionAccessibilityLabel="View submission"
+          message="Added · View submission"
+          onDismiss={planActions.dismissToast}
+          onPress={planActions.viewSubmission}
+          style={styles.toast}
+          testID={`${testID}-toast`}
+          visible={planActions.toastVisible}
+        />
       </SheetSurface>
     </Modal>
   );
@@ -461,6 +528,15 @@ const styles = StyleSheet.create({
     maxHeight: '80%',
     position: 'absolute',
     right: 0,
+  },
+  sheetTall: {
+    maxHeight: '90%',
+  },
+  toast: {
+    bottom: spacing.xxxl,
+    left: spacing.sm,
+    position: 'absolute',
+    right: spacing.sm,
   },
   calculatingStep: {
     alignSelf: 'center',

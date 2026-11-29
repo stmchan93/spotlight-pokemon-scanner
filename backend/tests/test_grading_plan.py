@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from http import HTTPStatus
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+import anthropic_adapter  # noqa: E402
+import collection_grading  # noqa: E402
+import grading_analysis  # noqa: E402
+import grading_plan  # noqa: E402
+from catalog_tools import apply_schema, connect, upsert_card  # noqa: E402
+from grading_analysis import NoGradingData  # noqa: E402
+from server import SpotlightRequestHandler, SpotlightScanService  # noqa: E402
+
+REPO_ROOT = BACKEND_ROOT.parent
+_FRESH = datetime.now(timezone.utc).isoformat()
+
+# Same shape as backend/data/grading_fees.json, made-up round numbers.
+PLAN_FEES = {
+    "schema_version": 1,
+    "as_of": "2026-11-21",
+    "shipping_usd": 10.0,
+    "graders": {
+        "PSA": {
+            "tiers": [
+                {"id": "standard", "name": "Standard", "price_usd": 60.0, "max_declared_value_usd": 1000,
+                 "turnaround_business_days": "90-100", "available": True},
+                {"id": "express", "name": "Express", "price_usd": 200.0, "max_declared_value_usd": 2500,
+                 "turnaround_business_days": "20-30", "available": True},
+            ],
+            "other_tiers": [{"id": "value", "name": "Value", "price_usd": 25.0, "available": False,
+                             "note": "Collectors Club only"}],
+            "return_shipping": {"domestic_cards_up_to_2000_insured_usd": {"1-4": 20.0, "5-9": 25.0, "10-19": 30.0}},
+        },
+        "CGC": {
+            "tiers": [
+                {"id": "economy", "name": "Economy", "price_usd": 20.0, "max_declared_value_usd": 1000,
+                 "turnaround_business_days": "90", "available": True},
+                {"id": "unlimited", "name": "Unlimited", "price_usd": 300.0, "price_plus_pct_of_value": 1.0,
+                 "max_declared_value_usd": None, "turnaround_business_days": "2", "available": True},
+            ],
+            "other_tiers": [{"id": "bulk", "name": "Bulk", "price_usd": 15.0, "max_declared_value_usd": 500,
+                             "turnaround_business_days": "150", "min_cards": 3, "available": True}],
+            "return_shipping": None,
+        },
+        "ACE": {"tiers": [{"id": "x", "name": "X", "price_usd": 1.0, "available": True}]},
+    },
+}
+
+
+class PlanFeeMixin:
+    fees: dict = PLAN_FEES
+
+    def setUp(self) -> None:  # noqa: D401
+        self._fee_dir = tempfile.TemporaryDirectory()
+        self.fee_path = Path(self._fee_dir.name) / "grading_fees.json"
+        self.fee_path.write_text(json.dumps(self.fees), encoding="utf-8")
+        self._fee_env = patch.dict(os.environ, {"SPOTLIGHT_GRADING_FEES_PATH": str(self.fee_path),
+                                                "GRADING_SHIPPING_USD": ""})
+        self._fee_env.start()
+        super().setUp()  # type: ignore[misc]
+
+    def tearDown(self) -> None:
+        super().tearDown()  # type: ignore[misc]
+        self._fee_env.stop()
+        self._fee_dir.cleanup()
+
+
+def _all_fees() -> dict:
+    return grading_analysis.parse_all_fees(PLAN_FEES)
+
+
+def _eval(raw, prices, trends=None):
+    return grading_plan.evaluate_card(raw_price_usd=raw, grader_prices=prices, grader_trends=trends,
+                                      fees_by_grader=_all_fees())
+
+
+class FeeParsingTests(unittest.TestCase):
+    def test_parses_every_plan_grader_with_bulk_tiers_apart(self) -> None:
+        fees = _all_fees()
+        self.assertEqual(list(fees), ["PSA", "CGC"])  # ACE isn't a plan grader
+        cgc = fees["CGC"]
+        self.assertEqual([t["id"] for t in cgc.tiers], ["economy", "unlimited"])
+        self.assertEqual([(t["id"], t["minCards"]) for t in cgc.bulk_tiers], [("bulk", 3)])
+        self.assertEqual([t["id"] for t in fees["PSA"].tiers], ["standard", "express"])  # paused Value skipped
+
+    def test_psa_only_parser_unchanged(self) -> None:
+        psa = grading_analysis.parse_psa_fees(PLAN_FEES)
+        self.assertEqual([t["name"] for t in psa.tiers], ["Standard", "Express"])
+        self.assertEqual(psa.bulk_tiers, ())
+
+    def test_pct_of_value_fee_and_tier_choice(self) -> None:
+        cgc = _all_fees()["CGC"]
+        tier = grading_analysis.select_tier(cgc, 5000.0)
+        self.assertEqual(tier["id"], "unlimited")
+        self.assertAlmostEqual(grading_analysis.tier_fee_usd(tier, 5000.0), 350.0)
+
+    def test_package_shipping_brackets(self) -> None:
+        psa = _all_fees()["PSA"]
+        self.assertEqual(grading_analysis.package_shipping_usd(psa, 1, 100.0), 30.0)
+        self.assertEqual(grading_analysis.package_shipping_usd(psa, 6, 100.0), 35.0)
+        self.assertEqual(grading_analysis.package_shipping_usd(_all_fees()["CGC"], 6, 100.0), 10.0)
+
+    def test_real_repo_fee_file_parses_all_five(self) -> None:
+        raw = json.loads((BACKEND_ROOT / "data" / "grading_fees.json").read_text(encoding="utf-8"))
+        fees = grading_analysis.parse_all_fees(raw)
+        self.assertEqual(set(fees), {"PSA", "CGC", "BGS", "SGC", "TAG"})
+        self.assertIn("bulk", [t["id"] for t in fees["CGC"].bulk_tiers])
+        self.assertNotIn("value_bulk", [t["id"] for t in fees["PSA"].tiers])
+
+
+class VerdictRuleTests(unittest.TestCase):
+    def test_grade_when_a_nine_pays(self) -> None:
+        # PSA: fee 60 + ship 30 = 90. 9 -> 300-90-100 = +110.
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0, "8": 150.0}})
+        self.assertEqual(e["action"], "grade")
+        self.assertEqual(e["best"]["breakEvenGrade"], "9")
+        self.assertEqual(e["best"]["expectedNetUsd"], 110.0)
+
+    def test_sell_raw_when_only_a_ten_pays_and_nine_loses_meaningfully(self) -> None:
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 150.0}})  # 9 -> -40
+        self.assertEqual(e["action"], "sell_raw")
+        self.assertEqual(e["best"]["breakEvenGrade"], "10")
+
+    def test_nine_roughly_even_counts_as_break_even(self) -> None:
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 187.0}})  # 9 -> -3, within $5
+        self.assertEqual(e["action"], "grade")
+        self.assertEqual(e["best"]["breakEvenGrade"], "9")
+
+    def test_skip_when_nothing_pays_or_only_pocket_change(self) -> None:
+        self.assertEqual(_eval(100.0, {"PSA": {"10": 150.0}})["action"], "skip")
+        self.assertEqual(_eval(100.0, {"PSA": {"10": 195.0}})["action"], "skip")  # +$5 < MIN_PROFIT
+
+    def test_hold_when_relied_on_price_falls_fast(self) -> None:
+        prices = {"PSA": {"10": 800.0, "9": 300.0}}
+        self.assertEqual(_eval(100.0, prices, {"PSA": {"9": -20.0}})["action"], "hold")
+        self.assertEqual(_eval(100.0, prices, {"PSA": {"9": -9.0}})["action"], "grade")
+        self.assertEqual(_eval(100.0, prices, {"PSA": {"9": None}})["action"], "grade")
+
+    def test_best_grader_and_only_priced_graders_appear(self) -> None:
+        # CGC: fee 20 + ship 10 = 30; 9 -> 250-30-100 = +120 beats PSA's +60.
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 250.0}, "CGC": {"10": 500.0, "9": 250.0}, "BGS": {"9": 999.0}})
+        self.assertEqual([x["grader"] for x in e["evaluations"]], ["CGC", "PSA"])
+        self.assertEqual(e["best"]["grader"], "CGC")
+
+    def test_no_data_raises(self) -> None:
+        with self.assertRaises(NoGradingData):
+            _eval(None, {"PSA": {"10": 800.0}})
+        with self.assertRaises(NoGradingData):
+            _eval(100.0, {"BGS": {"10": 800.0}})
+
+    def test_trend_needs_enough_points(self) -> None:
+        self.assertIsNone(grading_plan.trend_pct([100.0, 50.0]))
+        self.assertEqual(grading_plan.trend_pct([100.0] * 13 + [80.0]), -20.0)
+
+
+class CardPlanPayloadTests(unittest.TestCase):
+    def test_contract_shape(self) -> None:
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 500.0}})
+        plan = grading_plan.build_card_plan(card_id="c1", variant=None, card_eval=e, sales_by_grade_90d={"10": 3},
+                                            fees_as_of="2026-11-21", prices_as_of=None, as_of="2026-11-29")
+        self.assertEqual(plan["verdict"]["action"], "grade")
+        self.assertEqual(plan["verdict"]["headline"], "Grade it at PSA")
+        self.assertEqual(plan["verdict"]["tier"], "standard")
+        self.assertEqual(plan["verdict"]["source"], "rules")
+        self.assertTrue(plan["verdict"]["facts"])
+        self.assertEqual([o["grade"] for o in plan["outcomes"]], ["10", "9"])
+        self.assertEqual(sum(1 for g in plan["graders"] if g["best"]), 1)
+        self.assertEqual(plan["market"]["salesByGrade90d"], {"10": 3})
+        self.assertEqual(plan["market"]["gapRatio10"], 8.0)
+        self.assertEqual(len(plan["checklist"]), 4)
+        no_sales = grading_plan.build_card_plan(card_id="c1", variant=None, card_eval=e, sales_by_grade_90d={},
+                                                fees_as_of=None, prices_as_of=None, as_of="x")
+        self.assertNotIn("salesByGrade90d", no_sales["market"])
+
+
+class AiTextTests(unittest.TestCase):
+    def _plan(self) -> dict:
+        e = _eval(100.0, {"PSA": {"10": 800.0, "9": 300.0}})
+        return grading_plan.build_card_plan(card_id="c1", variant=None, card_eval=e, sales_by_grade_90d=None,
+                                            fees_as_of=None, prices_as_of=None, as_of="x")
+
+    def _reply(self, obj) -> Mock:
+        return Mock(return_value={"content": [{"type": "text", "text": json.dumps(obj)}]})
+
+    def test_accepts_clean_json(self) -> None:
+        llm = self._reply({"reason": "Grade it at PSA. A 9 or better beats selling raw. Expect about 90-100 business days.",
+                           "checklist": ["Yellow borders: check back edges for whitening", "Holo: look for scratches"]})
+        reason, checklist = grading_plan.ai_card_text(self._plan(), {"name": "Pikachu"}, request_fn=llm)
+        self.assertTrue(reason.startswith("Grade it"))
+        self.assertEqual(len(checklist), 2)
+        payload = llm.call_args.args[0]
+        self.assertEqual(payload["model"], "claude-haiku-5-5")
+        self.assertIn("Pikachu", payload["messages"][0]["content"])
+
+    def test_rejects_grade_predictions_odds_and_bad_json(self) -> None:
+        bad_checklist = self._reply({"reason": "Grade it.", "checklist": ["Looks like a PSA 10 candidate", "Edges"]})
+        self.assertEqual(grading_plan.ai_card_text(self._plan(), None, request_fn=bad_checklist), ("Grade it.", None))
+        odds = self._reply({"reason": "You have a 40% chance of a 10.", "checklist": ["Edges", "Corners"]})
+        self.assertEqual(grading_plan.ai_card_text(self._plan(), None, request_fn=odds)[0], None)
+        junk = Mock(return_value={"content": [{"type": "text", "text": "not json"}]})
+        self.assertEqual(grading_plan.ai_card_text(self._plan(), None, request_fn=junk), (None, None))
+        boom = Mock(side_effect=OSError("x"))
+        self.assertEqual(grading_plan.ai_card_text(self._plan(), None, request_fn=boom), (None, None))
+
+    def test_collection_lines_batch(self) -> None:
+        rows = [{"name": "A", "action": "grade", "grader": "PSA", "breakEvenGrade": "9", "rawPriceUsd": 1,
+                 "netAt10Usd": 2, "netAt9Usd": 1, "reason": "r"}] * 2
+        llm = self._reply({"lines": {"1": "PSA 9 or better pays.", "2": "A 40% chance."}})
+        self.assertEqual(grading_plan.ai_collection_lines(rows, request_fn=llm), {"1": "PSA 9 or better pays."})
+        self.assertEqual(llm.call_count, 1)
+
+
+class SuggestionTests(unittest.TestCase):
+    def _entries(self, specs):
+        entries = []
+        for card_id, raw, prices in specs:
+            e = _eval(raw, prices)
+            row = grading_plan.collection_row({"id": card_id, "name": card_id}, None, e)
+            entries.append((row, e, prices))
+        return entries
+
+    def test_picks_most_profitable_grader_tier_respecting_caps_and_minimums(self) -> None:
+        cards = [(f"c{i}", 50.0, {"CGC": {"10": 400.0, "9": 200.0}, "PSA": {"10": 400.0, "9": 200.0}}) for i in range(3)]
+        entries = self._entries(cards)
+        suggestion = grading_plan.suggest_submission(entries, _all_fees())
+        # CGC Bulk ($15, min 3) beats Economy ($20) once three cards qualify.
+        self.assertEqual((suggestion["grader"], suggestion["tier"]), ("CGC", "bulk"))
+        self.assertEqual(len(suggestion["cardIds"]), 3)
+        self.assertEqual(suggestion["expectedProfitUsd"], round(3 * (200 - 50 - 15) - 10, 2))
+        two = grading_plan.suggest_submission(entries[:2], _all_fees())
+        self.assertEqual(two["tier"], "economy")  # below the bulk minimum
+
+    def test_collection_plan_groups_and_headline(self) -> None:
+        cards = [
+            ({"id": "g"}, None, _eval(50.0, {"CGC": {"10": 400.0, "9": 200.0}}), {"CGC": {"10": 400.0, "9": 200.0}}),
+            ({"id": "s"}, None, _eval(100.0, {"PSA": {"10": 800.0, "9": 100.0}}), {"PSA": {"10": 800.0, "9": 100.0}}),
+            ({"id": "k"}, None, _eval(100.0, {"PSA": {"10": 120.0}}), {"PSA": {"10": 120.0}}),
+        ]
+        payload, ai_rows = grading_plan.build_collection_plan(cards, _all_fees(), as_of="x")
+        self.assertEqual({k: [r["cardId"] for r in v] for k, v in payload["groups"].items()},
+                         {"grade": ["g"], "sell_raw": ["s"], "hold": [], "skip": ["k"]})
+        self.assertEqual(payload["checkedCount"], 3)
+        self.assertTrue(payload["headline"].startswith("Grade 1 card → about +$"))
+        self.assertEqual([r["cardId"] for r in ai_rows], ["g", "s"])
+        empty, _ = grading_plan.build_collection_plan([], _all_fees(), as_of="x")
+        self.assertIsNone(empty["suggestedSubmission"])
+
+
+def _graded(by_grader: dict[str, dict[str, float]]) -> str:
+    return json.dumps({"graders": {
+        grader: {g: [{"grader": grader, "grade": g, "variant": "Normal", "currencyCode": "USD", "market": p}]
+                 for g, p in grades.items()}
+        for grader, grades in by_grader.items()
+    }})
+
+
+def _raw(nm: float) -> str:
+    return json.dumps({"variants": {"Normal": {"variant": "Normal", "variantKey": "normal",
+                                               "conditions": {"NM": {"market": nm, "currencyCode": "USD"}}}}})
+
+
+class ServiceTests(PlanFeeMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.database_path = Path(self.tempdir.name) / "plan.sqlite"
+        connection = connect(self.database_path)
+        apply_schema(connection, BACKEND_ROOT / "schema.sql")
+        for card_id, raw, graded in [
+            ("c1", 100.0, {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 500.0, "9": 260.0}}),
+            ("c2", 100.0, {"PSA": {"10": 120.0}}),
+            ("c3", 5.0, {}),
+        ]:
+            upsert_card(connection, card_id=card_id, name=f"Card {card_id}", set_name="Base", number="1",
+                        rarity="Rare", variant="Raw", language="English", supertype="Pokémon")
+            connection.execute(
+                "INSERT INTO card_price_snapshots (card_id, provider, graded_contexts_json, raw_contexts_json, "
+                "display_currency_code, updated_at) VALUES (?,?,?,?,?,?)",
+                (card_id, "scrydex", _graded(graded), _raw(raw), "USD", _FRESH),
+            )
+        for owner, card_id in [("alice", "c1"), ("alice", "c2"), ("alice", "c3"), ("bob", "c2")]:
+            connection.execute(
+                "INSERT INTO deck_entries (id, owner_user_id, item_kind, card_id, quantity, added_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (f"{owner}-{card_id}", owner, "raw", card_id, 1, _FRESH, _FRESH),
+            )
+        connection.commit()
+        connection.close()
+        self.service = SpotlightScanService(self.database_path, REPO_ROOT)
+        self.service._emit_structured_log = Mock()  # type: ignore[method-assign]
+        self.env = patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"})
+        self.env.start()
+
+    def tearDown(self) -> None:
+        self.env.stop()
+        self.service.connection.close()
+        self.tempdir.cleanup()
+        super().tearDown()
+
+    def _llm(self) -> Mock:
+        return Mock(return_value={"content": [{"type": "text", "text": json.dumps({
+            "reason": "Grade it at CGC. A 9 or better beats selling raw. Expect about 90 business days.",
+            "checklist": ["Back corners: whitening", "Holo: surface scratches"],
+        })}]})
+
+    def test_card_plan_end_to_end_cached_and_owned_per_caller(self) -> None:
+        llm = self._llm()
+        with patch.object(anthropic_adapter, "anthropic_messages_request", llm):
+            first = self.service.card_grading_plan("c1", owner_user_id="alice")
+            second = self.service.card_grading_plan("c1", owner_user_id="bob")
+            guest = self.service.card_grading_plan("c1")
+        self.assertEqual(llm.call_count, 1)
+        self.assertEqual(first["verdict"]["action"], "grade")
+        self.assertEqual(first["verdict"]["grader"], "CGC")
+        self.assertEqual(first["verdict"]["source"], "ai")
+        self.assertEqual(first["checklistSource"], "ai")
+        self.assertEqual({g["grader"] for g in first["graders"]}, {"PSA", "CGC"})
+        self.assertEqual((first["owned"], second["owned"], guest["owned"]), (True, False, None))
+        self.assertEqual(first["feesAsOf"], "2026-11-21")
+
+    def test_card_plan_rules_fallback_and_no_content(self) -> None:
+        with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=OSError("x"))):
+            plan = self.service.card_grading_plan("c2")
+        self.assertEqual(plan["verdict"]["action"], "skip")
+        self.assertEqual(plan["verdict"]["source"], "rules")
+        self.assertEqual(plan["checklist"], list(grading_plan.GENERIC_CHECKLIST))
+        with self.assertRaises(NoGradingData):
+            self.service.card_grading_plan("c3")
+        self.assertIsNone(self.service.card_grading_plan("nope"))
+
+    def test_collection_plan_is_owner_scoped_and_cached(self) -> None:
+        llm = Mock(return_value={"content": [{"type": "text", "text": json.dumps({"lines": {"1": "CGC 9 or better pays."}})}]})
+        with patch.object(anthropic_adapter, "anthropic_messages_request", llm):
+            alice = self.service.collection_grading_plan("alice")
+            again = self.service.collection_grading_plan("alice")
+            bob = self.service.collection_grading_plan("bob")
+        self.assertEqual(alice, again)
+        self.assertEqual(alice["checkedCount"], 2)  # c3 has no graded prices
+        self.assertEqual([r["cardId"] for r in alice["groups"]["grade"]], ["c1"])
+        self.assertEqual(alice["groups"]["grade"][0]["reason"], "CGC 9 or better pays.")
+        self.assertEqual(alice["reasonSource"], "ai")
+        self.assertEqual(alice["suggestedSubmission"]["cardIds"], ["c1"])
+        self.assertEqual(bob["checkedCount"], 1)
+        self.assertEqual([r["cardId"] for g in bob["groups"].values() for r in g], ["c2"])
+        self.assertEqual(llm.call_count, 1)  # bob has no rows for the AI; alice's second call hit the cache
+
+    def test_chat_plans_for_cards_and_summary(self) -> None:
+        plans = collection_grading.plans_for_cards(self.service, self.service.connection, ["c1", "c3"])
+        self.assertEqual([p["card_id"] for p in plans], ["c1"])
+        self.assertEqual(plans[0]["best_grader"], "CGC")
+        self.assertEqual({g["grader"] for g in plans[0]["graders"]}, {"PSA", "CGC"})
+        with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=AssertionError("no AI"))):
+            summary = collection_grading.plan_summary(self.service, "alice")
+        self.assertEqual(summary["grade_count"], 1)
+        self.assertEqual(summary["suggested_submission"]["card_count"], 1)
+
+
+class RouteTests(unittest.TestCase):
+    def _handler(self, path: str, auth: str | None = None) -> tuple[SpotlightRequestHandler, dict]:
+        handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
+        handler.path = path
+        handler.headers = {"Authorization": auth} if auth else {}
+        handler.service = MagicMock()
+        captured: dict = {}
+
+        def write_json(status: HTTPStatus, payload: dict) -> None:
+            captured["status"] = status
+            captured["payload"] = payload
+
+        handler._write_json = write_json  # type: ignore[method-assign]
+        handler._write_no_content = lambda: captured.__setitem__("status", HTTPStatus.NO_CONTENT)  # type: ignore[method-assign]
+        return handler, captured
+
+    def test_card_plan_dispatch_guest_and_signed_in(self) -> None:
+        handler, captured = self._handler("/api/v1/cards/c1/grading-plan?variant=Holofoil")
+        handler.service.card_grading_plan.return_value = {"cardId": "c1"}
+        handler.do_GET()
+        handler.service.card_grading_plan.assert_called_once_with("c1", variant="Holofoil", owner_user_id=None)
+        self.assertEqual(captured["status"], HTTPStatus.OK)
+        handler, _ = self._handler("/api/v1/cards/c1/grading-plan", auth="Bearer t")
+        handler.service.authenticator.resolve_identity.return_value = Mock(user_id="u1")
+        handler.do_GET()
+        handler.service.card_grading_plan.assert_called_once_with("c1", variant=None, owner_user_id="u1")
+
+    def test_card_plan_404_and_204(self) -> None:
+        handler, captured = self._handler("/api/v1/cards/nope/grading-plan")
+        handler.service.card_grading_plan.return_value = None
+        handler.do_GET()
+        self.assertEqual(captured["status"], HTTPStatus.NOT_FOUND)
+        handler, captured = self._handler("/api/v1/cards/c1/grading-plan")
+        handler.service.card_grading_plan.side_effect = NoGradingData("none")
+        handler.do_GET()
+        self.assertEqual(captured["status"], HTTPStatus.NO_CONTENT)
+
+    def test_collection_plan_requires_identity_and_uses_it(self) -> None:
+        handler, captured = self._handler("/api/v1/collection/grading-plan")
+        handler._require_request_identity = Mock(return_value=None)  # type: ignore[method-assign]
+        handler.do_POST()
+        handler.service.collection_grading_plan.assert_not_called()
+        handler, captured = self._handler("/api/v1/collection/grading-plan")
+        handler._require_request_identity = Mock(return_value=Mock())  # type: ignore[method-assign]
+        handler._read_json_body = Mock(return_value={})  # type: ignore[method-assign]
+        handler.service._current_owner_user_id.return_value = "alice"
+        handler.service.collection_grading_plan.return_value = {"checkedCount": 0}
+        handler.do_POST()
+        handler.service.collection_grading_plan.assert_called_once_with("alice")
+        self.assertEqual(captured["status"], HTTPStatus.OK)
+
+
+if __name__ == "__main__":
+    unittest.main()
