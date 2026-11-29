@@ -65,7 +65,7 @@ function Verdict({
       </Text>
       {verdict.fallbackFromPsa && verdict.grader ? (
         <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]} testID={`${testID}-fallback`}>
-          {`No PSA prices for this card — showing ${verdict.grader}`}
+          {`Showing ${verdict.grader} calculation as there are no PSA prices for this card`}
         </Text>
       ) : null}
       {verdict.reason ? (

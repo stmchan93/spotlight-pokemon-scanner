@@ -146,7 +146,7 @@ describe('GradingCardScreen', () => {
     renderCard(gradingRepository().repository, 'sm7-1');
     expect(await screen.findByText('Sell it raw')).toBeTruthy();
     expect(screen.queryByTestId('grading-plan-card-stats')).toBeNull();
-    expect(screen.getByTestId('grading-plan-card-fallback')).toHaveTextContent('No PSA prices for this card — showing CGC');
+    expect(screen.getByTestId('grading-plan-card-fallback')).toHaveTextContent('Showing CGC calculation as there are no PSA prices for this card');
     expect(screen.getByTestId('grading-plan-card-math-graded')).toHaveTextContent('CGC 9 sells for$52');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You lose−$26');
   });
