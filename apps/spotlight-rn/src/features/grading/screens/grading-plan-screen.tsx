@@ -56,7 +56,7 @@ const PLAN_CARD_CAP = 150;
 
 const PREFER_ITEMS: readonly { label: string; value: GradingPrefer }[] = [
   { label: 'PSA only', value: 'psa' },
-  { label: 'Best value', value: 'best' },
+  { label: 'Best Value Grader', value: 'best' },
 ];
 const GRADER_COUNT = 5;
 

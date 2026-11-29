@@ -79,12 +79,16 @@ export function AssistantThinkingIndicator({
           <Dot color={theme.colors.gray500} key={index} progress={dot} />
         ))}
       </View>
-      <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>{label}</Text>
+      <Text style={[theme.typography.caption, styles.label, { color: theme.colors.gray600 }]}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  // Long lines (Grade my collection's progress copy) wrap instead of running off screen.
+  label: {
+    flexShrink: 1,
+  },
   row: {
     alignItems: 'center',
     alignSelf: 'flex-start',
