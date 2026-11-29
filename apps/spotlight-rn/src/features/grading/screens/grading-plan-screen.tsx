@@ -82,6 +82,9 @@ export function progressLine(rawCardCount: number | null | undefined): string {
     : `Checking your cards · ${GRADER_COUNT} graders…`;
 }
 
+/** Only Grade and Sell raw get a chip (owner, 2026-11-29); Hold and Skip stay off this screen. */
+const PLAN_CHIP_ACTIONS = GRADING_ACTIONS.filter((action) => action === 'grade' || action === 'sell_raw');
+
 /**
  * The loading lines, in order; the last one stays. Leaving is safe: the server
  * finishes the plan and keeps it for the day, so coming back shows it at once.
@@ -299,7 +302,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       return [];
     }
     const counts = planCounts(plan);
-    return GRADING_ACTIONS.map((action) => ({
+    return PLAN_CHIP_ACTIONS.map((action) => ({
       key: action,
       label: `${PLAN_CHIP_LABELS[action]} ${counts[action]}`,
       accessibilityLabel: `${GRADING_GROUP_TITLES[action]}, ${counts[action]} card${counts[action] === 1 ? '' : 's'}`,

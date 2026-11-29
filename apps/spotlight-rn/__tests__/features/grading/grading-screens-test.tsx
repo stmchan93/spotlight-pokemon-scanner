@@ -298,8 +298,9 @@ describe('GradingPlanScreen', () => {
     expect(await screen.findByTestId('grading-plan-chip')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 4');
     expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 2');
-    expect(screen.getByTestId('grading-plan-chip-hold')).toHaveTextContent('HOLD 1');
-    expect(screen.getByTestId('grading-plan-chip-skip')).toHaveTextContent('SKIP 2');
+    // Only Grade and Sell raw get chips.
+    expect(screen.queryByTestId('grading-plan-chip-hold')).toBeNull();
+    expect(screen.queryByTestId('grading-plan-chip-skip')).toBeNull();
     expect(screen.getByTestId('grading-plan-chip-grade').props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.queryByTestId('grading-plan-start-with')).toBeNull();
     expect(screen.queryByTestId('grading-plan-review')).toBeNull();
@@ -311,24 +312,19 @@ describe('GradingPlanScreen', () => {
     expect(screen.queryByTestId('grading-plan-row-sv2-232')).toBeNull();
     fireEvent.press(screen.getByTestId('grading-plan-row-sm7-1'));
     expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'sm7-1', action: 'sell_raw' }));
-
-    // Skip lists right away: no collapsed section any more.
-    fireEvent.press(screen.getByTestId('grading-plan-chip-skip'));
-    expect(screen.getByTestId('grading-plan-row-mcdonalds25-16')).toBeTruthy();
-    expect(screen.queryByTestId('grading-plan-row-sm7-1')).toBeNull();
   });
 
   it('keeps an empty group\'s chip at 0 and says the group is empty', async () => {
     const { repository } = gradingRepository({
       getCollectionGradingPlan: async () => ({
         ...mockCollectionGradingPlan,
-        groups: { ...mockCollectionGradingPlan.groups, hold: [] },
-        summary: { ...mockCollectionGradingPlan.summary!, holdCount: 0 },
+        groups: { ...mockCollectionGradingPlan.groups, sell_raw: [] },
+        summary: { ...mockCollectionGradingPlan.summary!, sellRawCount: 0 },
       }),
     });
     renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-chip-hold')).toHaveTextContent('HOLD 0');
-    fireEvent.press(screen.getByTestId('grading-plan-chip-hold'));
+    expect(await screen.findByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 0');
+    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
     expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
   });
 
@@ -368,7 +364,7 @@ describe('GradingPlanScreen', () => {
       getCollectionGradingPlan: async () => ({ ...mockCollectionGradingPlan, summary: null, headline: '' }),
     });
     renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-chip-skip')).toHaveTextContent('SKIP 2');
+    expect(await screen.findByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 2');
     // Older-server headline: the package's profit.
     expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether('Grade 4 cards → about +$342 after fees'));
   });
