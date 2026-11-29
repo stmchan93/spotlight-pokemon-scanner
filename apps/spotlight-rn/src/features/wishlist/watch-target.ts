@@ -201,11 +201,5 @@ export function compareTargetDistance(left: number | null, right: number | null)
   return left - right;
 }
 
-export const TARGET_SECTION_ORDER = ['hit', 'close', 'far', 'none'] as const satisfies readonly WatchTargetState[];
-
-export const TARGET_SECTION_TITLES: Record<WatchTargetState, string> = {
-  hit: 'At target',
-  close: 'Close',
-  far: 'Watching',
-  none: 'No target',
-};
+/** Default Watchlist order: at target, close, watching, then no target. */
+export const TARGET_STATE_ORDER = ['hit', 'close', 'far', 'none'] as const satisfies readonly WatchTargetState[];

@@ -187,10 +187,9 @@ describe('WishlistScreen', () => {
 
     // The list is virtualized (FlatList): the first window of rows mounts up
     // front and the rest stream in on scroll. The data is no longer sliced
-    // behind a "View More" gate. (The "No target" section header is the
-    // window's first item.)
-    expect(screen.getByTestId('wishlist-section-none')).toBeTruthy();
-    expect(screen.getByTestId('wishlist-row-page-8')).toBeTruthy();
+    // behind a "View More" gate. No section headers: one flat list.
+    expect(screen.queryByTestId(/^wishlist-section-/)).toBeNull();
+    expect(screen.getByTestId('wishlist-row-page-9')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-list-pagination')).toBeNull();
     expect(screen.queryByTestId('wishlist-list-pagination-view-more')).toBeNull();
   });
@@ -380,10 +379,10 @@ describe('WishlistScreen', () => {
     });
   });
 
-  // Since watched: list rows carry the change and a sparkline from the watch
-  // date with the watched-at price dashed across it. The old 30d `sparkPoints`
-  // never feed it.
-  it('shows the since-watched dollar change and sparkline on list rows', async () => {
+  // Since watched: the row's (wide) sparkline runs from the watch date. The
+  // since-watched change and the watched-at baseline left the row in the C4
+  // layout (owner, 2026-11-28); the old 30d `sparkPoints` never feed it.
+  it('draws the since-watched sparkline on list rows, without the change line', async () => {
     const favorites = [
       buildFavoriteEntry({
         cardId: 'window-1',
@@ -408,9 +407,11 @@ describe('WishlistScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('wishlist-row-window-1')).toBeTruthy();
     });
-    expect(screen.getByText('+$142.00 since watched')).toBeTruthy();
-    expect(screen.getByTestId('wishlist-row-window-1-sparkline')).toBeTruthy();
-    expect(screen.getByTestId('wishlist-row-window-1-sparkline-baseline')).toBeTruthy();
+    expect(screen.queryByText('+$142.00 since watched')).toBeNull();
+    const sparkline = screen.getByTestId('wishlist-row-window-1-sparkline');
+    // About 3x the old 62×22 mini chart.
+    expect(StyleSheet.flatten(sparkline.props.style)).toMatchObject({ height: 40, width: 120 });
+    expect(screen.queryByTestId('wishlist-row-window-1-sparkline-baseline')).toBeNull();
   });
 
   it('list rows hide the pill and sparkline when the since-added fields are null', async () => {
@@ -524,16 +525,15 @@ describe('WishlistScreen', () => {
       buildFavoriteEntry({ cardId: 'charizard', name: 'Charizard', watchVariant: 'Reverse Holofoil' }),
     ];
 
-    it('renders one row per watched printing, each naming its printing', async () => {
+    it('renders one row per watched printing', async () => {
       const repository = createTestSpotlightRepository({ getCardFavorites: async () => twoPrintings() });
 
       renderWishlistScreen(repository);
 
-      const holo = await screen.findByTestId('wishlist-row-charizard:Holofoil');
-      const reverse = screen.getByTestId('wishlist-row-charizard:Reverse Holofoil');
-      // The printing leads the existing condition line.
-      expect(within(holo).getByText('HOLOFOIL · NEAR MINT')).toBeOnTheScreen();
-      expect(within(reverse).getByText('REVERSE HOLOFOIL · NEAR MINT')).toBeOnTheScreen();
+      expect(await screen.findByTestId('wishlist-row-charizard:Holofoil')).toBeOnTheScreen();
+      expect(screen.getByTestId('wishlist-row-charizard:Reverse Holofoil')).toBeOnTheScreen();
+      // Printing and condition left the row (C4 layout); the card page names them.
+      expect(screen.queryByText(/NEAR MINT/)).toBeNull();
     });
 
     it('swipe-removes only that printing, leaving the other row', async () => {

@@ -33,6 +33,7 @@ import {
   PricePositionBar,
   ProgressBar,
   TargetDistanceBar,
+  TargetProgressRing,
   TargetStatePill,
   QuantityStepper,
   ScreenHeader,
@@ -254,6 +255,7 @@ export function DesignSystemCatalogScreen({
                   testID={`catalog-target-pill-${state}`}
                 />
                 <TargetDistanceBar fraction={[0.3, 0.8, 1][index]} state={state} testID={`catalog-target-bar-${state}`} />
+                <TargetProgressRing fraction={[0.3, 0.8, 1][index]} state={state} testID={`catalog-target-ring-${state}`} />
               </View>
             ))}
             <QuantityStepper

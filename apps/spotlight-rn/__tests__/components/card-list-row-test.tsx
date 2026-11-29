@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet, Text } from 'react-native';
 
 import { CardListRow, SpotlightThemeProvider } from '@spotlight/design-system';
 
@@ -280,56 +279,9 @@ describe('CardListRow', () => {
     expect(screen.queryByTestId('row-sparkline')).toBeNull();
   });
 
-  it('stacks a footer under the row, keeping the row content', () => {
-    renderRow({ footer: <Text testID="custom-footer">$6 away</Text> });
-    expect(screen.getByTestId('row-footer')).toBeTruthy();
-    expect(screen.getByTestId('custom-footer')).toBeTruthy();
-    expect(screen.getByText('Charizard ex')).toBeTruthy();
-    expect(screen.getByText('$129,198.30')).toBeTruthy();
-  });
-
   it('draws a target line on the sparkline beside the dashed baseline', () => {
     renderRow({ sparkBaseline: 10, sparkPoints: [10, 12, 11], sparkTarget: 8 });
     expect(screen.getByTestId('row-sparkline-target')).toBeTruthy();
     expect(screen.getByTestId('row-sparkline-baseline')).toBeTruthy();
-  });
-
-  it('draws a dashed reference line in the given color, kept in frame', () => {
-    // 5 is below every point: the range has to stretch to include it.
-    renderRow({ sparkPoints: [10, 12, 11], sparkReferenceLine: { value: 5, dashed: true, color: '#123456' } });
-    const line = screen.getByTestId('row-sparkline-reference');
-    // react-native-svg processes the color; it is not the raw string any more.
-    expect(line.props.stroke).toBeTruthy();
-    expect(line.props.strokeDasharray).toEqual(['3', '2']);
-    // Bottom of the 22pt box minus the 2pt inset → inside the frame.
-    expect(line.props.d).toBe('M 0 20 L 62 20');
-  });
-
-  it('draws no reference line without sparkline points', () => {
-    renderRow({ sparkReferenceLine: { value: 5, dashed: true } });
-    expect(screen.queryByTestId('row-sparkline-reference')).toBeNull();
-  });
-
-  it('rolls the price with animatePrice, labelled with the formatted value', () => {
-    renderRow({ animatePrice: true, marketPrice: 46 });
-    expect(screen.getByTestId('row-price').props.accessibilityLabel).toBe('$46.00');
-    expect(screen.getByTestId('row-price-d0', { includeHiddenElements: true })).toBeTruthy();
-  });
-
-  it('falls back to the plain dash when unpriced, even with animatePrice', () => {
-    renderRow({ animatePrice: true, marketPrice: null });
-    expect(screen.getByTestId('row-price')).toHaveTextContent('—');
-  });
-
-  it('draws an accent rule and tint when given one', () => {
-    renderRow({ accent: { color: '#9A5B00', tint: '#FFF1D6' } });
-    const rule = StyleSheet.flatten(screen.getByTestId('row-accent').props.style);
-    expect(rule.backgroundColor).toBe('#9A5B00');
-    expect(rule.borderCurve).toBe('continuous');
-  });
-
-  it('draws no accent by default', () => {
-    renderRow();
-    expect(screen.queryByTestId('row-accent')).toBeNull();
   });
 });

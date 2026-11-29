@@ -558,24 +558,6 @@ Current API concepts:
 - optional `sparkTarget` — a target price drawn as a solid `targetLine` rule
   across the sparkline (with or without the baseline); `testID` suffix
   `-sparkline-target`
-- optional `sparkReferenceLine` — passed straight to `PriceSparkline`'s
-  generic `referenceLine` (the Watchlist draws its target this way, dashed in
-  `targetLine`); `testID` suffix `-sparkline-reference`
-- optional `animatePrice` (default false) — renders the price with
-  `RollingNumber`, so its digits roll when `marketPrice` changes (an unpriced
-  row still shows the plain "—"). The `-price` testID moves to the
-  `RollingNumber` root, whose accessibility label is the formatted price
-- optional `accent` — `{ color, tint? }`: quiet emphasis for a row that
-  matters right now. A `borderWidths.accentRule` (3pt) rule down the left edge
-  in `color`, inset `spacing.xs` top and bottom with pill right corners; `tint`
-  fills the row instead of `gray0`. Pass token colors (the Watchlist uses
-  `targetClose` for close rows, `targetHit` for hits and `targetHitSurface` as
-  the tint while the one-time "Hit target" moment shows). `testID` suffix
-  `-accent`
-- optional `footer` (ReactNode) — full-width content stacked UNDER the row
-  inside its padding and rules (the Watchlist's distance-to-target block). The
-  row then lays out as a column: the usual row on top, `spacing.xs`, the
-  footer (`testID` suffix `-footer`). Absent → layout identical to before
 - optional `trendSuffix` — words after the percent (`"+18.10% since
   added"`), set in the condition line's `label` type (13 Medium) in the
   percent's color. A suffixed label hangs left from the price column's bottom edge
@@ -1089,7 +1071,7 @@ purpose — position is context, not a buy/sell signal, and the copy never predi
 - `size`: `'md'` (default: captionMedium label, 6pt track, 14pt marker, end prices) | `'sm'` (overline label, 4pt track, 10pt marker — rail tiles)
 - one accessible element; `accessibilityLabel` reads "label. Low …. High …. detail"; test ids `${testID}-label|-detail|-track|-marker|-low|-high`
 
-### TargetDistanceBar / TargetStatePill
+### TargetDistanceBar / TargetProgressRing / TargetStatePill
 
 File: `src/components/target-progress.tsx`
 
@@ -1109,10 +1091,15 @@ amber (`targetClose` / `targetCloseSurface`, within 10%), `hit` green
   the state's text color on its surface: "At target", "Close", "Watching"
 - Neither component knows copy or money; the app composes the distance line
   ("$6 away · 13%"), momentum and listing chip around them
-- Watchlist list rows no longer draw `TargetDistanceBar`: the target is a
-  dashed `referenceLine` on the row sparkline instead. `TargetStatePill` is
-  still the deal band's "At your $40 target" chip and the row's one-time
-  "Hit target 🎯" badge
+- `TargetProgressRing` — the list-row read of the bar: a `size` (default 14)
+  SVG ring, gray200 track, filled clockwise from 12 o'clock in the state's fill
+  color up to `fraction` (clamped like the bar; `hit` callers pass 1).
+  Decorative (hidden from accessibility — the row carries the words). Test ids
+  `${testID}` and `${testID}-fill` (absent at 0)
+- Watchlist list rows (`WatchlistRow`, app-side) use `TargetProgressRing` beside
+  the target price and draw the target as a dashed `referenceLine` on their own
+  wide sparkline; `TargetStatePill` is still the deal band's "At your $40
+  target" chip and the row's one-time "Hit target 🎯" badge
 
 ### ProgressBar
 

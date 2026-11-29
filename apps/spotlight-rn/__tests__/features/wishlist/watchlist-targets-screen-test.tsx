@@ -1,5 +1,4 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
@@ -145,76 +144,84 @@ describe('Watchlist price targets', () => {
     (useRouter as jest.Mock).mockReturnValue({ back: jest.fn(), push, replace: jest.fn() });
   });
 
-  it('groups rows At target · Close · Watching · No target, with no summary line (owner, 2026-11-28)', async () => {
+  it('lists targets first (at target, close, watching), then no-target rows, with no section headers', async () => {
     setup();
-    await screen.findByTestId('wishlist-section-hit');
+    await screen.findByTestId('wishlist-row-hit');
     expect(screen.queryByTestId('wishlist-target-summary')).toBeNull();
+    expect(screen.queryAllByTestId(/^wishlist-section-/)).toHaveLength(0);
 
-    const order = screen.getAllByTestId(/^wishlist-(section-(hit|close|far|none)|row-(hit|close|far|none))$/)
-      .map((node) => node.props.testID);
-    expect(order).toEqual([
-      'wishlist-section-hit', 'wishlist-row-hit',
-      'wishlist-section-close', 'wishlist-row-close',
-      'wishlist-section-far', 'wishlist-row-far',
-      'wishlist-section-none', 'wishlist-row-none',
-    ]);
+    const order = screen.getAllByTestId(/^wishlist-row-(hit|close|far|none)$/).map((node) => node.props.testID);
+    expect(order).toEqual(['wishlist-row-hit', 'wishlist-row-close', 'wishlist-row-far', 'wishlist-row-none']);
   });
 
   it('keeps an explicit A-Z sort as one flat list', async () => {
     setup();
-    await screen.findByTestId('wishlist-section-hit');
+    await screen.findByTestId('wishlist-row-hit');
     await act(async () => {
       fireEvent.press(screen.getByTestId('wishlist-filter-az'));
     });
-    expect(screen.queryByTestId('wishlist-section-hit')).toBeNull();
+    expect(screen.queryAllByTestId(/^wishlist-section-/)).toHaveLength(0);
     const rows = screen.getAllByTestId(/^wishlist-row-(hit|close|far|none)$/).map((node) => node.props.testID);
     expect(rows).toEqual(['wishlist-row-far', 'wishlist-row-none', 'wishlist-row-close', 'wishlist-row-hit']);
   });
 
-  it('shows distance, momentum and the cheapest listing on a row', async () => {
-    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as never);
+  it('stacks price, ring + target and the distance on the right of a row', async () => {
     setup();
 
     await screen.findByTestId('wishlist-row-far-distance-label');
+    expect(screen.getByTestId('wishlist-row-far-price').props.accessibilityLabel).toBe('$52.00');
+    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('🎯 $46');
     expect(distanceText('wishlist-row-far-distance-label')).toBe('$6 away');
-    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('Target $46');
-    expect(screen.getByTestId('wishlist-row-far-momentum')).toHaveTextContent('↓ $4 closer this month');
     expect(distanceText('wishlist-row-close-distance-label')).toBe('$3 away');
-    expect(screen.getByTestId('wishlist-row-hit-distance-label')).toHaveTextContent('At target');
-    // The target is drawn on the row chart now; no distance bar on list rows.
-    expect(screen.queryByTestId('wishlist-row-far-bar')).toBeNull();
-    expect(screen.getByTestId('wishlist-row-far-listing')).toHaveTextContent('eBay $49 shipped');
+    expect(screen.getByTestId('wishlist-row-far-ring', { includeHiddenElements: true })).toBeTruthy();
+    // Momentum and the cheapest listing live on the card page, not the row.
+    expect(screen.queryByTestId('wishlist-row-far-momentum')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-far-listing')).toBeNull();
+    expect(screen.queryByText('eBay $49 shipped')).toBeNull();
+    // Number and set stay; printing / condition do not.
+    expect(screen.getByTestId('wishlist-row-far-meta')).toHaveTextContent('#4 · Base Set');
+    expect(screen.queryByText(/NEAR MINT/)).toBeNull();
+  });
 
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('wishlist-row-far-listing'));
-    });
-    expect(openURL).toHaveBeenCalledWith('https://www.ebay.com/itm/49');
-    expect(capturePostHogEvent).toHaveBeenCalledWith('watchlist_target_listing_opened', {
-      listing_source: 'ebay',
-      state: 'far',
-      surface: 'list',
-    });
-    openURL.mockRestore();
+  it('fills the ring by closeness: partial while watching, full at target', async () => {
+    setup();
+    await screen.findByTestId('wishlist-row-far');
+    const ringFill = (key: string) => screen.queryByTestId(`wishlist-row-${key}-ring-fill`, { includeHiddenElements: true });
+    // Abra: start $60 → market $52 → target $46 = 8/14 of the way.
+    const far = ringFill('far');
+    const circumference = 2 * Math.PI * 6;
+    expect(Number(far?.props.strokeDashoffset)).toBeCloseTo(circumference * (1 - 8 / 14), 3);
+    // Hit = full ring.
+    expect(Number(ringFill('hit')?.props.strokeDashoffset)).toBeCloseTo(0, 5);
+    // No start price to measure from → an empty track, no fill.
+    expect(ringFill('close')).toBeNull();
+  });
+
+  it('reads each row as one combined accessibility label', async () => {
+    setup();
+    const row = await screen.findByTestId('wishlist-row-far');
+    expect(row.props.accessibilityLabel).toBe('Abra, #4 · Base Set, $52.00, target $46, $6 away');
+    expect(screen.getByTestId('wishlist-row-none').props.accessibilityLabel).toBe('Bulbasaur, #4 · Base Set, $50.00, no target');
   });
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
     await screen.findByTestId('wishlist-row-old-distance-label');
     expect(distanceText('wishlist-row-old-distance-label')).toBe('$6 away');
-    expect(screen.getByTestId('wishlist-section-far')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
   });
 
-  // Owner, 2026-11-28: no suggestion pills on a no-target row, only "Set a target".
-  it('a no-target row offers only "Set a target", no suggestion pills', async () => {
+  // Owner, 2026-11-28: no suggestion pills on a no-target row, only "+ Target".
+  it('a no-target row offers only "+ Target", no suggestion pills', async () => {
     setup();
-    expect(await screen.findByTestId('wishlist-row-none-set-target')).toBeTruthy();
+    expect(await screen.findByTestId('wishlist-row-none-set-target')).toHaveTextContent('+ Target');
+    expect(screen.queryByTestId('wishlist-row-none-ring', { includeHiddenElements: true })).toBeNull();
     expect(screen.queryByTestId('wishlist-row-none-suggestion-low_30d')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-none-suggestion-under_market_10')).toBeNull();
   });
 
-  it('opens the sheet from "Set a target" and reports row_prompt', async () => {
+  it('opens the sheet from "+ Target" and reports row_prompt', async () => {
     const { setCardFavoriteTarget } = setup();
     await act(async () => {
       fireEvent.press(await screen.findByTestId('wishlist-row-none-set-target'));
@@ -263,12 +270,25 @@ describe('Watchlist price targets', () => {
         }),
       })],
     });
+    // A listing hit is still a hit: it gets the one-time moment first.
+    expect(await screen.findByTestId('wishlist-row-listing-hit-moment')).toBeTruthy();
+    screen.unmount();
+    setup({
+      favorites: [favorite({
+        cardId: 'listing',
+        name: 'Mew',
+        marketPrice: 52,
+        targetPriceCents: 4000,
+        target: target({
+          cheapestListing: { priceUsd: 38, url: 'https://www.ebay.com/itm/38', source: 'ebay', seenAt: null },
+        }),
+      })],
+    });
     expect(await screen.findByTestId('wishlist-row-listing-distance-label')).toHaveTextContent('Listing at target');
-    expect(screen.getByTestId('wishlist-row-listing-listing')).toHaveTextContent('eBay $38 shipped');
-    expect(screen.getByTestId('wishlist-section-hit')).toBeTruthy();
+    expect(screen.queryByTestId('wishlist-row-listing-listing')).toBeNull();
   });
 
-  it('draws the target across the row sparkline', async () => {
+  it('draws the target dashed across the wide row sparkline, kept in frame', async () => {
     setup({
       favorites: [favorite({
         cardId: 'spark',
@@ -277,15 +297,17 @@ describe('Watchlist price targets', () => {
         marketPrice: 52,
         sinceAddedBaselinePrice: 60,
         sinceWatchedPoints: [60, 56, 52],
-        targetPriceCents: 4600,
+        targetPriceCents: 4000,
       })],
     });
     const reference = await screen.findByTestId('wishlist-row-spark-sparkline-reference');
-    // Dashed, in the target-line token.
-    expect(reference.props.strokeDasharray).toBeTruthy();
-    expect(screen.getByTestId('wishlist-row-spark-sparkline-baseline')).toBeTruthy();
+    // Dashed, in the target-line token; $40 is under every point, so the range
+    // stretches to keep it at the bottom inset of the 40pt chart.
+    expect(reference.props.strokeDasharray).toEqual(['3', '2']);
+    expect(reference.props.d).toBe('M 0 38 L 120 38');
+    // The watched-at baseline left the row with the since-watched change.
+    expect(screen.queryByTestId('wishlist-row-spark-sparkline-baseline')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-target')).toBeNull();
-    expect(screen.queryByTestId('wishlist-row-spark-bar')).toBeNull();
   });
 
   it('draws no target line on a row without a target', async () => {
@@ -308,10 +330,11 @@ describe('Watchlist price targets', () => {
     expect(screen.queryAllByTestId(/^wishlist-grid-tile-/)).toHaveLength(0);
   });
 
-  it('orders closest-to-target first inside each state by default', async () => {
+  it('orders closest-to-target first inside each state by default, no-target rows last', async () => {
     setup({
       favorites: [
         favorite({ cardId: 'far-30', name: 'A', marketPrice: 100, targetPriceCents: 7000 }),
+        favorite({ cardId: 'none-a', name: 'C', marketPrice: 1 }),
         favorite({ cardId: 'close-9', name: 'B', marketPrice: 100, targetPriceCents: 9100 }),
         favorite({ cardId: 'far-15', name: 'D', marketPrice: 100, targetPriceCents: 8500 }),
         favorite({ cardId: 'close-2', name: 'E', marketPrice: 100, targetPriceCents: 9800 }),
@@ -326,6 +349,8 @@ describe('Watchlist price targets', () => {
       'wishlist-row-hit-under', 'wishlist-row-hit-at',
       'wishlist-row-close-2', 'wishlist-row-close-9',
       'wishlist-row-far-15', 'wishlist-row-far-30',
+      // No target: below every watch that has one, even fetched earlier.
+      'wishlist-row-none-a',
     ]);
   });
 

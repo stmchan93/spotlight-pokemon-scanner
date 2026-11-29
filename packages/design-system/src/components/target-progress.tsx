@@ -1,4 +1,5 @@
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 
 import { useSpotlightTheme } from '../theme';
 import { radii, type SpotlightTheme } from '../tokens';
@@ -79,6 +80,63 @@ export function TargetDistanceBar({
           testID={`${testID}-dot`}
         />
       </View>
+    </View>
+  );
+}
+
+export type TargetProgressRingProps = {
+  /** 0 = start price (empty), 1 = at the target (full). Clamped; NaN → 0. */
+  fraction: number;
+  state: TargetProgressState;
+  /** Outer diameter in pt. Default 14. */
+  size?: number;
+  testID?: string;
+};
+
+const RING_STROKE = 2;
+
+/**
+ * The list-row read of `TargetDistanceBar`: a small ring filled clockwise from
+ * 12 o'clock in the state color over a gray200 track. Decorative — the row
+ * carries the words. Test ids `${testID}` and `${testID}-fill`.
+ */
+export function TargetProgressRing({
+  fraction,
+  state,
+  size = 14,
+  testID = 'target-progress-ring',
+}: TargetProgressRingProps) {
+  const theme = useSpotlightTheme();
+  const palette = targetStatePalette(theme.colors, state);
+  const value = clampTargetFraction(fraction);
+  const radius = (size - RING_STROKE) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const center = size / 2;
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ height: size, width: size }}
+      testID={testID}
+    >
+      <Svg height={size} width={size}>
+        <Circle cx={center} cy={center} fill="none" r={radius} stroke={theme.colors.gray200} strokeWidth={RING_STROKE} />
+        {value > 0 ? (
+          <Circle
+            cx={center}
+            cy={center}
+            fill="none"
+            r={radius}
+            stroke={palette.fill}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={circumference * (1 - value)}
+            strokeLinecap={value < 1 ? 'round' : 'butt'}
+            strokeWidth={RING_STROKE}
+            testID={`${testID}-fill`}
+            transform={`rotate(-90 ${center} ${center})`}
+          />
+        ) : null}
+      </Svg>
     </View>
   );
 }

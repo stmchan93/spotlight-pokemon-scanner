@@ -771,8 +771,8 @@ describe('Watchlist deal radar', () => {
       await waitFor(() => {
         expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
       });
-      // The row's distance footer: $46 market vs a $40 target.
-      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('Target $40');
+      // The row's target stack: $46 market vs a $40 target.
+      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('🎯 $40');
       // The amount rolls (RollingNumber); the words ride the accessibility label.
       expect(screen.getByTestId('wishlist-row-charizard-distance-label').props.accessibilityLabel).toBe('$6 away');
     });
@@ -819,7 +819,7 @@ describe('Watchlist deal radar', () => {
       expect(screen.getByTestId('wishlist-target-sheet')).toBeTruthy();
     });
 
-    it('puts a set target in the distance footer, not on the condition or footnote line', async () => {
+    it('puts a set target in the right stack, with no condition line on the row', async () => {
       const { repository } = buildRepository({
         favorites: [buildFavoriteEntry({
           cardId: 'charizard',
@@ -830,13 +830,10 @@ describe('Watchlist deal radar', () => {
       });
       renderScreen(repository);
 
-      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('Target $40');
-      expect(screen.queryByTestId('wishlist-row-charizard-footnote')).toBeNull();
-      // The condition line says only what lane the price resolved on. It used
-      // to carry both as "Near Mint · Target $40.00", which read as one claim
-      // about the copy instead of two unrelated facts.
-      expect(screen.getByText('NEAR MINT')).toBeTruthy();
-      expect(screen.queryByText('NEAR MINT · TARGET $40.00')).toBeNull();
+      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('🎯 $40');
+      // Condition and printing live on the card page now (C4 row, 2026-11-28).
+      expect(screen.queryByText('NEAR MINT')).toBeNull();
+      expect(screen.queryByText(/TARGET \$40/)).toBeNull();
     });
 
     it('suppresses the long-press entry point in multi-select edit mode', async () => {
