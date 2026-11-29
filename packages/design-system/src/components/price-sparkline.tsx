@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { View, StyleSheet } from 'react-native';
 
-import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
 import { useSpotlightTheme } from '../theme';
 import { colors } from '../tokens';
@@ -31,9 +31,11 @@ export type PriceSparklineProps = {
   target?: number | null;
   /**
    * Optional generic horizontal reference (e.g. a watchlist target), always
-   * kept in the vertical range so the line stays in frame. `dashed` draws a
-   * 3-2 dash; `color` defaults to the `targetLine` token. testID suffix
-   * `-reference`.
+   * kept in the vertical range — padded ~10% on both ends so it never rides
+   * the chart's edge. `dashed` draws a 3-2 dash; `color` defaults to the
+   * `targetLine` token; `marker` adds a filled dot at its right end. A flat
+   * series with a reference sits mid-chart with no fill. testID suffixes
+   * `-reference`, `-reference-marker`.
    */
   referenceLine?: SparklineReferenceLine | null;
   testID?: string;
@@ -43,12 +45,19 @@ export type SparklineReferenceLine = {
   value: number;
   dashed?: boolean;
   color?: string;
+  marker?: boolean;
 };
 
 const DEFAULT_WIDTH = 62;
 const DEFAULT_HEIGHT = 22;
 // Inset so the stroke does not clip against the SVG edges.
 const PADDING_Y = 2;
+const REFERENCE_STROKE = 1.5;
+const REFERENCE_MARKER_RADIUS = 2.5;
+// Share of the value span added above and below when a reference is drawn.
+const REFERENCE_RANGE_PAD = 0.1;
+// Floor for a flat series' half-span, as a share of its price, so it isn't squashed onto the line.
+const FLAT_MIN_HALF_SPAN = 0.02;
 
 type Plotted = { x: number; y: number };
 
@@ -58,13 +67,34 @@ function isFiniteNumber(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function scaleFor(values: number[], height: number, references: Array<number | null | undefined>): Scale {
+function scaleFor(
+  values: number[],
+  height: number,
+  references: Array<number | null | undefined>,
+  paddedReference: number | null,
+): Scale {
+  const usableHeight = Math.max(height - PADDING_Y * 2, 1);
   const bounded = [...values, ...references.filter(isFiniteNumber)];
+  if (paddedReference !== null) {
+    bounded.push(paddedReference);
+    const isFlat = values.every((value) => value === values[0]);
+    if (isFlat) {
+      // Centre the flat price; the reference lands inside the padded half-span.
+      const center = values[0];
+      const reach = Math.max(...bounded.map((value) => Math.abs(value - center)));
+      const halfSpan = Math.max(reach * (1 + REFERENCE_RANGE_PAD * 2), Math.abs(center) * FLAT_MIN_HALF_SPAN, 0.01);
+      return { min: center - halfSpan, range: halfSpan * 2, usableHeight };
+    }
+    const low = Math.min(...bounded);
+    const span = Math.max(...bounded) - low;
+    const pad = span * REFERENCE_RANGE_PAD;
+    return { min: low - pad, range: span + pad * 2, usableHeight };
+  }
   const min = Math.min(...bounded);
   return {
     min,
     range: Math.max(...bounded) - min,
-    usableHeight: Math.max(height - PADDING_Y * 2, 1),
+    usableHeight,
   };
 }
 
@@ -125,7 +155,7 @@ export function PriceSparkline({
   const gradientId = useId();
 
   const referenceValue = referenceLine && isFiniteNumber(referenceLine.value) ? referenceLine.value : null;
-  const scale = points.length > 0 ? scaleFor(points, height, [baseline, target, referenceValue]) : null;
+  const scale = points.length > 0 ? scaleFor(points, height, [baseline, target], referenceValue) : null;
   const plotted = scale ? plotPoints(points, width, height, scale) : [];
   const yFor = (value: number | null | undefined) => (scale && isFiniteNumber(value) && scale.range > 0
     ? PADDING_Y + (1 - (value - scale.min) / scale.range) * scale.usableHeight
@@ -148,7 +178,8 @@ export function PriceSparkline({
   }
 
   const linePath = buildLinePath(plotted);
-  const areaPath = buildAreaPath(plotted, height);
+  // A flat line with a reference reads as calm "no change", not a gray block.
+  const areaPath = isFlat && referenceY !== null ? null : buildAreaPath(plotted, height);
 
   return (
     <View style={[styles.container, { width, height, backgroundColor }]} testID={testID}>
@@ -159,7 +190,7 @@ export function PriceSparkline({
             <Stop offset="1" stopColor={tint} stopOpacity={0} />
           </LinearGradient>
         </Defs>
-        <Path d={areaPath} fill={`url(#${gradientId})`} />
+        {areaPath ? <Path d={areaPath} fill={`url(#${gradientId})`} /> : null}
         {baselineY !== null ? (
           <Path
             d={`M 0 ${baselineY} L ${width} ${baselineY}`}
@@ -179,10 +210,10 @@ export function PriceSparkline({
         ) : null}
         {referenceY !== null && referenceLine ? (
           <Path
-            d={`M 0 ${referenceY} L ${width} ${referenceY}`}
+            d={`M 0 ${referenceY} L ${referenceLine.marker ? width - REFERENCE_MARKER_RADIUS * 2 : width} ${referenceY}`}
             stroke={referenceLine.color ?? theme.colors.targetLine}
             strokeDasharray={referenceLine.dashed ? '3 2' : undefined}
-            strokeWidth={1}
+            strokeWidth={REFERENCE_STROKE}
             testID={testID ? `${testID}-reference` : undefined}
           />
         ) : null}
@@ -194,6 +225,15 @@ export function PriceSparkline({
           strokeLinejoin="round"
           strokeWidth={1.5}
         />
+        {referenceY !== null && referenceLine?.marker ? (
+          <Circle
+            cx={width - REFERENCE_MARKER_RADIUS}
+            cy={referenceY}
+            fill={referenceLine.color ?? theme.colors.targetLine}
+            r={REFERENCE_MARKER_RADIUS}
+            testID={testID ? `${testID}-reference-marker` : undefined}
+          />
+        ) : null}
       </Svg>
     </View>
   );

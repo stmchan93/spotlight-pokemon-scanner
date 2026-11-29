@@ -13,13 +13,49 @@ import {
 import type { WatchPillTone } from '@/features/wishlist/watch-change';
 
 /*
-  Robinhood's outlined price pill: a 1pt rounded rect whose border and text
-  share one colour — green when the change is ≥ 0, red below, gray when
-  unknown. Tapping it flips the mode for every row (the screen owns the mode).
+  Robinhood's outlined price pill: a compact, fixed-width 1pt rounded rect
+  (so pills align down the list) whose border and text share one colour —
+  green when the change is ≥ 0, red below, gray when unknown. Tapping it flips
+  the mode for every row (the screen owns the mode).
 */
 
 export const WATCH_PRICE_PILL_HEIGHT = 32;
+export const WATCH_PRICE_PILL_WIDTH = 84;
 const BADGE_SIZE = 18;
+const PILL_PADDING_X = spacing.xxxs;
+const TEXT_BOX_WIDTH = WATCH_PRICE_PILL_WIDTH - PILL_PADDING_X * 2 - borderWidths.containerRule * 2;
+const BASE_FONT_SIZE = textStyles.bodyStrong.fontSize;
+const BASE_LINE_HEIGHT = textStyles.bodyStrong.lineHeight;
+const MIN_FONT_SCALE = 0.7;
+
+// Conservative glyph widths (em) for SemiBold tabular figures.
+function glyphEm(char: string): number {
+  if (char === ',' || char === '.') {
+    return 0.32;
+  }
+  if (char === ' ') {
+    return 0.3;
+  }
+  // Emoji (surrogate pairs are measured per half, so half each).
+  if (char.charCodeAt(0) >= 0xd800 && char.charCodeAt(0) <= 0xdfff) {
+    return 0.6;
+  }
+  return 0.64;
+}
+
+/**
+ * Font size that fits `text` inside the fixed pill without truncating:
+ * full size for typical prices, shrunk (down to 70%) for long ones like
+ * "$16,499.99". The rolling digits can't use adjustsFontSizeToFit.
+ */
+export function watchPillFontSize(text: string): number {
+  const ems = text.split('').reduce((sum, char) => sum + glyphEm(char), 0);
+  if (ems <= 0) {
+    return BASE_FONT_SIZE;
+  }
+  const fit = Math.floor((TEXT_BOX_WIDTH / ems) * 2) / 2;
+  return Math.max(BASE_FONT_SIZE * MIN_FONT_SCALE, Math.min(BASE_FONT_SIZE, fit));
+}
 
 export type WatchPricePillProps = {
   text: string;
@@ -53,6 +89,10 @@ export function WatchPricePill({
     : tone === 'down'
       ? theme.colors.red500
       : theme.colors.gray500;
+  const fontSize = watchPillFontSize(text);
+  const sized = fontSize === BASE_FONT_SIZE
+    ? null
+    : { fontSize, lineHeight: Math.round((BASE_LINE_HEIGHT / BASE_FONT_SIZE) * fontSize) };
 
   return (
     <Pressable
@@ -69,13 +109,16 @@ export function WatchPricePill({
       testID={testID}
     >
       {rolling ? (
-        <RollingNumber style={[styles.text, { color }]} testID={textTestID} value={text} />
+        // RollingNumber pins itself to flex-start; this hugging wrapper centres it.
+        <View>
+          <RollingNumber style={[styles.text, sized, { color }]} testID={textTestID} value={text} />
+        </View>
       ) : (
         <AppText
           adjustsFontSizeToFit
-          minimumFontScale={0.75}
+          minimumFontScale={MIN_FONT_SCALE}
           numberOfLines={1}
-          style={[styles.text, { color }]}
+          style={[styles.text, sized, { color }]}
           testID={textTestID}
         >
           {text}
@@ -112,16 +155,16 @@ const styles = StyleSheet.create({
   },
   pill: {
     alignItems: 'center',
-    alignSelf: 'stretch',
     borderCurve: 'continuous',
     borderRadius: radii.sm,
     borderWidth: borderWidths.containerRule,
     height: WATCH_PRICE_PILL_HEIGHT,
     justifyContent: 'center',
-    paddingHorizontal: spacing.xxs,
+    paddingHorizontal: PILL_PADDING_X,
+    width: WATCH_PRICE_PILL_WIDTH,
   },
   text: {
-    ...textStyles.feedRowTitle,
+    ...textStyles.bodyStrong,
     textAlign: 'center',
   },
 });

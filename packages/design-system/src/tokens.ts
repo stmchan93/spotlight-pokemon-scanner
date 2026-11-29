@@ -96,8 +96,9 @@ export const colors = {
   targetCloseSurface: '#FFF1D6',
   targetHit: '#1E7A3C',
   targetHitSurface: '#E2F4E8',
-  // The target price drawn across a row sparkline (solid, vs the gray dashed baseline).
-  targetLine: '#4A4A4A',
+  // The target price drawn across a row sparkline: brand purple (= brandStrong)
+  // so it never blends with the gray baseline or a flat gray series.
+  targetLine: '#7000FF',
   // Blue ramp from Figma (Color/blue/100 + Color/blue/500). Used for the
   // "traded" transaction badge; 100 = pale fill, 400 = saturated text/icon.
   blue100: '#ADCFFF',

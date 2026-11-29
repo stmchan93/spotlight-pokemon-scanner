@@ -22,11 +22,16 @@ import {
   WATCH_PILL_MODE_LABELS,
   type WatchPillMode,
 } from '@/features/wishlist/watch-change';
-import { WATCHLIST_COLUMN_GAP } from '@/features/wishlist/components/watchlist-row';
+import {
+  WATCHLIST_CARD_FLEX,
+  WATCHLIST_CHART_FLEX,
+  WATCHLIST_COLUMN_GAP,
+  WATCHLIST_PILL_COLUMN_WIDTH,
+} from '@/features/wishlist/components/watchlist-row';
 
 /*
   The Watchlist's column header ("G3"): CARD · 1M CHART · [PRICE ▾], each over
-  its third of the row. The third label opens a small menu to pick what the
+  its row column (same flex split and fixed pill width as the row). The third label opens a small menu to pick what the
   price pills show; tapping a pill cycles the same mode.
 */
 
@@ -56,17 +61,17 @@ export function WatchlistColumnHeader({ mode, onSelectMode }: WatchlistColumnHea
 
   return (
     <View style={styles.row} testID="wishlist-column-header">
-      <View style={styles.column}>
+      <View style={[styles.column, styles.cardColumn]} testID="wishlist-column-header-col-card">
         <AppText color="gray500" numberOfLines={1} testID="wishlist-column-header-card" variant="overlineMedium">
           CARD
         </AppText>
       </View>
-      <View style={styles.column}>
+      <View style={[styles.column, styles.chartColumn]} testID="wishlist-column-header-col-chart">
         <AppText color="gray500" numberOfLines={1} testID="wishlist-column-header-chart" variant="overlineMedium">
           {`${WATCH_CHART_WINDOW_LABEL} CHART`}
         </AppText>
       </View>
-      <View style={[styles.column, styles.modeColumn]}>
+      <View style={styles.modeColumn} testID="wishlist-column-header-col-pill">
         <Pressable
           accessibilityHint="Choose what the price pills show"
           accessibilityLabel={`Pills show ${WATCH_PILL_MODE_LABELS[mode]}`}
@@ -165,9 +170,14 @@ function WatchPillModeMenu({ visible, anchor, selected, onSelect, onClose }: Wat
 }
 
 const styles = StyleSheet.create({
+  cardColumn: {
+    flexGrow: WATCHLIST_CARD_FLEX,
+  },
+  chartColumn: {
+    flexGrow: WATCHLIST_CHART_FLEX,
+  },
   column: {
     flexBasis: 0,
-    flexGrow: 1,
     flexShrink: 1,
     minWidth: 0,
   },
@@ -189,8 +199,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xs,
   },
+  // Can be wider than the pill ("TO TARGET ▾"); it grows leftward over the chart's label space.
   modeColumn: {
     alignItems: 'flex-end',
+    flexShrink: 0,
+    minWidth: WATCHLIST_PILL_COLUMN_WIDTH,
   },
   modeTrigger: {
     alignItems: 'center',

@@ -153,8 +153,9 @@ export function watchPillContent(
 }
 
 /**
- * Column 1's third line, only for a watch with a target: "🎯 $40 · $9 away",
- * "🎯 At target". null without a target.
+ * Column 1's third line, only for a watch with a target: "🎯 $40", or
+ * "🎯 At target" when hit. The chart draws the target; the distance lives in
+ * the pill's To-target mode and the row's spoken label. null without a target.
  */
 export function watchTargetLine(target: ResolvedWatchTarget): string | null {
   if (target.state === 'none' || target.targetUsd === null) {
@@ -163,9 +164,5 @@ export function watchTargetLine(target: ResolvedWatchTarget): string | null {
   if (target.state === 'hit') {
     return target.hitBy === 'listing' ? '🎯 Listing at target' : '🎯 At target';
   }
-  const goal = formatTargetUsd(target.targetUsd);
-  if (target.distanceUsd === null || target.distanceUsd <= 0) {
-    return `🎯 ${goal} · No price yet`;
-  }
-  return `🎯 ${goal} · ${formatTargetUsd(target.distanceUsd)} away`;
+  return `🎯 ${formatTargetUsd(target.targetUsd)}`;
 }

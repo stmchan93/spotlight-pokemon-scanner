@@ -77,9 +77,9 @@ describe('watch-change', () => {
   });
 
   it('writes the target line only for a watch with a target', () => {
-    expect(watchTargetLine(resolveWatchTarget(entry({ targetPriceCents: 4000 })))).toBe('🎯 $40 · $9 away');
+    expect(watchTargetLine(resolveWatchTarget(entry({ targetPriceCents: 4000 })))).toBe('🎯 $40');
     expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: 39, targetPriceCents: 4000 })))).toBe('🎯 At target');
-    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: null, targetPriceCents: 4000 })))).toBe('🎯 $40 · No price yet');
+    expect(watchTargetLine(resolveWatchTarget(entry({ marketPrice: null, targetPriceCents: 4000 })))).toBe('🎯 $40');
     expect(watchTargetLine(resolveWatchTarget(entry()))).toBeNull();
   });
 });

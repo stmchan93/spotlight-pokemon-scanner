@@ -408,8 +408,8 @@ describe('WishlistScreen', () => {
     });
     expect(screen.queryByText('+$142.00 since watched')).toBeNull();
     const sparkline = screen.getByTestId('wishlist-row-window-1-sparkline');
-    // Jest's 750pt window: (750 - 2×16 gutter - 2×8 gaps) / 3 = 234.
-    expect(StyleSheet.flatten(sparkline.props.style)).toMatchObject({ height: 40, width: 234 });
+    // Jest's 750pt window: (750 - 2×16 gutter - 2×8 gaps - 84 pill) × 35/80 → 270.
+    expect(StyleSheet.flatten(sparkline.props.style)).toMatchObject({ height: 44, width: 270 });
     // Up 12% over the window → green, and the 1M series (not since-watched) drawn.
     expect(screen.getByTestId('wishlist-row-window-1-pill').props.accessibilityLabel).toBe('$600.00');
     expect(screen.queryByTestId('wishlist-row-window-1-sparkline-baseline')).toBeNull();

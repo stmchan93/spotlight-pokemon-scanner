@@ -24,7 +24,7 @@ import {
 } from '@spotlight/design-system';
 
 import { getCardImageUrl } from '@/lib/card-images';
-import { WatchPricePill } from '@/features/wishlist/components/watch-price-pill';
+import { WATCH_PRICE_PILL_WIDTH, WatchPricePill } from '@/features/wishlist/components/watch-price-pill';
 import {
   formatChangePct,
   watchPillContent,
@@ -40,24 +40,29 @@ import {
 } from '@/features/wishlist/watch-target';
 
 /*
-  One Watchlist row, Robinhood-style ("G2", owner 2026-11-28): three equal
-  columns, each a third of the content width.
+  One Watchlist row, Robinhood-style ("G2", owner 2026-11-28): the card column
+  takes most of the width, the chart the rest, and the pill a fixed width so
+  pills align down the list.
 
-    [thumb] name           ╱╲  ╱‾╲      ┌─────────┐
-            #111 · set    ╱‾  ╲╱  ╲_    │ $37.54  │
-            🎯 $40 · $9 away · · · ·    └─────────┘
+    [thumb] name           ╱╲  ╱‾╲  ●    ┌────────┐
+            #111 · set    ╱‾  ╲╱  ╲_    │ $37.54 │
+            🎯 $40       - - - - - -     └────────┘
 
-  The third line (and the dashed target line on the chart) only with a target.
+  The third line (and the purple dashed target line on the chart) only with a target.
 */
 
 export const HIT_MOMENT_LABEL = 'Hit target 🎯';
 
-/** Gap between the three columns (the header uses it too, so labels align). */
+/** Gap between the columns (the header uses it too, so labels align). */
 export const WATCHLIST_COLUMN_GAP = spacing.xxs;
+/** Card : chart share of what the fixed pill column leaves (≈ 0.45 : 0.35). */
+export const WATCHLIST_CARD_FLEX = 45;
+export const WATCHLIST_CHART_FLEX = 35;
+export const WATCHLIST_PILL_COLUMN_WIDTH = WATCH_PRICE_PILL_WIDTH;
 
-const SPARK_HEIGHT = 40;
-const THUMB_WIDTH = 36;
-const THUMB_HEIGHT = 50;
+const SPARK_HEIGHT = 44;
+const THUMB_WIDTH = 44;
+const THUMB_HEIGHT = 61;
 // Same height as a raw thumb; the case is narrower.
 const SLAB_THUMB_WIDTH = Math.round(THUMB_HEIGHT * SLAB_FRAME_ASPECT);
 const SELECT_SIZE = 24;
@@ -100,11 +105,12 @@ function WatchlistRowInner({
   const theme = useSpotlightTheme();
   const window = useWindowDimensions();
 
-  // Until the chart column lays out, its width is the row's third.
+  // Until the chart column lays out, estimate its share of the row.
   const leading = editMode ? SELECT_SIZE + WATCHLIST_COLUMN_GAP : 0;
+  const flexible = window.width - layout.pageGutter * 2 - leading - WATCHLIST_COLUMN_GAP * 2 - WATCHLIST_PILL_COLUMN_WIDTH;
   const estimatedColumn = Math.max(
     0,
-    (window.width - layout.pageGutter * 2 - leading - WATCHLIST_COLUMN_GAP * 2) / 3,
+    (flexible * WATCHLIST_CHART_FLEX) / (WATCHLIST_CARD_FLEX + WATCHLIST_CHART_FLEX),
   );
   const [measuredChartWidth, setMeasuredChartWidth] = useState<number | null>(null);
   const chartWidth = Math.floor(measuredChartWidth ?? estimatedColumn);
@@ -274,7 +280,7 @@ function WatchlistRowInner({
             height={SPARK_HEIGHT}
             points={sparkPoints ?? []}
             referenceLine={hasTarget && target.targetUsd !== null
-              ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine }
+              ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine, marker: true }
               : null}
             testID={`${testID}-sparkline`}
             trendPct={windowPct}
@@ -283,10 +289,10 @@ function WatchlistRowInner({
         ) : null}
       </View>
 
-      {/* Column 3: the outlined pill; tap flips every row's mode. */}
+      {/* Column 3: the fixed-width outlined pill; tap flips every row's mode. */}
       <View
         pointerEvents={editMode ? 'none' : 'box-none'}
-        style={[styles.column, styles.pillColumn]}
+        style={styles.pillColumn}
         testID={`${testID}-col-pill`}
       >
         <WatchPricePill
@@ -321,16 +327,17 @@ const styles = StyleSheet.create({
   cardColumn: {
     alignItems: 'center',
     flexDirection: 'row',
+    flexGrow: WATCHLIST_CARD_FLEX,
     gap: spacing.xxs,
   },
   chartColumn: {
+    flexGrow: WATCHLIST_CHART_FLEX,
     height: SPARK_HEIGHT,
     justifyContent: 'center',
   },
-  // Three equal thirds: same basis, same grow, none can push the others.
+  // Zero basis: card and chart split what the pill leaves by their grow only.
   column: {
     flexBasis: 0,
-    flexGrow: 1,
     flexShrink: 1,
     minWidth: 0,
   },
@@ -340,8 +347,11 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   pillColumn: {
-    alignItems: 'stretch',
+    alignItems: 'flex-end',
+    flexGrow: 0,
+    flexShrink: 0,
     justifyContent: 'center',
+    width: WATCHLIST_PILL_COLUMN_WIDTH,
   },
   placeholder: {
     alignItems: 'center',
@@ -354,7 +364,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: WATCHLIST_COLUMN_GAP,
     paddingHorizontal: layout.pageGutter,
-    paddingVertical: spacing.xs,
+    paddingVertical: spacing.sm,
   },
   selectLeading: {
     alignItems: 'center',

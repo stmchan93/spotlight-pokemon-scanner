@@ -174,8 +174,8 @@ describe('Watchlist price targets', () => {
 
     await screen.findByTestId('wishlist-row-far-target-label');
     expect(screen.getByTestId('wishlist-row-far-price').props.accessibilityLabel).toBe('$52.00');
-    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent('🎯 $46 · $6 away');
-    expect(screen.getByTestId('wishlist-row-close-target-label')).toHaveTextContent('🎯 $45 · $3 away');
+    expect(screen.getByTestId('wishlist-row-far-target-label')).toHaveTextContent(/^🎯 \$46$/);
+    expect(screen.getByTestId('wishlist-row-close-target-label')).toHaveTextContent(/^🎯 \$45$/);
     // The hit row's third line is its one-time moment on a first view.
     expect(screen.getByTestId('wishlist-row-hit-hit-moment')).toHaveTextContent('Hit target 🎯');
     // The ring and the "+ Target" prompt left the row (G2).
@@ -205,7 +205,7 @@ describe('Watchlist price targets', () => {
 
   it('degrades on an older server: client-side state, no momentum or listing', async () => {
     setup({ favorites: [favorite({ cardId: 'old', name: 'Mew', marketPrice: 52, targetPriceCents: 4600 })] });
-    expect(await screen.findByTestId('wishlist-row-old-target-label')).toHaveTextContent('🎯 $46 · $6 away');
+    expect(await screen.findByTestId('wishlist-row-old-target-label')).toHaveTextContent(/^🎯 \$46$/);
     expect(screen.queryByTestId('wishlist-row-old-momentum')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-old-listing')).toBeNull();
   });
@@ -302,14 +302,49 @@ describe('Watchlist price targets', () => {
       })],
     });
     const reference = await screen.findByTestId('wishlist-row-spark-sparkline-reference');
-    // Dashed, in the target-line token; $40 is under every point, so the range
-    // stretches to keep it at the bottom inset of the 40pt chart.
+    // Dashed 1.5pt, in the purple target-line token.
     expect(reference.props.strokeDasharray).toEqual(['3', '2']);
-    // The chart fills its third: (750 - 32 - 16) / 3 = 234 in Jest's window.
-    expect(reference.props.d).toBe('M 0 38 L 234 38');
+    const referencePath = screen.UNSAFE_getAllByProps({ testID: 'wishlist-row-spark-sparkline-reference' })
+      .find((node) => typeof node.props.stroke === 'string');
+    expect(referencePath?.props.stroke).toBe(colors.targetLine);
+    expect(referencePath?.props.strokeWidth).toBe(1.5);
+    // Chart = 35/80 of what the pill leaves: (750 - 32 - 16 - 84) * 35 / 80 → 270.
+    // $40 is under every point; the 10% pad keeps it off the 44pt chart's bottom edge.
+    const [, y1, x2, y2] = String(reference.props.d).match(/^M 0 ([\d.]+) L ([\d.]+) ([\d.]+)$/) ?? [];
+    expect(Number(y1)).toBeCloseTo(38.67, 1);
+    expect(Number(y2)).toBe(Number(y1));
+    expect(Number(y1)).toBeLessThan(42);
+    // The line stops short of the right-end marker dot.
+    expect(Number(x2)).toBe(265);
+    const marker = screen.UNSAFE_getAllByProps({ testID: 'wishlist-row-spark-sparkline-reference-marker' })
+      .find((node) => typeof node.props.fill === 'string');
+    expect(marker?.props.fill).toBe(colors.targetLine);
+    expect(Number(marker.props.cx)).toBeCloseTo(267.5);
     // The watched-at baseline left the row with the since-watched change.
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-baseline')).toBeNull();
     expect(screen.queryByTestId('wishlist-row-spark-sparkline-target')).toBeNull();
+  });
+
+  it('draws a flat series as a calm mid-chart line, with the target off the edge', async () => {
+    setup({
+      favorites: [favorite({
+        cardId: 'still',
+        name: 'Mew',
+        marketPrice: 52,
+        sparkPoints: [52, 52, 52],
+        targetPriceCents: 4000,
+      })],
+    });
+    const sparkline = await screen.findByTestId('wishlist-row-still-sparkline');
+    // No gradient block under a flat line.
+    expect(within(sparkline).UNSAFE_queryAllByProps({ fill: expect.stringMatching(/^url\(/) })).toHaveLength(0);
+    const line = within(sparkline).UNSAFE_getAllByProps({ strokeWidth: 1.5 })
+      .find((node) => node.props.fill === 'none');
+    // The 44pt chart's middle is y = 22.
+    expect(String(line?.props.d)).toMatch(/^M 0 22 L [\d.]+ 22 L [\d.]+ 22$/);
+    const [, y] = String(screen.getByTestId('wishlist-row-still-sparkline-reference').props.d).match(/^M 0 ([\d.]+) /) ?? [];
+    expect(Number(y)).toBeGreaterThan(22);
+    expect(Number(y)).toBeLessThan(40);
   });
 
   it('draws no target line on a row without a target', async () => {
@@ -409,7 +444,7 @@ describe('Watchlist price targets', () => {
         target: target({ state: 'far' }),
       })],
     });
-    expect(await screen.findByTestId('wishlist-row-unpriced-target-label')).toHaveTextContent('🎯 $40 · No price yet');
+    expect(await screen.findByTestId('wishlist-row-unpriced-target-label')).toHaveTextContent(/^🎯 \$40$/);
     // No price → a neutral gray pill with a dash.
     expect(screen.getByTestId('wishlist-row-unpriced-price')).toHaveTextContent('—');
     expect(pillBorder('wishlist-row-unpriced-pill')).toBe(colors.gray500);
@@ -461,13 +496,37 @@ describe('Watchlist price targets', () => {
     ];
     const MODE_KEY = '@spotlight/watchlist/pill-mode/anonymous';
 
-    it('splits a row into three equal columns', async () => {
+    it('gives the card column the most room, the chart the rest, the pill a fixed width', async () => {
       setup({ favorites: CHANGES });
       await screen.findByTestId('wishlist-row-up');
-      for (const column of ['card', 'chart', 'pill']) {
-        expect(StyleSheet.flatten(screen.getByTestId(`wishlist-row-up-col-${column}`).props.style))
-          .toMatchObject({ flexBasis: 0, flexGrow: 1, flexShrink: 1, minWidth: 0 });
+      const style = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style);
+      expect(style('wishlist-row-up-col-card')).toMatchObject({ flexBasis: 0, flexGrow: 45, flexShrink: 1, minWidth: 0 });
+      expect(style('wishlist-row-up-col-chart')).toMatchObject({ flexBasis: 0, flexGrow: 35, flexShrink: 1, minWidth: 0 });
+      expect(style('wishlist-row-up-col-pill')).toMatchObject({ flexGrow: 0, flexShrink: 0, width: 84, alignItems: 'flex-end' });
+      // The header splits the same way, so labels sit over their columns.
+      expect(style('wishlist-column-header-col-card')).toMatchObject({ flexBasis: 0, flexGrow: 45 });
+      expect(style('wishlist-column-header-col-chart')).toMatchObject({ flexBasis: 0, flexGrow: 35 });
+      expect(style('wishlist-column-header-col-pill')).toMatchObject({ alignItems: 'flex-end', minWidth: 84 });
+    });
+
+    it('draws the compact pill at a fixed 84 × 32, 1pt outline', async () => {
+      setup({ favorites: CHANGES });
+      await screen.findByTestId('wishlist-row-up-pill');
+      for (const id of ['up', 'down', 'flat']) {
+        expect(StyleSheet.flatten(screen.getByTestId(`wishlist-row-${id}-pill`).props.style))
+          .toMatchObject({ width: 84, height: 32, borderWidth: 1, borderRadius: 8, borderCurve: 'continuous' });
       }
+    });
+
+    it('fits a long price in the fixed pill by shrinking the font, never truncating', async () => {
+      setup({ favorites: [favorite({ cardId: 'big', name: 'Charizard', marketPrice: 16499.99 })] });
+      const price = await screen.findByTestId('wishlist-row-big-price');
+      expect(price.props.accessibilityLabel).toBe('$16,499.99');
+      // Every glyph is rendered (rolling digits) at a reduced size.
+      const glyphs = within(price).getAllByText(/[\d$,.]/, { includeHiddenElements: true });
+      const sizes = glyphs.map((node) => StyleSheet.flatten(node.props.style)?.fontSize as number);
+      expect(Math.max(...sizes)).toBeLessThan(15);
+      expect(Math.min(...sizes)).toBeGreaterThanOrEqual(10.5);
     });
 
     it('labels the columns CARD · 1M CHART · PRICE', async () => {
@@ -486,6 +545,7 @@ describe('Watchlist price targets', () => {
       // The chart line takes the same window's colour.
       // Chart lines, in row order: Zubat (hit, down) then Abra (up); Bulbasaur has no chart.
       const lines = screen.UNSAFE_getAllByProps({ strokeWidth: 1.5 })
+        .filter((node) => node.props.fill === 'none')
         .map((node) => node.props.stroke)
         .filter((stroke) => typeof stroke === 'string');
       expect(lines).toEqual([colors.red500, colors.green500]);

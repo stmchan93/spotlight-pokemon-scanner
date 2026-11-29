@@ -772,7 +772,7 @@ describe('Watchlist deal radar', () => {
         expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
       });
       // The row's target stack: $46 market vs a $40 target.
-      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent('🎯 $40 · $6 away');
+      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent(/^🎯 \$40$/);
     });
 
     it('clears a target by sending null', async () => {
@@ -828,7 +828,7 @@ describe('Watchlist deal radar', () => {
       });
       renderScreen(repository);
 
-      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent(/^🎯 \$40 · /);
+      expect(await screen.findByTestId('wishlist-row-charizard-target-label')).toHaveTextContent(/^🎯 \$40$/);
       // Condition and printing live on the card page now (C4 row, 2026-11-28).
       expect(screen.queryByText('NEAR MINT')).toBeNull();
       expect(screen.queryByText(/TARGET \$40/)).toBeNull();
