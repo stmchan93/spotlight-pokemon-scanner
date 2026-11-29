@@ -135,6 +135,10 @@ export function watchPillContent(
       if (target.state === 'hit') {
         return { text: 'Hit', tone: 'up', accessibilityLabel: 'At target' };
       }
+      // Set while already under it: not a hit, so no green.
+      if (target.state === 'below') {
+        return { text: 'Below', tone: 'neutral', accessibilityLabel: 'Below target' };
+      }
       if (target.distanceUsd === null || target.distanceUsd <= 0) {
         return { text: DASH, tone: 'neutral', accessibilityLabel: 'No price yet' };
       }

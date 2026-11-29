@@ -239,7 +239,7 @@ export function CardPriceChartSection({
   // Targets are raw USD market prices: never on a graded chart, never on a non-USD (JPY) one.
   const targetLine = watchTargetUsd != null && watchTargetUsd > 0 && mode === 'raw'
     && model.currencyCode.toUpperCase() === 'USD'
-    ? { value: watchTargetUsd, label: `Target ${formatTargetUsd(watchTargetUsd)}`, color: theme.colors.gray600 }
+    ? { value: watchTargetUsd, label: `Target ${formatTargetUsd(watchTargetUsd)}`, color: theme.colors.targetLine }
     : null;
   const deltaColor = readout.delta
     ? toneColor(readout.delta.direction === 'flat' ? 'neutral' : readout.delta.direction)

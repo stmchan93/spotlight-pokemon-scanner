@@ -1,8 +1,9 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Linking, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import type { CardConditionHistory, CardRecentSalesRecord } from '@spotlight/api-client';
+import { colors } from '@spotlight/design-system';
 import { clearCardDetailCache } from '@/features/cards/card-detail-prefetch';
 import { CardDetailScreen } from '@/features/cards/screens/card-detail-screen';
 
@@ -255,6 +256,10 @@ describe('CardDetailScreen price chart', () => {
       const line = await screen.findByTestId('detail-price-chart-chart-reference-line');
       expect(line.props.strokeDasharray).toBeTruthy();
       expect(screen.getByTestId('detail-price-chart-chart-reference-label')).toHaveTextContent('Target $40');
+      // The Ekalight purple, same as the Watchlist row's target line.
+      expect(line.props.stroke).toEqual({ payload: 0xffa54bfa, type: 0 }); // svg-processed #A54BFA
+      expect(StyleSheet.flatten(screen.getByTestId('detail-price-chart-chart-reference-label').props.style).color)
+        .toBe(colors.targetLine);
       // $40 sits far above the $10-12 series: the y-range widens so it is on the plot, not clamped.
       const y = Number(line.props.y1);
       expect(y).toBeGreaterThanOrEqual(30);

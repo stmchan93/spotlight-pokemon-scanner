@@ -137,6 +137,70 @@ describe('resolveWatchTarget', () => {
   });
 });
 
+describe('hit only after a crossing since the target was set', () => {
+  it('trusts the server\'s "below" for a target set while already under it: neutral, no bar, no momentum', () => {
+    const target = resolveWatchTarget(entry({
+      marketPrice: 37,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'below', targetPriceCents: 4000, distanceUsd: -3, momentum30dUsd: -1 }),
+    }));
+    expect(target).toMatchObject({ state: 'below', hitBy: null, fraction: null });
+    expect(targetDistanceLabel(target)).toBe('Below target');
+    expect(targetMomentumLabel(target)).toBeNull();
+  });
+
+  it('trusts the server\'s hit for the same target (a real crossing)', () => {
+    const target = resolveWatchTarget(entry({
+      marketPrice: 39,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'hit', hitBy: 'market', targetPriceCents: 4000 }),
+    }));
+    expect(target).toMatchObject({ state: 'hit', hitBy: 'market' });
+  });
+
+  it('reads a target saved since the fetch at/above the market as below, not hit', () => {
+    // Server read was for the old $30 target; the user just set $40 with the market at $37.
+    const target = resolveWatchTarget(entry({
+      marketPrice: 37,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'far', targetPriceCents: 3000 }),
+    }));
+    expect(target.state).toBe('below');
+    // First target ever (server read had none): same.
+    expect(resolveWatchTarget(entry({
+      marketPrice: 37,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'none' }),
+    })).state).toBe('below');
+  });
+
+  it('counts a listing only when the server does (armed watch, listing after the set)', () => {
+    const listing = { priceUsd: 38, url: 'https://www.ebay.com/itm/1', source: 'ebay', seenAt: null };
+    // Server says far: the under-target listing predates the target.
+    expect(resolveWatchTarget(entry({
+      marketPrice: 52,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'far', targetPriceCents: 4000, cheapestListing: listing }),
+    })).state).toBe('far');
+    // A target saved since the fetch: no listing seen so far counts.
+    expect(resolveWatchTarget(entry({
+      marketPrice: 52,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'far', targetPriceCents: 3000, cheapestListing: listing }),
+    })).state).toBe('far');
+    expect(resolveWatchTarget(entry({
+      marketPrice: 52,
+      targetPriceCents: 4000,
+      target: serverTarget({ state: 'hit', hitBy: 'listing', targetPriceCents: 4000, cheapestListing: listing }),
+    })).hitBy).toBe('listing');
+  });
+
+  it('parses the echo and the below state from the wire', () => {
+    expect(normalizeWatchTarget({ state: 'below', targetPriceCents: 4000, suggestions: [] }))
+      .toMatchObject({ state: 'below', targetPriceCents: 4000 });
+  });
+});
+
 describe('labels', () => {
   it('words momentum as closer / further, and drops noise', () => {
     const base = resolveWatchTarget(entry({ targetPriceCents: 4600, target: serverTarget() }));

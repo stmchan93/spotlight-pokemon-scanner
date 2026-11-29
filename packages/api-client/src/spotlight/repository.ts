@@ -474,7 +474,8 @@ export interface SpotlightRepository {
   getPortfolioDashboard(): Promise<PortfolioDashboard>;
   getPortfolioRange(
     range: keyof PortfolioDashboard['ranges'],
-    options?: { collectionID?: string | null },
+    /** `signal` aborts the read (range/collection switched away, screen unmounted). */
+    options?: { collectionID?: string | null; signal?: AbortSignal },
   ): Promise<PortfolioDashboard['ranges'][keyof PortfolioDashboard['ranges']]>;
   getPortfolioPerformance(): Promise<PortfolioPerformance>;
   loadInventoryEntries(query?: InventoryEntriesQuery): Promise<SpotlightRepositoryLoadResult<InventoryCardEntry[]>>;
@@ -1007,8 +1008,52 @@ const cardFavoritesRequestTimeoutMs = 30000;
 // enough to time out, but that attempt warms the cache, so a single short-backoff
 // retry usually lands fast. Retry only on transport/timeout failures (never on a
 // 404, which means the endpoint isn't deployed and should fall through to fanout).
-const dashboardRetryAttempts = 2;
-const dashboardRetryBackoffMs = 1200;
+//
+// HEAVY READS (the dashboard and the per-range history/ledger) get ONE retry,
+// not three. A 503 here means the backend is shedding load; it holds each
+// request up to ~3s before giving up, so the old 4-attempt 400/900/1800ms chain
+// cost ~15s of silent waiting per range tap. One retry after Retry-After (or a
+// ~1.5s default) and then an honest "busy" beats that.
+const heavyReadDefaultRetryBackoffMs = 1500;
+/** What a still-busy dashboard read reports once its one retry is spent. */
+const portfolioBusyMessage = 'The server is busy right now. Try again in a moment.';
+
+function isCollectionScoped(collectionID: string | null | undefined) {
+  const trimmed = collectionID?.trim();
+  return !!trimmed && trimmed !== ALL_COLLECTIONS_ID;
+}
+// A Retry-After longer than this is not worth holding a range tap for.
+const heavyReadMaxRetryWaitMs = 5000;
+
+/** Wait before the single heavy-read retry: Retry-After when sent, else the default. */
+export function heavyReadRetryDelayMs(retryAfterMs?: number | null) {
+  const serverMs = typeof retryAfterMs === 'number' && retryAfterMs > 0 ? retryAfterMs : 0;
+  return Math.min(heavyReadMaxRetryWaitMs, serverMs || heavyReadDefaultRetryBackoffMs);
+}
+
+/** A 503 from a read that shed load — the UI's "busy, try again" state. */
+export function isServerBusyError(error: unknown) {
+  return error instanceof SpotlightRepositoryRequestError && error.status === 503;
+}
+
+/** Resolve after `ms`, or immediately when `signal` aborts. */
+function waitUnlessAborted(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.('abort', onAbort);
+  });
+}
 
 type JsonRequestMeta = {
   requestUrl: string;
@@ -2040,7 +2085,7 @@ function normalizeDealLiquidityTier(value: unknown): DealLiquidityTier {
     : 'often';
 }
 
-const WATCH_TARGET_STATES: readonly WatchTargetState[] = ['hit', 'close', 'far', 'none'];
+const WATCH_TARGET_STATES: readonly WatchTargetState[] = ['hit', 'below', 'close', 'far', 'none'];
 
 /**
  * The favorites row's `target` read. undefined = the field is absent (older
@@ -2069,9 +2114,11 @@ export function normalizeWatchTarget(value: unknown): WatchTarget | undefined {
   const listing = isRecord(value.cheapestListing) ? value.cheapestListing : null;
   const listingPrice = listing ? normalizeNumber(listing.priceUsd) : null;
   const listingUrl = listing ? normalizeString(listing.url) : null;
+  const echoCents = normalizeNumber(value.targetPriceCents);
   return {
     state,
     hitBy,
+    ...(echoCents !== null && echoCents > 0 ? { targetPriceCents: Math.round(echoCents) } : {}),
     distanceUsd: normalizeNumber(value.distanceUsd),
     distancePct: normalizeNumber(value.distancePct),
     startPriceUsd: normalizeNumber(value.startPriceUsd),
@@ -6694,38 +6741,55 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     range?: keyof PortfolioDashboard['ranges'];
     collectionID?: string | null;
   }) {
-    // Prefer the single consolidated endpoint (one request instead of ~14).
-    // Falls back to the legacy per-section fan-out when the backend doesn't yet
-    // expose the endpoint (404) or the consolidated call fails, so OTA clients
-    // and backend deploys don't have to be in lockstep.
+    // One consolidated request. The per-section fan-out (13+ requests) is ONLY
+    // for a backend that doesn't have the endpoint (404). A 503/timeout/network
+    // failure means the backend is busy or unreachable, and answering that with
+    // 13 more requests is what turned one shed request into a 15-30s stall —
+    // so those return 'error' and the screen keeps its cached dashboard.
     const range = options?.range ?? '1W';
-    const consolidated = await this.loadPortfolioDashboardViaConsolidatedEndpoint(
-      range,
-      options?.collectionID ?? null,
-    );
-    if (consolidated) {
-      return consolidated;
+    const collectionID = options?.collectionID ?? null;
+    const consolidated = await this.loadPortfolioDashboardViaConsolidatedEndpoint(range, collectionID);
+    if (consolidated.kind === 'ok') {
+      return consolidated.result;
     }
-    // NOTE the fan-out fallback is NOT collection-scoped — it predates
-    // collections and hits per-section endpoints that take no collection. It
-    // only runs when the consolidated endpoint is missing (an app newer than its
-    // backend), where showing the whole portfolio beats showing nothing.
+    if (consolidated.kind === 'failed') {
+      return buildLoadResult('error', buildEmptyPortfolioDashboard(), consolidated.message);
+    }
+    // The fan-out's endpoints predate collections (the ledger and insights take
+    // no collection at all), so for a scoped read it would put whole-account
+    // numbers under the collection's name. Don't run it.
+    if (isCollectionScoped(collectionID)) {
+      return buildLoadResult(
+        'error',
+        buildEmptyPortfolioDashboard(),
+        'This collection can\'t be loaded from this server yet.',
+      );
+    }
     return this.loadPortfolioDashboardViaFanout();
   }
 
-  // Fetch a single chart range on demand (the dashboard now computes only the
-  // open range; the chart fetches the rest when the user switches to them).
+  // One chart range on demand — only for a range the dashboard payload didn't
+  // carry. THROWS when the history read fails (a 503 as an error with status
+  // 503, see `isServerBusyError`) so the screen can tell "busy" from "no data";
+  // a failed ledger only empties the sales series.
   async getPortfolioRange(
     range: keyof PortfolioDashboard['ranges'],
-    options?: { collectionID?: string | null },
+    options?: { collectionID?: string | null; signal?: AbortSignal },
   ): Promise<PortfolioDashboard['ranges'][keyof PortfolioDashboard['ranges']]> {
-    const [historyResult, ledgerResult] = await Promise.all([
+    const signal = options?.signal;
+    const [historyResponse, ledgerResult] = await Promise.all([
       // History is collection-scoped like the dashboard that loaded the open
       // range; the ledger stays account-wide, as it is there.
-      this.loadPortfolioHistory(range, options?.collectionID ?? null),
-      this.loadPortfolioLedger(mapRangeToBackend(range)),
+      this.requestPortfolioHistory(range, options?.collectionID ?? null, signal),
+      this.loadPortfolioLedger(mapRangeToBackend(range), signal),
     ]);
-    const history = historyResult.data ?? buildEmptyPortfolioHistory();
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+    if (historyResponse.kind !== 'success') {
+      throw historyResponse.error;
+    }
+    const history = normalizePortfolioHistory(historyResponse.data);
     return {
       portfolio: mapPortfolioSeries(history),
       sales: buildSalesSeries(ledgerResult.data ?? buildEmptyPortfolioLedger(), range),
@@ -6737,7 +6801,11 @@ export class HttpSpotlightRepository implements SpotlightRepository {
   private async loadPortfolioDashboardViaConsolidatedEndpoint(
     range: keyof PortfolioDashboard['ranges'],
     collectionID: string | null = null,
-  ): Promise<SpotlightRepositoryLoadResult<PortfolioDashboard> | null> {
+  ): Promise<
+    | { kind: 'ok'; result: SpotlightRepositoryLoadResult<PortfolioDashboard> }
+    | { kind: 'missing' }
+    | { kind: 'failed'; message: string }
+  > {
     const queryParams = new URLSearchParams({ timeZone: 'America/Los_Angeles', range });
     const scopedCollectionID = collectionID?.trim();
     if (scopedCollectionID && scopedCollectionID !== ALL_COLLECTIONS_ID) {
@@ -6745,32 +6813,33 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     }
     const url = `${this.baseUrl}/api/v1/portfolio/dashboard?${queryParams.toString()}`;
 
-    // Retry transport/timeout failures with a short backoff: a cold-cache first
-    // call can exceed the timeout, but it warms the backend's page cache, so the
-    // retry usually returns fast. A 'not_found' (404) breaks out immediately so
-    // the caller falls through to the per-section fan-out instead of retrying.
-    let response = await this.requestJson<PortfolioDashboardDTO>(
+    // One retry on a 503/timeout/network failure, after Retry-After (or ~1.5s):
+    // a cold-cache first call can time out but warms the backend, and a shed
+    // 503 usually clears in a second. Then give up — see loadPortfolioDashboard.
+    const send = () => this.requestJson<PortfolioDashboardDTO>(
       url,
       undefined,
       { allowNotFound: true, timeoutMs: dashboardRequestTimeoutMs },
     );
-    for (
-      let attempt = 2;
-      attempt <= dashboardRetryAttempts && response.kind === 'error';
-      attempt += 1
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, dashboardRetryBackoffMs));
-      response = await this.requestJson<PortfolioDashboardDTO>(
-        url,
-        undefined,
-        { allowNotFound: true, timeoutMs: dashboardRequestTimeoutMs },
-      );
+    let response = await send();
+    if (response.kind === 'error') {
+      await waitUnlessAborted(heavyReadRetryDelayMs(response.error.retryAfterMs));
+      response = await send();
     }
 
-    // 404 (endpoint not deployed) or any transport/parse error → return null so
-    // the caller falls back to the per-section fan-out.
-    if (response.kind !== 'success' || !response.data) {
-      return null;
+    if (response.kind === 'not_found') {
+      return { kind: 'missing' };
+    }
+    if (response.kind === 'error') {
+      return {
+        kind: 'failed',
+        message: response.error.status === 503
+          ? portfolioBusyMessage
+          : response.error.message,
+      };
+    }
+    if (!response.data) {
+      return { kind: 'failed', message: 'Portfolio dashboard returned no data.' };
     }
 
     const dto = response.data;
@@ -6829,7 +6898,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         }
       : null;
 
-    return this.assemblePortfolioDashboard({
+    return { kind: 'ok', result: this.assemblePortfolioDashboard({
       inventoryResult,
       history1w: historyResultFor('1W'),
       history1m: historyResultFor('1M'),
@@ -6845,7 +6914,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       ledgerAll: ledgerResultFor('ALL'),
       insights,
       criticalRange: range,
-    });
+    }) };
   }
 
   private async loadPortfolioDashboardViaFanout() {
@@ -6968,6 +7037,8 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       ALL: safeHistoryAll,
     }[criticalRange] ?? safeHistory1w;
 
+    // A range whose history did not arrive gets NO summary: a $0 summary from an
+    // empty placeholder would read as a real balance in the header.
     const dashboard: PortfolioDashboard = {
       summary: {
         currentValue: safeOpenHistory.summary.currentValue,
@@ -6984,32 +7055,32 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         '1W': {
           portfolio: mapPortfolioSeries(safeHistory1w),
           sales: buildSalesSeries(safeLedger1w, '1W'),
-          summary: mapPortfolioRangeSummary(safeHistory1w),
+          summary: history1w.state === 'error' ? null : mapPortfolioRangeSummary(safeHistory1w),
         },
         '1M': {
           portfolio: mapPortfolioSeries(safeHistory1m),
           sales: buildSalesSeries(safeLedger30d, '1M'),
-          summary: mapPortfolioRangeSummary(safeHistory1m),
+          summary: history1m.state === 'error' ? null : mapPortfolioRangeSummary(safeHistory1m),
         },
         '3M': {
           portfolio: mapPortfolioSeries(safeHistory3m),
           sales: buildSalesSeries(safeLedger90d, '3M'),
-          summary: mapPortfolioRangeSummary(safeHistory3m),
+          summary: history3m.state === 'error' ? null : mapPortfolioRangeSummary(safeHistory3m),
         },
         YTD: {
           portfolio: mapPortfolioSeries(safeHistoryYtd),
           sales: buildSalesSeries(safeLedgerYtd, 'YTD'),
-          summary: mapPortfolioRangeSummary(safeHistoryYtd),
+          summary: historyYtd.state === 'error' ? null : mapPortfolioRangeSummary(safeHistoryYtd),
         },
         '1Y': {
           portfolio: mapPortfolioSeries(safeHistory1y),
           sales: buildSalesSeries(safeLedger1y, '1Y'),
-          summary: mapPortfolioRangeSummary(safeHistory1y),
+          summary: history1y.state === 'error' ? null : mapPortfolioRangeSummary(safeHistory1y),
         },
         ALL: {
           portfolio: mapPortfolioSeries(safeHistoryAll),
           sales: buildSalesSeries(safeLedgerAll, 'ALL'),
-          summary: mapPortfolioRangeSummary(safeHistoryAll),
+          summary: historyAll.state === 'error' ? null : mapPortfolioRangeSummary(safeHistoryAll),
         },
       },
       insights: insights ?? null,
@@ -8791,6 +8862,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           change30dPct: normalizeNumber(entry.change30dPct) ?? null,
           // USD CENTS (the rest of this row is dollars). null = no target set.
           targetPriceCents: normalizeCentsOrNull(entry.targetPriceCents),
+          ...(normalizeString(entry.targetSetAt) ? { targetSetAt: normalizeString(entry.targetSetAt) } : {}),
           // Absent on older servers; the row derives what it can client-side.
           ...(target ? { target } : {}),
           ...normalizePrintingImageFields(entry),
@@ -9642,6 +9714,21 @@ export class HttpSpotlightRepository implements SpotlightRepository {
   private async loadPortfolioHistory(
     range: keyof PortfolioDashboard['ranges'],
     collectionID: string | null = null,
+    signal?: AbortSignal,
+  ) {
+    const response = await this.requestPortfolioHistory(range, collectionID, signal);
+    if (response.kind !== 'success') {
+      return buildLoadResult('error', buildEmptyPortfolioHistory(), response.error.message);
+    }
+
+    const history = normalizePortfolioHistory(response.data);
+    return buildLoadResult(history.points.length > 0 ? 'success' : 'empty', history);
+  }
+
+  private requestPortfolioHistory(
+    range: keyof PortfolioDashboard['ranges'],
+    collectionID: string | null,
+    signal?: AbortSignal,
   ) {
     const queryParams = new URLSearchParams({
       range: mapRangeToBackend(range),
@@ -9651,21 +9738,18 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     if (scopedCollectionID && scopedCollectionID !== ALL_COLLECTIONS_ID) {
       queryParams.set('collectionId', scopedCollectionID);
     }
-    const response = await this.requestJsonRead<PortfolioHistoryDTO>(
+    return this.requestJsonRead<PortfolioHistoryDTO>(
       `${this.baseUrl}/api/v1/portfolio/history?${queryParams.toString()}`,
       undefined,
-      { timeoutMs: portfolioRangeRequestTimeoutMs },
+      { timeoutMs: portfolioRangeRequestTimeoutMs, signal },
+      'heavy',
     );
-
-    if (response.kind !== 'success') {
-      return buildLoadResult('error', buildEmptyPortfolioHistory(), response.error.message);
-    }
-
-    const history = normalizePortfolioHistory(response.data);
-    return buildLoadResult(history.points.length > 0 ? 'success' : 'empty', history);
   }
 
-  private async loadPortfolioLedger(range: '1Y' | '30D' | '90D' | 'ALL' | '1W' | 'YTD') {
+  private async loadPortfolioLedger(
+    range: '1Y' | '30D' | '90D' | 'ALL' | '1W' | 'YTD',
+    signal?: AbortSignal,
+  ) {
     const queryParams = new URLSearchParams({
       range,
       timeZone: 'America/Los_Angeles',
@@ -9675,7 +9759,8 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     const response = await this.requestJsonRead<PortfolioLedgerDTO>(
       `${this.baseUrl}/api/v1/portfolio/ledger?${queryParams.toString()}`,
       undefined,
-      { timeoutMs: portfolioRangeRequestTimeoutMs },
+      { timeoutMs: portfolioRangeRequestTimeoutMs, signal },
+      'heavy',
     );
 
     if (response.kind !== 'success') {
@@ -10125,11 +10210,27 @@ export class HttpSpotlightRepository implements SpotlightRepository {
   // 503 is marked retryable, so re-attempt silently with backoff — a spike stays
   // invisible to the user instead of surfacing "couldn't refresh". Reads are
   // idempotent so retrying is safe; only the heavy GET reads route through this.
+  //
+  // `heavy` (portfolio dashboard/history/ledger only): ONE retry after
+  // Retry-After or ~1.5s, then the 503 is returned so the screen can say
+  // "busy" instead of waiting ~15s. Every other caller keeps the 3-retry chain.
   private async requestJsonRead<T>(
     url: string,
     init?: RequestInit,
     options?: JsonRequestOptions,
+    policy: 'backpressure' | 'heavy' = 'backpressure',
   ): Promise<JsonRequestResult<T>> {
+    if (policy === 'heavy') {
+      const first = await this.requestJson<T>(url, init, options);
+      if (first.kind !== 'error' || first.error.status !== 503 || options?.signal?.aborted) {
+        return first;
+      }
+      await waitUnlessAborted(heavyReadRetryDelayMs(first.error.retryAfterMs), options?.signal);
+      if (options?.signal?.aborted) {
+        return first;
+      }
+      return this.requestJson<T>(url, init, options);
+    }
     const backoffsMs = [400, 900, 1800];
     let result = await this.requestJson<T>(url, init, options);
     let attempt = 0;

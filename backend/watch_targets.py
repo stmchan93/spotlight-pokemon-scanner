@@ -29,6 +29,9 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
 STATE_HIT = "hit"
+#: At/under a target that was set while the price was ALREADY at/under it: no
+#: crossing happened after setting, so it is not a hit (and never alerts).
+STATE_BELOW = "below"
 STATE_CLOSE = "close"
 STATE_FAR = "far"
 STATE_NONE = "none"
@@ -303,6 +306,93 @@ def pick_listing(
     return listings[0]
 
 
+def _moment(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+
+
+CROSSING_CROSSED = "crossed"
+CROSSING_ARMED = "armed"
+CROSSING_UNARMED = "unarmed"
+
+
+def target_crossing(
+    *,
+    target_cents: int,
+    target_set_at: Any,
+    dated_series: Sequence[tuple[str, float]] | None,
+    market_usd: float | None,
+) -> str | None:
+    """Has the price crossed DOWN through the target since it was set?
+
+    Walks the same side machine as the alerts (``next_side``: one crossing,
+    3% re-arm), seeded with the price the user saw when setting the target:
+
+    - ``crossed``: above the target after setting, then at/under it (a hit
+      while today's market is at/under).
+    - ``armed``: above the target; the next drop to it is a hit.
+    - ``unarmed``: set while the price was already at/under the target and it
+      has not climbed back above the re-arm line since — not a hit.
+    - None: cannot tell (no set time, or set before the series and never
+      re-armed inside it); callers keep the plain market <= target read.
+    """
+    set_moment = _moment(target_set_at)
+    if set_moment is None:
+        return None
+    set_date = set_moment.date().isoformat()
+    target_cents = int(target_cents)
+    market = (
+        int(round(float(market_usd) * 100))
+        if market_usd is not None and float(market_usd) > 0
+        else None
+    )
+    points = sorted(
+        (str(day)[:10], int(round(float(value) * 100)))
+        for day, value in (dated_series or ())
+        if value is not None and float(value) > 0
+    )
+    before = [cents for day, cents in points if day <= set_date]
+    after = [cents for day, cents in points if day > set_date]
+
+    def side_of(cents: int) -> str:
+        return SIDE_BELOW if cents <= target_cents else SIDE_ABOVE
+
+    if not points:
+        # No history read (spark budget, series skipped): cannot place the set.
+        return None
+    if not after:
+        # No priced day since setting: today's market IS what the user saw.
+        seen = market if market is not None else before[-1]
+        return CROSSING_UNARMED if side_of(seen) == SIDE_BELOW else CROSSING_ARMED
+
+    side: str | None = side_of(before[-1]) if before else None
+    crossed: bool | None = False if before else None
+    walk = after + ([market] if market is not None else [])
+    for cents in walk:
+        if side is None:
+            # Set before the series: an opening side below could be either a
+            # crossing from before the window or an unarmed set — unknown.
+            side = side_of(cents)
+            crossed = None if side == SIDE_BELOW else False
+            continue
+        side, alert = next_side(prior_side=side, target_cents=target_cents, market_cents=cents)
+        if alert:
+            crossed = True
+        elif side == SIDE_ABOVE:
+            crossed = False
+    if crossed is None:
+        return None
+    if crossed:
+        return CROSSING_CROSSED
+    return CROSSING_UNARMED if side == SIDE_BELOW else CROSSING_ARMED
+
+
 def build_target(
     *,
     target_cents: int | None,
@@ -310,8 +400,15 @@ def build_target(
     start_usd: float | None,
     series: Sequence[float] | None,
     listings: Sequence[WatchListing] | None = None,
+    target_set_at: Any = None,
+    dated_series: Sequence[tuple[str, float]] | None = None,
 ) -> dict[str, Any]:
-    """The contract's ``target`` object for one watchlist entry."""
+    """The contract's ``target`` object for one watchlist entry.
+
+    A hit needs a downward crossing AFTER the target was set (``target_crossing``,
+    from ``target_set_at`` + ``dated_series``): a target set at/above today's
+    price reads ``below``, not ``hit``. Without those inputs the read stays
+    the plain market <= target one."""
     low_30d, change_30d = series_stats(series)
     market = float(market_usd) if market_usd is not None and float(market_usd) > 0 else None
     suggestions = target_suggestions(market, low_30d)
@@ -319,11 +416,32 @@ def build_target(
         return {"state": STATE_NONE, "suggestions": suggestions}
     target_cents = int(target_cents)
     target_usd = target_cents / 100.0
+    crossing = target_crossing(
+        target_cents=target_cents,
+        target_set_at=target_set_at,
+        dated_series=dated_series,
+        market_usd=market,
+    )
+    set_moment = _moment(target_set_at) if crossing is not None else None
+    if set_moment is not None:
+        # Only listings the radar found after the target existed.
+        listings = [
+            listing
+            for listing in (listings or ())
+            if (_moment(listing.created_at) or set_moment) > set_moment
+        ]
     listing = pick_listing(listings, target_cents)
-    market_hit = market is not None and round(market * 100) <= target_cents
-    listing_hit = listing is not None and listing.total_cents <= target_cents
+    at_or_under = market is not None and round(market * 100) <= target_cents
+    market_hit = at_or_under and crossing != CROSSING_UNARMED
+    listing_hit = (
+        listing is not None
+        and listing.total_cents <= target_cents
+        and crossing in (None, CROSSING_ARMED, CROSSING_CROSSED)
+    )
     if market_hit:
         state, hit_by = STATE_HIT, HIT_BY_MARKET
+    elif at_or_under:
+        state, hit_by = STATE_BELOW, None
     elif listing_hit:
         state, hit_by = STATE_HIT, HIT_BY_LISTING
     elif market is not None and market <= target_usd * (1 + CLOSE_PCT / 100.0) + 1e-9:
@@ -334,6 +452,8 @@ def build_target(
     return {
         "state": state,
         "hitBy": hit_by,
+        # Echo: lets the client tell this read from one for an older target.
+        "targetPriceCents": target_cents,
         "distanceUsd": distance,
         # Share of TODAY'S price the market still has to fall (negative = under).
         "distancePct": round(distance / market * 100.0, 1) if distance is not None else None,

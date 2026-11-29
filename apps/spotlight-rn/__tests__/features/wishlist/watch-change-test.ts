@@ -68,6 +68,17 @@ describe('watch-change', () => {
 
     const hit = entry({ marketPrice: 38, targetPriceCents: 4000 });
     expect(watchPillContent('toTarget', hit, resolveWatchTarget(hit))).toMatchObject({ text: 'Hit', tone: 'up' });
+    // Set while already under it: no "Hit", no green.
+    const below = entry({
+      marketPrice: 38,
+      targetPriceCents: 4000,
+      target: {
+        state: 'below', hitBy: null, targetPriceCents: 4000, distanceUsd: -2, distancePct: -5.3,
+        startPriceUsd: null, momentum30dUsd: null, suggestions: [], cheapestListing: null,
+      },
+    });
+    expect(watchPillContent('toTarget', below, resolveWatchTarget(below)))
+      .toEqual({ text: 'Below', tone: 'neutral', accessibilityLabel: 'Below target' });
     const plain = entry();
     expect(watchPillContent('toTarget', plain, resolveWatchTarget(plain))).toMatchObject({ text: '—', tone: 'neutral' });
     expect(watchPillContent('change7d', plain, resolveWatchTarget(plain))).toMatchObject({ text: '—', tone: 'neutral' });

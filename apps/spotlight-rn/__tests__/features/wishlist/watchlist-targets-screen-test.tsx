@@ -444,6 +444,33 @@ describe('Watchlist price targets', () => {
     expect(screen.getByTestId('wishlist-row-far-price-d0', { includeHiddenElements: true })).toBeTruthy();
   });
 
+  it('renders a target set while already under it as neutral: no green, no badge, no hit moment', async () => {
+    setup({
+      favorites: [
+        favorite({
+          cardId: 'below',
+          name: 'Oddish',
+          marketPrice: 37,
+          targetPriceCents: 4000,
+          sparkPoints: [38, 37.5, 37],
+          target: target({ state: 'below', targetPriceCents: 4000, distanceUsd: -3, distancePct: -8.1 }),
+        }),
+      ],
+    });
+    const row = await screen.findByTestId('wishlist-row-below');
+    await act(async () => {});
+    expect(screen.queryByTestId('wishlist-row-below-accent')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-below-pill-hit-badge')).toBeNull();
+    expect(screen.queryByTestId('wishlist-row-below-hit-moment')).toBeNull();
+    expect(Haptics.notificationAsync).not.toHaveBeenCalled();
+    expect(row.props.accessibilityLabel).toMatch(/, target \$40, Below target$/);
+  });
+
+  it('draws the target line in the Ekalight purple', () => {
+    expect(colors.targetLine).toBe(colors.purple500);
+    expect(colors.targetLine).toBe('#A54BFA');
+  });
+
   describe('the one-time "Hit target" moment', () => {
     const OWNER_KEY = '@spotlight/watchlist/seen-hits/anonymous';
 

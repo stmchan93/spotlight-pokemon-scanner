@@ -699,7 +699,7 @@ Current API concepts:
   size so rows stay aligned)
 - optional `baseline` — reference price drawn as a gray400 dashed line and
   included in the vertical range so it stays in frame
-- optional `target` — a target price drawn as a solid `targetLine` (gray700)
+- optional `target` — a target price drawn as a solid `targetLine` (the Ekalight purple, `EKALIGHT_PURPLE`)
   1pt rule, also kept in frame; independent of `baseline` (`-target` testID)
 - optional `referenceLine` — generic horizontal reference,
   `{ value: number; dashed?: boolean; color?: string; marker?: boolean; label?: string }`. Always included in the

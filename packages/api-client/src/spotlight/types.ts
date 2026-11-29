@@ -2301,6 +2301,8 @@ export type CardFavoriteEntry = {
    * same column.
    */
   targetPriceCents?: number | null;
+  /** When the current target was set (ISO); undefined = not served. */
+  targetSetAt?: string | null;
   /**
    * Server read of the target (docs/watchlist-price-targets-plan-2026-11-28.md).
    * DOLLARS, unlike `targetPriceCents`. undefined = older server: the client
@@ -2309,8 +2311,12 @@ export type CardFavoriteEntry = {
   target?: WatchTarget | null;
 } & PrintingImageFields;
 
-/** `none` = no target set (the entry still carries suggestions). */
-export type WatchTargetState = 'hit' | 'close' | 'far' | 'none';
+/**
+ * `none` = no target set (the entry still carries suggestions). `below` = at/
+ * under a target that was set while the price was already there: no crossing
+ * since setting, so not a hit (rendered neutral).
+ */
+export type WatchTargetState = 'hit' | 'below' | 'close' | 'far' | 'none';
 
 /** Server-owned vocabulary; an unknown kind still renders with a generic label. */
 export type WatchTargetSuggestionKind = 'low_30d' | 'under_market_10' | (string & {});
@@ -2331,6 +2337,11 @@ export type WatchTarget = {
   state: WatchTargetState;
   /** What reached the target: the market price or a live listing. */
   hitBy: 'market' | 'listing' | null;
+  /**
+   * The target (USD cents) this read was computed for. undefined = older
+   * server; a mismatch with the entry's `targetPriceCents` = a stale read.
+   */
+  targetPriceCents?: number | null;
   /** market price - target; >= 0 = still above. null when there is no price. */
   distanceUsd: number | null;
   distancePct: number | null;

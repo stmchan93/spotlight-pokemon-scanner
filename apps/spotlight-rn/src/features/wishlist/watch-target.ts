@@ -11,7 +11,9 @@ import type {
 
   State and distance are always derived here from `marketPrice` +
   `targetPriceCents`, with the server's rules (close = within 10%), so a target
-  saved a moment ago reads right before the next fetch. The server `target`
+  saved a moment ago reads right before the next fetch. Hit vs 'below' (was the
+  target crossed AFTER it was set?) needs history, so that call is the
+  server's when its read matches the target. The server `target`
   only adds what the client cannot know: start price, 30-day momentum, the
   cheapest listing and suggestions. An older server sends no `target`; those
   extras are then simply absent.
@@ -62,8 +64,34 @@ export function resolveWatchTarget(entry: CardFavoriteEntry): ResolvedWatchTarge
   }
 
   const listing = server?.cheapestListing ?? null;
-  const listingHit = listing !== null && listing.priceUsd <= targetUsd;
-  const marketHit = marketUsd !== null && marketUsd <= targetUsd;
+  const atOrUnder = marketUsd !== null && marketUsd <= targetUsd;
+  const listingAtOrUnder = listing !== null && listing.priceUsd <= targetUsd;
+
+  /*
+    A hit is a DOWNWARD crossing after the target was set: a target set at/above
+    today's price reads 'below', not 'hit'. The server walks the history for
+    that (it alone has the dated series); its read counts when it echoes THIS
+    target. A server read with no target, or for a different one, means the
+    target was saved since the fetch — at today's price, so at/under is
+    'below' and no listing seen so far counts. Only an older server (no echo)
+    keeps the plain market <= target read.
+  */
+  const echo = server?.targetPriceCents;
+  const freshTarget = server != null
+    && (server.state === 'none' || (echo != null && echo !== entry.targetPriceCents));
+  const serverRead = server != null && !freshTarget && echo != null ? server : null;
+  let marketHit: boolean;
+  let listingHit: boolean;
+  if (serverRead) {
+    marketHit = atOrUnder && serverRead.state !== 'below';
+    listingHit = serverRead.state === 'hit' && serverRead.hitBy === 'listing';
+  } else if (freshTarget) {
+    marketHit = false;
+    listingHit = false;
+  } else {
+    marketHit = atOrUnder;
+    listingHit = listingAtOrUnder;
+  }
 
   // Same math as the server: percent of today's market price.
   let distanceUsd = marketUsd !== null ? marketUsd - targetUsd : null;
@@ -71,9 +99,11 @@ export function resolveWatchTarget(entry: CardFavoriteEntry): ResolvedWatchTarge
   let state: WatchTargetState;
   if (marketHit || listingHit) {
     state = 'hit';
+  } else if (atOrUnder) {
+    state = 'below';
   } else if (marketUsd !== null) {
     state = marketUsd <= targetUsd * TARGET_CLOSE_RATIO ? 'close' : 'far';
-  } else if (server && server.state !== 'none') {
+  } else if (server && server.state !== 'none' && !freshTarget) {
     // No price here: trust the server's read rather than guess.
     state = server.state;
     distanceUsd = server.distanceUsd;
@@ -113,7 +143,8 @@ export function targetFraction(
   if (state === 'hit') {
     return 1;
   }
-  if (marketUsd === null || startUsd === null || startUsd <= targetUsd) {
+  // Under a target set while already under it: nothing travelled, no bar.
+  if (state === 'below' || marketUsd === null || startUsd === null || startUsd <= targetUsd) {
     return null;
   }
   return Math.min(1, Math.max(0, (startUsd - marketUsd) / (startUsd - targetUsd)));
@@ -131,7 +162,10 @@ export function formatTargetUsd(amount: number): string {
   }).format(wholeOnly ? Math.round(value) : value);
 }
 
-/** The headline: "$6 away · 13%" ("$6 away" with `withPercent: false`), "At target", "Listing at target". */
+/**
+ * The headline: "$6 away · 13%" ("$6 away" with `withPercent: false`), "At
+ * target", "Listing at target", "Below target" (set while already under it).
+ */
 export function targetDistanceLabel(
   target: ResolvedWatchTarget,
   { withPercent = true }: { withPercent?: boolean } = {},
@@ -141,6 +175,9 @@ export function targetDistanceLabel(
   }
   if (target.state === 'hit') {
     return target.hitBy === 'listing' ? 'Listing at target' : 'At target';
+  }
+  if (target.state === 'below') {
+    return 'Below target';
   }
   if (target.distanceUsd === null || target.distanceUsd <= 0) {
     return 'No price yet';
@@ -152,7 +189,7 @@ export function targetDistanceLabel(
 /** "↓ $4 closer this month" / "↑ $3 further this month"; null when flat or unknown. */
 export function targetMomentumLabel(target: ResolvedWatchTarget): string | null {
   const momentum = target.momentumUsd;
-  if (target.state === 'none' || target.state === 'hit' || momentum === null || !Number.isFinite(momentum)) {
+  if (target.state === 'none' || target.state === 'hit' || target.state === 'below' || momentum === null || !Number.isFinite(momentum)) {
     return null;
   }
   // Under 50¢ is noise, and would print "$0".
@@ -201,5 +238,5 @@ export function compareTargetDistance(left: number | null, right: number | null)
   return left - right;
 }
 
-/** Default Watchlist order: at target, close, watching, then no target. */
-export const TARGET_STATE_ORDER = ['hit', 'close', 'far', 'none'] as const satisfies readonly WatchTargetState[];
+/** Default Watchlist order: at target, close, under a target set below, watching, then no target. */
+export const TARGET_STATE_ORDER = ['hit', 'close', 'below', 'far', 'none'] as const satisfies readonly WatchTargetState[];

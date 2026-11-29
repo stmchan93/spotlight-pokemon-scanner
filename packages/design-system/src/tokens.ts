@@ -9,6 +9,11 @@ export const fontFamilies = {
   bodyBold: 'SpotlightBodyBold',
 } as const;
 
+// THE Ekalight purple (Figma Color/purple/500): the app's most-used brand
+// accent — selected pills, count badges, the PDP price-chart line, the ADD
+// ITEM button, scanner add/selection. Aliased below so they cannot drift.
+export const EKALIGHT_PURPLE = '#A54BFA';
+
 export const colors = {
   // Page background is PURE white everywhere outside the scanner. It used to be
   // the warm off-white #FCFCFA, which read as a visible seam anywhere it met a
@@ -47,7 +52,7 @@ export const colors = {
   // saturated than purple300; matches scannerAddPurple but named per the Figma
   // color ramp so the radio's selected tone reads from a documented token.
   // Also the PDP ADD ITEM accent Button fill (Figma Color/purple/500).
-  purple500: '#A54BFA',
+  purple500: EKALIGHT_PURPLE,
   chartLine: '#9B5FE6',
   success: '#2DBB6D',
   info: '#B89A33',
@@ -96,9 +101,10 @@ export const colors = {
   targetCloseSurface: '#FFF1D6',
   targetHit: '#1E7A3C',
   targetHitSurface: '#E2F4E8',
-  // The target price drawn across a row sparkline: brand purple (= brandStrong)
-  // so it never blends with the gray baseline or a flat gray series.
-  targetLine: '#7000FF',
+  // The watch target line (row sparkline + its "$40" tag, PDP price chart): the
+  // Ekalight purple (= purple500), full opacity, so it never blends with the
+  // gray baseline or a flat gray series.
+  targetLine: EKALIGHT_PURPLE,
   // Blue ramp from Figma (Color/blue/100 + Color/blue/500). Used for the
   // "traded" transaction badge; 100 = pale fill, 400 = saturated text/icon.
   blue100: '#ADCFFF',
@@ -149,7 +155,7 @@ export const colors = {
   scannerTextMeta: 'rgba(255, 255, 255, 0.55)',
   scannerGlow: 'rgba(217, 174, 255, 0.14)',
   scannerValuePill: '#8EA086',
-  scannerAddPurple: '#A54BFA',
+  scannerAddPurple: EKALIGHT_PURPLE,
   scannerConditionPill: '#7A5200',
   /**
    * Non-glass fallback fill for glass chrome (bubbles, button pills) on light
