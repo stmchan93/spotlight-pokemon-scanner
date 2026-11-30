@@ -15,7 +15,16 @@ import { CheckCircle, EditPencil, Eye, ShareIos, Trash } from 'iconoir-react-nat
 
 import { radii, Text, useSpotlightTheme } from '@spotlight/design-system';
 
-type CardActionsSheetProps = {
+/** One row of the menu. `destructive` renders it in the red delta-down color. */
+export type CardActionsSheetAction = {
+  key: string;
+  label: string;
+  Icon: typeof EditPencil;
+  onPress: () => void;
+  destructive?: boolean;
+};
+
+type CardActionsSheetBaseProps = {
   visible: boolean;
   onClose: () => void;
   /**
@@ -29,14 +38,26 @@ type CardActionsSheetProps = {
   onDismiss?: () => void;
   /** Card name shown as the centered title. */
   title: string;
+  testID?: string;
+};
+
+/** Collection's fixed menu: (Select) / Edit / Share / Watchlist / Delete. */
+type CardActionsSheetCollectionProps = CardActionsSheetBaseProps & {
+  actions?: undefined;
   onEdit: () => void;
   onShare: () => void;
   onWishlist: () => void;
   onDelete: () => void;
   /** Adds a first "Select" row that starts multi-select with this card picked. */
   onSelect?: () => void;
-  testID?: string;
 };
+
+/** Any other card surface (Watchlist rows) passes its own rows, in order. */
+type CardActionsSheetCustomProps = CardActionsSheetBaseProps & {
+  actions: CardActionsSheetAction[];
+};
+
+type CardActionsSheetProps = CardActionsSheetCollectionProps | CardActionsSheetCustomProps;
 
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 
@@ -44,27 +65,17 @@ const SCREEN_HEIGHT = Dimensions.get('window').height;
 const EXIT_DURATION_MS = 200;
 
 /**
- * Long-press context menu for a Collection card (Figma 1696:8708): a bottom
- * sheet titled with the card name, listing Edit / Share / Watchlist / Delete
- * (Delete in red). Mirrors ConfirmDeleteSheet's pop-open slide + scrim +
+ * Long-press context menu for a card (Figma 1696:8708): a bottom sheet titled
+ * with the card name. Collection lists Edit / Share / Watchlist / Delete
+ * (Delete in red); other surfaces pass their own `actions` (Watchlist rows). Mirrors ConfirmDeleteSheet's pop-open slide + scrim +
  * drag-to-dismiss so the two read as one system.
  *
  * Duplicate was removed by request: silently minting a second copy of a card
  * from a long-press was more often an accident than an intent, and the Edit
  * sheet already owns quantity.
  */
-export function CardActionsSheet({
-  visible,
-  onClose,
-  onDismiss,
-  title,
-  onEdit,
-  onShare,
-  onWishlist,
-  onDelete,
-  onSelect,
-  testID = 'card-actions-sheet',
-}: CardActionsSheetProps) {
+export function CardActionsSheet(props: CardActionsSheetProps) {
+  const { visible, onClose, onDismiss, title, testID = 'card-actions-sheet' } = props;
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
 
@@ -171,16 +182,13 @@ export function CardActionsSheet({
     [onClose, translateY],
   );
 
-  const actions = useMemo(
-    () => [
-      ...(onSelect ? [{ key: 'select', label: 'Select', Icon: CheckCircle, onPress: onSelect, destructive: false }] : []),
-      { key: 'edit', label: 'Edit', Icon: EditPencil, onPress: onEdit, destructive: false },
-      { key: 'share', label: 'Share', Icon: ShareIos, onPress: onShare, destructive: false },
-      { key: 'wishlist', label: 'Watchlist', Icon: Eye, onPress: onWishlist, destructive: false },
-      { key: 'delete', label: 'Delete', Icon: Trash, onPress: onDelete, destructive: true },
-    ],
-    [onDelete, onEdit, onSelect, onShare, onWishlist],
-  );
+  const actions: CardActionsSheetAction[] = props.actions ?? [
+    ...(props.onSelect ? [{ key: 'select', label: 'Select', Icon: CheckCircle, onPress: props.onSelect }] : []),
+    { key: 'edit', label: 'Edit', Icon: EditPencil, onPress: props.onEdit },
+    { key: 'share', label: 'Share', Icon: ShareIos, onPress: props.onShare },
+    { key: 'wishlist', label: 'Watchlist', Icon: Eye, onPress: props.onWishlist },
+    { key: 'delete', label: 'Delete', Icon: Trash, onPress: props.onDelete, destructive: true },
+  ];
 
   if (!isRendered) {
     return null;

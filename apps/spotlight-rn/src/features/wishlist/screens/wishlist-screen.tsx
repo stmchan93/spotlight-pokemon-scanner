@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
   type RefObject,
 } from 'react';
 import { useIsFocused } from '@react-navigation/native';
@@ -16,13 +15,15 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   View,
   type FlatList,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { ArrowDown, CheckCircle, EditPencil, Trash } from 'iconoir-react-native';
+import { ArrowDown, CheckCircle, EditPencil, ShareIos, Trash } from 'iconoir-react-native';
+import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
@@ -53,6 +54,7 @@ import {
 import { EditDoneButton } from '@/components/edit-done-button';
 import { useTabPagerHideBackdrop, useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
+import { CardActionsSheet, type CardActionsSheetAction } from '@/features/cards/components/card-actions-sheet';
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
 import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
@@ -68,7 +70,6 @@ import {
   type TargetPriceSubmitMethod,
   type TargetPriceSubmitResult,
 } from '@/features/wishlist/components/target-price-sheet';
-import { WatchlistSwipeRow } from '@/features/wishlist/components/watchlist-swipe-row';
 import { WatchlistRow } from '@/features/wishlist/components/watchlist-row';
 import { WatchlistColumnHeader } from '@/features/wishlist/components/watchlist-column-header';
 import { nextWatchPillMode, watchChartPoints, type WatchPillMode } from '@/features/wishlist/watch-change';
@@ -82,6 +83,7 @@ import {
 } from '@/features/wishlist/watch-target';
 import { useWatchHitMoments } from '@/features/wishlist/watch-hit-moments';
 import { useDealAlerts } from '@/features/wishlist/use-deal-alerts';
+import { buildWatchShareContent } from '@/features/wishlist/wishlist-share';
 import {
   AnalyticsEvent,
   watchlistKindForCardId,
@@ -668,7 +670,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     handleOpenDetail(entry);
   }, [editMode, handleOpenDetail, toggleSelected]);
 
-  // Swipe-to-delete on a row removes it from the wishlist. Drop it optimistically,
+  // The row menu's Remove (and VoiceOver's) takes it off the list. Drop it optimistically,
   // then persist; re-sync from the backend if the unfavorite didn't stick. The
   // event fires only once the write lands.
   // Only THIS printing leaves; another printing of the same card stays.
@@ -680,7 +682,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         capturePostHogEvent(AnalyticsEvent.watchlistItemRemoved, {
           count: 1,
           kind: watchlistKindForCardId(cardId),
-          source: 'watchlist_swipe',
+          source: 'watchlist_row_menu',
           has_printing: watchVariant != null,
         });
       })
@@ -688,6 +690,67 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         void loadFavorites();
       });
   }, [loadFavorites, setFavorites, spotlightRepository]);
+
+  // Long-press menu (owner 2026-11-30: replaced swipe-to-remove/target, which
+  // fought the tab pager's horizontal swipe). `menuEntry` outlives the open
+  // flag so the rows stay put while the sheet slides away.
+  const [menuEntry, setMenuEntry] = useState<CardFavoriteEntry | null>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  // Set target / Share open their own native presentation, which must wait for
+  // the menu's Modal to finish dismissing (presenting over it freezes iOS) —
+  // queued here and fired from the menu's `onDismiss`, as Collection does.
+  const pendingMenuActionRef = useRef<(() => void) | null>(null);
+  const openRowMenu = useCallback((entry: CardFavoriteEntry) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setMenuEntry(entry);
+    setIsMenuOpen(true);
+  }, []);
+  const closeRowMenu = useCallback(() => setIsMenuOpen(false), []);
+  const handleRowMenuDismissed = useCallback(() => {
+    const run = pendingMenuActionRef.current;
+    pendingMenuActionRef.current = null;
+    run?.();
+  }, []);
+  const menuHasTarget = menuEntry != null
+    && (targetsByKey.get(menuEntry.watchKey)?.state ?? 'none') !== 'none';
+  const menuActions = useMemo<CardActionsSheetAction[]>(() => {
+    if (!menuEntry) {
+      return [];
+    }
+    return [
+      {
+        key: 'target',
+        label: menuHasTarget ? 'Edit target…' : 'Set target…',
+        Icon: EditPencil,
+        onPress: () => {
+          pendingMenuActionRef.current = () => openTargetSheet(menuEntry, menuHasTarget ? 'sheet' : 'row_prompt');
+          setIsMenuOpen(false);
+        },
+      },
+      {
+        key: 'share',
+        label: 'Share',
+        Icon: ShareIos,
+        onPress: () => {
+          const { message, url } = buildWatchShareContent(menuEntry);
+          pendingMenuActionRef.current = () => {
+            void Share.share(url ? { message, url } : { message }).catch(() => undefined);
+          };
+          setIsMenuOpen(false);
+        },
+      },
+      {
+        key: 'remove',
+        label: 'Remove from Watchlist',
+        Icon: Trash,
+        destructive: true,
+        onPress: () => {
+          setIsMenuOpen(false);
+          handleRemoveEntry(menuEntry);
+        },
+      },
+    ];
+  }, [handleRemoveEntry, menuEntry, menuHasTarget, openTargetSheet]);
 
   const allVisibleSelected = visibleEntries.length > 0
     && visibleEntries.every((entry) => selectedIds.has(entry.watchKey));
@@ -800,41 +863,31 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     targetsByKey,
   }), [isPro, openProGate, openTargetSheet, targetsByKey]);
 
-  /*
-    THE ROW HOOK POINT. Every watch renders through here, so row-level wrappers
-    (swipe actions today; richer ones later) wrap ONE place. The wrapper gets
-    the screen's own remove / edit-target handlers.
-  */
+  // Every watch renders through here. Long-press opens the row menu; edit mode
+  // turns the row into a selection target instead (no menu then).
   const renderWatchRow = useCallback((entry: CardFavoriteEntry) => (
-    <WatchRowActions
+    <WishlistListRow
       editMode={editMode}
       entry={entry}
-      hasTarget={(targetsByKey.get(entry.watchKey)?.state ?? 'none') !== 'none'}
-      onEditTarget={openTargetSheet}
+      hitMoment={hitMoments.has(entry.watchKey)}
+      onCyclePillMode={handleCyclePillMode}
+      onOpenMenu={openRowMenu}
+      onPress={handlePressEntry}
       onRemove={handleRemoveEntry}
-    >
-      <WishlistListRow
-        editMode={editMode}
-        entry={entry}
-        hitMoment={hitMoments.has(entry.watchKey)}
-        onCyclePillMode={handleCyclePillMode}
-        onPress={handlePressEntry}
-        pillMode={pillMode}
-        selected={editMode && selectedIds.has(entry.watchKey)}
-        targetActions={targetActions}
-      />
-    </WatchRowActions>
+      pillMode={pillMode}
+      selected={editMode && selectedIds.has(entry.watchKey)}
+      targetActions={targetActions}
+    />
   ), [
     editMode,
     handleCyclePillMode,
     handlePressEntry,
     handleRemoveEntry,
     hitMoments,
-    openTargetSheet,
+    openRowMenu,
     pillMode,
     selectedIds,
     targetActions,
-    targetsByKey,
   ]);
 
   const renderItem = useCallback(
@@ -1166,6 +1219,15 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         />
       ) : null}
 
+      <CardActionsSheet
+        actions={menuActions}
+        onClose={closeRowMenu}
+        onDismiss={handleRowMenuDismissed}
+        testID="watchlist-row-menu"
+        title={menuEntry?.name ?? ''}
+        visible={isMenuOpen && menuEntry != null}
+      />
+
       <TargetPriceSheet
         entry={targetEntry}
         onClose={() => setTargetEntry(null)}
@@ -1177,7 +1239,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
 /** Target wiring for list rows. */
 type TargetActions = {
-  /** Long-press / target tap → sheet; the "+ Target" prompt passes `row_prompt`. */
+  /** Row menu / "$40" tag tap → sheet; a first target passes `row_prompt`. */
   onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
   /** Ekalight Pro: opens the paywall from an alert-locked row; null once Pro. */
   onUnlockAlerts: (() => void) | null;
@@ -1194,7 +1256,9 @@ type WishlistListRowProps = {
   /** The one-time "Hit target" moment: badge + green tint while it lasts. */
   hitMoment?: boolean;
   onCyclePillMode: () => void;
+  onOpenMenu?: (entry: CardFavoriteEntry) => void;
   onPress: (entry: CardFavoriteEntry) => void;
+  onRemove?: (entry: CardFavoriteEntry) => void;
   pillMode: WatchPillMode;
   selected?: boolean;
   targetActions: TargetActions;
@@ -1205,7 +1269,9 @@ function WishlistListRow({
   entry,
   hitMoment = false,
   onCyclePillMode,
+  onOpenMenu,
   onPress,
+  onRemove,
   pillMode,
   selected = false,
   targetActions,
@@ -1222,6 +1288,8 @@ function WishlistListRow({
       hitMoment={hitMoment}
       onCyclePillMode={onCyclePillMode}
       onEditTarget={(origin) => targetActions.onEditTarget(entry, origin)}
+      onOpenMenu={onOpenMenu ? () => onOpenMenu(entry) : undefined}
+      onRemove={onRemove ? () => onRemove(entry) : undefined}
       onUnlockAlerts={targetActions.onUnlockAlerts ?? undefined}
       onPress={() => onPress(entry)}
       pillMode={pillMode}
@@ -1230,36 +1298,6 @@ function WishlistListRow({
       target={target}
       testID={`wishlist-row-${rowTestKey(entry)}`}
     />
-  );
-}
-
-type WatchRowActionsProps = {
-  children: ReactNode;
-  editMode: boolean;
-  entry: CardFavoriteEntry;
-  hasTarget: boolean;
-  onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
-  onRemove: (entry: CardFavoriteEntry) => void;
-};
-
-/**
- * Row-level actions around one watch (`renderWatchRow` wraps every row in
- * this). Today: swipe left → Delete. `onEditTarget` is passed through for a
- * richer swipe set to use.
- */
-function WatchRowActions({ children, editMode, entry, hasTarget, onEditTarget, onRemove }: WatchRowActionsProps) {
-  // Robinhood-style: swipe left to remove, right to set / edit the target. Edit
-  // mode turns the row into a selection target, so no swipe then.
-  return (
-    <WatchlistSwipeRow
-      disabled={editMode}
-      hasTarget={hasTarget}
-      onEditTarget={() => onEditTarget(entry, hasTarget ? 'sheet' : 'row_prompt')}
-      onRemove={() => onRemove(entry)}
-      testID={`watchlist-swipe-${rowTestKey(entry)}`}
-    >
-      {children}
-    </WatchlistSwipeRow>
   );
 }
 
@@ -1307,7 +1345,6 @@ const styles = StyleSheet.create({
     paddingVertical: 32,
     textAlign: 'center',
   },
-  // Swipe-to-delete action revealed behind a list row.
   editBar: {
     alignItems: 'center',
     bottom: 0,

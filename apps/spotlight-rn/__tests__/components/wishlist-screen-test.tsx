@@ -498,7 +498,7 @@ describe('WishlistScreen', () => {
     );
   });
 
-  it('removes a wishlist item via swipe-to-delete on the row', async () => {
+  it('removes a wishlist item from the row\'s long-press menu', async () => {
     const setCardFavorite = jest.fn().mockResolvedValue(undefined);
     const favorites = [
       buildFavoriteEntry({ cardId: 'charizard', name: 'Charizard' }),
@@ -511,13 +511,17 @@ describe('WishlistScreen', () => {
 
     renderWishlistScreen(repository);
 
-    // Swipe-left Remove (Robinhood-style row), driven through its accessibility action.
-    const swipeRow = await screen.findByTestId('watchlist-swipe-charizard');
     await act(async () => {
-      fireEvent(swipeRow, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
+      fireEvent(await screen.findByTestId('wishlist-row-charizard'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('watchlist-row-menu-remove'));
     });
 
     expect(setCardFavorite).toHaveBeenCalledWith('charizard', false, { variant: null });
+    // Optimistic: the row is gone before the write settles.
+    expect(screen.queryByTestId('wishlist-row-charizard')).toBeNull();
+    expect(screen.getByTestId('wishlist-row-gengar')).toBeOnTheScreen();
   });
 
   describe('watches per printing', () => {
@@ -537,7 +541,7 @@ describe('WishlistScreen', () => {
       expect(screen.queryByText(/NEAR MINT/)).toBeNull();
     });
 
-    it('swipe-removes only that printing, leaving the other row', async () => {
+    it('removes only that printing, leaving the other row', async () => {
       const setCardFavorite = jest.fn().mockResolvedValue({ cardId: 'charizard', isFavorite: false });
       const repository = createTestSpotlightRepository({
         getCardFavorites: async () => twoPrintings(),
@@ -546,10 +550,10 @@ describe('WishlistScreen', () => {
 
       renderWishlistScreen(repository);
 
-      // Swipe-left Remove (Robinhood-style row), driven through its accessibility action.
-    const swipeRow = await screen.findByTestId('watchlist-swipe-charizard:Reverse Holofoil');
-    await act(async () => {
-      fireEvent(swipeRow, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
+      // VoiceOver's Remove action (the menu's Remove without the long-press).
+      const row = await screen.findByTestId('wishlist-row-charizard:Reverse Holofoil');
+      await act(async () => {
+        fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
       });
 
       expect(setCardFavorite).toHaveBeenCalledTimes(1);
@@ -587,7 +591,9 @@ describe('WishlistScreen', () => {
 
       renderWishlistScreen(repository);
 
-      fireEvent(await screen.findByTestId('wishlist-row-charizard:Reverse Holofoil'), 'longPress');
+      fireEvent(await screen.findByTestId('wishlist-row-charizard:Reverse Holofoil'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'editTarget' },
+      });
       fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '90');
       await act(async () => {
         fireEvent.press(screen.getByTestId('wishlist-target-save'));

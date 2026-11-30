@@ -84,8 +84,12 @@ export type WatchlistRowProps = {
   pillMode?: WatchPillMode;
   onCyclePillMode?: () => void;
   onPress: () => void;
-  /** origin `row_prompt` for a first target, `sheet` to edit one. */
+  /** origin `row_prompt` for a first target, `sheet` to edit one. Also the "$40" tag's tap. */
   onEditTarget: (origin: 'row_prompt' | 'sheet') => void;
+  /** Long-press (not in edit mode): the row's actions menu. */
+  onOpenMenu?: () => void;
+  /** VoiceOver's "Remove" action — the menu's Remove without the long-press. */
+  onRemove?: () => void;
   /** Ekalight Pro: this target's alert is paused (past the free alert cards). */
   alertsLocked?: boolean;
   onUnlockAlerts?: () => void;
@@ -109,6 +113,8 @@ function WatchlistRowInner({
   onCyclePillMode,
   onPress,
   onEditTarget,
+  onOpenMenu,
+  onRemove,
   alertsLocked = false,
   onUnlockAlerts,
   testID,
@@ -170,6 +176,8 @@ function WatchlistRowInner({
   const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
     if (event.nativeEvent.actionName === 'editTarget') {
       onEditTarget(hasTarget ? 'sheet' : 'row_prompt');
+    } else if (event.nativeEvent.actionName === 'remove') {
+      onRemove?.();
     } else if (event.nativeEvent.actionName === 'activate') {
       onPress();
     }
@@ -211,14 +219,18 @@ function WatchlistRowInner({
 
   return (
     <Pressable
-      accessibilityActions={editMode ? undefined : [{ name: 'activate' }, { name: 'editTarget', label: targetActionName }]}
+      accessibilityActions={editMode ? undefined : [
+        { name: 'activate' },
+        { name: 'editTarget', label: targetActionName },
+        ...(onRemove ? [{ name: 'remove', label: 'Remove' }] : []),
+      ]}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={editMode ? { selected } : undefined}
       delayLongPress={350}
       onAccessibilityAction={handleAccessibilityAction}
       // Not while multi-selecting: the row is a selection target then.
-      onLongPress={editMode ? undefined : () => onEditTarget('sheet')}
+      onLongPress={editMode ? undefined : onOpenMenu}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -279,7 +291,14 @@ function WatchlistRowInner({
             height={SPARK_HEIGHT}
             points={sparkPoints ?? []}
             referenceLine={hasTarget && target.targetUsd !== null
-              ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine, label: targetText }
+              ? {
+                value: target.targetUsd,
+                dashed: true,
+                color: theme.colors.targetLine,
+                label: targetText,
+                // Tap the "$40" tag to edit it; the rest of the row opens the card.
+                onPressLabel: editMode ? null : () => onEditTarget('sheet'),
+              }
               : null}
             testID={`${testID}-sparkline`}
             trendPct={windowPct}

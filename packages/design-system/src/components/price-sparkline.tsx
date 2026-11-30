@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { Pressable, View, StyleSheet } from 'react-native';
 
 import Svg, { Circle, Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 
@@ -51,7 +51,17 @@ export type SparklineReferenceLine = {
   marker?: boolean;
   /** Short text for a trading-chart price tag at the right end (replaces `marker`). */
   label?: string | null;
+  /**
+   * Makes the `label` tag tappable (e.g. "edit this target"). The tag stays
+   * 16pt tall; `labelHitSlop` grows its touch area to a comfortable target.
+   * Ignored without a `label`. Not an accessibility element: the host row
+   * should expose the same action (`accessibilityActions`).
+   */
+  onPressLabel?: (() => void) | null;
 };
+
+/** Extra touch area around a pressable reference tag (16pt tag → ≈ 44pt target). */
+export const SPARKLINE_REFERENCE_LABEL_HIT_SLOP = { top: spacing.xs, bottom: spacing.xs, left: spacing.xs, right: spacing.xxxs } as const;
 
 const DEFAULT_WIDTH = 62;
 const DEFAULT_HEIGHT = 22;
@@ -197,6 +207,19 @@ export function PriceSparkline({
       Math.max(height - SPARKLINE_REFERENCE_LABEL_HEIGHT, 0),
     );
 
+  const onPressLabel = referenceLabel ? referenceLine?.onPressLabel ?? null : null;
+  const labelText = referenceLabel ? (
+    <AppText
+      maxFontSizeMultiplier={1}
+      numberOfLines={1}
+      style={{ color: theme.colors.gray0 }}
+      testID={testID ? `${testID}-reference-label-text` : undefined}
+      variant="captionStrong"
+    >
+      {referenceLabel}
+    </AppText>
+  ) : null;
+
   return (
     <View style={[styles.container, { width, height, backgroundColor }]} testID={testID}>
       <Svg height={height} viewBox={`0 0 ${width} ${height}`} width={width}>
@@ -252,24 +275,33 @@ export function PriceSparkline({
         ) : null}
       </Svg>
       {referenceLabel ? (
-        // Decorative: the host row speaks the value.
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          pointerEvents="none"
-          style={[styles.referenceLabel, { backgroundColor: referenceColor, top: labelTop }]}
-          testID={testID ? `${testID}-reference-label` : undefined}
-        >
-          <AppText
-            maxFontSizeMultiplier={1}
-            numberOfLines={1}
-            style={{ color: theme.colors.gray0 }}
-            testID={testID ? `${testID}-reference-label-text` : undefined}
-            variant="captionStrong"
+        onPressLabel ? (
+          <Pressable
+            accessibilityElementsHidden
+            accessible={false}
+            hitSlop={SPARKLINE_REFERENCE_LABEL_HIT_SLOP}
+            importantForAccessibility="no-hide-descendants"
+            onPress={onPressLabel}
+            style={({ pressed }) => [
+              styles.referenceLabel,
+              { backgroundColor: referenceColor, opacity: pressed ? 0.7 : 1, top: labelTop },
+            ]}
+            testID={testID ? `${testID}-reference-label` : undefined}
           >
-            {referenceLabel}
-          </AppText>
-        </View>
+            {labelText}
+          </Pressable>
+        ) : (
+          // Decorative: the host row speaks the value.
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            pointerEvents="none"
+            style={[styles.referenceLabel, { backgroundColor: referenceColor, top: labelTop }]}
+            testID={testID ? `${testID}-reference-label` : undefined}
+          >
+            {labelText}
+          </View>
+        )
       ) : null}
     </View>
   );

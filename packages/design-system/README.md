@@ -713,7 +713,7 @@ Current API concepts:
 - optional `target` — a target price drawn as a solid `targetLine` (the Ekalight purple, `EKALIGHT_PURPLE`)
   1pt rule, also kept in frame; independent of `baseline` (`-target` testID)
 - optional `referenceLine` — generic horizontal reference,
-  `{ value: number; dashed?: boolean; color?: string; marker?: boolean; label?: string }`. Always included in the
+  `{ value: number; dashed?: boolean; color?: string; marker?: boolean; label?: string; onPressLabel?: () => void }`. Always included in the
   vertical range, so the line is in frame even when the series never reaches
   it (a series sitting exactly on it centres the line). 1pt; `dashed` draws a
   `3 2` dash; `color` defaults to the `targetLine` token — pass a token color.
@@ -723,7 +723,12 @@ Current API concepts:
   color with white `captionStrong` text, vertically centred on the line and
   clamped inside the chart so it never clips, right-aligned at the chart edge
   (it covers the line's end; decorative, hidden from accessibility —
-  `-reference-label` / `-reference-label-text` testIDs). Without a label,
+  `-reference-label` / `-reference-label-text` testIDs). `onPressLabel` makes
+  the tag tappable (the Watchlist row's "$40" tag opens the target sheet): it
+  becomes a `Pressable` with `SPARKLINE_REFERENCE_LABEL_HIT_SLOP` (12pt above,
+  below and left, 4pt right so it doesn't reach into a neighbouring column),
+  dims to 0.7 while pressed, and stays hidden from accessibility — the host row
+  must expose the same action as an `accessibilityAction`. Without a label,
   `marker?: boolean` draws a small filled dot instead (`-reference-marker`)
 - optional `trendPct` — percent change across the series; `>= 0` tints
   `green400`, `< 0` tints `red400` (defaults to green when omitted)

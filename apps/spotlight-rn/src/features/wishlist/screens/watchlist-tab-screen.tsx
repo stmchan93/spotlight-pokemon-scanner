@@ -16,7 +16,6 @@ import {
   type AssistantPageExtra,
 } from '@/features/assistant/page-context/assistant-page-context';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
-import { watchlistSwipeCoordinator } from '@/features/wishlist/components/watchlist-swipe';
 import { WatchlistPage } from '@/features/wishlist/screens/wishlist-screen';
 import { innerPageForLanding } from '@/lib/tab-pager';
 import { WATCHLIST_PAGE_TABS, type WatchlistPageTab } from '@/lib/watchlist-tab';
@@ -136,9 +135,6 @@ export function WatchlistTabScreen({
         )}
         onChange={selectTab}
         order={WATCHLIST_PAGE_TABS}
-        // A horizontal drag that starts on a Watchlist row swipes that row
-        // (remove / target), never the page.
-        shouldStandDown={watchlistSwipeCoordinator.isRowTouchActive}
         pageRefs={pageRefs}
         // Same height as the header, so nothing collapses and the rail stays put.
         pinnedTopInset={headerHeight}

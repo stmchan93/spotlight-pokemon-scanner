@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -35,6 +35,20 @@ jest.mock('@/features/market/screens/market-analytics-page', () => {
   };
 });
 
+// The real pager, with its props recorded (the stand-down hook is asserted below).
+const mockPagerProps = jest.fn();
+jest.mock('@/components/page-tab-pager', () => {
+  const actual = jest.requireActual('@/components/page-tab-pager');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    CollapsibleTabPager: (props: Record<string, unknown>) => {
+      mockPagerProps(props);
+      return createElement(actual.CollapsibleTabPager, props);
+    },
+  };
+});
+
 const mockAssistantContext = jest.fn();
 jest.mock('@/features/assistant/page-context/assistant-page-context', () => ({
   useAssistantPageContext: (extra: unknown) => mockAssistantContext(extra),
@@ -67,6 +81,13 @@ describe('WatchlistTabScreen', () => {
     // Market Analytics mounts on first visit, not with the tab.
     expect(screen.queryByTestId('stub-market-page')).toBeNull();
     expect(screen.getByTestId('watchlist-tab-market-placeholder')).toBeTruthy();
+  });
+
+  it('never stands the pager down for a row: a horizontal swipe on a Watchlist row pages the tabs', () => {
+    renderScreen(<WatchlistTabScreen />);
+    const props = mockPagerProps.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(props).toBeDefined();
+    expect(props.shouldStandDown).toBeUndefined();
   });
 
   it('has no SCAN pill or title bar above the rail (owner, 2026-11-30)', () => {
