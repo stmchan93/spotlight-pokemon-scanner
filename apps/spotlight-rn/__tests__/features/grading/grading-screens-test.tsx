@@ -170,7 +170,7 @@ describe('GradingCardScreen', () => {
     expect(screen.getByTestId('grading-plan-card-grader-TAG')).toHaveTextContent(/^TAG Priority/);
     expect(screen.getAllByTestId('grading-plan-card-grader-PSA-best').length).toBeGreaterThan(0);
     expect(screen.queryByTestId('grading-plan-card-grader-CGC-best')).toBeNull();
-    expect(screen.getByTestId('grading-plan-card-graders-best')).toHaveTextContent(/^PSA is our default/);
+    expect(screen.queryByTestId('grading-plan-card-graders-best')).toBeNull();
     expect(screen.getByTestId('grading-plan-card-grader-PSA').props.accessibilityState).toMatchObject({ selected: true });
 
     // Tapping a grader switches the math to its own numbers.

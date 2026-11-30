@@ -198,8 +198,7 @@ describe('compare graders', () => {
   });
 
   it('explains the star per mode, from the server rule', () => {
-    expect(bestGraderReason(mockCardGradingPlanAlternative))
-      .toBe('PSA is our default. We point out another grader only when it makes clearly more or comes back much sooner.');
+    expect(bestGraderReason(mockCardGradingPlanAlternative)).toBeNull();
     expect(bestGraderReason(mockCardGradingPlanAlternativeBest)).toBe('Best for this card: CGC makes the most at a 9 after fees.');
     expect(bestGraderReason(mockCardGradingPlanSellRaw)).toBe('Best for this card (no PSA prices): CGC makes the most at a 9 after fees.');
     // Best mode, the starred grader nets a bit less but sells more: the liquidity tie-break.

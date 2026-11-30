@@ -353,7 +353,7 @@ function hopedNet(item: CardGradingPlanGrader): { grade: '9' | '10'; net: number
 
 /**
  * The ★ line: why this grader, in the server's own terms (backend grading_plan.evaluate_card):
- * PSA mode stars PSA by default; best mode (and PSA mode without PSA prices) stars
+ * PSA mode stars PSA by default (no line shown); best mode (and PSA mode without PSA prices) stars
  * the most profit at the hoped grade, unless a grader within 10% sells more often.
  */
 export function bestGraderReason(plan: CardGradingPlan): string | null {
@@ -363,7 +363,8 @@ export function bestGraderReason(plan: CardGradingPlan): string | null {
   }
   const valueMode = plan.prefer === 'best' || plan.verdict.fallbackFromPsa === true || star.grader !== 'PSA';
   if (!valueMode) {
-    return 'PSA is our default. We point out another grader only when it makes clearly more or comes back much sooner.';
+    // PSA mode: no ★ explanation (owner, 2026-11-29).
+    return null;
   }
   const mine = hopedNet(star);
   if (!mine) {
