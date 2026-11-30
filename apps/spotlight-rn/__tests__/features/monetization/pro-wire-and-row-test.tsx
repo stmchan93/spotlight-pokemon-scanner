@@ -1,4 +1,5 @@
 import { fireEvent, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import {
   DEFAULT_PRO_ENTITLEMENTS,
@@ -10,6 +11,7 @@ import {
   parseProEntitlementsPayload,
   type CardFavoriteEntry,
 } from '@spotlight/api-client';
+import { textStyles } from '@spotlight/design-system';
 import { ALERT_LOCKED_LABEL, WatchlistRow } from '@/features/wishlist/components/watchlist-row';
 import { resolveWatchTarget } from '@/features/wishlist/watch-target';
 
@@ -159,6 +161,14 @@ describe('watch rows', () => {
     );
     return onUnlockAlerts;
   }
+
+  it('row text reads at the bigger sizes: name 15, meta 13', () => {
+    renderRow({});
+    const sizeOf = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style).fontSize;
+    expect(sizeOf('row-name')).toBe(textStyles.bodyStrong.fontSize);
+    expect(sizeOf('row-name')).toBe(15);
+    expect(sizeOf('row-meta')).toBe(13);
+  });
 
   it('a locked targeted row shows the Pro note, which opens the paywall', () => {
     const onUnlockAlerts = renderRow({ alertsLocked: true });

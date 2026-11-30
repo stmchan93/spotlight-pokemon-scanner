@@ -248,11 +248,11 @@ function WatchlistRowInner({
       <View style={[styles.column, styles.cardColumn]} testID={`${testID}-col-card`}>
         {thumbnail}
         <View style={styles.copy}>
-          <AppText color="gray900" numberOfLines={1} testID={`${testID}-name`} variant="labelStrong">
+          <AppText color="gray900" numberOfLines={1} testID={`${testID}-name`} variant="bodyStrong">
             {entry.name}
           </AppText>
           {meta ? (
-            <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="overline">
+            <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="caption">
               {meta}
             </AppText>
           ) : null}
@@ -264,7 +264,7 @@ function WatchlistRowInner({
               onPress={onUnlockAlerts}
               testID={`${testID}-alert-locked`}
             >
-              <AppText color="brandStrong" numberOfLines={1} variant="captionTinyMedium">
+              <AppText color="brandStrong" numberOfLines={1} variant="overlineMedium">
                 {ALERT_LOCKED_LABEL}
               </AppText>
             </Pressable>
@@ -313,7 +313,7 @@ function WatchlistRowInner({
               color="targetHit"
               numberOfLines={1}
               testID={`${testID}-hit-moment`}
-              variant="captionTinyMedium"
+              variant="overlineMedium"
             >
               {HIT_MOMENT_LABEL}
             </AppText>
