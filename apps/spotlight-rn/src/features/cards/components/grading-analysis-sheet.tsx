@@ -295,7 +295,7 @@ export function GradingAnalysisSheet({
   const plan = state.kind === 'plan' ? state.plan : null;
   const planActions = useGradingCardActions(plan, { cardName, setName, cardNumber, game }, onClose);
   // Ekalight Pro: Compare graders. The paywall can't open over this Modal, so close first.
-  const { isPro, openGate } = useProGate();
+  const { isPro, noteWouldHit, openGate } = useProGate();
   const unlockCompare = useCallback(() => {
     onClose();
     openGate('compare_graders');
@@ -359,6 +359,7 @@ export function GradingAnalysisSheet({
           <GradingPlanCardView
             compareLocked={state.plan.gradersLocked === true && !isPro}
             onAskWhy={planActions.askWhy}
+            onCompareOpened={() => noteWouldHit('compare_graders')}
             onUnlockCompare={unlockCompare}
             plan={state.plan}
             testID={`${testID}-plan`}

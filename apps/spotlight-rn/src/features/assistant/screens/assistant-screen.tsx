@@ -268,8 +268,19 @@ export function AssistantScreen({
   const isGuestLimited = chat.isLimitReached && (chat.usage?.isGuest ?? isGuest);
   // Ekalight Pro: a signed-in user's limit is the free tier's (server says so,
   // or the paywall flag is on and they aren't Pro) → the paywall is the way on.
-  const { gateActive: proGateActive, openGate: openProGate } = useProGate();
+  const { gateActive: proGateActive, limits: proLimits, noteWouldHit, openGate: openProGate } = useProGate();
   const proLimited = chat.isLimitReached && !isGuestLimited && (chat.limitPaywall || proGateActive);
+  // Paywall off: the first question past the free daily count, once per screen.
+  const wouldHitReportedRef = useRef(false);
+  const freeChatPerDay = proLimits?.chatPerDay ?? null;
+  const usedToday = chat.usage?.usedToday ?? null;
+  useEffect(() => {
+    if (wouldHitReportedRef.current || freeChatPerDay == null || usedToday == null || usedToday <= freeChatPerDay) {
+      return;
+    }
+    wouldHitReportedRef.current = true;
+    noteWouldHit('chat_limit', { used_today: usedToday, free_per_day: freeChatPerDay });
+  }, [freeChatPerDay, noteWouldHit, usedToday]);
   useEffect(() => {
     if (chat.isLimitReached && !limitReportedRef.current) {
       limitReportedRef.current = true;

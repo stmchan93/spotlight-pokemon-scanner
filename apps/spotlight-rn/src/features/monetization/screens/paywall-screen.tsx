@@ -337,10 +337,27 @@ export function PaywallScreen({
   const [notice, setNotice] = useState<string | null>(null);
   const [managementUrl, setManagementUrl] = useState<string | null>(null);
 
+  // paywall_dismissed on the way out (✕ or swipe down): how long it was open,
+  // the plan selected at the time, and whether they bought.
+  const selectedKindRef = useRef<string | null>(null);
+  const purchasedRef = useRef(false);
   useEffect(() => {
     capturePostHogEvent(AnalyticsEvent.paywallViewed, { source });
+    const openedAt = Date.now();
+    return () => {
+      capturePostHogEvent(AnalyticsEvent.paywallDismissed, {
+        source,
+        package: selectedKindRef.current,
+        seconds_open: Math.round((Date.now() - openedAt) / 1000),
+        purchased: purchasedRef.current,
+      });
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, []);
+  const selectPackage = useCallback((pkg: PaywallPackage) => {
+    setSelectedId(pkg.id);
+    capturePostHogEvent(AnalyticsEvent.paywallPackageSelected, { source, package: pkg.kind });
+  }, [source]);
 
   const loadPackages = useCallback(() => {
     setPackages({ kind: 'loading' });
@@ -368,6 +385,7 @@ export function PaywallScreen({
   }, [availability, entitlement.isPro]);
 
   const selected = packages.kind === 'ready' ? packages.packages.find((pkg) => pkg.id === selectedId) ?? null : null;
+  selectedKindRef.current = selected?.kind ?? null;
 
   const purchase = useCallback(async () => {
     if (!selected || busy) {
@@ -380,6 +398,7 @@ export function PaywallScreen({
       const outcome = await servicesRef.current.purchase(selected.id);
       if (outcome.status === 'purchased') {
         capturePostHogEvent(AnalyticsEvent.purchaseCompleted, { package: selected.kind, trial: outcome.trial });
+        purchasedRef.current = true;
         if (outcome.pro) {
           setRevenueCatPro(sessionOwnerKey, true);
         } else {
@@ -480,7 +499,7 @@ export function PaywallScreen({
           <PlanCard
             disabled={disabled}
             key={pkg.id}
-            onPress={() => setSelectedId(pkg.id)}
+            onPress={() => selectPackage(pkg)}
             pkg={pkg}
             savingsPercent={pkg.kind === 'annual' ? savings : null}
             selected={disabled ? pkg.id === list[0]?.id : pkg.id === selectedId}

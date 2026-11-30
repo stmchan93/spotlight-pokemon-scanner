@@ -133,7 +133,7 @@ export function GradingCardScreen({
   }, []);
 
   // Ekalight Pro: Compare graders. Bought on the paywall → reload the full list.
-  const { isPro, openGate } = useProGate();
+  const { isPro, noteWouldHit, openGate } = useProGate();
   const wasProRef = useRef(isPro);
   useEffect(() => {
     if (isPro && !wasProRef.current) {
@@ -196,6 +196,7 @@ export function GradingCardScreen({
           analyticsSource={fromPlan ? 'plan' : 'card'}
           compareLocked={plan.gradersLocked === true && !isPro}
           onAskWhy={actions.askWhy}
+          onCompareOpened={() => noteWouldHit('compare_graders')}
           onUnlockCompare={() => openGate('compare_graders')}
           plan={plan}
         />

@@ -185,6 +185,16 @@ export function capturePostHogEvent(event: string, properties?: PostHogEventProp
   client.capture(event, buildTrackedPostHogProperties(properties));
 }
 
+/** Set properties on the identified PostHog person (e.g. `is_pro`), for segmenting any dashboard. */
+export function setPostHogPersonProperties(properties: Record<string, string | number | boolean | null>) {
+  const client = getPostHogClient();
+  if (!client) {
+    return;
+  }
+
+  client.setPersonProperties(properties);
+}
+
 /**
  * Report a caught/boundary error to PostHog Error Tracking as a `$exception`
  * (shaped by the SDK's captureException). Used by AppErrorBoundary; global

@@ -125,6 +125,13 @@ export const AnalyticsEvent = {
   purchaseFailed: 'purchase_failed',
   purchaseRestored: 'purchase_restored',
   proGateHit: 'pro_gate_hit',
+  // While the paywall flag is OFF: a free user did what WOULD hit a Pro limit
+  // {gate, is_guest, …}. Demand before launch; never fires for Pro or flag-on.
+  proLimitWouldHit: 'pro_limit_would_hit',
+  // Paywall interest: paywall_dismissed {source, package, seconds_open, purchased};
+  // paywall_package_selected {source, package}.
+  paywallDismissed: 'paywall_dismissed',
+  paywallPackageSelected: 'paywall_package_selected',
 } as const;
 
 export type AnalyticsEventName = (typeof AnalyticsEvent)[keyof typeof AnalyticsEvent];

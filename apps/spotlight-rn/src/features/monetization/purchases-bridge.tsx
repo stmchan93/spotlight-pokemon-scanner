@@ -12,6 +12,8 @@ import {
   loadProEntitlements,
   setRevenueCatPro,
 } from '@/features/monetization/pro-entitlement-store';
+import { useProEntitlement } from '@/features/monetization/use-pro-entitlement';
+import { setPostHogPersonProperties } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -40,6 +42,14 @@ export function PurchasesBridge() {
   useEffect(() => {
     void loadProEntitlements(spotlightRepository, sessionOwnerKey);
   }, [sessionOwnerKey, spotlightRepository]);
+
+  // `is_pro` on the signed-in PostHog person, once the entitlement has answered.
+  const { isPro, loading: entitlementLoading } = useProEntitlement();
+  useEffect(() => {
+    if (userId && !entitlementLoading) {
+      setPostHogPersonProperties({ is_pro: isPro });
+    }
+  }, [entitlementLoading, isPro, userId]);
 
   useEffect(() => {
     // RevenueCat's live answer always belongs to whoever is signed in now.

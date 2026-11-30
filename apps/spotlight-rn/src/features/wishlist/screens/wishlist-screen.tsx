@@ -224,7 +224,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const router = useRouter();
   const { isGuest } = useGuestGate();
   // Ekalight Pro: price alerts past the free cards (inert while the flag is off).
-  const { gateActive: proGateActive, isPro, limits: proLimits, openGate: openProGate } = useProGate();
+  const { gateActive: proGateActive, isPro, limits: proLimits, noteWouldHit, openGate: openProGate } = useProGate();
   const isRouteFocused = useIsFocused();
   // Embedded, "in view" means Home is focused AND this is its active tab.
   const isFocused = isRouteFocused && (embedding?.isActive ?? true);
@@ -538,13 +538,18 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       cleared: targetPriceCents === null,
     });
     // The target saves either way; past the free alert cards its alert is Pro.
-    const pastFree = proGateActive && isNewTargetPastFreeAlerts({
+    const otherTargetedCards = favorites.filter((entry) => entry.watchKey !== watchKey && entry.targetPriceCents != null).length;
+    const beyondFree = isNewTargetPastFreeAlerts({
       hadTarget,
       hasTarget: result.target.targetPriceCents != null,
       rowLocked: target.alertsLocked,
-      otherTargetedCards: favorites.filter((entry) => entry.watchKey !== watchKey && entry.targetPriceCents != null).length,
+      otherTargetedCards,
       freeCards: proLimits?.priceAlertCards,
     });
+    const pastFree = proGateActive && beyondFree;
+    if (beyondFree && !proGateActive) {
+      noteWouldHit('price_alert', { targeted_cards: otherTargetedCards + 1 });
+    }
     // The row re-derives its state from the new target right away.
     setFavorites((current) => current.map((entry) => (
       entry.watchKey === watchKey
@@ -561,7 +566,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       setTimeout(() => openProGate('price_alert'), PAYWALL_AFTER_SHEET_MS);
     }
     return 'saved';
-  }, [favorites, loadFavorites, openProGate, proGateActive, proLimits, refreshDealAlerts, setFavorites, spotlightRepository]);
+  }, [favorites, loadFavorites, noteWouldHit, openProGate, proGateActive, proLimits, refreshDealAlerts, setFavorites, spotlightRepository]);
 
   const handleSubmitTarget = useCallback(async (
     targetPriceCents: number | null,

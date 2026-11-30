@@ -103,12 +103,18 @@ describe('Grade my collection gate', () => {
     });
     expect(push).not.toHaveBeenCalled();
     expect(mockCapture).toHaveBeenCalledWith('grading_grader_pref_changed', { prefer: 'best' });
+    // Demand before launch: the rows past the free 3, and Best Value Grader.
+    expect(mockCapture).toHaveBeenCalledWith('pro_limit_would_hit', expect.objectContaining({
+      gate: 'grading_plan', trigger: 'plan_shown', is_guest: false,
+    }));
+    expect(mockCapture).toHaveBeenCalledWith('pro_limit_would_hit', { gate: 'best_value_grader', is_guest: false });
   });
 
   it('Pro: the full plan', async () => {
     renderPlan('pro');
     await screen.findByTestId('grading-plan-row-xyp-111');
     expect(screen.queryByTestId('grading-plan-unlock')).toBeNull();
+    expect(mockCapture).not.toHaveBeenCalledWith('pro_limit_would_hit', expect.anything());
   });
 
   it('words the unlock row', () => {
@@ -153,6 +159,7 @@ describe('Compare graders gate', () => {
     expect(screen.getByTestId('grading-plan-card-graders-header')).toBeTruthy();
     expect(screen.queryByTestId('grading-plan-card-graders-locked')).toBeNull();
     expect(push).not.toHaveBeenCalled();
+    expect(mockCapture).toHaveBeenCalledWith('pro_limit_would_hit', { gate: 'compare_graders', is_guest: false });
   });
 });
 

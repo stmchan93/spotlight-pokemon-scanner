@@ -126,6 +126,32 @@ describe('PaywallScreen', () => {
     expect(screen.getByTestId('paywall-cta-note').props.children).toBe('$3.99 a month. Cancel anytime.');
   });
 
+  it('logs the package a user taps, and on close how long it was open with the plan picked', async () => {
+    const view = renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    fireEvent.press(screen.getByTestId('paywall-package-monthly'));
+    expect(mockCapture).toHaveBeenCalledWith('paywall_package_selected', { source: 'compare_graders', package: 'monthly' });
+    expect(mockCapture).not.toHaveBeenCalledWith('paywall_dismissed', expect.anything());
+
+    view.unmount();
+    expect(mockCapture).toHaveBeenCalledWith('paywall_dismissed', {
+      source: 'compare_graders',
+      package: 'monthly',
+      seconds_open: expect.any(Number),
+      purchased: false,
+    });
+  });
+
+  it('marks the dismiss as purchased after a completed purchase', async () => {
+    const view = renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-purchase'));
+    });
+    view.unmount();
+    expect(mockCapture).toHaveBeenCalledWith('paywall_dismissed', expect.objectContaining({ package: 'annual', purchased: true }));
+  });
+
   it('hides the savings badge when the store gives no numeric prices', async () => {
     const bare = PACKAGES.map(({ priceAmount: _unused, ...pkg }) => pkg);
     renderPaywall(services({ loadPackages: jest.fn(async () => bare) }));

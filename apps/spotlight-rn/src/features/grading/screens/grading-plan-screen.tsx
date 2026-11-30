@@ -269,7 +269,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every open starts on PSA; Best Value Grader is a per-visit choice.
   const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
-  const { isPro, openGate, requirePro } = useProGate();
+  const { isPro, limits: proLimits, noteWouldHit, openGate, requirePro } = useProGate();
   useEffect(() => {
     setPlanGradingPrefer(prefer);
   }, [prefer]);
@@ -429,6 +429,25 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   }, [plan]);
   const rows = plan ? plan.groups[filter] : [];
 
+  // Paywall off: a finished plan with more GRADE rows than the free tier shows
+  // (once per open), and each tap on one of those rows.
+  const freeGradeRows = proLimits?.gradingPlanFreeRows ?? null;
+  const finishedGradeRows = state.kind === 'ready' ? state.plan.groups.grade.length : null;
+  const planShownReportedRef = useRef(false);
+  useEffect(() => {
+    if (planShownReportedRef.current || freeGradeRows == null || finishedGradeRows == null || finishedGradeRows <= freeGradeRows) {
+      return;
+    }
+    planShownReportedRef.current = true;
+    noteWouldHit('grading_plan', { trigger: 'plan_shown', grade_rows: finishedGradeRows, hidden_rows: finishedGradeRows - freeGradeRows });
+  }, [finishedGradeRows, freeGradeRows, noteWouldHit]);
+  const openRow = useCallback((row: CollectionGradingPlanRow, index: number) => {
+    if (filter === 'grade' && freeGradeRows != null && index >= freeGradeRows) {
+      noteWouldHit('grading_plan', { trigger: 'row_opened', row_index: index });
+    }
+    onOpenCard(row);
+  }, [filter, freeGradeRows, noteWouldHit, onOpenCard]);
+
   const changePrefer = useCallback((next: GradingPrefer) => {
     if (next === prefer) {
       return;
@@ -512,7 +531,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           </View>
           <View style={styles.group} testID={`grading-plan-group-${filter}`}>
             {rows.length > 0 ? (
-              rows.map((row) => <PlanRow key={`${row.cardId}|${row.variant ?? ''}`} onPress={() => onOpenCard(row)} row={row} />)
+              rows.map((row, index) => (
+                <PlanRow key={`${row.cardId}|${row.variant ?? ''}`} onPress={() => openRow(row, index)} row={row} />
+              ))
             ) : (
               <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-group-empty">
                 No cards in this group.

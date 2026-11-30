@@ -128,17 +128,35 @@ describe('pro entitlement store', () => {
 });
 
 describe('useProGate', () => {
-  it('is inert while the flag is off', async () => {
+  it('never blocks while the flag is off, but logs pro_limit_would_hit for a free user', async () => {
     mockRepository = { getEntitlements: jest.fn(async () => entitlements({ paywallEnabled: false })) };
     const { result } = renderHook(() => useProGate(), { wrapper: Wrapper });
-    await waitFor(() => expect(mockRepository.getEntitlements).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.limits != null).toBe(true));
     let blocked = true;
     act(() => {
       blocked = result.current.requirePro('compare_graders');
     });
     expect(blocked).toBe(false);
     expect(mockPush).not.toHaveBeenCalled();
-    expect(capturePostHogEvent).not.toHaveBeenCalled();
+    expect(capturePostHogEvent).toHaveBeenCalledWith('pro_limit_would_hit', { gate: 'compare_graders', is_guest: false });
+    expect(capturePostHogEvent).not.toHaveBeenCalledWith('pro_gate_hit', expect.anything());
+  });
+
+  it('logs no would-hit for Pro, before the server answers, or once the flag is on', async () => {
+    mockRepository = { getEntitlements: jest.fn(async () => entitlements({ paywallEnabled: false, pro: true })) };
+    const pro = renderHook(() => useProGate(), { wrapper: Wrapper });
+    act(() => pro.result.current.noteWouldHit('chat_limit'));
+    await waitFor(() => expect(pro.result.current.isPro).toBe(true));
+    act(() => pro.result.current.noteWouldHit('chat_limit'));
+    pro.unmount();
+
+    __resetProEntitlementsForTests();
+    mockRepository = { getEntitlements: jest.fn(async () => entitlements()) };
+    const on = renderHook(() => useProGate(), { wrapper: Wrapper });
+    await waitFor(() => expect(on.result.current.gateActive).toBe(true));
+    act(() => on.result.current.noteWouldHit('price_alert'));
+
+    expect(capturePostHogEvent).not.toHaveBeenCalledWith('pro_limit_would_hit', expect.anything());
   });
 
   it('opens the paywall and logs pro_gate_hit when the flag is on', async () => {

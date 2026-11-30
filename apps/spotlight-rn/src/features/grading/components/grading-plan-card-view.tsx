@@ -31,6 +31,8 @@ type GradingPlanCardViewProps = {
   /** Ekalight Pro: Compare graders is locked; opening it calls `onUnlockCompare`. */
   compareLocked?: boolean;
   onUnlockCompare?: () => void;
+  /** Compare graders opened while unlocked (the caller logs Pro demand). */
+  onCompareOpened?: () => void;
   testID?: string;
 };
 
@@ -576,6 +578,7 @@ export function GradingPlanCardView({
   analyticsSource = 'card',
   compareLocked = false,
   onUnlockCompare,
+  onCompareOpened,
   testID = 'grading-plan-card',
 }: GradingPlanCardViewProps) {
   const theme = useSpotlightTheme();
@@ -591,6 +594,7 @@ export function GradingPlanCardView({
     }
     if (!compareOpen) {
       capturePostHogEvent(AnalyticsEvent.gradingCompareOpened, { source: analyticsSource });
+      onCompareOpened?.();
     }
     setCompareOpen(true);
   };

@@ -14,6 +14,8 @@ import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 
+export type ProWouldHitProperties = Record<string, string | number | boolean | null>;
+
 /** Where the paywall was opened from (`paywall_viewed.source`, `pro_gate_hit.gate`). */
 export type ProPaywallSource =
   | 'grading_plan'
@@ -93,19 +95,35 @@ export function useProGate() {
   const openPaywall = useCallback((source: ProPaywallSource) => {
     router.push(paywallHref(source));
   }, [router]);
-  const { gateActive } = entitlement;
+  const { gateActive, isPro, limits, paywallEnabled } = entitlement;
+  // Only once the server has answered (limits arrive with it): before that the flag reads off.
+  const serverAnswered = limits != null;
+  const auth = useAuth();
+  const isGuest = auth?.isGuest === true;
+  /**
+   * Paywall OFF only: log that a free user just did what WOULD hit `gate`
+   * (`pro_limit_would_hit`), to size demand before launch. No-op for Pro and
+   * once the paywall is on (`pro_gate_hit` covers that).
+   */
+  const noteWouldHit = useCallback((gate: ProPaywallSource, properties?: ProWouldHitProperties) => {
+    if (!serverAnswered || paywallEnabled || isPro) {
+      return;
+    }
+    capturePostHogEvent(AnalyticsEvent.proLimitWouldHit, { ...properties, gate, is_guest: isGuest });
+  }, [isGuest, isPro, paywallEnabled, serverAnswered]);
   const requirePro = useCallback((gate: ProPaywallSource): boolean => {
     if (!gateActive) {
+      noteWouldHit(gate);
       return false;
     }
     capturePostHogEvent(AnalyticsEvent.proGateHit, { gate });
     openPaywall(gate);
     return true;
-  }, [gateActive, openPaywall]);
+  }, [gateActive, noteWouldHit, openPaywall]);
   /** Open the paywall for a gate the SERVER already applied (locked rows, limit hit). */
   const openGate = useCallback((gate: ProPaywallSource) => {
     capturePostHogEvent(AnalyticsEvent.proGateHit, { gate });
     openPaywall(gate);
   }, [openPaywall]);
-  return { ...entitlement, requirePro, openGate, openPaywall };
+  return { ...entitlement, noteWouldHit, requirePro, openGate, openPaywall };
 }

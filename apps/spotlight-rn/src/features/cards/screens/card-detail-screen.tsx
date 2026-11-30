@@ -257,7 +257,7 @@ export function CardDetailScreen({
   const router = useRouter();
   const { gate } = useGuestGate();
   // Ekalight Pro: a target past the free alert cards (inert while the flag is off).
-  const { gateActive: proGateActive, limits: proLimits, usage: proUsage, openGate: openProGate } = useProGate();
+  const { gateActive: proGateActive, limits: proLimits, usage: proUsage, noteWouldHit, openGate: openProGate } = useProGate();
   const {
     spotlightRepository,
     dataVersion,
@@ -1713,14 +1713,18 @@ export function CardDetailScreen({
         cleared: cents === null,
       });
       // The target saved; past the free alert cards its alert is Pro.
-      if (proGateActive && isNewTargetPastFreeAlerts({
+      const otherTargeted = otherTargetedCards();
+      const beyondFree = isNewTargetPastFreeAlerts({
         hadTarget,
         hasTarget: cents !== null,
         rowLocked,
-        otherTargetedCards: otherTargetedCards(),
+        otherTargetedCards: otherTargeted,
         freeCards: proLimits?.priceAlertCards,
-      })) {
+      });
+      if (beyondFree && proGateActive) {
         setTimeout(() => openProGate('price_alert'), PAYWALL_AFTER_SHEET_MS);
+      } else if (beyondFree) {
+        noteWouldHit('price_alert', { targeted_cards: otherTargeted + 1 });
       }
     };
 
@@ -1780,6 +1784,7 @@ export function CardDetailScreen({
     activeCardId,
     detail,
     isSealed,
+    noteWouldHit,
     openProGate,
     proGateActive,
     proLimits,
