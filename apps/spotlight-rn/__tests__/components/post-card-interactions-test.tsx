@@ -49,6 +49,7 @@ jest.mock('@/features/social/dm-service', () => ({
 }));
 
 jest.mock('@/features/profile/profile-service', () => ({
+  fetchPostLikers: jest.fn(async () => []),
   searchUsers: jest.fn(async () => []),
 }));
 
@@ -184,6 +185,17 @@ describe('PostCard likes', () => {
     // Success → no rollback: stays liked at 3, thumbs-up stays accent-tinted.
     expect(likeCountText()).toBe(3);
     expect(likeIconColor()).toBe(ACCENT);
+  });
+
+  it('the like count opens who liked it, without liking; no separate "N likes" line', async () => {
+    await renderCard();
+    expect(screen.queryByTestId('post-card-liked-by')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('post-card-like-count-button'));
+
+    expect(likePost as jest.Mock).not.toHaveBeenCalled();
+    expect(likeCountText()).toBe(2);
+    expect(await screen.findByTestId('post-card-likes-sheet')).toBeTruthy();
   });
 });
 

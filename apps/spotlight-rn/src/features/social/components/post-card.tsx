@@ -868,13 +868,13 @@ export function PostCard({
     ) : null;
 
   const renderMetrics = (prefix: string, onDark: boolean) => (
-    <>
     <PostMetricsRow
       commentCount={commentCount}
       likeCount={likeCount}
       liked={liked}
       onDark={onDark}
       onOpenComments={gate(() => setCommentsVisible(true))}
+      onOpenLikes={gate(() => openPrompt('likes'))}
       onShare={gate(() => openPrompt('share'))}
       onToggleLike={gate(handleToggleLike)}
       onToggleRepost={gate(handleToggleRepost)}
@@ -883,22 +883,6 @@ export function PostCard({
       style={onDark ? null : styles.metricsRowOnCard}
       testID={prefix}
     />
-    {likeCount > 0 ? (
-      // Instagram's "12 likes" line: tap to see who liked it.
-      <Pressable
-        accessibilityLabel={`See who liked this, ${likeCount} ${likeCount === 1 ? 'like' : 'likes'}`}
-        accessibilityRole="button"
-        hitSlop={6}
-        onPress={gate(() => openPrompt('likes'))}
-        style={styles.likedByLine}
-        testID={`${prefix}-liked-by`}
-      >
-        <Text style={[theme.typography.labelStrong, { color: onDark ? theme.colors.gray0 : theme.colors.gray900 }]}>
-          {`${likeCount.toLocaleString('en-US')} ${likeCount === 1 ? 'like' : 'likes'}`}
-        </Text>
-      </Pressable>
-    ) : null}
-    </>
   );
 
   const viewerTestID = `${testID}-viewer`;
@@ -1223,13 +1207,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     justifyContent: 'center',
-  },
-  // 10 under the image where the rest of the stack runs on 8. NO `paddingBottom`:
-  // `cardContent.paddingBottom` already supplies the gap to the band.
-  likedByLine: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 16,
-    paddingTop: 8,
   },
   metricsRowOnCard: {
     marginTop: 2,

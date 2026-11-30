@@ -21,6 +21,8 @@ export type PostMetricsRowProps = {
   reposted: boolean;
   repostCount: number;
   onToggleLike: () => void;
+  /** Tapping the like COUNT opens who liked it; without it the count is part of the like button. */
+  onOpenLikes?: () => void;
   onOpenComments: () => void;
   onToggleRepost: () => void;
   onShare: () => void;
@@ -42,6 +44,7 @@ export function PostMetricsRow({
   reposted,
   repostCount,
   onToggleLike,
+  onOpenLikes,
   onOpenComments,
   onToggleRepost,
   onShare,
@@ -57,35 +60,65 @@ export function PostMetricsRow({
   // open path (two arrows), so filling it floods the space between them.
   const repostColor = reposted ? theme.colors.purple500 : primaryColor;
 
+  const likeIcon = (
+    <ThumbsUp
+      color={likeColor}
+      // The glyph's outline is a closed path, so filling it with the same
+      // color reads as a single solid shape.
+      fill={liked ? theme.colors.purple500 : 'none'}
+      height={ICON_SIZE}
+      strokeWidth={ICON_STROKE}
+      testID={`${testID}-like-icon`}
+      width={ICON_SIZE}
+    />
+  );
+  const likeCountText = (
+    <Text style={[theme.typography.labelStrong, { color: likeColor }]} testID={`${testID}-like-count`}>
+      {likeCount}
+    </Text>
+  );
+
   return (
     <View style={[styles.row, style]} testID={`${testID}-metrics`}>
       <View style={styles.left}>
-        <Pressable
-          accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
-          accessibilityRole="button"
-          accessibilityState={{ selected: liked }}
-          hitSlop={8}
-          onPress={onToggleLike}
-          style={styles.item}
-          testID={`${testID}-like-button`}
-        >
-          <ThumbsUp
-            color={likeColor}
-            // The glyph's outline is a closed path, so filling it with the same
-            // color reads as a single solid shape.
-            fill={liked ? theme.colors.purple500 : 'none'}
-            height={ICON_SIZE}
-            strokeWidth={ICON_STROKE}
-            testID={`${testID}-like-icon`}
-            width={ICON_SIZE}
-          />
-          <Text
-            style={[theme.typography.labelStrong, { color: likeColor }]}
-            testID={`${testID}-like-count`}
+        {onOpenLikes ? (
+          // Same split as comments: the thumb likes, the number shows who liked it.
+          <View style={styles.item}>
+            <Pressable
+              accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+              accessibilityRole="button"
+              accessibilityState={{ selected: liked }}
+              hitSlop={COMMENT_ICON_HIT_SLOP}
+              onPress={onToggleLike}
+              testID={`${testID}-like-button`}
+            >
+              {likeIcon}
+            </Pressable>
+            <Pressable
+              accessibilityLabel={`See who liked this, ${likeCount} ${likeCount === 1 ? 'like' : 'likes'}`}
+              accessibilityRole="button"
+              disabled={likeCount === 0}
+              hitSlop={COMMENT_COUNT_HIT_SLOP}
+              onPress={onOpenLikes}
+              testID={`${testID}-like-count-button`}
+            >
+              {likeCountText}
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+            accessibilityRole="button"
+            accessibilityState={{ selected: liked }}
+            hitSlop={8}
+            onPress={onToggleLike}
+            style={styles.item}
+            testID={`${testID}-like-button`}
           >
-            {likeCount}
-          </Text>
-        </Pressable>
+            {likeIcon}
+            {likeCountText}
+          </Pressable>
+        )}
         <View style={styles.item}>
           <Pressable
             accessibilityLabel="Add a comment"
