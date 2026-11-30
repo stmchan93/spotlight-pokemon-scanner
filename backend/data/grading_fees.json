@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "as_of": "2026-11-21",
+  "as_of": "2026-11-30",
   "currency": "USD",
   "notes": [
     "Prices change often (PSA, SGC, TAG and Beckett all repriced or paused tiers during 2026). Every figure below is copied from what the cited page said on the date given, not computed or estimated, unless the field says otherwise.",
@@ -20,24 +20,38 @@
       "source_snapshot": "https://web.archive.org/web/20260915155828/https://www.psacard.com/pricing",
       "retrieved_at": "2026-11-21",
       "page_as_of": "2026-09-15",
-      "default_tier": "standard",
-      "membership_required": "No paid membership for Standard and above (a free PSA account is needed to submit). The Value tiers were Collectors Club-only and are paused: the official page says 'Value Services Are Temporarily Paused'.",
+      "default_tier": "value",
+      "membership_required": "Value reopened 2026-10-29 at $39.99 (secondary sources; membership requirement not verified). No paid membership for Standard and above (a free PSA account is needed to submit).",
       "tiers": [
+        {
+          "id": "value",
+          "name": "Value",
+          "price_usd": 39.99,
+          "max_declared_value_usd": 500,
+          "turnaround_business_days": "90-100",
+          "available": true,
+          "source_kind": "secondary",
+          "note": "Reopened 2026-10-29 at $39.99. Secondary (psacard.com and web.archive.org refuse automated reads): PSA's Oct 29 2026 change per news coverage (SI, Heavy) and allvintagecards.com/psa-grading-costs checked 2026-11-23. Verify on psacard.com. Membership requirement not verified."
+        },
         {
           "id": "standard",
           "name": "Standard",
           "price_usd": 59.99,
           "max_declared_value_usd": 1000,
-          "turnaround_business_days": "90-100",
-          "available": true
+          "turnaround_business_days": "70-80",
+          "available": true,
+          "source_kind": "secondary",
+          "note": "Turnaround cut 2026-10-29. Secondary (psacard.com and web.archive.org refuse automated reads): PSA's Oct 29 2026 change per news coverage (SI, Heavy) and allvintagecards.com/psa-grading-costs checked 2026-11-23. Verify on psacard.com."
         },
         {
           "id": "priority",
           "name": "Priority",
           "price_usd": 79.99,
           "max_declared_value_usd": 1500,
-          "turnaround_business_days": "70-80",
-          "available": true
+          "turnaround_business_days": "50-60",
+          "available": true,
+          "source_kind": "secondary",
+          "note": "Turnaround cut 2026-10-29. Secondary (psacard.com and web.archive.org refuse automated reads): PSA's Oct 29 2026 change per news coverage (SI, Heavy) and allvintagecards.com/psa-grading-costs checked 2026-11-23. Verify on psacard.com."
         },
         {
           "id": "express",

@@ -74,7 +74,8 @@ class CollectionGradingTests(unittest.TestCase):
         self.assertEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"])
 
     def test_app_gets_every_card_the_model_only_the_top_few(self):
-        prices = {key: (10.0, {"10": 500.0 + i}) for i, key in enumerate("abc")}
+        # Same PSA tier for all three (Value covers PSA 10 up to $500), so gain follows price.
+        prices = {key: (10.0, {"10": 300.0 + i}) for i, key in enumerate("abc")}
         result = collection_grading.collection_candidates(FakeService(prices), _db(), "u")
         card = collection_grading.list_card(result)
         self.assertEqual(card["kind"], "grading_list")
