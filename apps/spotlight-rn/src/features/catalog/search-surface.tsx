@@ -74,14 +74,6 @@ export function SearchSurface({
           params: { expansionId: expansion.id, game: selectedGame, name: expansion.name },
         });
       }}
-      onViewAllEvents={() => {
-        // Where `/events` redirects: the Events page of Social.
-        router.push('/social?tab=events' as never);
-      }}
-      onViewAllSealed={(selectedGame) => {
-        // A pushed route, so back-swipe returns to Search. The route accepts 'all'.
-        router.push({ pathname: '/catalog/game/[game]', params: { game: selectedGame, view: 'sealed' } });
-      }}
     />
   );
 }

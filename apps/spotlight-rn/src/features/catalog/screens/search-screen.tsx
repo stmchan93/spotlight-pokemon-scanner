@@ -15,6 +15,7 @@ import {
   DEFAULT_CARD_GAME,
   type CardGame,
   type CatalogSearchResult,
+  type CatalogSearchSort,
   type ExpansionRecord,
   type InventoryCardEntry,
   type SpotlightEvent,
@@ -123,7 +124,7 @@ function eventMatches(event: SpotlightEvent, needle: string): boolean {
 }
 
 /** The EVENTS results' empty card for each SAVED / PAST EVENTS combination. */
-function eventsEmptyState(savedOnly: boolean, pastOnly: boolean, prefix: string) {
+function eventsEmptyState(savedOnly: boolean, pastOnly: boolean, prefix: string, browsing = false) {
   if (savedOnly && pastOnly) {
     return { testID: `${prefix}-saved-past-empty`, title: 'No saved past shows', message: 'None of your saved shows that match have wrapped.' };
   }
@@ -132,6 +133,9 @@ function eventsEmptyState(savedOnly: boolean, pastOnly: boolean, prefix: string)
   }
   if (pastOnly) {
     return { testID: `${prefix}-past-empty`, title: 'No past shows match', message: 'Turn off PAST EVENTS to see upcoming shows.' };
+  }
+  if (browsing) {
+    return { testID: `${prefix}-empty`, title: 'No upcoming shows', message: 'Check back soon, or turn on PAST EVENTS.' };
   }
   return { testID: `${prefix}-empty`, title: 'No matching shows', message: 'Try a city or venue name.' };
 }
@@ -149,11 +153,8 @@ export type SearchScreenProps = {
   onOpenProfile: (profile: UserProfile) => void;
   onOpenHolding: (profile: UserProfile, entry: InventoryCardEntry) => void;
   onOpenEvent: (event: SpotlightEvent) => void;
+  /** A SETS result. */
   onSelectExpansion: (expansion: ExpansionRecord, game: CardGame) => void;
-  /** VIEW ALL on SEALED. */
-  onViewAllSealed: (game: CardGame | 'all') => void;
-  /** VIEW ALL on UPCOMING SHOWS. */
-  onViewAllEvents: () => void;
   /** A question typed in: open the chat with it sent. Absent hides the Ask row. */
   onAskAssistant?: (question: string, game: CardGame | null) => void;
   /** Opens on RESULTS for this query (deep links, dev screens). */
@@ -173,6 +174,9 @@ export type SearchScreenProps = {
  * 4. RESULTS: the applied-filter chips, then CARDS | SEALED | COLLECTORS |
  *    EVENTS. The filter sheet holds sort, games + rarity, condition and price;
  *    its choices last for the app session.
+ * A landing VIEW ALL never leaves Search: it opens RESULTS as an empty-query
+ * browse on the matching chip, with its sort applied as a normal chip. The
+ * back chevron returns to the landing and puts the sort back as it was.
  */
 export function SearchScreen({
   mode,
@@ -183,8 +187,6 @@ export function SearchScreen({
   onOpenHolding,
   onOpenEvent,
   onSelectExpansion,
-  onViewAllSealed,
-  onViewAllEvents,
   onAskAssistant,
   initialQuery = '',
   initialTab = 'cards',
@@ -206,10 +208,14 @@ export function SearchScreen({
   const [filters, setFilters] = useSessionSearchFilters();
   const [filterOpen, setFilterOpen] = useState(false);
   const [setsExpanded, setSetsExpanded] = useState(false);
+  // A landing VIEW ALL: RESULTS with no query. `priorSort` is put back on exit.
+  const [browse, setBrowse] = useState<{ priorSort: CatalogSearchSort } | null>(null);
 
   const scope = searchFiltersScope(filters);
   const gameOrNull: CardGame | null = scope === 'all' ? null : scope;
-  const phase: Phase = focused ? (text.trim() ? 'typing' : 'focused') : submitted ? 'results' : 'landing';
+  const phase: Phase = focused ? (text.trim() ? 'typing' : 'focused') : submitted || browse ? 'results' : 'landing';
+  // The hidden CARDS tab only browses once it has been shown (not behind SEALED's VIEW ALL).
+  const browsingCards = browse != null && !submitted && visited.has('cards');
   const filterOptions = useMemo(() => searchFiltersToOptions(filters), [filters]);
   const sealedFilterOptions = useMemo(() => searchFiltersToOptions(filters, { sealed: true }), [filters]);
   const filterChips = useMemo(() => appliedFilterChips(filters), [filters]);
@@ -221,11 +227,12 @@ export function SearchScreen({
   const { isGuest, savedOnly, pastOnly, toggleSaved, togglePast } = useEventToggles();
 
   // RESULTS: cards (plain or smart); SEALED, COLLECTORS and EVENTS mount on first visit.
-  // The rarity only applies to a submitted query, so the landing never searches.
+  // The rarity only applies to a submitted query or a browse, so the landing never searches.
   const cards = useCatalogCardSearch({
+    allowEmptyQuery: browsingCards,
     filters: filterOptions,
     scope,
-    rarityBucket: submitted ? filters.rarity : null,
+    rarityBucket: submitted || browsingCards ? filters.rarity : null,
   });
   // Enabled for the whole submitted query (not just the results phase), so
   // refocusing the field does not drop and re-ask the model. It cannot sort,
@@ -266,26 +273,31 @@ export function SearchScreen({
   const { events } = useSpotlightEvents(phase === 'landing' || visited.has('events'));
   const today = new Date().toISOString().slice(0, 10);
   const upcoming = useMemo(() => events.filter((event) => isUpcoming(event, today)), [events, today]);
-  // EVENTS tab: shows whose name or place matches, upcoming first.
+  // EVENTS tab: shows whose name or place matches, upcoming first. A browse
+  // (no query) takes every show from the same already-loaded list.
+  const eventNeedle = normalizeForMatch(submitted.trim());
   const matchingEvents = useMemo(() => {
-    const needle = normalizeForMatch(submitted.trim());
-    if (!needle) {
+    if (!eventNeedle && !browse) {
       return [] as SpotlightEvent[];
     }
-    const hits = events.filter((event) => eventMatches(event, needle));
+    const hits = eventNeedle ? events.filter((event) => eventMatches(event, eventNeedle)) : events;
     return [...hits.filter((event) => isUpcoming(event, today)), ...hits.filter((event) => !isUpcoming(event, today))];
-  }, [events, submitted, today]);
-  // Both chips off keeps every match (upcoming first), as before the chips.
+  }, [browse, eventNeedle, events, today]);
+  // Both chips off: a query keeps every match (upcoming first), as before the
+  // chips; a browse keeps upcoming shows, like the landing rail.
   const shownEvents = useMemo(
-    () => matchingEvents.filter((event) => matchesEventToggles(event, { savedOnly, pastOnly }, savedIds, 'all')),
-    [matchingEvents, pastOnly, savedIds, savedOnly],
+    () =>
+      matchingEvents.filter((event) =>
+        matchesEventToggles(event, { savedOnly, pastOnly }, savedIds, eventNeedle ? 'all' : 'upcoming'),
+      ),
+    [eventNeedle, matchingEvents, pastOnly, savedIds, savedOnly],
   );
   const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: phase === 'landing' });
   const hotCards = (hot.data?.items ?? []).slice(0, LANDING_TILE_COUNT);
   const sealedRail = useSealedRail(scope, phase === 'landing');
   const { byGame, games } = useGameExpansions();
-  // CARDS when there is no trending data yet (hot cards need enough traffic):
-  // the newest set's priciest cards, so the landing always shows cards.
+  // PRICIEST CARDS when there is no trending data yet (hot cards need enough
+  // traffic): the newest set's priciest cards, so the landing always shows cards.
   const { landingSets, gameBySet } = useMemo(() => {
     const pool = scope === 'all' ? games : [scope];
     const map: Record<string, CardGame> = {};
@@ -324,6 +336,9 @@ export function SearchScreen({
       setText(trimmed);
       setSubmitted(trimmed);
       setTab('cards');
+      // A query typed during a browse ends it; its sort stays as a removable chip.
+      setBrowse(null);
+      setVisited((current) => (current.has('cards') ? current : new Set([...current, 'cards'])));
       setFocused(false);
       fieldRef.current?.blur();
       Keyboard.dismiss();
@@ -333,11 +348,30 @@ export function SearchScreen({
     [gameOrNull, recent, spotlightRepository],
   );
 
+  // Back to the landing. Ending a browse puts back the sort its VIEW ALL replaced,
+  // so the landing (and the next search) is not left filtered by it.
   const clearSearch = () => {
+    if (browse) {
+      setFilters({ ...filters, sort: browse.priorSort });
+      setBrowse(null);
+    }
     setText('');
     setSubmitted('');
     setTab('cards');
     setVisited(new Set(['cards']));
+  };
+
+  // A landing VIEW ALL: RESULTS on `next` with no query, sorted by `sort`.
+  const viewAll = (next: SearchResultsTab, sort?: Exclude<CatalogSearchSort, 'relevance'>) => {
+    Keyboard.dismiss();
+    setBrowse({ priorSort: filters.sort });
+    if (sort && sort !== filters.sort) {
+      setFilters({ ...filters, sort });
+    }
+    setText('');
+    setSubmitted('');
+    setTab(next);
+    setVisited(new Set([next]));
   };
 
   // The back chevron: leave the field, back to the landing or the results it came from.
@@ -418,12 +452,13 @@ export function SearchScreen({
         </View>
       )}
       <View style={styles.searchRow}>
-        {fieldActive ? (
+        {fieldActive || (phase === 'results' && browse) ? (
           <Pressable
             accessibilityLabel="Back"
             accessibilityRole="button"
             hitSlop={spacing.xxs}
-            onPress={leaveField}
+            // In a browse's RESULTS, back is the way out to the landing.
+            onPress={fieldActive ? leaveField : clearSearch}
             testID={`${testID}-back`}
           >
             <NavArrowLeft color={theme.colors.gray900} height={BACK_GLYPH} strokeWidth={1.5} width={BACK_GLYPH} />
@@ -619,7 +654,7 @@ export function SearchScreen({
       {upcoming.length > 0 ? (
         <View style={styles.railSection} testID={`${testID}-shows`}>
           <SearchSectionHeader
-            onViewAll={onViewAllEvents}
+            onViewAll={() => viewAll('events')}
             testID={`${testID}-shows-header`}
             title="UPCOMING SHOWS"
             variant="section"
@@ -640,7 +675,12 @@ export function SearchScreen({
       ) : null}
       {hotCards.length > 0 ? (
         <View style={styles.railSection} testID={`${testID}-trending-cards`}>
-          <SearchSectionHeader testID={`${testID}-trending-cards-header`} title="TRENDING CARDS" variant="section" />
+          <SearchSectionHeader
+            onViewAll={() => viewAll('cards', 'trending')}
+            testID={`${testID}-trending-cards-header`}
+            title="TRENDING CARDS"
+            variant="section"
+          />
           <View style={styles.bleed}>
             {renderCardGrid(hotCards, (card) => card.cardId, (card) => (
               <InventoryCardTile
@@ -667,11 +707,12 @@ export function SearchScreen({
           </View>
         </View>
       ) : fallbackCards.length > 0 ? (
-        <View style={styles.railSection} testID={`${testID}-cards`}>
+        // Priced, not trending: VIEW ALL is the price high→low browse.
+        <View style={styles.railSection} testID={`${testID}-priciest`}>
           <SearchSectionHeader
-            onViewAll={singles.set ? () => onSelectExpansion(singles.set!, gameBySet[singles.set!.id] ?? gameOrNull ?? DEFAULT_CARD_GAME) : undefined}
-            testID={`${testID}-cards-header`}
-            title="CARDS"
+            onViewAll={() => viewAll('cards', 'price_desc')}
+            testID={`${testID}-priciest-header`}
+            title="PRICIEST CARDS"
             variant="section"
           />
           <View style={styles.bleed}>
@@ -703,7 +744,7 @@ export function SearchScreen({
       {sealedRail.results.length > 0 ? (
         <View style={styles.railSection} testID={`${testID}-sealed`}>
           <SearchSectionHeader
-            onViewAll={() => onViewAllSealed(scope)}
+            onViewAll={() => viewAll('sealed', 'newest')}
             testID={`${testID}-sealed-header`}
             title="SEALED"
             variant="section"
@@ -838,7 +879,19 @@ export function SearchScreen({
         />
       );
     }
-    const tooShort = submitted.trim().length < MIN_QUERY_LENGTH && !filters.rarity;
+    // A browse whose last sort/filter chip was removed: the server returns nothing unfiltered.
+    if (browse && !submitted && !cards.hasActiveQuery) {
+      return (
+        <StateCard
+          centered
+          message="Add a sort or filter, or type a search."
+          style={styles.stateCard}
+          testID={`${testID}-cards-browse-empty`}
+          title="Nothing to browse"
+        />
+      );
+    }
+    const tooShort = submitted.trim().length < MIN_QUERY_LENGTH && !filters.rarity && !cards.hasActiveQuery;
     if (cardResults.length === 0 && matchingSets.length === 0 && (cards.hasSearched || smart.isActive || tooShort)) {
       return (
         <StateCard
@@ -922,7 +975,7 @@ export function SearchScreen({
               ))}
             </ScrollView>
           ) : (
-            <StateCard centered style={styles.stateCard} {...eventsEmptyState(savedOnly, pastOnly, `${testID}-events`)} />
+            <StateCard centered style={styles.stateCard} {...eventsEmptyState(savedOnly, pastOnly, `${testID}-events`, !eventNeedle)} />
           )}
         </View>
       ) : null}

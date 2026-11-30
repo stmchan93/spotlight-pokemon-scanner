@@ -63,6 +63,12 @@ export type UseCatalogCardSearchOptions = {
   initialQuery?: string;
   /** Search's filter sheet: sort, games, price range, condition / grades. */
   filters?: SearchFilterOptions;
+  /**
+   * An empty query with a filter set is a browse (Search's VIEW ALL): the
+   * server pages the whole catalog for it. Off by default, so a surface whose
+   * box is empty never searches just because a session filter is on.
+   */
+  allowEmptyQuery?: boolean;
 };
 
 /** The filter-sheet options the hook passes through to the repository untouched. */
@@ -78,6 +84,7 @@ export function useCatalogCardSearch({
   sealed = false,
   initialQuery = '',
   filters = NO_FILTERS,
+  allowEmptyQuery = false,
 }: UseCatalogCardSearchOptions): CatalogCardSearch {
   // Sealed product has no rarity, so the two never combine.
   const rarityBucket = sealed ? null : requestedRarityBucket;
@@ -101,11 +108,16 @@ export function useCatalogCardSearch({
   }, [initialQuery]);
 
   const trimmed = query.trim();
-  // A rarity or Sealed chip alone is a valid search (browse, no text).
-  const hasActiveQuery = trimmed.length >= MIN_QUERY_LENGTH || rarityBucket != null || sealed;
+  const filtersKey = JSON.stringify(filters);
+  // A rarity or Sealed chip alone is a valid search (browse, no text); so is
+  // any filter when the surface allows an empty-query browse.
+  const hasActiveQuery =
+    trimmed.length >= MIN_QUERY_LENGTH
+    || rarityBucket != null
+    || sealed
+    || (allowEmptyQuery && filtersKey !== '{}');
   // Text and chip form ONE logical search; the key is what a late page is
   // checked against.
-  const filtersKey = JSON.stringify(filters);
   const searchKey = `${scope}::${trimmed}::${sealed ? 'sealed' : rarityBucket ?? ''}::${filtersKey}`;
   // Callers rebuild the filter object each render; the key keeps it stable.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by its JSON.

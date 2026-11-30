@@ -4,7 +4,7 @@ import { StyleSheet } from 'react-native';
 import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from '@spotlight/api-client';
 
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
-import { resetSessionSearchFilters } from '@/features/catalog/search-filters';
+import { DEFAULT_SEARCH_FILTERS, resetSessionSearchFilters, setSessionSearchFilters } from '@/features/catalog/search-filters';
 import { SearchSurface } from '@/features/catalog/search-surface';
 import { resetSavedEventsForTests } from '@/features/events/saved-events-store';
 import { searchUsers } from '@/features/profile/profile-service';
@@ -122,16 +122,12 @@ describe('Search', () => {
 
     fireEvent.press(screen.getByTestId('event-card-future-show'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'future-show' } });
-    fireEvent.press(screen.getByTestId('search-shows-header-view-all'));
-    expect(mockPush).toHaveBeenLastCalledWith('/social?tab=events');
-
-    fireEvent.press(await screen.findByTestId('search-sealed-header-view-all'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/catalog/game/[game]', params: { game: 'all', view: 'sealed' } });
   });
 
   // Owner, 2026-11-28: SHOWS, then CARDS, then SEALED. With no trending data
-  // the cards are the newest set's priciest, and the filter is the glass circle.
-  it('landing without trending data still shows CARDS, between SHOWS and SEALED', async () => {
+  // the cards are the newest set's priciest (titled so, never "trending"), and
+  // the filter is the glass circle.
+  it('landing without trending data still shows PRICIEST CARDS, between SHOWS and SEALED', async () => {
     mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
     jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
@@ -142,13 +138,15 @@ describe('Search', () => {
     ] as never);
     renderWithProviders(<SearchSurface mode="tab" />);
 
-    expect(await screen.findByTestId('search-cards')).toBeTruthy();
+    expect(await screen.findByTestId('search-priciest')).toBeTruthy();
+    expect(screen.getByText('PRICIEST CARDS')).toBeTruthy();
+    expect(screen.queryByText('TRENDING CARDS')).toBeNull();
     expect(screen.getByTestId('search-card-sv8-238')).toBeTruthy();
     expect(await screen.findByTestId('search-sealed')).toBeTruthy();
     const order = screen
-      .getAllByTestId(/^search-(shows|cards|sealed)$/)
+      .getAllByTestId(/^search-(shows|priciest|sealed)$/)
       .map((node) => node.props.testID);
-    expect(order).toEqual(['search-shows', 'search-cards', 'search-sealed']);
+    expect(order).toEqual(['search-shows', 'search-priciest', 'search-sealed']);
     expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(44);
   });
 
@@ -594,5 +592,156 @@ describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
     expect(screen.queryByTestId('search-events-filter-saved')).toBeNull();
     expect(screen.queryByTestId('search-events-filter-past')).toBeNull();
     expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
+  });
+});
+
+// Owner, 2026-11-29: a landing VIEW ALL never leaves Search. It opens RESULTS
+// as an empty-query browse on the matching chip, its sort a normal applied chip.
+describe('Search landing VIEW ALL', () => {
+  const HOT = {
+    computedAt: '2026-11-29T00:00:00Z',
+    eligible: true,
+    items: [
+      {
+        baselineRatio: 4,
+        cardId: 'sv8-238',
+        changePercent7d: 12,
+        currencyCode: 'USD',
+        distinctUsers: 9,
+        game: 'pokemon',
+        imageUrl: null,
+        name: 'Pikachu ex',
+        number: '238',
+        priceNow: 300,
+        setName: 'Surging Sparks',
+      },
+    ],
+    minDistinctUsers: 5,
+    windowHours: 24,
+  };
+
+  beforeEach(() => {
+    (searchUsers as jest.Mock).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    act(() => resetSessionSearchFilters());
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  const selectedTab = () =>
+    ['cards', 'people', 'events', 'sealed'].filter(
+      (tab) => screen.getByTestId(`search-tabs-tab-${tab}`).props.accessibilityState?.selected,
+    );
+
+  it('TRENDING CARDS → CARDS sorted TRENDING, no query, no navigation; back returns to an unfiltered landing', async () => {
+    const { searchPage } = mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-trending-cards-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(selectedTab()).toEqual(['cards']);
+    expect(screen.getByTestId('search-applied-filters-sort')).toBeTruthy();
+    expect(screen.getByText('TRENDING')).toBeTruthy();
+    expect(screen.getByTestId('search-field').props.value).toBe('');
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', sort: 'trending' }),
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByTestId('search-back'));
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(screen.queryByTestId('search-tabs')).toBeNull();
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    expect(screen.queryByTestId('search-filter-badge')).toBeNull();
+    expect(screen.getByLabelText('Filters')).toBeTruthy();
+  });
+
+  it('back puts back the sort that was on before VIEW ALL', async () => {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
+    act(() => setSessionSearchFilters({ ...DEFAULT_SEARCH_FILTERS, sort: 'price_asc' }));
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-trending-cards-header-view-all', {}, WAIT));
+    expect(await screen.findByText('TRENDING')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('search-back'));
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(screen.getByLabelText('Filters, 1 on')).toBeTruthy();
+    await submit('gengar');
+    expect(await screen.findByText('PRICE: LOW TO HIGH')).toBeTruthy();
+  });
+
+  it('keeps the selected game: a Pokémon-only landing browses Pokémon', async () => {
+    const { searchPage } = mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
+    act(() => setSessionSearchFilters({ ...DEFAULT_SEARCH_FILTERS, games: ['pokemon'] }));
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-trending-cards-header-view-all', {}, WAIT));
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'pokemon', sort: 'trending' }),
+    );
+    expect(screen.getByTestId('search-applied-filters-game:pokemon')).toBeTruthy();
+  });
+
+  it('PRICIEST CARDS → CARDS sorted PRICE: HIGH TO LOW, never a set page', async () => {
+    const { searchPage } = mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
+    jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
+      { id: 'sv8', name: 'Surging Sparks', series: null, code: null, language: 'English', releaseDate: '2024-11-08', imageUrl: null, cardCount: 2 } as never,
+    ]);
+    jest.spyOn(MockSpotlightRepository.prototype, 'listCardsInExpansion').mockResolvedValue([
+      { ...sealedProduct('pika', 'Pikachu ex'), productKind: 'card', cardId: 'sv8-238', marketPrice: 300 },
+    ] as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-priciest-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(selectedTab()).toEqual(['cards']);
+    expect(screen.getByText('PRICE: HIGH TO LOW')).toBeTruthy();
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', sort: 'price_desc' }),
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('SEALED → SEALED sorted NEWEST, no /catalog/game push, no hidden cards browse', async () => {
+    const { searchPage } = mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-sealed-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(selectedTab()).toEqual(['sealed']);
+    expect(screen.getByText('NEWEST')).toBeTruthy();
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', kind: 'sealed', sort: 'newest' }),
+    );
+    expect(await screen.findByText('Surging Sparks ETB', {}, WAIT)).toBeTruthy();
+    expect(searchPage).not.toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', sort: 'newest' });
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('UPCOMING SHOWS → EVENTS with SAVED / PAST EVENTS: upcoming shows only until PAST EVENTS', async () => {
+    mockCatalog();
+    const past = makeEvent({ id: 'past-show', shortTitle: 'Old Reno', city: 'Reno, NV', startDate: '2020-03-01', endDate: '2020-03-02', status: 'past' });
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({ items: [SHOW, past] });
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-shows-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(selectedTab()).toEqual(['events']);
+    expect(screen.getByTestId('event-card-future-show')).toBeTruthy();
+    expect(screen.queryByTestId('event-card-past-show')).toBeNull();
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    fireEvent.press(screen.getByTestId('search-events-filter-past'));
+    expect(screen.getByTestId('event-card-past-show')).toBeTruthy();
+    expect(screen.queryByTestId('event-card-future-show')).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByTestId('search-back'));
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
   });
 });
