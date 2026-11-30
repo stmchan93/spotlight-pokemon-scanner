@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PageTabs, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
+import { PageTabs, spacing, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
 
 import {
   CollapsibleTabPager,
@@ -16,14 +16,11 @@ import {
   type AssistantPageExtra,
 } from '@/features/assistant/page-context/assistant-page-context';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
-import { ScanPill } from '@/components/scan-pill';
 import { watchlistSwipeCoordinator } from '@/features/wishlist/components/watchlist-swipe';
-import { WISHLIST_HEADER_BAR_HEIGHT, WishlistHeader } from '@/features/wishlist/components/wishlist-header';
 import { WatchlistPage } from '@/features/wishlist/screens/wishlist-screen';
 import { innerPageForLanding } from '@/lib/tab-pager';
 import { WATCHLIST_PAGE_TABS, type WatchlistPageTab } from '@/lib/watchlist-tab';
 
-const SCAN_TO_TABS_GAP = 24;
 
 const TABS: readonly PageTab<WatchlistPageTab>[] = [
   { value: 'watchlist', label: 'Watchlist' },
@@ -95,8 +92,7 @@ export function WatchlistTabScreen({
   );
 
   const isPageActive = activePage === 'portfolio';
-  // 24 from the SCAN pill down to the WATCHLIST | MARKET ANALYTICS rail (owner, 2026-11-28).
-  const headerHeight = insets.top + WISHLIST_HEADER_BAR_HEIGHT + SCAN_TO_TABS_GAP;
+  const headerHeight = insets.top + spacing.xs;
 
   const renderPage = (tab: WatchlistPageTab, page: CollapsiblePageProps) => {
     if (!visitedTabs.has(tab)) {
@@ -134,10 +130,9 @@ export function WatchlistTabScreen({
         contentInsetTop={Platform.OS === 'ios' ? insets.top : 0}
         disabled={isWatchlistEditing}
         header={(
-          <View style={{ backgroundColor: theme.colors.gray0, height: headerHeight }}>
-            {/* Static title over both pages, like the standalone Watchlist bar. */}
-            <WishlistHeader leading={<ScanPill frostTone="onLight" testID={`${testID}-scan`} />} showTitle={false} testID={`${testID}-header`} />
-          </View>
+          // No toolbar (the SCAN pill was removed, owner 2026-11-30): just the
+          // safe area plus a little air above the WATCHLIST | MARKET ANALYTICS rail.
+          <View style={{ backgroundColor: theme.colors.gray0, height: headerHeight }} testID={`${testID}-header`} />
         )}
         onChange={selectTab}
         order={WATCHLIST_PAGE_TABS}

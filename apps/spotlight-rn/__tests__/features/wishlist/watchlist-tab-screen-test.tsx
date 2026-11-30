@@ -69,9 +69,9 @@ describe('WatchlistTabScreen', () => {
     expect(screen.getByTestId('watchlist-tab-market-placeholder')).toBeTruthy();
   });
 
-  it('puts the SCAN pill top-left with no WATCHLIST title, 24 above the rail (owner, 2026-11-28)', () => {
+  it('has no SCAN pill or title bar above the rail (owner, 2026-11-30)', () => {
     renderScreen(<WatchlistTabScreen />);
-    expect(within(screen.getByTestId('watchlist-tab-header-leading-slot')).getByTestId('watchlist-tab-scan')).toBeTruthy();
+    expect(screen.queryByTestId('watchlist-tab-scan')).toBeNull();
     expect(screen.queryByTestId('wishlist-header-title')).toBeNull();
   });
 

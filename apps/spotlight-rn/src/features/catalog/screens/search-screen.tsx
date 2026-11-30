@@ -40,7 +40,6 @@ import {
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
-import { ScanPill } from '@/components/scan-pill';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { AppliedFilterChips } from '@/features/catalog/components/applied-filter-chips';
@@ -431,11 +430,10 @@ export function SearchScreen({
   const renderHeader = () => (
     <View style={{ paddingTop: insets.top }}>
       {fieldActive ? null : (
-        // Figma 6769:10724: SCAN top-left, the filter button top-right.
+        // The filter button top-right (the SCAN pill was removed, owner 2026-11-30).
         <View style={styles.toolbarRow}>
-          <ScanPill frostTone="onLight" testID={`${testID}-scan`} />
           <View>
-            {/* Figma 6769:7849: the 44pt glass circle, like the SCAN pill beside it. */}
+            {/* Figma 6769:7849: the 44pt glass circle. */}
             <GlassNavBubble
               accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
               material="frost"
@@ -509,6 +507,8 @@ export function SearchScreen({
           value={text}
         />
       </View>
+      {/* 8 under the field so scrolled content never butts against it (owner, 2026-11-30). */}
+      {phase === 'results' ? null : <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} />}
       {phase === 'results' ? (
         <>
           {filterChips.length > 0 ? (
@@ -1170,10 +1170,13 @@ const styles = StyleSheet.create({
     gap: spacing.xxs,
     paddingHorizontal: layout.pageGutter,
   },
+  fieldBottomGap: {
+    height: spacing.xxs,
+  },
   toolbarRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     // Figma 6769:10710: the field sits 24 under the SCAN / filter row.
     paddingBottom: spacing.lg,
     paddingHorizontal: layout.pageGutter,
