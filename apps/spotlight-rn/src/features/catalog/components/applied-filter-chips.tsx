@@ -6,6 +6,8 @@ import { Text, borderWidths, layout, radii, spacing, useSpotlightTheme } from '@
 import type { AppliedFilterChip } from '@/features/catalog/search-filters';
 
 const X_SIZE = 16;
+/** Search's outlined pill (applied filters, recent and trending searches): 10 / 6 from the edge, stroke inside. */
+export const SEARCH_CHIP_PADDING = { horizontal: 10, vertical: 6 } as const;
 
 type AppliedFilterChipsProps = {
   chips: readonly AppliedFilterChip[];
@@ -52,7 +54,6 @@ export function AppliedFilterChips({ chips, onRemove, testID }: AppliedFilterChi
 }
 
 const styles = StyleSheet.create({
-  // The stroke sits inside the 12/8 padding, as Figma draws it.
   chip: {
     alignItems: 'center',
     borderCurve: 'continuous',
@@ -60,8 +61,8 @@ const styles = StyleSheet.create({
     borderWidth: borderWidths.containerRule,
     flexDirection: 'row',
     gap: spacing.xxs,
-    paddingHorizontal: spacing.xs - borderWidths.containerRule,
-    paddingVertical: spacing.xxs - borderWidths.containerRule,
+    paddingHorizontal: SEARCH_CHIP_PADDING.horizontal - borderWidths.containerRule,
+    paddingVertical: SEARCH_CHIP_PADDING.vertical - borderWidths.containerRule,
   },
   row: {
     gap: spacing.xxs,

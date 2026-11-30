@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 
 import { StyleSheet } from 'react-native';
 import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from '@spotlight/api-client';
@@ -6,7 +6,7 @@ import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
 import { DEFAULT_SEARCH_FILTERS, resetSessionSearchFilters, setSessionSearchFilters } from '@/features/catalog/search-filters';
 import { SearchSurface } from '@/features/catalog/search-surface';
-import { resetSavedEventsForTests } from '@/features/events/saved-events-store';
+import { resetSavedEventsForTests, toggleSavedEvent } from '@/features/events/saved-events-store';
 import { searchUsers } from '@/features/profile/profile-service';
 import * as authProvider from '@/providers/auth-provider';
 
@@ -157,9 +157,19 @@ describe('Search', () => {
 
     await submit('gengar');
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    // Figma 6771:12533: the underline tab rail in this order, no FOR YOU.
+    const tabOrder = within(screen.getByTestId('search-tabs'))
+      .getAllByTestId(/^search-tabs-tab-[a-z]+$/)
+      .map((node) => node.props.testID);
+    expect(tabOrder).toEqual(['search-tabs-tab-cards', 'search-tabs-tab-sealed', 'search-tabs-tab-people', 'search-tabs-tab-events']);
     for (const label of ['CARDS', 'SEALED', 'COLLECTORS', 'EVENTS']) {
       expect(screen.getByText(label)).toBeTruthy();
     }
+    expect(screen.queryByText('FOR YOU')).toBeNull();
+    expect(screen.getByTestId('search-tabs-rail')).toBeTruthy();
+    expect(screen.getByTestId('search-tabs-tab-cards').props.accessibilityState).toMatchObject({ selected: true });
+    expect(StyleSheet.flatten(screen.getByTestId('search-tabs-tab-cards-underline').props.style).backgroundColor).not.toBe('transparent');
+    expect(StyleSheet.flatten(screen.getByTestId('search-tabs-tab-sealed-underline').props.style).backgroundColor).toBe('transparent');
     await waitFor(() =>
       expect(searchPage).toHaveBeenCalledWith('gengar', expect.any(Number), 0, expect.objectContaining({ game: 'all' })),
     );
@@ -273,6 +283,12 @@ describe('Search', () => {
     }
     expect(screen.getByText('PRICE: LOW TO HIGH')).toBeTruthy();
     expect(screen.getByText('GRADED · PSA 10')).toBeTruthy();
+    // Figma 6813:15735: 10 / 6 from the edge with the 1pt stroke inside.
+    expect(StyleSheet.flatten(screen.getByTestId('search-applied-filters-sort').props.style)).toMatchObject({
+      borderWidth: 1,
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+    });
     expect(screen.getByLabelText('Filters, 4 on')).toBeTruthy();
     expect(screen.getByTestId('search-filter-badge')).toBeTruthy();
 
@@ -379,6 +395,30 @@ describe('Search', () => {
     fireEvent.press(screen.getByTestId('search-back'));
     expect(await screen.findByText('UPCOMING SHOWS')).toBeTruthy();
     expect(screen.getByTestId('search-field').props.value).toBe('');
+  });
+
+  // Figma 6813:16128 / 6813:16068: recent and trending are the same white outlined
+  // pill (10 / 6 from the edge, Regular 12); suggestions are Caption 13, 16 apart;
+  // FOCUSED spaces its lists 40 apart, TYPING 24.
+  it('focused / typing metrics follow the frames', async () => {
+    mockCatalog();
+    act(() => addRecentSearch('anonymous', 'gengar psa 10'));
+    renderWithProviders(<SearchSurface mode="tab" />);
+    const field = await screen.findByTestId('search-field');
+    fireEvent(field, 'focus');
+
+    const trending = await screen.findByTestId('search-trending-umbreon');
+    for (const chip of [screen.getByTestId('search-recent-gengar psa 10'), trending]) {
+      const style = StyleSheet.flatten(chip.props.style);
+      expect(style).toMatchObject({ backgroundColor: '#FFFFFF', borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5 });
+    }
+    expect(StyleSheet.flatten(within(trending).getByText('umbreon').props.style).fontSize).toBe(12);
+    expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle).gap).toBe(40);
+
+    fireEvent.changeText(field, 'gen');
+    const suggestion = await screen.findByTestId('search-suggestion-gengar psa 10');
+    expect(StyleSheet.flatten(within(suggestion).getByText('gengar psa 10').props.style).fontSize).toBe(13);
+    expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle).gap).toBe(24);
   });
 
   it('SEALED searches sealed product for the query; COLLECTORS searches people; EVENTS matches shows', async () => {
@@ -505,6 +545,8 @@ describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
 
   const shownIds = () =>
     ['future-show', 'other-show', 'past-show'].filter((id) => screen.queryByTestId(`event-card-${id}`) != null);
+  // Rows have no heart (Figma 6813:14257): a show is saved from its detail page, i.e. the shared store.
+  const saveShow = (id: string) => act(() => toggleSavedEvent('anonymous', id));
 
   async function openEvents() {
     mockCatalog();
@@ -545,15 +587,15 @@ describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
     expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
   });
 
-  it('SAVED keeps saved shows; empty until a heart is tapped', async () => {
+  it('SAVED keeps saved shows; empty until one is saved', async () => {
     await openEvents();
     fireEvent.press(screen.getByTestId('search-events-filter-saved'));
     expect(shownIds()).toEqual([]);
     expect(screen.getByTestId('search-events-saved-empty')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    fireEvent.press(screen.getByTestId('event-card-other-show-save'));
-    fireEvent.press(screen.getByTestId('event-card-past-show-save'));
+    saveShow('other-show');
+    saveShow('past-show');
     fireEvent.press(screen.getByTestId('search-events-filter-saved'));
     expect(shownIds()).toEqual(['other-show', 'past-show']);
 
@@ -563,16 +605,16 @@ describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
 
   it('both on = saved past shows, with its own empty state', async () => {
     await openEvents();
-    fireEvent.press(screen.getByTestId('event-card-future-show-save'));
+    saveShow('future-show');
     fireEvent.press(screen.getByTestId('search-events-filter-saved'));
     fireEvent.press(screen.getByTestId('search-events-filter-past'));
     expect(shownIds()).toEqual([]);
     expect(screen.getByTestId('search-events-saved-past-empty')).toBeTruthy();
 
-    // SAVED off, PAST on: heart the past show, then SAVED back on.
+    // SAVED off, PAST on: save the past show, then SAVED back on.
     fireEvent.press(screen.getByTestId('search-events-filter-saved'));
     expect(shownIds()).toEqual(['past-show']);
-    fireEvent.press(screen.getByTestId('event-card-past-show-save'));
+    saveShow('past-show');
     fireEvent.press(screen.getByTestId('search-events-filter-saved'));
     expect(shownIds()).toEqual(['past-show']);
   });
@@ -585,11 +627,58 @@ describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
     expect(screen.getByTestId('search-events-past-empty')).toBeTruthy();
   });
 
-  it('guests get no chips', async () => {
+  it('chips run LOCATION, DATE, SAVED, PAST EVENTS as white gray-200 chips; rows have no heart', async () => {
+    await openEvents();
+    const chips = within(screen.getByTestId('search-events-filters'))
+      .getAllByTestId(/^search-events-filter-[a-z]+$/)
+      .map((node) => node.props.testID);
+    expect(chips).toEqual([
+      'search-events-filter-location',
+      'search-events-filter-date',
+      'search-events-filter-saved',
+      'search-events-filter-past',
+    ]);
+    const chip = StyleSheet.flatten(screen.getByTestId('search-events-filter-saved').props.style);
+    expect(chip).toMatchObject({ backgroundColor: '#FFFFFF', borderColor: '#E8E8E8', borderRadius: 8 });
+    expect(screen.getByText('LOCATION')).toBeTruthy();
+    expect(screen.getByText('DATE')).toBeTruthy();
+    expect(screen.queryByTestId('event-card-future-show-save')).toBeNull();
+  });
+
+  it('LOCATION and DATE narrow the matches, like the Events page', async () => {
+    mockCatalog();
+    const TEXAS = makeEvent({ id: 'texas-show', shortTitle: 'Spotlight Reno Texas', city: 'Austin, TX', startDate: '2099-05-01', endDate: '2099-05-02' });
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({
+      items: [SHOW, OTHER_SHOW, PAST_SHOW, TEXAS],
+    });
+    renderWithProviders(<SearchSurface initialQuery="reno" initialTab="events" mode="tab" />);
+    await screen.findByTestId('event-card-texas-show', {}, WAIT);
+    const ids = () => screen.getAllByTestId(/^event-card-[a-z]+-show$/).map((node) => node.props.testID);
+
+    // Default location is all: no device location.
+    expect(screen.getByLabelText('Location, Location')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('search-events-filter-location'));
+    expect(screen.getByTestId('search-events-location-sheet-option-all')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('search-events-location-sheet-option-TX'));
+    expect(ids()).toEqual(['event-card-texas-show']);
+    expect(screen.getByTestId('search-events-filter-location').props.accessibilityState).toMatchObject({ selected: true });
+
+    fireEvent.press(screen.getByTestId('search-events-filter-location'));
+    fireEvent.press(screen.getByTestId('search-events-location-sheet-option-NV'));
+    expect(ids()).toEqual(['event-card-future-show', 'event-card-other-show', 'event-card-past-show']);
+
+    fireEvent.press(screen.getByTestId('search-events-filter-date'));
+    fireEvent.press(screen.getByTestId('search-events-date-sheet-option-2099-09-01'));
+    expect(ids()).toEqual(['event-card-other-show']);
+    expect(screen.getByTestId('search-events-filter-date').props.accessibilityState).toMatchObject({ selected: true });
+  });
+
+  it('guests get LOCATION and DATE only', async () => {
     const realUseAuth = authProvider.useAuth;
     jest.spyOn(authProvider, 'useAuth').mockImplementation(() => ({ ...realUseAuth(), currentUser: null, isGuest: true }));
     await openEvents();
-    expect(screen.queryByTestId('search-events-filters')).toBeNull();
+    expect(screen.getByTestId('search-events-filter-location')).toBeTruthy();
+    expect(screen.getByTestId('search-events-filter-date')).toBeTruthy();
     expect(screen.queryByTestId('search-events-filter-saved')).toBeNull();
     expect(screen.queryByTestId('search-events-filter-past')).toBeNull();
     expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);

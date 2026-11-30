@@ -69,6 +69,8 @@ export const colors = {
   gray700: '#4A4A4A',
   gray800: '#2E2E2E',
   gray900: '#1A1A1A',
+  // The light tab bar's selected-tab pill (Figma 6711:2913 "Selection").
+  tabBarSelection: '#EDEDED',
   yellow50: '#FFFBF0',
   // Color/yellow/400 from Figma — the scan-tray swipe rail's "Collection"
   // action chip fill (Figma 1768:4057).
@@ -290,11 +292,19 @@ export const layout = {
   // (Reddit-style) so the pill hugs the bottom of the screen.
   bottomNavBottomInset: 6,
   bottomNavIconSize: 52,
-  // Solid JS tab bar drawn on the Scanner (Figma 6145:5694): row height and
+  // The JS tab bar (Figma 6711:2913 light, 6813:14890 on Scan): row height and
   // the minimum bottom padding, replaced by the home-indicator inset if taller.
   tabBarRowHeight: 54,
   tabBarMinBottomPadding: 25,
   tabBarIconSlotHeight: 28,
+  // Padding above the row: 16 on the light (glass) bar, 8 on Scan's dark bar.
+  tabBarLightTopPadding: 16,
+  tabBarScanTopPadding: 8,
+  tabBarSidePadding: 25,
+  // Adjacent tab cells overlap by this much (Figma `mr-[-8px]`).
+  tabBarCellOverlap: 8,
+  // The light bar's glass capsule sits this far outside the row on every side.
+  tabBarGlassOutset: 4,
   chartCardRadius: 24,
   inventoryTileRadius: 18,
   // Card-art corner radius on grid tiles (Figma 2609:7016 / 2609:6977): raw
@@ -314,6 +324,14 @@ export const layout = {
   recentSaleHeight: 96,
   recentSaleImageWidth: 72,
   recentSaleImageHeight: 96,
+  // Ekalight Pro paywall: the gray glyph circle at the top, the small check
+  // circle on each benefit line, and the icon circle in the full feature list.
+  paywallGlyphBadgeSize: 56,
+  paywallGlyphSize: 28,
+  paywallCheckBadgeSize: 22,
+  paywallCheckIconSize: 14,
+  paywallFeatureIconBadgeSize: 36,
+  paywallFeatureIconSize: 18,
 } as const;
 
 export const shadows = {
@@ -332,6 +350,18 @@ export const shadows = {
   glassPill: {
     shadowColor: '#000000',
     shadowOpacity: 0.15,
+    shadowRadius: 20,
+    shadowOffset: {
+      width: 0,
+      height: 8,
+    },
+    elevation: 6,
+  } satisfies ViewStyle,
+  // The tab bar's glass capsule (Figma 6711:2913 BG: drop shadow 0/8, blur 40
+  // @ 12%). Blur 40 -> shadowRadius 20, as above.
+  tabBarCapsule: {
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
     shadowRadius: 20,
     shadowOffset: {
       width: 0,
@@ -677,13 +707,13 @@ export const textStyles = {
     fontSize: 11,
     color: colors.textPrimary,
   } satisfies TextStyle,
-  // JS-drawn bottom tab label (scanner's solid tab bar, Figma 6145:5694):
-  // SemiBold 9/12, -0.1 tracking, capitals in the string. Color per state.
+  // JS-drawn bottom tab label (Figma 6711:2913): SemiBold 9/12, no tracking,
+  // capitals in the string. Color per state.
   tabLabel: {
     fontFamily: fontFamilies.bodySemiBold,
     fontSize: 9,
     lineHeight: 12,
-    letterSpacing: -0.1,
+    letterSpacing: 0,
     textAlign: 'center',
   } satisfies TextStyle,
   // --- legacy aliases: same metrics as a library role; re-role call sites, then delete ---

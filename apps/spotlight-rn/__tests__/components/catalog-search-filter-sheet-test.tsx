@@ -1,4 +1,5 @@
 import { fireEvent, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import type { CardGame } from '@spotlight/api-client';
 
@@ -83,8 +84,10 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.queryByTestId(`${ID}-conditions`)).toBeNull();
     press('condition-ungraded');
     for (const label of ['SELECT ALL', 'NEAR MINT', 'LIGHTLY PLAYED', 'MODERATELY PLAYED', 'HEAVILY PLAYED', 'DAMAGED']) {
-      expect(screen.getByText(label)).toBeTruthy();
+      // Figma 6808:13146: checklist labels are Caption 13, 18 under the segmented control.
+      expect(StyleSheet.flatten(screen.getByText(label).props.style).fontSize).toBe(13);
     }
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-conditions`).props.style).marginTop).toBe(10);
     press('condition-NM');
     press('condition-LP');
     expect(isChecked(`${ID}-condition-NM`)).toBe(true);

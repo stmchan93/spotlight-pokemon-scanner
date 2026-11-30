@@ -156,12 +156,16 @@ export type InventoryCardTileProps = {
    */
   onOpenListing?: () => void;
   /**
-   * Copy roles. `collection` is the Figma Collection card (5938:17307): name
-   * Title-small 17, set / variant lines Caption 13, and the condition or grade
-   * line in capitals ("NEAR MINT", "PSA 10"). Default keeps headline 16 / Label 14
-   * for the catalog results grid.
+   * Copy roles. All but `default` put the condition or grade line in capitals
+   * ("NEAR MINT", "PSA 10"), 4 between detail lines and 12 above the price.
+   * - `collection`: Home collection grid + Search results (Figma 6876:5039 /
+   *   6813:13617) — name Bold 15, number · set Caption 13, grade Overline 12,
+   *   price 14.
+   * - `collectionLarge`: the bigger copy on Search's COLLECTORS holdings
+   *   (Figma 6813:13905) — name Title-small 17, Caption 13 lines, price Bold 15.
+   * - `default`: headline 16 / Label 14 (design catalog, legacy grids).
    */
-  textPreset?: 'default' | 'collection';
+  textPreset?: 'default' | 'collection' | 'collectionLarge';
   testID?: string;
 };
 
@@ -245,9 +249,14 @@ export function InventoryCardTile({
   testID,
 }: InventoryCardTileProps) {
   const theme = useSpotlightTheme();
-  const collectionCopy = textPreset === 'collection';
-  const nameVariant = collectionCopy ? 'titleSmall' : 'headline';
+  const collectionCopy = textPreset === 'collection' || textPreset === 'collectionLarge';
+  const compactCopy = textPreset === 'collection';
+  const nameVariant = compactCopy ? 'feedRowTitle' : collectionCopy ? 'titleSmall' : 'headline';
   const metaVariant = collectionCopy ? 'caption' : 'label';
+  const qualityVariant = compactCopy ? 'overline' : metaVariant;
+  // Figma draws the compact price Bold 14; there is no Bold 14 role, so the
+  // SemiBold 14 one keeps the size (and the name above stays the bolder line).
+  const priceVariant = compactCopy ? 'titleXsmall' : 'feedRowTitle';
 
   // Art radius is per-kind (Figma 2609:7016 / 2609:6977): raw scans get a
   // subtle rounding, slab photos stay square (the PSA case in the photo has
@@ -453,7 +462,8 @@ export function InventoryCardTile({
               <AppText
                 color="gray600"
                 numberOfLines={1}
-                variant={metaVariant}
+                testID={testID ? `${testID}-quality` : undefined}
+                variant={qualityVariant}
               >
                 {/* Condition/grade labels are always caps ("NEAR MINT", "PSA 10").
                     On the string, not `textTransform`: a one-line Text is
@@ -469,7 +479,8 @@ export function InventoryCardTile({
                 color="textPrimary"
                 numberOfLines={1}
                 style={styles.price}
-                variant="feedRowTitle"
+                testID={testID ? `${testID}-price` : undefined}
+                variant={priceVariant}
               >
                 {priceLabel ?? '—'}
               </AppText>

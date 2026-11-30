@@ -1,10 +1,25 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet, Text } from 'react-native';
 
-import { AppTabBar, getAppTabBarHeight, TAB_BAR_LABELS } from '@/components/tab-pager/app-tab-bar';
+import { colors, shadows } from '@spotlight/design-system';
+
+import {
+  AppTabBar,
+  getAppTabBarHeight,
+  getTabBarGeometry,
+  TAB_BAR_LABELS,
+  TAB_BAR_ROW_WIDTH,
+  valueAtPosition,
+} from '@/components/tab-pager/app-tab-bar';
 
 let mockAvatarURL: string | null = null;
 let mockRaster: unknown = null;
+let mockLiquidGlass = false;
+
+jest.mock('@spotlight/design-system', () => ({
+  ...jest.requireActual('@spotlight/design-system'),
+  isLiquidGlassAvailable: () => mockLiquidGlass,
+}));
 
 jest.mock('@/providers/auth-provider', () => ({
   useAuth: () => ({ currentUser: mockAvatarURL ? { avatarURL: mockAvatarURL } : null }),
@@ -26,6 +41,7 @@ describe('AppTabBar', () => {
   beforeEach(() => {
     mockAvatarURL = null;
     mockRaster = null;
+    mockLiquidGlass = false;
   });
 
   it('labels the five tabs in bar order, in capitals (Figma 6775:16938)', () => {
@@ -145,12 +161,118 @@ describe('AppTabBar', () => {
     expect(after).not.toBe(before);
   });
 
-  it('keeps the scanner bar geometry: 8 + 54 row + max(25, home indicator)', () => {
-    expect(getAppTabBarHeight(0)).toBe(8 + 54 + 25);
-    expect(getAppTabBarHeight(34)).toBe(8 + 54 + 34);
+  it('is 16 + 54 + max(25, inset) on light pages and 8 + 54 + max(25, inset) on Scan', () => {
+    // Figma 6711:2913 (light, 95 tall) and 6813:14890 (Scan, 87 tall).
+    expect(getAppTabBarHeight(0, 'light')).toBe(16 + 54 + 25);
+    expect(getAppTabBarHeight(34, 'light')).toBe(16 + 54 + 34);
+    expect(getAppTabBarHeight(0, 'scan')).toBe(8 + 54 + 25);
+    expect(getAppTabBarHeight(34, 'scan')).toBe(8 + 54 + 34);
+  });
+
+  it('draws each look at its own height, anchored over the same bottom padding', () => {
+    renderBar(0);
+    const light = StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style);
+    expect(light).toMatchObject({ height: 104, paddingBottom: 34 });
+    screen.unmount();
+
+    renderBar(2);
+    const scan = StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style);
+    expect(scan).toMatchObject({ height: 96, paddingBottom: 34 });
+  });
+
+  it('lays the row out with Figma cell widths, overlapping by 8, centered at 349', () => {
+    expect(TAB_BAR_ROW_WIDTH).toBe(349);
+    expect(getTabBarGeometry(393)).toEqual({
+      cellWidths: [68, 77, 66, 91, 75],
+      overlap: 8,
+      // Selection = the cell grown by 2 either side (Figma inset 0/-2).
+      pillLefts: [0, 60, 129, 187, 270],
+      pillWidths: [72, 81, 70, 95, 79],
+      rowWidth: 349,
+    });
+
     renderBar();
-    expect(screen.getByTestId('app-tab-bar').props.style).toEqual(
-      expect.arrayContaining([expect.objectContaining({ height: 96 })]),
-    );
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-row').props.style)).toMatchObject({
+      height: 54,
+      paddingHorizontal: 2,
+      width: 349,
+    });
+    const cell = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-${tab}`).props.style);
+    expect(cell('index')).toMatchObject({ marginRight: -8, width: 68 });
+    expect(cell('search')).toMatchObject({ marginRight: -8, width: 77 });
+    expect(cell('scan')).toMatchObject({ marginRight: -8, width: 66 });
+    expect(cell('wishlist')).toMatchObject({ marginRight: -8, width: 91 });
+    expect(cell('social')).toMatchObject({ marginRight: 0, width: 75 });
+  });
+
+  it('scales the whole row down on a window narrower than the row + glass', () => {
+    const narrow = getTabBarGeometry(320);
+    expect(narrow.rowWidth).toBeCloseTo(312);
+    expect(narrow.pillLefts[4]! + narrow.pillWidths[4]!).toBeCloseTo(narrow.rowWidth);
+  });
+
+  it.each([
+    [0, 0, 72],
+    [1, 60, 81],
+    [2, 129, 70],
+    [3, 187, 95],
+    [4, 270, 79],
+  ])('puts the selection pill over page %i at x %i, %ipt wide', (page, left, width) => {
+    renderBar(page);
+    const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);
+    expect(pill.width).toBe(width);
+    expect(pill.transform).toEqual([{ translateX: left }]);
+    expect(pill).toMatchObject({ borderRadius: 999, bottom: 0, top: 0 });
+  });
+
+  it('slides the pill between uneven cells in step with the drag, clamped at the ends', () => {
+    const { pillLefts, pillWidths } = getTabBarGeometry(393);
+    // Halfway from SCAN to WATCHLIST.
+    expect(valueAtPosition(2.5, pillLefts)).toBe((129 + 187) / 2);
+    expect(valueAtPosition(2.5, pillWidths)).toBe((70 + 95) / 2);
+    // Overscroll past either end holds the end cell.
+    expect(valueAtPosition(-0.4, pillLefts)).toBe(0);
+    expect(valueAtPosition(4.3, pillWidths)).toBe(79);
+  });
+
+  it('fills the light selection pill with #EDEDED', () => {
+    expect(colors.tabBarSelection).toBe('#EDEDED');
+  });
+
+  it('sizes icons per Figma: home and eye 24, search 20', () => {
+    renderBar();
+    const box = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-icon-${tab}`).props.style);
+    expect(box('index')).toMatchObject({ height: 24, width: 24 });
+    expect(box('wishlist')).toMatchObject({ height: 24, width: 24 });
+    expect(box('search')).toMatchObject({ height: 20, width: 20 });
+    mockAvatarURL = 'https://example.com/me.jpg';
+    screen.unmount();
+    renderBar();
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-avatar').props.style)).toMatchObject({ height: 20, width: 20 });
+  });
+
+  it('sets labels SemiBold 9/12 with no tracking', () => {
+    renderBar();
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-label-index').props.style)).toMatchObject({
+      fontSize: 9,
+      letterSpacing: 0,
+      lineHeight: 12,
+    });
+  });
+
+  it('draws the iOS 26 glass capsule 4pt outside the row with the 0/8 blur-40 12% lift', () => {
+    mockLiquidGlass = true;
+    renderBar(0);
+    const capsule = StyleSheet.flatten(screen.getByTestId('app-tab-bar-glass-lift').props.style);
+    expect(capsule).toMatchObject({
+      bottom: 34 - 4,
+      height: 54 + 8,
+      marginLeft: -(349 / 2 + 4),
+      shadowOffset: { height: 8, width: 0 },
+      shadowRadius: 20,
+      width: 349 + 8,
+    });
+    expect(capsule.shadowOpacity).toBeCloseTo(shadows.tabBarCapsule.shadowOpacity);
+    expect(shadows.tabBarCapsule.shadowOpacity).toBe(0.12);
   });
 });

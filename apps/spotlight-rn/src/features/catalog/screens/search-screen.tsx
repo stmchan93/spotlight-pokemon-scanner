@@ -25,7 +25,7 @@ import {
   GlassNavBubble,
   InlineLoader,
   InventoryCardTile,
-  PillButton,
+  PageTabs,
   SearchField,
   StateCard,
   Text,
@@ -34,6 +34,7 @@ import {
   glassNavBubbleGlyphSize,
   glassNavBubbleGlyphStrokeWidth,
   layout,
+  radii,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -42,7 +43,7 @@ import { ChromeBackButton } from '@/components/chrome-back-button';
 import { ScanPill } from '@/components/scan-pill';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
-import { AppliedFilterChips } from '@/features/catalog/components/applied-filter-chips';
+import { AppliedFilterChips, SEARCH_CHIP_PADDING } from '@/features/catalog/components/applied-filter-chips';
 import { AskEkalightRow } from '@/features/catalog/components/ask-ekalight-row';
 import { CatalogResultsGrid, resultsSpanMultipleGames } from '@/features/catalog/components/catalog-results-grid';
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
@@ -71,7 +72,9 @@ import {
 } from '@/features/catalog/search-filters';
 import { resultsCountLabel, singlesSourceSets } from '@/features/catalog/search-landing';
 import { sortNewestFirst } from '@/features/catalog/set-progress';
+import { EventFilterChips } from '@/features/events/components/event-filter-chips';
 import { EventListCard } from '@/features/events/components/event-list-card';
+import { useEventFilters } from '@/features/events/hooks/use-event-filters';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { matchesEventToggles, useEventToggles } from '@/features/events/event-toggles';
 import { useSavedEvents } from '@/features/events/saved-events-store';
@@ -81,14 +84,14 @@ import { PeopleSearchResults } from '@/features/profile/components/people-search
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
 
-/** Figma 6769:10717: the results filter chips. COLLECTORS is the people search. */
+/** Figma 6771:12533: the results tab rail, minus FOR YOU. COLLECTORS is the people search. */
 export type SearchResultsTab = 'cards' | 'sealed' | 'people' | 'events';
-const RESULTS_TABS = [
+const RESULTS_TABS: { label: string; value: SearchResultsTab }[] = [
   { label: 'Cards', value: 'cards' },
+  { label: 'Sealed', value: 'sealed' },
   { label: 'Collectors', value: 'people' },
   { label: 'Events', value: 'events' },
-  { label: 'Sealed', value: 'sealed' },
-] as const;
+];
 
 const PLACEHOLDER = 'Search cards, collectors, and events';
 const LANDING_TILE_COUNT = 4;
@@ -129,7 +132,7 @@ function eventsEmptyState(savedOnly: boolean, pastOnly: boolean, prefix: string,
     return { testID: `${prefix}-saved-past-empty`, title: 'No saved past shows', message: 'None of your saved shows that match have wrapped.' };
   }
   if (savedOnly) {
-    return { testID: `${prefix}-saved-empty`, title: 'No saved shows match', message: 'Tap the heart on a show to save it.' };
+    return { testID: `${prefix}-saved-empty`, title: 'No saved shows match', message: 'Open a show and tap its heart to save it.' };
   }
   if (pastOnly) {
     return { testID: `${prefix}-past-empty`, title: 'No past shows match', message: 'Turn off PAST EVENTS to see upcoming shows.' };
@@ -222,9 +225,10 @@ export function SearchScreen({
 
   const recent = useRecentSearches();
   const trending = useTrendingSearches(gameOrNull);
-  const { savedIds, toggle: toggleSavedEvent } = useSavedEvents();
-  // EVENTS results: the Events page's SAVED / PAST EVENTS chips (hidden for guests).
-  const { isGuest, savedOnly, pastOnly, toggleSaved, togglePast } = useEventToggles();
+  const { savedIds } = useSavedEvents();
+  // EVENTS results: the Events page's chip row. SAVED / PAST EVENTS are hidden for guests.
+  const eventToggles = useEventToggles();
+  const { savedOnly, pastOnly } = eventToggles;
 
   // RESULTS: cards (plain or smart); SEALED, COLLECTORS and EVENTS mount on first visit.
   // The rarity only applies to a submitted query or a browse, so the landing never searches.
@@ -292,6 +296,8 @@ export function SearchScreen({
       ),
     [eventNeedle, matchingEvents, pastOnly, savedIds, savedOnly],
   );
+  // LOCATION / DATE narrow what SAVED / PAST EVENTS leave; locations come from the whole feed.
+  const eventFilters = useEventFilters(shownEvents, events);
   const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: phase === 'landing' });
   const hotCards = (hot.data?.items ?? []).slice(0, LANDING_TILE_COUNT);
   const sealedRail = useSealedRail(scope, phase === 'landing');
@@ -515,27 +521,17 @@ export function SearchScreen({
             </View>
           ) : null}
           <View style={filterChips.length > 0 ? styles.tabsUnderChips : styles.tabsUnderField}>
-            {/* Figma 6769:7839-7842: single-select chips (black = on), 8 apart. */}
-            <ScrollView
-              contentContainerStyle={styles.resultChips}
-              horizontal
-              keyboardShouldPersistTaps="handled"
-              showsHorizontalScrollIndicator={false}
+            {/* Figma 6771:12533: the underline rail, tab boxes touching, like Social. */}
+            <PageTabs
+              align="gutter-flush"
+              onChange={selectTab}
+              scrollable
+              tabs={RESULTS_TABS}
               testID={`${testID}-tabs`}
-            >
-              {RESULTS_TABS.map((item) => (
-                <PillButton
-                  key={item.value}
-                  label={item.label}
-                  labelRole="caption"
-                  onPress={() => selectTab(item.value)}
-                  selected={item.value === tab}
-                  testID={`${testID}-tabs-tab-${item.value}`}
-                  tone="filter"
-                  uppercase
-                />
-              ))}
-            </ScrollView>
+              uppercase
+              value={tab}
+              variant="underline"
+            />
           </View>
         </>
       ) : null}
@@ -551,26 +547,17 @@ export function SearchScreen({
         onPress={() => commit(item)}
         style={({ pressed }) => [
           styles.chip,
-          kind === 'recent'
-            ? { borderColor: theme.colors.gray200, borderWidth: 1 }
-            : { backgroundColor: theme.colors.gray100 },
-          { opacity: pressed ? 0.7 : 1 },
+          { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray200, opacity: pressed ? 0.7 : 1 },
         ]}
         testID={`${testID}-${kind}-${item}`}
       >
         {kind === 'trending' ? <GraphUp color={theme.colors.gray900} height={CHIP_GLYPH} strokeWidth={1.5} width={CHIP_GLYPH} /> : null}
-        <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{item}</Text>
+        <Text style={[theme.typography.overline, { color: theme.colors.gray900 }]}>{item}</Text>
       </Pressable>
     ));
 
   const renderEventCard = (event: SpotlightEvent, variant: 'list' | 'rail' = 'list') => (
-    <EventListCard
-      event={event}
-      variant={variant}
-      onPress={() => onOpenEvent(event)}
-      onToggleSaved={isGuest ? undefined : () => toggleSavedEvent(event.id)}
-      saved={savedIds.has(event.id)}
-    />
+    <EventListCard event={event} onPress={() => onOpenEvent(event)} variant={variant} />
   );
 
   // RECENT SEARCHES + TRENDING SEARCHES: the top of the landing, and all of FOCUSED / TYPING.
@@ -579,9 +566,9 @@ export function SearchScreen({
       {recent.items.length > 0 ? (
         <View style={styles.section} testID={`${testID}-recent`}>
           <View style={styles.sectionHeader}>
-            <Text style={[theme.typography.bodyStrong, { color: theme.colors.gray900 }]}>RECENT SEARCHES</Text>
+            <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>RECENT SEARCHES</Text>
             <Pressable accessibilityRole="button" hitSlop={8} onPress={recent.clear} testID={`${testID}-recent-clear`}>
-              <Text style={[theme.typography.captionMedium, { color: theme.colors.gray500 }]}>CLEAR</Text>
+              <Text style={[theme.typography.overlineMedium, { color: theme.colors.gray500 }]}>CLEAR</Text>
             </Pressable>
           </View>
           {/* Recent: one scrolling row. Trending: two rows that scroll together. */}
@@ -598,7 +585,7 @@ export function SearchScreen({
       ) : null}
       {trending.length > 0 ? (
         <View style={styles.section} testID={`${testID}-trending`}>
-          <Text style={[theme.typography.bodyStrong, { color: theme.colors.gray900 }]}>TRENDING SEARCHES</Text>
+          <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>TRENDING SEARCHES</Text>
           <ScrollView
             contentContainerStyle={styles.bleedContent}
             horizontal
@@ -651,7 +638,7 @@ export function SearchScreen({
       showsVerticalScrollIndicator={false}
       testID={`${testID}-landing`}
     >
-      {recent.items.length > 0 || trending.length > 0 ? <View style={styles.searchLists}>{renderSearchLists()}</View> : null}
+      {renderSearchLists()}
       {upcoming.length > 0 ? (
         <View style={styles.railSection} testID={`${testID}-shows`}>
           <SearchSectionHeader
@@ -770,7 +757,11 @@ export function SearchScreen({
   // FOCUSED (empty field) and TYPING: suggestion rows for what is typed, then RECENT and TRENDING.
   const renderFieldActive = () => (
     <ScrollView
-      contentContainerStyle={[styles.fieldActive, { paddingTop: phase === 'typing' ? spacing.sm : spacing.lg }]}
+      contentContainerStyle={[
+        styles.fieldActive,
+        // TYPING packs suggestions, rule and lists 24 apart; FOCUSED spaces RECENT and TRENDING 40 like the landing.
+        phase === 'typing' ? { gap: spacing.lg, paddingTop: spacing.sm } : { gap: spacing.xxxl, paddingTop: spacing.lg },
+      ]}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       style={styles.body}
@@ -788,7 +779,7 @@ export function SearchScreen({
                 style={({ pressed }) => [styles.suggestion, { opacity: pressed ? 0.6 : 1 }]}
                 testID={`${testID}-suggestion-${item.label}`}
               >
-                <Text numberOfLines={1} style={[theme.typography.chatBody, styles.suggestionLabel, { color: theme.colors.gray900 }]}>
+                <Text numberOfLines={1} style={[theme.typography.caption, styles.suggestionLabel, { color: theme.colors.gray900 }]}>
                   {item.label}
                 </Text>
                 <NavArrowRight color={theme.colors.gray900} height={FIELD_GLYPH} strokeWidth={1.25} width={FIELD_GLYPH} />
@@ -937,31 +928,22 @@ export function SearchScreen({
       ) : null}
       {visited.has('events') ? (
         <View style={[styles.body, tab === 'events' ? null : styles.hidden]} testID={`${testID}-events`}>
-          {isGuest ? null : (
-            <View style={styles.eventChips} testID={`${testID}-events-filters`}>
-              <PillButton
-                label="SAVED"
-                labelRole="caption"
-                onPress={toggleSaved}
-                selected={savedOnly}
-                testID={`${testID}-events-filter-saved`}
-                tone="filled"
-              />
-              <PillButton
-                label="PAST EVENTS"
-                labelRole="caption"
-                onPress={togglePast}
-                selected={pastOnly}
-                testID={`${testID}-events-filter-past`}
-                tone="filled"
-              />
-            </View>
-          )}
-          {shownEvents.length > 0 ? (
-            <ScrollView contentContainerStyle={[styles.eventList, { paddingBottom: insets.bottom + 120 }]}>
-              {shownEvents.map((event) => (
-                <View key={event.id}>{renderEventCard(event)}</View>
-              ))}
+          <View style={styles.eventChips}>
+            <EventFilterChips
+              contentContainerStyle={styles.bleedContent}
+              filters={eventFilters}
+              testID={`${testID}-events`}
+              toggles={eventToggles}
+            />
+          </View>
+          {eventFilters.rows.length > 0 ? (
+            <ScrollView contentContainerStyle={[styles.eventListScroll, { paddingBottom: insets.bottom + 120 }]}>
+              {/* Figma 6813:14257: white rows on a full-bleed gray-50 band, 4 apart. */}
+              <View style={[styles.eventList, { backgroundColor: theme.colors.gray50 }]}>
+                {eventFilters.rows.map((event) => (
+                  <View key={event.id}>{renderEventCard(event)}</View>
+                ))}
+              </View>
             </ScrollView>
           ) : (
             <StateCard centered style={styles.stateCard} {...eventsEmptyState(savedOnly, pastOnly, `${testID}-events`, !eventNeedle)} />
@@ -1064,11 +1046,12 @@ const styles = StyleSheet.create({
   chip: {
     alignItems: 'center',
     borderCurve: 'continuous',
-    borderRadius: 999,
+    borderRadius: radii.pill,
+    borderWidth: borderWidths.containerRule,
     flexDirection: 'row',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    gap: spacing.xxxs,
+    paddingHorizontal: SEARCH_CHIP_PADDING.horizontal - borderWidths.containerRule,
+    paddingVertical: SEARCH_CHIP_PADDING.vertical - borderWidths.containerRule,
   },
   chipRow: {
     flexDirection: 'row',
@@ -1077,17 +1060,17 @@ const styles = StyleSheet.create({
   chipRows: {
     gap: spacing.xxs,
   },
-  // SAVED / PAST EVENTS, spaced like the Events page's chip row.
+  // Figma 6813:14257: the chips 12 under the tab rail.
   eventChips: {
-    flexDirection: 'row',
-    gap: spacing.xxs,
-    paddingHorizontal: layout.pageGutter,
-    paddingTop: spacing.md,
+    paddingTop: spacing.xs,
+  },
+  // The list 12 under the chips.
+  eventListScroll: {
+    paddingTop: spacing.xs,
   },
   eventList: {
-    gap: spacing.xs,
-    paddingHorizontal: layout.pageGutter,
-    paddingTop: spacing.sm,
+    gap: spacing.xxxs,
+    paddingVertical: spacing.xxxs,
   },
   eventRail: {
     gap: spacing.xs,
@@ -1127,7 +1110,6 @@ const styles = StyleSheet.create({
     height: borderWidths.containerRule,
   },
   fieldActive: {
-    gap: spacing.lg,
     paddingBottom: spacing.xxxl,
     paddingHorizontal: layout.pageGutter,
   },
@@ -1145,15 +1127,9 @@ const styles = StyleSheet.create({
   tabsUnderChips: {
     marginTop: spacing.lg,
   },
-  // Figma 6769:10712: the chips 8 under the field.
+  // Figma 6813:14257: the tab rail about 12 under the field.
   tabsUnderField: {
-    marginTop: spacing.xxs,
-  },
-  // 8 under the chips, so scrolled results don't butt against them (owner, 2026-11-29).
-  resultChips: {
-    gap: spacing.xxs,
-    paddingBottom: spacing.xxs,
-    paddingHorizontal: layout.pageGutter,
+    marginTop: spacing.xs,
   },
   hidden: {
     display: 'none',
@@ -1179,10 +1155,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     rowGap: spacing.xs,
-  },
-  // RECENT over TRENDING sit 24 apart; the sections below them 40.
-  searchLists: {
-    gap: spacing.lg,
   },
   resultsHeader: {
     gap: spacing.lg,
@@ -1230,6 +1202,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   suggestionList: {
-    gap: spacing.md,
+    gap: spacing.sm,
   },
 });

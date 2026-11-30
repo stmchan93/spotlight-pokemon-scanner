@@ -94,7 +94,9 @@ export const PersonSearchCard = memo(function PersonSearchCard({
                 <Text
                   key={label}
                   numberOfLines={1}
-                  style={[theme.typography.overline, { color: theme.colors.gray600 }]}
+                  // Figma 6813:13905: Regular 11 gray-600.
+                  style={[theme.typography.cardMeta, { color: theme.colors.gray600 }]}
+                  testID={`${testID}-stat-${label.split(' ').pop()?.toLowerCase()}`}
                 >
                   {label}
                 </Text>
@@ -103,7 +105,8 @@ export const PersonSearchCard = memo(function PersonSearchCard({
           </View>
         </View>
         {bio ? (
-          <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]} testID={`${testID}-bio`}>
+          // Figma 6813:13905: Medium 14 gray-700.
+          <Text style={[theme.typography.bodyMedium, { color: theme.colors.gray700 }]} testID={`${testID}-bio`}>
             {bio}
           </Text>
         ) : null}
@@ -146,7 +149,8 @@ export const PersonSearchCard = memo(function PersonSearchCard({
                   setName={entry.setName ?? ''}
                   showFavorite={false}
                   testID={`${testID}-holding-${entry.id}`}
-                  textPreset="collection"
+                  // COLLECTORS holdings keep the larger copy (Figma 6813:13905).
+                  textPreset="collectionLarge"
                   variantName={null}
                 />
               </View>

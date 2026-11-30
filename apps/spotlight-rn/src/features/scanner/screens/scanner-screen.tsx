@@ -1531,7 +1531,7 @@ export function ScannerScreen({
     (`useTabBarBottomInset`).
   */
   const windowBottomInset = initialWindowMetrics?.insets.bottom ?? insets.bottom;
-  const tabBarHeight = reserveTabBarSpace ? getAppTabBarHeight(windowBottomInset) : 0;
+  const tabBarHeight = reserveTabBarSpace ? getAppTabBarHeight(windowBottomInset, 'scan') : 0;
   const scannerContainerHeight = windowHeight - tabBarHeight;
   const trayBottomInset = reserveTabBarSpace ? spacing.lg : windowBottomInset + 14;
   const collapsedTrayReservedHeight = getRawScannerCollapsedTrayReservedHeight({
@@ -5208,7 +5208,7 @@ export function ScannerScreen({
                         style={styles.zoomPillSurface}
                         testID={`scanner-zoom-${factor}x-surface`}
                       >
-                        <Text style={styles.zoomPillLabel}>
+                        <Text style={[styles.zoomPillLabel, styles.zoomPillLabelSelected]}>
                           {`${factor}×`}
                         </Text>
                       </GlassSurface>
@@ -5782,7 +5782,8 @@ const styles = StyleSheet.create({
   },
   controlsColumn: {
     alignItems: 'flex-end',
-    gap: 11,
+    // Figma 6813:14928 "Zoom Controls": 16 between zoom factors and the dropdown.
+    gap: spacing.sm,
     position: 'absolute',
     zIndex: 4,
   },
@@ -5867,7 +5868,7 @@ const styles = StyleSheet.create({
   },
   zoomDock: {
     alignItems: 'flex-end',
-    gap: 11,
+    gap: spacing.sm,
   },
   zoomPill: {
     alignItems: 'center',
@@ -5907,6 +5908,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     // Dark on the white chip.
     color: colors.gray900,
+  },
+  // Figma 6813:14936: the factor on the chip is Medium 12; bare ones stay 13.
+  zoomPillLabelSelected: {
+    fontFamily: textStyles.overlineMedium.fontFamily,
+    fontSize: textStyles.overlineMedium.fontSize,
+    lineHeight: textStyles.overlineMedium.lineHeight,
   },
   // Unselected factor: white over the camera, shadowed so it survives a
   // bright wall behind it.

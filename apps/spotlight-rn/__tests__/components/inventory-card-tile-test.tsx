@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
-import { InventoryCardTile, SpotlightThemeProvider, colors } from '@spotlight/design-system';
+import { InventoryCardTile, SpotlightThemeProvider, colors, textStyles } from '@spotlight/design-system';
 
 import * as mockApiClient from '../mock-api-client';
 
@@ -272,6 +272,57 @@ describe('InventoryCardTile', () => {
     expect(flattened.borderWidth).toBe(0);
     expect(flattened.borderRadius).toBe(0);
     expect(flattened.backgroundColor).toBe('transparent');
+  });
+});
+
+describe('InventoryCardTile text presets', () => {
+  const font = (node: { props: { style?: unknown } }) => {
+    const { fontFamily, fontSize } = StyleSheet.flatten(node.props.style as never) ?? {};
+    return { fontFamily, fontSize };
+  };
+  const role = (style: { fontFamily?: string; fontSize?: number }) => ({
+    fontFamily: style.fontFamily,
+    fontSize: style.fontSize,
+  });
+
+  it("'collection' (Home grid + Search results, Figma 6876:5039): Bold 15 / Caption 13 / Overline 12 / 14 price", () => {
+    renderTile({ textPreset: 'collection' });
+
+    expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.feedRowTitle));
+    expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.overline));
+    // Figma Bold 14 has no role yet; SemiBold 14 keeps the size.
+    expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.titleXsmall));
+    expect(textStyles.overline.fontSize).toBe(12);
+    expect(textStyles.titleXsmall.fontSize).toBe(14);
+    expect(textStyles.feedRowTitle.fontSize).toBe(15);
+  });
+
+  it("'collectionLarge' (COLLECTORS holdings, Figma 6813:13905) keeps 17 / 13 / 13 / Bold 15", () => {
+    renderTile({ textPreset: 'collectionLarge' });
+
+    expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.titleSmall));
+    expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.feedRowTitle));
+  });
+
+  it('spaces details 4 apart and 12 above the price in both collection presets', () => {
+    for (const textPreset of ['collection', 'collectionLarge'] as const) {
+      const { unmount } = renderTile({ textPreset });
+      let details = screen.getByText('Charizard ex').parent;
+      while (details && StyleSheet.flatten(details.props.style)?.gap === undefined) {
+        details = details.parent;
+      }
+      expect(StyleSheet.flatten(details?.props.style)).toMatchObject({ gap: 4 });
+      // Price row: 4 (stack gap) + 8 margin = 12 under the last detail line.
+      let priceRow = screen.getByTestId('tile-price').parent;
+      while (priceRow && StyleSheet.flatten(priceRow.props.style)?.flexDirection !== 'row') {
+        priceRow = priceRow.parent;
+      }
+      expect(StyleSheet.flatten(priceRow?.props.style)).toMatchObject({ marginTop: 8 });
+      unmount();
+    }
   });
 });
 

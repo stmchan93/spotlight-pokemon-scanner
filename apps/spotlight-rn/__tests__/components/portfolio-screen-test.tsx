@@ -2625,6 +2625,89 @@ describe('PortfolioScreen', () => {
     });
   });
 
+  it('MASTERSET rows are full-bleed and read MARKET VALUE; one game shows search but no game chips', async () => {
+    const repository = createTestSpotlightRepository({
+      getSetProgress: async (game: string) => ({
+        game,
+        sets: game === 'pokemon' ? [{ expansionId: 'near', ownedCount: 9 }] : [],
+      }),
+      listExpansions: async (game?: string) => (game === 'pokemon'
+        ? [{
+            id: 'near', name: 'Near Set', series: null, code: null, releaseDate: '2023-01-01',
+            imageUrl: null, cardCount: 10, setValue: 1012.78,
+          }]
+        : []),
+    } as never);
+    renderPortfolioScreen({ repository, requestedProfileTab: 'masterset' });
+
+    const row = await screen.findByTestId('portfolio-masterset-page-set-pokemon:near');
+    const rowStyle = StyleSheet.flatten(row.props.style);
+    expect(rowStyle).toMatchObject({ backgroundColor: colors.gray0, padding: 16 });
+    expect(rowStyle.borderWidth).toBeUndefined();
+    expect(rowStyle.borderRadius).toBeUndefined();
+    expect(screen.getByTestId('portfolio-masterset-page-set-pokemon:near-total-value'))
+      .toHaveTextContent('MARKET VALUE: $1,012.78');
+    expect(screen.getByTestId('portfolio-masterset-page-search')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-games')).toBeNull();
+  });
+
+  it('MASTERSET filters by set name and by game chip (only games with sets)', async () => {
+    const repository = createTestSpotlightRepository({
+      getSetProgress: async (game: string) => ({
+        game,
+        sets: game === 'pokemon'
+          ? [{ expansionId: 'dri', ownedCount: 5 }, { expansionId: 'pfo', ownedCount: 2 }]
+          : game === 'onepiece'
+            ? [{ expansionId: 'op01', ownedCount: 3 }]
+            : [],
+      }),
+      listExpansions: async (game?: string) => (game === 'pokemon'
+        ? [
+            { id: 'dri', name: 'Delta Reign', series: null, code: null, releaseDate: null, imageUrl: null, cardCount: 10 },
+            { id: 'pfo', name: 'Perfect Order', series: null, code: null, releaseDate: null, imageUrl: null, cardCount: 10 },
+          ]
+        : game === 'onepiece'
+          ? [{ id: 'op01', name: 'Romance Dawn', series: null, code: null, releaseDate: null, imageUrl: null, cardCount: 10 }]
+          : []),
+    } as never);
+    renderPortfolioScreen({ repository, requestedProfileTab: 'masterset' });
+
+    await screen.findByTestId('portfolio-masterset-page-set-pokemon:dri');
+    // Chips only for games present, first one picked.
+    const pokemon = screen.getByTestId('portfolio-masterset-page-game-pokemon');
+    const onePiece = screen.getByTestId('portfolio-masterset-page-game-onepiece');
+    expect(screen.queryByTestId('portfolio-masterset-page-game-lorcana')).toBeNull();
+    expect(within(pokemon).getByText('POKEMON')).toBeTruthy();
+    expect(within(onePiece).getByText('ONE PIECE')).toBeTruthy();
+    expect(StyleSheet.flatten(pokemon.props.style)).toMatchObject({ backgroundColor: colors.gray900, minHeight: 32 });
+    expect(StyleSheet.flatten(onePiece.props.style)).toMatchObject({
+      backgroundColor: colors.gray0,
+      borderColor: colors.gray200,
+    });
+    expect(screen.getByTestId('portfolio-masterset-page-set-pokemon:pfo')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-set-onepiece:op01')).toBeNull();
+
+    // Search narrows by set name, case-insensitively.
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('portfolio-masterset-page-search'), 'delta');
+    });
+    expect(screen.getByTestId('portfolio-masterset-page-set-pokemon:dri')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-set-pokemon:pfo')).toBeNull();
+
+    // Switching game keeps the query.
+    await act(async () => {
+      fireEvent.press(onePiece);
+    });
+    expect(screen.queryByTestId('portfolio-masterset-page-set-pokemon:dri')).toBeNull();
+    expect(screen.getByTestId('portfolio-masterset-page-no-match')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('portfolio-masterset-page-search'), '  ROMANCE ');
+    });
+    expect(screen.getByTestId('portfolio-masterset-page-set-onepiece:op01')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-no-match')).toBeNull();
+  });
+
   // Collection FLOATS its bar, unlike Home. The pager already owns a pinned
   // chrome layer (profile block + tab bar, absolutely positioned and translated
   // on scroll); a second in-flow bar inside that layer fought the pinning and

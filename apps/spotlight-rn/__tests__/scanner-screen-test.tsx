@@ -1789,6 +1789,21 @@ describe('ScannerScreen', () => {
     expect(screen.queryByTestId('scanner-zoom-control')).toBeNull();
   });
 
+  it('stacks the zoom factors 16 apart, the chip factor at Medium 12 and bare ones at 13 (Figma 6813:14928)', () => {
+    renderScannerScreen();
+
+    const dock = screen.getByTestId('scanner-zoom-control');
+    expect(StyleSheet.flatten(dock.props.style).gap).toBe(16);
+    // The column holding the dock and the layout dropdown uses the same 16.
+    expect(StyleSheet.flatten(dock.parent!.props.style).gap).toBe(16);
+
+    const labelStyle = (text: string) => StyleSheet.flatten(screen.getByText(text).props.style) as Record<string, unknown>;
+    // Opens at 1.5x: that one sits on the chip.
+    expect(labelStyle('1.5×')).toMatchObject({ fontFamily: textStyles.overlineMedium.fontFamily, fontSize: 12 });
+    expect(labelStyle('2×')).toMatchObject({ fontFamily: textStyles.captionMedium.fontFamily, fontSize: 13 });
+    expect(labelStyle('1×')).toMatchObject({ fontFamily: textStyles.captionMedium.fontFamily, fontSize: 13 });
+  });
+
   it('draws every chrome surface in the scrim when Liquid Glass is unavailable', async () => {
     /*
       All of this chrome renders through `GlassSurface`: real Liquid Glass on

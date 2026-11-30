@@ -1,7 +1,7 @@
 import { BlurView } from 'expo-blur';
 import { ProfileCircle } from 'iconoir-react-native';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Image, Platform, Pressable, StyleSheet, View, type ImageSourcePropType } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, View, useWindowDimensions, type ImageSourcePropType } from 'react-native';
 import Reanimated, {
   interpolateColor,
   useAnimatedStyle,
@@ -18,11 +18,10 @@ import {
   layout,
   radii,
   shadows,
-  spacing,
   textStyles,
 } from '@spotlight/design-system';
 
-import { TAB_ICON_POINTS, useCircularTabAvatar } from '@/components/circular-tab-avatar';
+import { useCircularTabAvatar } from '@/components/circular-tab-avatar';
 import {
   SCAN_PAGE_INDEX,
   TAB_PAGER_ORDER,
@@ -49,10 +48,14 @@ import { useAuth } from '@/providers/auth-provider';
  *   - Android: solid `canvasElevated`, which is exactly what the Material bar
  *     was pinned to (no wallpaper-derived Material You colours).
  *
- * GEOMETRY is the scanner bar's, everywhere: 8pt top padding, the 54pt Figma
- * row (16pt side insets) and `max(25, home indicator)` below. Keeping one
- * geometry means nothing jumps when the dark bar fades in, and
- * `getAppTabBarHeight` is the single number pages inset themselves by.
+ * GEOMETRY (Figma 6711:2913 light, 6813:14890 Scan). Both looks share the
+ * ROW: a centered 349pt row of five uneven cells (68/77/66/91/75, each
+ * overlapping the next by 8) sitting `max(25, home indicator)` above the
+ * bottom edge. They differ only ABOVE the row: 16pt on the light bar, 8pt on
+ * Scan's dark bar. The bar is anchored at the bottom and its height follows the
+ * drag, so only its top edge moves and nothing inside it jumps.
+ * `getAppTabBarHeight(inset, look)` gives each look's height: pages inset by
+ * the light one, the scanner reserves the Scan one.
  */
 
 export const TAB_BAR_LABELS: Record<PagerTab, string> = {
@@ -63,20 +66,86 @@ export const TAB_BAR_LABELS: Record<PagerTab, string> = {
   social: 'SOCIAL',
 };
 
+// Figma 6711:2913: home and eye draw at 24, search / viewfinder / avatar at 20.
 const ICON_SIZE = 24;
-const AVATAR_SIZE = TAB_ICON_POINTS;
+const SMALL_ICON_SIZE = 20;
+const AVATAR_SIZE = SMALL_ICON_SIZE;
 // Figma tab cell: column, gap 1, padding 6/7 vertical — not on the spacing scale.
 const TAB_PADDING_TOP = 6;
 const TAB_PADDING_BOTTOM = 7;
 const TAB_GAP = 1;
-// Labels never grow with the system text size (the cell is a fixed 1/5 of the
-// bar) and may shrink to 80% before ellipsizing.
+// Labels never grow with the system text size (each cell is a fixed width)
+// and may shrink to 80% before ellipsizing.
 const TAB_LABEL_MAX_FONT_SCALE = 1;
 const TAB_LABEL_MIN_FONT_SCALE = 0.8;
-// The iOS 26 glass capsule hugs the item row by this much on every side.
-const GLASS_OUTSET = 4;
-const ROW_SIDE_INSET = spacing.sm;
-const ROW_TOP_INSET = spacing.xxs;
+
+// Figma cell widths (20pt side padding + the label's width).
+const TAB_CELL_WIDTHS: Record<PagerTab, number> = {
+  index: 68,
+  search: 77,
+  scan: 66,
+  wishlist: 91,
+  social: 75,
+};
+// Row padding either side of the cells (Figma "Tab Bar Buttons" px-2).
+const ROW_PADDING_X = 2;
+// The selection pill overhangs its cell by 2 on each side (Figma inset 0/-2).
+const PILL_OVERHANG = 2;
+const CELL_WIDTHS = TAB_PAGER_ORDER.map((tab) => TAB_CELL_WIDTHS[tab]);
+/** The row's natural width: 349 at Figma scale. */
+export const TAB_BAR_ROW_WIDTH = CELL_WIDTHS.reduce((sum, w) => sum + w, 0)
+  - layout.tabBarCellOverlap * (CELL_WIDTHS.length - 1)
+  + ROW_PADDING_X * 2;
+
+export type TabBarGeometry = {
+  /** Width of each cell, in bar order. */
+  cellWidths: number[];
+  /** Left edge of the selection pill per page, in row coordinates. */
+  pillLefts: number[];
+  /** Width of the selection pill per page. */
+  pillWidths: number[];
+  overlap: number;
+  rowWidth: number;
+};
+
+/**
+ * Cell and pill geometry for a window width. Figma's 349pt row fits every
+ * supported iPhone; on a narrower window the whole row scales down so the
+ * glass capsule still clears the screen edges.
+ */
+export function getTabBarGeometry(windowWidth: number): TabBarGeometry {
+  const available = windowWidth - layout.tabBarGlassOutset * 2;
+  const scale = available > 0 ? Math.min(1, available / TAB_BAR_ROW_WIDTH) : 1;
+  const overlap = layout.tabBarCellOverlap * scale;
+  const pad = ROW_PADDING_X * scale;
+  const overhang = PILL_OVERHANG * scale;
+  const cellWidths = CELL_WIDTHS.map((w) => w * scale);
+  const pillLefts: number[] = [];
+  const pillWidths: number[] = [];
+  let x = pad;
+  cellWidths.forEach((w) => {
+    pillLefts.push(x - overhang);
+    pillWidths.push(w + overhang * 2);
+    x += w - overlap;
+  });
+  return { cellWidths, overlap, pillLefts, pillWidths, rowWidth: TAB_BAR_ROW_WIDTH * scale };
+}
+
+/**
+ * Piecewise-linear value at strip position `x` (in pages) through one value per
+ * page, clamped at both ends. Drives the pill's x and width between cells.
+ */
+export function valueAtPosition(x: number, values: readonly number[]): number {
+  'worklet';
+  const last = values.length - 1;
+  const clamped = Math.min(Math.max(x, 0), last);
+  const index = Math.min(Math.floor(clamped), last - 1);
+  if (index < 0) {
+    return values[0] ?? 0;
+  }
+  const t = clamped - index;
+  return values[index]! + (values[index + 1]! - values[index]!) * t;
+}
 
 // Unselected tabs on light pages are full-strength ink: gray600 on the light
 // bar read as disabled ("feels greyed out", user 2026-11-16). The selected tab
@@ -85,12 +154,24 @@ const LIGHT_UNSELECTED = colors.gray900;
 const LIGHT_SELECTED = colors.gray900;
 const DARK_UNSELECTED = colors.gray300;
 const DARK_SELECTED = colors.gray0;
-const LIGHT_PILL = colors.gray100;
+const LIGHT_PILL = colors.tabBarSelection;
 const DARK_PILL = colors.gray800;
 
-/** Total bar height for a given home-indicator / navigation-bar inset. */
-export function getAppTabBarHeight(bottomInset: number): number {
-  return ROW_TOP_INSET + layout.tabBarRowHeight + Math.max(layout.tabBarMinBottomPadding, bottomInset);
+export type TabBarLook = 'light' | 'scan';
+
+/**
+ * Total bar height for a given home-indicator / navigation-bar inset: 16 + 54
+ * + max(25, inset) on light pages, 8 + 54 + max(25, inset) on Scan. Defaults
+ * to Scan's, which is what the scanner reserves; the pager passes 'light' for
+ * the pages it insets.
+ */
+export function getAppTabBarHeight(bottomInset: number, look: TabBarLook): number {
+  const top = look === 'light' ? layout.tabBarLightTopPadding : layout.tabBarScanTopPadding;
+  return top + layout.tabBarRowHeight + tabBarBottomPadding(bottomInset);
+}
+
+function tabBarBottomPadding(bottomInset: number): number {
+  return Math.max(layout.tabBarMinBottomPadding, bottomInset);
 }
 
 /**
@@ -103,21 +184,27 @@ export function useTabBarBottomInset(): number {
   return initialWindowMetrics?.insets.bottom ?? insets.bottom;
 }
 
-const TAB_ICONS: Partial<Record<PagerTab, { outline: ImageSourcePropType; filled: ImageSourcePropType }>> = {
+type TabIcons = { filled: ImageSourcePropType; outline: ImageSourcePropType; size: number };
+
+const TAB_ICONS: Partial<Record<PagerTab, TabIcons>> = {
   index: {
     outline: require('../../../assets/images/tab-icons/home.png'),
     filled: require('../../../assets/images/tab-icons/home-filled.png'),
+    size: ICON_SIZE,
   },
   // Figma 6642:16373: iconoir Search; selected = the same glyph, heavier
   // (`tools/generate_tab_icons.py`).
   search: {
     outline: require('../../../assets/images/tab-icons/search.png'),
     filled: require('../../../assets/images/tab-icons/search-filled.png'),
+    // The raster is the full 24-grid glyph; Figma draws that grid at 20.
+    size: SMALL_ICON_SIZE,
   },
   // Figma 6775:16938: iconoir Eye; selected = iconoir solid Eye.
   wishlist: {
     outline: require('../../../assets/images/tab-icons/wishlist.png'),
     filled: require('../../../assets/images/tab-icons/wishlist-filled.png'),
+    size: ICON_SIZE,
   },
 };
 
@@ -128,10 +215,10 @@ function blendColor(selected: number, scan: number): string {
   return interpolateColor(scan, [0, 1], [light, dark]);
 }
 
-/** Viewfinder: four corner brackets in the 24pt icon box (as the scanner bar drew it). */
+/** Viewfinder: four corner brackets filling the 20pt icon box (Figma 6711:2913). */
 function ViewfinderGlyph({ color }: { color: string }) {
   return (
-    <Svg fill="none" height={ICON_SIZE} viewBox="0 0 20 20" width={ICON_SIZE}>
+    <Svg fill="none" height={SMALL_ICON_SIZE} viewBox="0 0 20 20" width={SMALL_ICON_SIZE}>
       <Path
         d="M1 6.5V4a3 3 0 0 1 3-3h2.5M13.5 1H16a3 3 0 0 1 3 3v2.5M19 13.5V16a3 3 0 0 1-3 3h-2.5M6.5 19H4a3 3 0 0 1-3-3v-2.5"
         stroke={color}
@@ -157,7 +244,7 @@ function CrossfadeGlyph({
   const darkStyle = useAnimatedStyle(() => ({ opacity: scanProximity(position.value) }));
   const lightStyle = useAnimatedStyle(() => ({ opacity: 1 - scanProximity(position.value) }));
   return (
-    <View style={styles.glyphBox}>
+    <View style={styles.smallGlyphBox}>
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, lightStyle]}>{render(lightColor)}</Reanimated.View>
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, darkStyle]}>{render(darkColor)}</Reanimated.View>
     </View>
@@ -169,7 +256,7 @@ function TintedIcon({
   page,
   position,
 }: {
-  icons: { outline: ImageSourcePropType; filled: ImageSourcePropType };
+  icons: TabIcons;
   page: number;
   position: SharedValue<number>;
 }) {
@@ -180,9 +267,12 @@ function TintedIcon({
   const filled = useAnimatedStyle(() => ({ opacity: pageSelectedness(position.value, page) }));
   const outline = useAnimatedStyle(() => ({ opacity: 1 - pageSelectedness(position.value, page) }));
   return (
-    <View style={styles.glyphBox}>
-      <Reanimated.Image source={icons.outline} style={[styles.icon, tint, outline]} />
-      <Reanimated.Image source={icons.filled} style={[styles.icon, styles.iconOverlay, tint, filled]} />
+    <View style={[styles.glyphBox, { height: icons.size, width: icons.size }]} testID={`app-tab-icon-${TAB_PAGER_ORDER[page]}`}>
+      <Reanimated.Image source={icons.outline} style={[{ height: icons.size, width: icons.size }, tint, outline]} />
+      <Reanimated.Image
+        source={icons.filled}
+        style={[{ height: icons.size, width: icons.size }, styles.iconOverlay, tint, filled]}
+      />
     </View>
   );
 }
@@ -207,7 +297,13 @@ function SocialAvatar({ focused, position }: { focused: boolean; position: Share
         lightColor={focused ? LIGHT_SELECTED : LIGHT_UNSELECTED}
         position={position}
         render={(color) => (
-          <ProfileCircle color={color} height={ICON_SIZE} strokeWidth={1.6} testID="app-tab-bar-avatar-glyph" width={ICON_SIZE} />
+          <ProfileCircle
+            color={color}
+            height={SMALL_ICON_SIZE}
+            strokeWidth={1.6}
+            testID="app-tab-bar-avatar-glyph"
+            width={SMALL_ICON_SIZE}
+          />
         )}
       />
     );
@@ -257,9 +353,19 @@ function TabLabel({
   );
 }
 
-const GLASS_LIFT_SHADOW_OPACITY = shadows.glassPill.shadowOpacity;
+const GLASS_LIFT_SHADOW_OPACITY = shadows.tabBarCapsule.shadowOpacity;
 
-function LightMaterial({ glassEpoch, position }: { glassEpoch: number; position: SharedValue<number> }) {
+function LightMaterial({
+  bottomPadding,
+  glassEpoch,
+  position,
+  rowWidth,
+}: {
+  bottomPadding: number;
+  glassEpoch: number;
+  position: SharedValue<number>;
+  rowWidth: number;
+}) {
   // Android's solid View is not an effect view, so it may fade.
   const fade = useAnimatedStyle(() => ({ opacity: 1 - scanProximity(position.value) }));
   // Fades the lift's shadow only. Never put opacity < 1 on the glass or its
@@ -274,7 +380,20 @@ function LightMaterial({ glassEpoch, position }: { glassEpoch: number; position:
       <View pointerEvents="none" style={StyleSheet.absoluteFill} testID="app-tab-bar-glass">
         {/* The lift separates the capsule from what is under it; glass over
             white with no shadow reads as a washed-out smear. */}
-        <Reanimated.View style={[styles.glassCapsule, shadows.glassPill, lift]} testID="app-tab-bar-glass-lift">
+        <Reanimated.View
+          style={[
+            styles.glassCapsule,
+            {
+              // Figma BG: the row's frame grown by the outset on every side.
+              bottom: bottomPadding - layout.tabBarGlassOutset,
+              marginLeft: -(rowWidth / 2 + layout.tabBarGlassOutset),
+              width: rowWidth + layout.tabBarGlassOutset * 2,
+            },
+            shadows.tabBarCapsule,
+            lift,
+          ]}
+          testID="app-tab-bar-glass-lift"
+        >
           {/* frostTint gives the glass a floor: untinted glass is only as bright as
               the page behind it and read as see-through over content. */}
           {/* Keyed by `glassEpoch`: rebuilt fresh after the pager was frozen or
@@ -318,31 +437,34 @@ export type AppTabBarProps = {
 };
 
 export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPage, position }: AppTabBarProps) {
+  const { width: windowWidth } = useWindowDimensions();
+  const geometry = getTabBarGeometry(windowWidth);
+  const { cellWidths, overlap, pillLefts, pillWidths, rowWidth } = geometry;
+  const bottomPadding = tabBarBottomPadding(bottomInset);
+  const lightHeight = getAppTabBarHeight(bottomInset, 'light');
+  const scanHeight = getAppTabBarHeight(bottomInset, 'scan');
+
   const dark = useAnimatedStyle(() => ({ opacity: scanProximity(position.value) }));
-  const rowWidth = useSharedValue(0);
+  // Only the top edge moves: 16 above the row on light pages, 8 on Scan.
+  const height = useAnimatedStyle(() => ({
+    height: lightHeight + (scanHeight - lightHeight) * scanProximity(position.value),
+  }));
   const pill = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(scanProximity(position.value), [0, 1], [LIGHT_PILL, DARK_PILL]),
-    // The pill slides with the strip, one tab cell per page.
-    transform: [{
-      translateX: (Math.min(Math.max(position.value, 0), TAB_PAGER_ORDER.length - 1) * rowWidth.value)
-        / TAB_PAGER_ORDER.length,
-    }],
+    // The pill slides with the strip and takes each cell's own width on the way.
+    transform: [{ translateX: valueAtPosition(position.value, pillLefts) }],
+    width: valueAtPosition(position.value, pillWidths),
   }));
 
   return (
-    <View
+    <Reanimated.View
       accessibilityRole="tablist"
-      style={[styles.bar, { height: getAppTabBarHeight(bottomInset) }]}
+      style={[styles.bar, { paddingBottom: bottomPadding }, height]}
       testID="app-tab-bar"
     >
-      <LightMaterial glassEpoch={glassEpoch} position={position} />
+      <LightMaterial bottomPadding={bottomPadding} glassEpoch={glassEpoch} position={position} rowWidth={rowWidth} />
       <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.darkSlab, dark]} testID="app-tab-bar-dark" />
-      <View
-        onLayout={(event) => {
-          rowWidth.value = event.nativeEvent.layout.width;
-        }}
-        style={styles.row}
-      >
+      <View style={[styles.row, { width: rowWidth, paddingHorizontal: ROW_PADDING_X * (rowWidth / TAB_BAR_ROW_WIDTH) }]} testID="app-tab-bar-row">
         <Reanimated.View pointerEvents="none" style={[styles.selection, pill]} testID="app-tab-bar-selection" />
         {TAB_PAGER_ORDER.map((tab, page) => {
           const label = TAB_BAR_LABELS[tab];
@@ -370,7 +492,10 @@ export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPa
               accessibilityState={{ selected: isSelected }}
               key={tab}
               onPress={() => onSelectPage(page)}
-              style={styles.tab}
+              style={[
+                styles.tab,
+                { marginRight: page < TAB_PAGER_ORDER.length - 1 ? -overlap : 0, width: cellWidths[page] },
+              ]}
               testID={`app-tab-${tab}`}
             >
               <View style={styles.iconSlot}>{icon}</View>
@@ -379,7 +504,7 @@ export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPa
           );
         })}
       </View>
-    </View>
+    </Reanimated.View>
   );
 }
 
@@ -416,10 +541,14 @@ const styles = StyleSheet.create({
     width: AVATAR_SIZE,
   },
   bar: {
+    // Bottom-anchored: the row keeps its place while the height follows the
+    // drag. The 349 row is wider than 393 - 2 x 25, so it centers (x = 22),
+    // exactly as Figma's justify-center does.
+    alignItems: 'center',
     bottom: 0,
+    justifyContent: 'flex-end',
     left: 0,
-    paddingHorizontal: ROW_SIDE_INSET,
-    paddingTop: ROW_TOP_INSET,
+    paddingHorizontal: layout.tabBarSidePadding,
     position: 'absolute',
     right: 0,
   },
@@ -433,11 +562,9 @@ const styles = StyleSheet.create({
   glassCapsule: {
     borderCurve: 'continuous',
     borderRadius: radii.pill,
-    height: layout.tabBarRowHeight + GLASS_OUTSET * 2,
-    left: ROW_SIDE_INSET - GLASS_OUTSET,
+    height: layout.tabBarRowHeight + layout.tabBarGlassOutset * 2,
+    left: '50%',
     position: 'absolute',
-    right: ROW_SIDE_INSET - GLASS_OUTSET,
-    top: ROW_TOP_INSET - GLASS_OUTSET,
   },
   glassFill: {
     ...StyleSheet.absoluteFillObject,
@@ -449,13 +576,13 @@ const styles = StyleSheet.create({
     height: ICON_SIZE,
     width: ICON_SIZE,
   },
+  smallGlyphBox: {
+    height: SMALL_ICON_SIZE,
+    width: SMALL_ICON_SIZE,
+  },
   hairline: {
     borderTopColor: colors.gray200,
     borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  icon: {
-    height: ICON_SIZE,
-    width: ICON_SIZE,
   },
   iconOverlay: {
     left: 0,
@@ -481,14 +608,12 @@ const styles = StyleSheet.create({
     left: 0,
     position: 'absolute',
     top: 0,
-    width: `${100 / TAB_PAGER_ORDER.length}%`,
   },
   solid: {
     backgroundColor: colors.canvasElevated,
   },
   tab: {
     alignItems: 'center',
-    flex: 1,
     gap: TAB_GAP,
     paddingBottom: TAB_PADDING_BOTTOM,
     paddingTop: TAB_PADDING_TOP,

@@ -182,8 +182,9 @@ export function NewsArticleRow({
   const source = (
     <Text
       numberOfLines={1}
-      // Figma 6322:7600: Caption SemiBold 13 gray-400.
-      style={[theme.typography.labelStrong, { color: theme.colors.gray400 }]}
+      // Lead (Figma 6813:14950): Caption-medium, Medium 13. Others (6813:15058):
+      // SemiBold 13. Both gray-400.
+      style={[lead ? theme.typography.captionMedium : theme.typography.labelStrong, { color: theme.colors.gray400 }]}
       testID={`${testID}-source`}
     >
       {item.source}
@@ -205,8 +206,8 @@ export function NewsArticleRow({
                 {source}
                 <Text
                   numberOfLines={TITLE_MAX_LINES}
-                  // Figma 6322:7601: Medium 16.
-                  style={[theme.typography.headlineMedium, { color: theme.colors.gray900 }]}
+                  // Figma 6813:14951: Label, Medium 14.
+                  style={[theme.typography.label, { color: theme.colors.gray900 }]}
                   testID={`${testID}-title`}
                 >
                   {item.title}

@@ -287,7 +287,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const bottomInset = useTabBarBottomInset();
-  const barHeight = getAppTabBarHeight(bottomInset);
+  // Every page the pager insets wears the light bar (Scan reserves its own).
+  const barHeight = getAppTabBarHeight(bottomInset, 'light');
   const { isGuest } = useAuth();
   const parentFocused = useParentFocused();
   const keyboardUp = useKeyboardVisible();

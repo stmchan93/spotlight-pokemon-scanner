@@ -1,21 +1,18 @@
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Heart, HeartSolid, MapPin } from 'iconoir-react-native';
+import { MapPin } from 'iconoir-react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
-import { Text, borderWidths, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import { Text, borderWidths, fontFamilies, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { formatEventDateRange, formatEventHours } from '@/features/events/event-format';
 
 import { EventFlyer } from './event-flyer';
 
-// Figma 6771:15146 — full-width white row, 16 padding, 117×123 flyer at 6pt corners.
+// Figma 6813:14257 — full-width white row, 16/12 padding, 117×123 flyer at
+// 6pt corners on both variants (owner: follow Figma, though it crops 4:5 flyers).
 const FLYER_HEIGHT = 123;
-// The flyers are 4:5 portrait; a squarer box cropped their top and bottom.
-const FLYER_WIDTH = Math.round((FLYER_HEIGHT * 4) / 5);
-// Search's UPCOMING SHOWS card (Figma 6813:13499) draws the flyer 117 wide.
-const RAIL_FLYER_WIDTH = 117;
+const FLYER_WIDTH = 117;
 const FLYER_RADIUS = 6;
-const HEART_SIZE = 20;
 const PIN_SIZE = 16;
 const TIMING_DIVIDER_HEIGHT = 16;
 const TAG_PADDING_H = 6;
@@ -23,25 +20,25 @@ const TAG_PADDING_V = 2;
 
 type EventListCardProps = {
   event: SpotlightEvent;
-  saved: boolean;
   onPress: () => void;
-  /** Absent = no save heart (guests). */
-  onToggleSaved?: () => void;
   /**
-   * `list` (default): the Events page row (Figma 6771:15146). `rail`: Search's
-   * UPCOMING SHOWS card (Figma 6813:13499) — gray-50, 12 corners, 8 padding,
-   * no tags or save heart.
+   * `list` (default): the Events / Search EVENTS row (Figma 6813:14257).
+   * `rail`: Search's UPCOMING SHOWS card (Figma 6813:13499) — gray-50, 12
+   * corners, 8 padding, no tags.
+   * No save heart on either: a show is saved from its detail page's heart.
    */
   variant?: 'list' | 'rail';
 };
 
-/** One show in the Events list (Figma 6771:15146). Copy renders uppercase, as drawn. */
-export function EventListCard({ event, saved, onPress, onToggleSaved, variant = 'list' }: EventListCardProps) {
+/** One show in the Events list (Figma 6813:14257). Copy renders uppercase, as drawn. */
+export function EventListCard({ event, onPress, variant = 'list' }: EventListCardProps) {
   const theme = useSpotlightTheme();
   const isRail = variant === 'rail';
   const hours = formatEventHours(event);
-  const meta = [theme.typography.caption, { color: theme.colors.gray700 }];
-  const tag = [theme.typography.overline, { color: theme.colors.gray900 }];
+  // Title Bold 14 (no library token: titleXsmall's metrics at Bold), meta Regular 12, tags Medium 11.
+  const title = [theme.typography.titleXsmall, { color: theme.colors.gray900, fontFamily: fontFamilies.bodyBold }];
+  const meta = [theme.typography.overline, { color: theme.colors.gray700 }];
+  const tag = [theme.typography.stepperLabel, { color: theme.colors.gray900 }];
   // No sale-date field exists, so only a live ticket link earns the tag.
   const ticketsOnSale = event.status !== 'past' && Boolean(event.ticketUrl);
 
@@ -61,10 +58,10 @@ export function EventListCard({ event, saved, onPress, onToggleSaved, variant = 
         height={FLYER_HEIGHT}
         radius={FLYER_RADIUS}
         uri={event.flyerUrl}
-        width={isRail ? RAIL_FLYER_WIDTH : FLYER_WIDTH}
+        width={FLYER_WIDTH}
       />
       <View style={isRail ? styles.summaryRail : styles.summary}>
-        <Text numberOfLines={1} style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
+        <Text numberOfLines={1} style={title}>
           {event.shortTitle.toUpperCase()}
         </Text>
         <View style={styles.row}>
@@ -97,23 +94,6 @@ export function EventListCard({ event, saved, onPress, onToggleSaved, variant = 
           </View>
         ) : null}
       </View>
-      {onToggleSaved && !isRail ? (
-        <Pressable
-          accessibilityLabel={saved ? `Remove ${event.shortTitle} from saved events` : `Save ${event.shortTitle}`}
-          accessibilityRole="button"
-          accessibilityState={{ selected: saved }}
-          hitSlop={spacing.xs}
-          onPress={onToggleSaved}
-          style={styles.heart}
-          testID={`event-card-${event.id}-save`}
-        >
-          {saved ? (
-            <HeartSolid color={theme.colors.red500} height={HEART_SIZE} width={HEART_SIZE} />
-          ) : (
-            <Heart color={theme.colors.gray900} height={HEART_SIZE} strokeWidth={1.5} width={HEART_SIZE} />
-          )}
-        </Pressable>
-      ) : null}
     </Pressable>
   );
 }
@@ -122,12 +102,14 @@ const styles = StyleSheet.create({
   card: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: spacing.xxs,
-    padding: spacing.md,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
   },
   cardRail: {
     borderCurve: 'continuous',
     borderRadius: radii.md,
+    gap: spacing.xxs,
     padding: spacing.xxs,
   },
   summaryRail: {
@@ -139,8 +121,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 6,
     minWidth: 0,
-    // Keep the title clear of the heart.
-    paddingRight: HEART_SIZE + spacing.xxxs,
   },
   row: {
     alignItems: 'center',
@@ -165,10 +145,5 @@ const styles = StyleSheet.create({
     borderRadius: radii.xs,
     paddingHorizontal: TAG_PADDING_H,
     paddingVertical: TAG_PADDING_V,
-  },
-  heart: {
-    position: 'absolute',
-    right: spacing.md,
-    top: spacing.md,
   },
 });

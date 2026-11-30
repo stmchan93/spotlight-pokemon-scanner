@@ -245,11 +245,11 @@ describe('guest on the Events list', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('signed in: SAVED, PAST EVENTS and the heart work', async () => {
+  it('signed in: SAVED and PAST EVENTS work; the row has no heart (saved from the detail page)', async () => {
     mockIsGuest = false;
     renderList();
-    fireEvent.press(await screen.findByTestId(`event-card-${upcomingFeatured.id}-save`));
-    await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalled());
+    expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
+    expect(screen.queryByTestId(`event-card-${upcomingFeatured.id}-save`)).toBeNull();
     expect(screen.queryByTestId('events-menu')).toBeNull();
     fireEvent.press(screen.getByTestId('events-filter-past'));
     expect(screen.getByTestId('events-filter-past').props.accessibilityState).toMatchObject({ selected: true });

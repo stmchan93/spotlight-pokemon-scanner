@@ -8,6 +8,7 @@ import {
   type InventoryCardEntry,
   type InventoryEntryCreateResponsePayload,
 } from '@spotlight/api-client';
+import { colors } from '@spotlight/design-system';
 import { pickSetPageAccent } from '@/features/catalog/hooks/use-set-page-accent';
 import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-detail-screen';
 
@@ -249,6 +250,30 @@ describe('ExpansionDetailScreen (set page)', () => {
     fireEvent.press(screen.getByTestId('set-page-rarity-secret'));
     expect(screen.getByTestId('set-card-mew')).toBeTruthy();
     expect(screen.queryByTestId('set-card-gengar')).toBeNull();
+  });
+
+  it('draws the chips white with a gray200 stroke, the picked one black (Figma 6813:14351)', async () => {
+    mockSet();
+    await renderSet();
+
+    const chipStyle = (testID: string) => StyleSheet.flatten(screen.getByTestId(testID).props.style);
+    expect(chipStyle('set-page-rarity-all')).toMatchObject({
+      backgroundColor: colors.gray900,
+      borderColor: colors.gray900,
+    });
+    expect(chipStyle('set-page-rarity-secret')).toMatchObject({
+      backgroundColor: colors.gray0,
+      borderColor: colors.gray200,
+    });
+    // Abbreviated rarity labels stay (owner).
+    expect(within(screen.getByTestId('set-page-rarity-secret')).getByText('HR')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('set-page-rarity-secret'));
+    expect(chipStyle('set-page-rarity-secret')).toMatchObject({ backgroundColor: colors.gray900 });
+    expect(chipStyle('set-page-rarity-all')).toMatchObject({
+      backgroundColor: colors.gray0,
+      borderColor: colors.gray200,
+    });
   });
 
   it('+ adds one NM raw copy optimistically through the existing create call', async () => {

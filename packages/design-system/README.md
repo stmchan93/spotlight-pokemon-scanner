@@ -47,7 +47,7 @@ Defined in `src/tokens.ts`:
   - `radii.xs` (4) — Figma radius-4, the set page tile's QTY stepper bar
 - `cardGrid` — the card-view grid (gray-50 page, white tiles, 4pt gap/radius, 136pt `artHeight` art slot); `cardGrid.ownedBadge*` size and colour the set page's owned marker (a ✓ for one copy, "×N" for more, top-right of the art); unowned cards are full colour
 - `textStyles.captionTinyMedium` — raw Medium 10 (set page stepper "QTY: 1"), flagged non-library like `captionTiny`
-- `layout` — includes `rowThumbnailWidth`/`rowThumbnailHeight` (58x80, the `CardListRow` raw art slot; radius `inventoryArtRadiusRaw`) and `swipeActionWidth` (88, the action behind a swipe-left row); `tabBarRowHeight` / `tabBarMinBottomPadding` / `tabBarIconSlotHeight` (54 / 25 / 28, the Scanner's solid JS tab bar)
+- `layout` — includes `rowThumbnailWidth`/`rowThumbnailHeight` (58x80, the `CardListRow` raw art slot; radius `inventoryArtRadiusRaw`) and `swipeActionWidth` (88, the action behind a swipe-left row); `tabBarRowHeight` / `tabBarMinBottomPadding` / `tabBarIconSlotHeight` (54 / 25 / 28) plus `tabBarLightTopPadding` / `tabBarScanTopPadding` (16 / 8), `tabBarSidePadding` (25), `tabBarCellOverlap` (8) and `tabBarGlassOutset` (4) — the JS tab bar (Figma 6711:2913 light, 6813:14890 Scan); `colors.tabBarSelection` (#EDEDED) is its light selection pill and `shadows.tabBarCapsule` (0/8, blur 40 @ 12%) its glass lift
 - `shadows`
 - `textStyles`
 - `borderWidths` — `rule` (0.5pt hairline); `ruleSnapped` is the same line snapped to whole physical pixels, for stacked list dividers (a raw 0.5pt line renders 1px or 2px depending on its y-offset, so lists zebra)
@@ -92,7 +92,7 @@ designer; keep using them where the frame does):
 - `tag` — 10/700, `LaneTag` and the video duration badge
 - `countBadge` — SemiBold 10, `CountBadge`
 - `navLabel` / `navLabelSelected` — 11, native tabs own the real bar
-- `tabLabel` — SemiBold 9/12, -0.1 tracking; the Scanner's JS tab bar (Figma 6145:5694)
+- `tabLabel` — SemiBold 9/12, no tracking; the JS tab bar (Figma 6711:2913)
 
 Legacy aliases (`title`, `titleCompact`, `control`, `bodySmall`, `captionRegular`,
 `displayLarge`, `sectionTitleBold`, `feed*`) resolve to the library role with the
@@ -153,6 +153,8 @@ Current API concepts:
   are mixed case; its compact actions (ADD, POST, FOLLOW, CANCEL / SAVE, UNBLOCK) are uppercase.
   Off by default; opt in per call site.
 - `disabled` — filled variants (`primary` / `dark` / `accent` / `destructive`) collapse to the disabled token: a flat `gray400` (#BEBEBE) fill, white label, **no border** (Figma 3147:10840). Light/bordered variants keep a subtle premixed-alpha fade. (Borders are drawn transparent rather than as a translucent same-color ring, which used to composite into a dark outline.)
+- `disabledAppearance` — `flat` (default, the gray/400 token above) or `faded`: a filled variant keeps its own
+  fill and label at 45% opacity. Use `faded` only for a CTA that is "coming soon" rather than unmet (paywall preview).
 
 PDP usage: `<Button variant="outline" shape="rounded" labelStyleVariant="label" … />` and
 `<Button variant="accent" shape="rounded" labelStyleVariant="label" … />`.
@@ -628,6 +630,17 @@ Current API concepts:
   the slab-case thumbnail frame (Wishlist, where copy-specific condition isn't
   shown)
 - `priceLabel` (14 Bold)
+- optional `textPreset` (`'default'` | `'collection'` | `'collectionLarge'`):
+  - `'collection'` — Home collection grid + Search results (Figma 6876:5039 /
+    6813:13617): name `feedRowTitle` (Bold 15), number · set `caption` (13),
+    condition/grade `overline` (Regular 12, capitals), price `titleXsmall`
+    (Figma says Bold 14; no Bold 14 role exists yet, so SemiBold 14 holds the
+    size). 4 between detail lines, 12 art → details and details → price
+  - `'collectionLarge'` — Search's COLLECTORS holdings (Figma 6813:13905):
+    name `titleSmall` (17), `caption` (13) meta + grade lines, price
+    `feedRowTitle` (Bold 15), same 4 / 12 spacing
+  - `'default'` — headline 16 / Label 14 (design catalog)
+  - testIDs: `-quality` (condition/grade line), `-price`
 - `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;
   `quantityIcon="leading"` puts the box before the count, as Search's grids
   draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459)

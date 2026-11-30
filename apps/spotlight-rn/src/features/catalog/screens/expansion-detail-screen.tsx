@@ -597,7 +597,7 @@ export function ExpansionDetailScreen({
               onPress={() => setFilter(null)}
               selected={activeFilter === null}
               testID="set-page-rarity-all"
-              tone="filled"
+              tone="filter"
             />
             {hasSealed ? (
               <PillButton
@@ -606,7 +606,7 @@ export function ExpansionDetailScreen({
                 onPress={() => setFilter('sealed')}
                 selected={activeFilter === 'sealed'}
                 testID="set-page-sealed-chip"
-                tone="filled"
+                tone="filter"
               />
             ) : null}
             {chips.map((chip) => (
@@ -617,7 +617,7 @@ export function ExpansionDetailScreen({
                 onPress={() => setFilter(chip.bucket)}
                 selected={activeFilter === chip.bucket}
                 testID={`set-page-rarity-${chip.bucket}`}
-                tone="filled"
+                tone="filter"
               />
             ))}
           </ScrollView>

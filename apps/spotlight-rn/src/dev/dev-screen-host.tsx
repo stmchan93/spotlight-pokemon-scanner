@@ -277,6 +277,9 @@ const devScreens: Record<string, () => ReactElement> = {
   // Search's filter sheet (Figma 6813:15189), opened on its GRADED state with
   // PSA 10 / 9.5 picked, a sort, two games and a price range.
   'search-filter-sheet': () => <DevSearchFilterSheetScreen />,
+  // The sheet's other states: nothing picked (6808:13144), UNGRADED with its checklist (6808:13146).
+  'search-filter-sheet-default': () => <DevSearchFilterSheetScreen initial={DEFAULT_SEARCH_FILTERS} key="default" />,
+  'search-filter-sheet-ungraded': () => <DevSearchFilterSheetScreen initial={DEV_SEARCH_FILTERS_UNGRADED} key="ungraded" />,
   // Search as the bottom-bar tab (Figma 6813:16067 flow): landing 16172,
   // FOCUSED 16128, TYPING 16068; results CARDS 6813:13617, SEALED 13782,
   // COLLECTORS 13905. Session filters cleared; recent searches seeded.
@@ -284,8 +287,12 @@ const devScreens: Record<string, () => ReactElement> = {
   'search-focused': () => <DevSearchScreen initialFocusText="" />,
   'search-typing': () => <DevSearchScreen initialFocusText="Gen" />,
   'search-results': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} />,
+  // RESULTS with applied-filter chips under the field (Figma 6813:15572).
+  'search-results-filtered': () => <DevSearchScreen filters={DEV_SEARCH_FILTERS_APPLIED} initialQuery={DEV_SEARCH_QUERY} />,
   'search-results-sealed': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} initialTab="sealed" />,
   'search-results-collectors': () => <DevSearchScreen initialQuery={DEV_COLLECTORS_QUERY} initialTab="people" />,
+  // EVENTS results (Figma 6813:14257): LOCATION / DATE / SAVED / PAST EVENTS over the gray-50 row band.
+  'search-results-events': () => <DevSearchScreen initialQuery="Spotlight" initialTab="events" />,
   'search-people': () => (
     <ExpansionBrowserScreen
       initialSearchTab="people"
@@ -496,8 +503,24 @@ const DEV_SEARCH_FILTERS: SearchFilters = {
   sort: 'price_asc',
 };
 
-function DevSearchFilterSheetScreen() {
-  const [filters, setFilters] = useState<SearchFilters>(DEV_SEARCH_FILTERS);
+const DEV_SEARCH_FILTERS_UNGRADED: SearchFilters = {
+  ...DEV_SEARCH_FILTERS,
+  condition: 'ungraded',
+  grades: {},
+};
+
+// PRICE: LOW TO HIGH · a price range · POKÉMON · RAW, as the results frame draws them.
+const DEV_SEARCH_FILTERS_APPLIED: SearchFilters = {
+  ...DEFAULT_SEARCH_FILTERS,
+  condition: 'ungraded',
+  games: ['pokemon'],
+  priceMax: 1255,
+  priceMin: 10,
+  sort: 'price_asc',
+};
+
+function DevSearchFilterSheetScreen({ initial = DEV_SEARCH_FILTERS }: { initial?: SearchFilters }) {
+  const [filters, setFilters] = useState<SearchFilters>(initial);
   return (
     <>
       <SearchSurface mode="tab" />
@@ -509,14 +532,17 @@ function DevSearchFilterSheetScreen() {
 // Three that match TYPING's "Gen", so it draws four suggestion rows with the card name.
 const DEV_RECENT_SEARCHES = ['Gengar PSA 10', 'Gengar VMAX', 'Gengar ex'];
 
-function DevSearchScreen(props: Omit<ComponentProps<typeof SearchSurface>, 'mode'>) {
+function DevSearchScreen({
+  filters = DEFAULT_SEARCH_FILTERS,
+  ...props
+}: Omit<ComponentProps<typeof SearchSurface>, 'mode'> & { filters?: SearchFilters }) {
   const { sessionOwnerKey } = useAppServices();
-  // Applied filters live for the app session; start the dev route clean.
+  // Applied filters live for the app session; start the dev route from `filters`.
   useEffect(() => {
-    setSessionSearchFilters(DEFAULT_SEARCH_FILTERS);
+    setSessionSearchFilters(filters);
     clearRecentSearches(sessionOwnerKey);
     [...DEV_RECENT_SEARCHES].reverse().forEach((query) => addRecentSearch(sessionOwnerKey, query));
-  }, [sessionOwnerKey]);
+  }, [filters, sessionOwnerKey]);
   return <SearchSurface mode="tab" {...props} />;
 }
 
