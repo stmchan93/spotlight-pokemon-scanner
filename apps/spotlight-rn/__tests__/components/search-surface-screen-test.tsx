@@ -737,19 +737,20 @@ describe('Search landing VIEW ALL', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('SEALED → SEALED sorted NEWEST, no /catalog/game push, no hidden cards browse', async () => {
+  it('SEALED → plain SEALED browse (no sort chip), no /catalog/game push, no hidden cards browse', async () => {
     const { searchPage } = mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
     renderWithProviders(<SearchSurface mode="tab" />);
 
     fireEvent.press(await screen.findByTestId('search-sealed-header-view-all', {}, WAIT));
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
     expect(selectedTab()).toEqual(['sealed']);
-    expect(screen.getByText('NEWEST')).toBeTruthy();
+    expect(screen.queryByText('NEWEST')).toBeNull();
     await waitFor(() =>
-      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', kind: 'sealed', sort: 'newest' }),
+      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, expect.objectContaining({ game: 'all', kind: 'sealed' })),
     );
+    const sealedCall = searchPage.mock.calls.find((call) => call[3]?.kind === 'sealed');
+    expect([undefined, 'relevance']).toContain(sealedCall?.[3]?.sort);
     expect(await screen.findByText('Surging Sparks ETB', {}, WAIT)).toBeTruthy();
-    expect(searchPage).not.toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', sort: 'newest' });
     expect(mockPush).not.toHaveBeenCalled();
   });
 

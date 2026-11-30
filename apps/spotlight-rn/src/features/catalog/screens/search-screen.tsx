@@ -745,7 +745,7 @@ export function SearchScreen({
       {sealedRail.results.length > 0 ? (
         <View style={styles.railSection} testID={`${testID}-sealed`}>
           <SearchSectionHeader
-            onViewAll={() => viewAll('sealed', 'newest')}
+            onViewAll={() => viewAll('sealed', 'relevance')}
             testID={`${testID}-sealed-header`}
             title="SEALED"
             variant="section"
