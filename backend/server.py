@@ -15754,6 +15754,8 @@ class SpotlightScanService:
         ranked: list[search_price_index._Ranked] = []
         for card in merged:
             card_id = str(card.get("id") or "")
+            if not filters.language_matches(card):
+                continue
             if live_main:
                 pick = search_price_index.Facet(search_price_index.LANE_MAIN, None)
             else:

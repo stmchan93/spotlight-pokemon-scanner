@@ -21,6 +21,7 @@ Existing params are unchanged: `q`, `limit`, `offset`, `game`, `rarityBucket`, `
 | `condition` | `all` (default), `ungraded`, `graded` | An unknown value means `all`. |
 | `conditions` | comma list of `NM,LP,MP,HP,DMG` | Used with `ungraded`. Unknown codes are dropped. Empty or absent means all five. |
 | `grades` | comma list of `GRADER:GRADE`, e.g. `PSA:10,PSA:9.5,CGC:10,BGS:9`. `PSA:7-` means PSA 7 **or lower**. | Used with `graded`. The only graders are PSA, CGC and BGS. |
+| `language` | `english`, `japanese`; `all` / absent = every language | Matches `cards.language`. An unknown value means every language. Cards only: sealed search ignores it. |
 
 **TAG and other graders are ignored.** An entry like `TAG:10` (or `ACE:9`, or
 `PSA:abc`) is dropped. If the param was sent but every entry was dropped, the
@@ -28,7 +29,8 @@ selection is empty and no card matches. `grades=TAG:10` returns no results; it
 never widens to "any grade". Graded best-pick never considers TAG prices.
 
 A request is **filtered** when any of these is true: `games` is set, `sort` is
-not `relevance`, `priceMin` or `priceMax` is set, or `condition` is not `all`.
+not `relevance`, `priceMin` or `priceMax` is set, `condition` is not `all`, or
+`language` is `english` / `japanese`.
 `conditions` and `grades` only matter together with their `condition`.
 Unfiltered requests take the old code path unchanged.
 

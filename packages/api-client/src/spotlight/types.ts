@@ -1296,6 +1296,9 @@ export type CatalogSearchResult = {
 
 /** Search sort orders. `relevance` is the server default and is never sent. */
 export type CatalogSearchSort = 'relevance' | 'price_asc' | 'price_desc' | 'trending' | 'newest';
+/** Card print languages the search can filter to (`language=english`). Absent = every language. */
+export const CATALOG_SEARCH_LANGUAGES = ['english', 'japanese'] as const;
+export type CatalogSearchLanguage = (typeof CATALOG_SEARCH_LANGUAGES)[number];
 /** Which lane of prices a search matches: any, raw only, or slabs only. */
 export type CatalogConditionMode = 'all' | 'ungraded' | 'graded';
 /** Raw condition codes, the order the filter sheet lists them. */

@@ -172,6 +172,7 @@ import type {
   CardTransactionRecord,
   CatalogConditionMode,
   CatalogGradeFilter,
+  CatalogSearchLanguage,
   CatalogRawCondition,
   CatalogSearchDisplayPrice,
   CatalogSearchResult,
@@ -385,6 +386,8 @@ export type CatalogSearchOptions = {
   conditions?: readonly CatalogRawCondition[];
   /** Grader + grade pairs (`grades=PSA:10,CGC:9.5,PSA:7-`), with `condition: 'graded'`. */
   grades?: readonly CatalogGradeFilter[];
+  /** Card print language (`language=english`). Absent or null = every language. Cards only. */
+  language?: CatalogSearchLanguage | null;
 };
 
 /**
@@ -401,7 +404,8 @@ export function isFilteredCatalogSearch(options?: CatalogSearchOptions): boolean
     || (options.sort != null && options.sort !== 'relevance')
     || hasPrice(options.priceMin)
     || hasPrice(options.priceMax)
-    || (options.kind !== 'sealed' && options.condition != null && options.condition !== 'all');
+    || (options.kind !== 'sealed' && options.condition != null && options.condition !== 'all')
+    || (options.kind !== 'sealed' && options.language != null);
 }
 
 /**
@@ -465,6 +469,9 @@ export function buildCatalogSearchQueryParams(
     }
     if (options?.grades && options.grades.length > 0) {
       params.set('grades', options.grades.map(({ grader, grade }) => `${grader}:${grade}`).join(','));
+    }
+    if (options?.language) {
+      params.set('language', options.language);
     }
   }
   return params;
@@ -5163,6 +5170,13 @@ export class MockSpotlightRepository implements SpotlightRepository {
       }
       if (games.length > 0 && !games.includes(result.game ?? DEFAULT_CARD_GAME)) {
         return false;
+      }
+      // Mock fixtures carry no language unless a test sets one: they read as English.
+      if (!sealed && options?.language) {
+        const language = (result as { language?: string | null }).language ?? 'English';
+        if (language.toLowerCase() !== options.language) {
+          return false;
+        }
       }
       if (normalized.length === 0) {
         return true;

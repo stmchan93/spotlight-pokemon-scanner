@@ -74,7 +74,7 @@ export type UseCatalogCardSearchOptions = {
 /** The filter-sheet options the hook passes through to the repository untouched. */
 export type SearchFilterOptions = Pick<
   CatalogSearchOptions,
-  'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades'
+  'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades' | 'language'
 >;
 const NO_FILTERS: SearchFilterOptions = {};
 

@@ -151,7 +151,7 @@ class ParseTests(unittest.TestCase):
 
     def test_each_param_activates(self) -> None:
         for params in ({"games": "pokemon"}, {"sort": "newest"}, {"priceMin": "1"}, {"priceMax": "9"},
-                       {"condition": "graded"}, {"condition": "ungraded"}):
+                       {"condition": "graded"}, {"condition": "ungraded"}, {"language": "japanese"}):
             self.assertTrue(_filters(**params).active, params)
 
     def test_games_parsing(self) -> None:
@@ -159,6 +159,14 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(_filters(games="One-Piece, junk ,pokemon,pokemon").games, (GAME_ONE_PIECE, GAME_POKEMON))
         self.assertIsNone(_filters(games="junk").games)
         self.assertEqual(len(_filters(games="all").games or ()), len(spi.SUPPORTED_GAMES))
+
+    def test_language_parsing(self) -> None:
+        self.assertEqual(_filters(language="english").language, "English")
+        self.assertEqual(_filters(language=" Japanese ").language, "Japanese")
+        # all / any / unknown = every language, and leave the request inactive.
+        for value in ("all", "any", "klingon", ""):
+            self.assertIsNone(_filters(language=value).language, value)
+            self.assertFalse(_filters(language=value).active, value)
 
     def test_conditions_and_grades_parsing(self) -> None:
         parsed = _filters(conditions="nm,DMG,xx,LP", grades="PSA:10,psa:9.5,TAG:10,ACE:9,CGC:7-,BGS:x,PSA:10")
@@ -204,6 +212,24 @@ class FilterBehaviorMixin:
         self.assertEqual(by_id["dr-alpha"]["displayPrice"]["label"], "NEAR MINT")
         self.assertIsNone(by_id["dr-delta"]["displayPrice"])
         self.assertNotIn("pricing", by_id["dr-delta"])
+
+    def _make_japanese(self, *card_ids: str) -> None:
+        for card_id in card_ids:
+            self.service.connection.execute("UPDATE cards SET language = 'Japanese' WHERE id = ?", (card_id,))
+        self.service.connection.commit()
+
+    def test_language_filter_typed_query(self) -> None:
+        self._make_japanese("dr-beta", "dr-gamma")
+        english = [c["id"] for c in self.search(language="english")["results"]]
+        japanese = [c["id"] for c in self.search(language="japanese")["results"]]
+        self.assertEqual(sorted(english), ["dr-alpha", "dr-delta", "dr-epsilon"])
+        self.assertEqual(sorted(japanese), ["dr-beta", "dr-gamma"])
+        # Relevance order and live prices match the unfiltered search, minus the other language.
+        plain = self.service.search("dragon", game=GAME_POKEMON, limit=30)
+        self.assertEqual([c["id"] for c in plain["results"] if c["id"] in english], english)
+        # Combines with the other filters.
+        priced = self.search(language="english", condition="ungraded", sort="price_asc")
+        self.assertEqual([c["id"] for c in priced["results"]], ["dr-epsilon", "dr-alpha"])
 
     def test_games_only_keeps_relevance_order_and_live_price(self) -> None:
         plain = self.service.search("dragon", game=GAME_POKEMON, limit=30)
@@ -376,6 +402,17 @@ class StoredIndexFilterTests(FilterBehaviorMixin, _FixtureCase):
         self.assertIn("onepiece~OP01-001", both)
         self.assertEqual([c["id"] for c in self.search("", games="onepiece", sort="price_desc")["results"]],
                          ["onepiece~OP01-001"])
+
+    def test_browse_language(self) -> None:
+        self._make_japanese("dr-alpha", "dr-gamma")
+        self.build_index()
+        for params in ({"sort": "price_desc"}, {"condition": "graded", "sort": "price_asc"}):
+            for language in ("english", "japanese"):
+                typed = self.shown(self.search("dragon", language=language, **params))
+                browsed = self.shown(self.search("", language=language, **params))
+                self.assertEqual(typed, browsed, (language, params))
+        japanese = [c["id"] for c in self.search("", language="japanese", sort="price_desc")["results"]]
+        self.assertEqual(japanese, ["dr-alpha", "dr-gamma"])
 
     def test_browse_rarity_bucket(self) -> None:
         payload = self.service.search("", game=GAME_POKEMON, limit=30, rarity_bucket_filter="secret",

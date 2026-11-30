@@ -1,6 +1,7 @@
 import {
   DEFAULT_SEARCH_FILTERS,
   appliedFilterChips,
+  hasServerOnlyFilters,
   normalizeSearchFilters,
   removeAppliedFilter,
   searchFiltersScope,
@@ -44,6 +45,17 @@ describe('search filters', () => {
     expect(
       normalizeSearchFilters(filters({ condition: 'ungraded', conditions: ['NM'], grades: { PSA: ['10'] }, priceMax: 5, priceMin: 50 })),
     ).toEqual(filters({ condition: 'ungraded', conditions: ['NM'], priceMax: 50, priceMin: 5 }));
+  });
+
+  it('language goes out for cards, never for sealed, and has its own chip', () => {
+    const english = filters({ language: 'english' });
+    expect(searchFiltersToOptions(english)).toEqual({ language: 'english' });
+    expect(searchFiltersToOptions(english, { sealed: true })).toEqual({});
+    expect(appliedFilterChips(english)).toEqual([
+      { accessibilityLabel: 'Remove ENGLISH', id: 'language', label: 'ENGLISH' },
+    ]);
+    expect(removeAppliedFilter(english, 'language').language).toBeNull();
+    expect(hasServerOnlyFilters(filters({ language: 'japanese' }))).toBe(true);
   });
 
   it('sealed options carry price and sort only', () => {

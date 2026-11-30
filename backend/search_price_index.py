@@ -341,6 +341,8 @@ class SearchFilters:
     conditions_given: bool = False
     grades: tuple[GradeSelector, ...] = ()
     grades_given: bool = False
+    # Card print language (`cards.language`, e.g. "English" / "Japanese"); None = every language.
+    language: str | None = None
 
     @property
     def active(self) -> bool:
@@ -351,7 +353,13 @@ class SearchFilters:
             or self.price_min is not None
             or self.price_max is not None
             or self.condition != CONDITION_ALL
+            or self.language is not None
         )
+
+    def language_matches(self, card: dict[str, Any]) -> bool:
+        if self.language is None:
+            return True
+        return str(card.get("language") or "").strip().casefold() == self.language.casefold()
 
     @property
     def lane(self) -> str:
@@ -411,6 +419,15 @@ def _price_param(params: dict[str, list[str]], name: str) -> float | None:
     if value != value or value < 0:  # NaN / negative
         raise FilterError(f"{name} must be a non-negative number")
     return value
+
+
+# `language` query param -> the `cards.language` value it selects.
+# `all` / `any` / absent / unknown = every language (additive, like rarityBucket).
+SEARCH_LANGUAGES = {"english": "English", "japanese": "Japanese"}
+
+
+def parse_language(raw: str) -> str | None:
+    return SEARCH_LANGUAGES.get(str(raw or "").strip().lower())
 
 
 def _split(raw: str) -> list[str]:
@@ -483,6 +500,7 @@ def parse_search_filters(params: dict[str, list[str]]) -> SearchFilters:
         conditions_given=bool(conditions_raw),
         grades=tuple(grades),
         grades_given=bool(grades_raw),
+        language=parse_language(_first(params, "language")),
     )
 
 
@@ -741,6 +759,9 @@ def browse(
         if not rarity_parts:
             return []
         where.append("(" + " OR ".join(rarity_parts) + ")")
+    if filters.language is not None:
+        where.append("card_id IN (SELECT id FROM cards WHERE language = ?)")
+        params.append(filters.language)
 
     columns = "card_id, lane, condition, grader, grade, grade_value, amount_usd, release_date"
     if lane == LANE_MAIN:
