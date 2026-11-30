@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
 import type { CardDetailRecord } from '@spotlight/api-client';
@@ -53,9 +53,12 @@ describe('card detail "Worth grading?"', () => {
       },
     );
 
-    // Pick a printing, then open the sheet.
+    // Pick a printing, then open the sheet from "✦ Grade" beside the card name.
     fireEvent.press(await screen.findByTestId('detail-configurator-variant-raw'));
-    fireEvent.press(screen.getByTestId('detail-worth-grading'));
+    const grade = screen.getByTestId('detail-worth-grading');
+    expect(grade).toHaveTextContent('Grade');
+    expect(within(screen.getByTestId('detail-configurator')).queryByTestId('detail-worth-grading')).toBeNull();
+    fireEvent.press(grade);
 
     // The real sheet plays its calculating beat (~2s) and count-up first.
     await waitFor(() => expect(screen.getByTestId('detail-grading-sheet-hero')).toHaveTextContent('+$38'), { timeout: 5000 });

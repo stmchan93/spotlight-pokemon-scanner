@@ -2966,15 +2966,22 @@ export function CardDetailScreen({
               </Text>
             ) : null}
           </View>
-          {/* Owned copies: "Qty: N ▾" opens the list below (Figma 6322:8769). */}
-          {inventoryEntries.length > 0 && !isSealed ? (
-            <InventoryQtyPill
-              entries={inventoryEntries}
-              expanded={inventoryExpanded}
-              onPress={() => setInventoryToggle(!inventoryExpanded)}
-              testID="detail-inventory-header"
-            />
-          ) : null}
+          {/* Right edge: "✦ Grade" level with the name, "Qty: N ▾" at the bottom (Figma 6322:8769). */}
+          <View style={styles.identityActions}>
+            {showWorthGrading ? (
+              <View style={styles.identityGradeSlot}>
+                <WorthGradingButton onPress={() => setGradingSheetOpen(true)} testID="detail-worth-grading" />
+              </View>
+            ) : null}
+            {inventoryEntries.length > 0 && !isSealed ? (
+              <InventoryQtyPill
+                entries={inventoryEntries}
+                expanded={inventoryExpanded}
+                onPress={() => setInventoryToggle(!inventoryExpanded)}
+                testID="detail-inventory-header"
+              />
+            ) : null}
+          </View>
         </View>
         {inventoryExpanded && inventoryEntries.length > 0 && !isSealed ? (
           // Drops out of the Qty pill rather than popping in, so the tap reads
@@ -3089,9 +3096,6 @@ export function CardDetailScreen({
                 testID="detail-configurator"
                 variants={variantOptions}
                 variantsLoading={detail == null && errorMessage == null}
-                aiAction={showWorthGrading ? (
-                  <WorthGradingButton onPress={() => setGradingSheetOpen(true)} testID="detail-worth-grading" />
-                ) : undefined}
               />
 
               {isOwnedEdit ? (
@@ -3510,8 +3514,18 @@ const styles = StyleSheet.create({
   identityMeta: {
     color: colors.gray600,
   },
-  identityRow: {
+  identityActions: {
     alignItems: 'flex-end',
+    gap: 12,
+    justifyContent: 'space-between',
+  },
+  // The name's first line is 30pt tall; the pill centres on it.
+  identityGradeSlot: {
+    justifyContent: 'center',
+    minHeight: 30,
+  },
+  identityRow: {
+    alignItems: 'stretch',
     flexDirection: 'row',
     gap: 12,
     justifyContent: 'space-between',
