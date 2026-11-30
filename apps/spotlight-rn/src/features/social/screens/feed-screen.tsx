@@ -22,16 +22,13 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
-import { MapPin } from 'iconoir-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { NewsItem } from '@spotlight/api-client';
 
 import {
-  borderWidths,
   PageTabs,
   type PageTab,
-  PillButton,
   StateCard,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -62,14 +59,8 @@ import {
   type FeedItem,
   type FeedPost,
   type FeedPostAuthor,
-  feedItemFromPost,
-  fetchEventPosts,
-  fetchFollowingFeed,
   fetchGlobalFeedItems,
 } from '@/features/social/social-service';
-import { useFeedShow } from '@/features/events/hooks/use-active-show';
-import { AnalyticsEvent } from '@/lib/observability/analytics-events';
-import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { useNewsReactions } from '@/features/social/use-news-reactions';
 import { usePostDeletion } from '@/features/social/use-post-deletion';
@@ -155,12 +146,6 @@ function reposterAttributionName(
   return repostedBy.displayName?.trim() || (reposterHandle ? `@${reposterHandle}` : 'Someone');
 }
 
-/**
- * Which feed the list shows. `forYou` is the Home feed; the chip row offering
- * the others only appears while there is a show to offer (see `useFeedShow`).
- */
-type FeedSource = 'forYou' | 'following' | 'show';
-
 /** Both sources' loaded rows plus where each one's next page starts. */
 type MixedFeedState = MixedFeedSources & {
   posts: FeedItem[];
@@ -176,13 +161,7 @@ const EMPTY_FEED: MixedFeedState = {
   newsCursor: null,
 };
 
-async function readFeed(source: FeedSource, showId: string | null, before?: string): Promise<FeedItem[]> {
-  if (source === 'following') {
-    return (await fetchFollowingFeed(PAGE_SIZE, before)).map(feedItemFromPost);
-  }
-  if (source === 'show' && showId) {
-    return (await fetchEventPosts(showId, PAGE_SIZE, { before })).map(feedItemFromPost);
-  }
+function readFeed(before?: string): Promise<FeedItem[]> {
   return fetchGlobalFeedItems(PAGE_SIZE, before);
 }
 
@@ -191,8 +170,7 @@ async function readFeed(source: FeedSource, showId: string | null, before?: stri
  * tabs.
  *
  * FOR YOU — people's posts (with reposts) from `fetchGlobalFeedItems`, newest
- * first; no news (that's the NEWS tab). During a show, chips swap them for the
- * Following or show feed.
+ * first; no news (that's the NEWS tab).
  *
  * NEWS — the news lane alone (`NewsPage`).
  *
@@ -237,24 +215,17 @@ export function FeedScreen({
   */
   const [followedAuthorIds, setFollowedAuthorIds] = useState<Set<string> | null>(null);
 
-  // A show in its window (or one the viewer saved) adds "For you · Following ·
-  // <show>" chips. If the show goes away, so does its selection.
-  const feedShow = useFeedShow();
   const { spotlightRepository } = useAppServices();
   const { activeTab, selectTab, visitedTabs } = useSocialHubTabs(
     SOCIAL_TAB_ORDER,
     requestedTab ?? initialTab,
     requestedTab,
   );
-  const [selectedSource, setSelectedSource] = useState<FeedSource>('forYou');
-  const source: FeedSource = feedShow ? selectedSource : 'forYou';
-  const showId = source === 'show' ? (feedShow?.id ?? null) : null;
   // FOR YOU is people's posts only; news lives on its own NEWS tab (owner,
   // 2026-11-28). The merge path stays for a future mixed source.
   const includeNews = false;
   // The reads below are stable callbacks; they read the current source here.
-  const readPostsRef = useRef((before?: string) => readFeed(source, showId, before));
-  readPostsRef.current = (before?: string) => readFeed(source, showId, before);
+  const readPostsRef = useRef(readFeed);
   const readNewsRef = useRef((cursor: string | null) =>
     spotlightRepository.fetchNewsFeed({ limit: NEWS_PAGE_SIZE, cursor }),
   );
@@ -262,7 +233,6 @@ export function FeedScreen({
     spotlightRepository.fetchNewsFeed({ limit: NEWS_PAGE_SIZE, cursor });
   const includeNewsRef = useRef(includeNews);
   includeNewsRef.current = includeNews;
-  const readKey = showId ? `show:${showId}` : source;
 
   /*
     FIRST PAGE OF BOTH SOURCES, side by side. One source failing still shows
@@ -504,20 +474,9 @@ export function FeedScreen({
     })();
   }, [readFirstPage]);
 
-  // `readKey`: switching chips is a fresh load of a different feed.
   useEffect(() => {
     loadFeed();
-  }, [loadFeed, readKey]);
-
-  const selectSource = useCallback(
-    (next: FeedSource) => {
-      setSelectedSource(next);
-      if (next === 'show' && feedShow) {
-        capturePostHogEvent(AnalyticsEvent.eventFeedViewed, { event_id: feedShow.id, source: 'home_chip' });
-      }
-    },
-    [feedShow],
-  );
+  }, [loadFeed]);
 
   // The follow set, once per signed-in viewer. Signed out there is nobody to
   // follow FOR, so it stays null and no card draws the control.
@@ -779,71 +738,8 @@ export function FeedScreen({
 
   // From a show's feed the composer opens with "Post to <show>" on.
   const openComposer = useCallback(() => {
-    router.push((showId ? { pathname: '/new-post', params: { eventId: showId } } : '/new-post') as never);
-  }, [router, showId]);
-
-  /*
-    A show's feed only: the For you / Following / <show> source chips, as the
-    list's first row. Composing moved to the header's "+ POST" (Figma 6731:14459).
-    Closes with the same 4pt `gray50` band every feed row closes with.
-  */
-  const showSourceHeader = (
-    <View
-      style={[
-        styles.composeSection,
-        {
-          borderBottomColor: theme.colors.gray50,
-          // Only while the list is EMPTY. Once posts exist, the FIRST CELL draws
-          // this band (see renderItem): Android lays cell 0 over the header's
-          // bottom edge, and anything drawn from the header's side got shaved by
-          // the cell's background.
-          borderBottomWidth: rows.length > 0 ? 0 : borderWidths.sectionBand,
-        },
-      ]}
-      testID={`${testID}-compose-divider`}
-    >
-      {feedShow ? (
-        <View style={styles.sourceChips} testID={`${testID}-source-chips`}>
-          <PillButton
-            label="For you"
-            labelRole="caption"
-            onPress={() => selectSource('forYou')}
-            selected={source === 'forYou'}
-            testID={`${testID}-source-for-you`}
-            tone="filled"
-            uppercase
-          />
-          <PillButton
-            label="Following"
-            labelRole="caption"
-            onPress={() => selectSource('following')}
-            selected={source === 'following'}
-            testID={`${testID}-source-following`}
-            tone="filled"
-            uppercase
-          />
-          <PillButton
-            label={feedShow.shortTitle}
-            labelRole="caption"
-            uppercase
-            // An icon, not a 📍 emoji: the emoji font's wide bearings pushed the label off-centre.
-            leading={
-              <MapPin
-                color={source === 'show' ? theme.colors.gray0 : theme.colors.gray900}
-                height={SOURCE_CHIP_ICON_SIZE}
-                strokeWidth={1.5}
-                width={SOURCE_CHIP_ICON_SIZE}
-              />
-            }
-            onPress={() => selectSource('show')}
-            selected={source === 'show'}
-            testID={`${testID}-source-show`}
-            tone="filled"
-          />
-        </View>
-      ) : null}
-    </View>
-  );
+    router.push('/new-post' as never);
+  }, [router]);
 
   const openNotifications = useCallback(() => {
     router.push('/notifications' as never);
@@ -871,13 +767,7 @@ export function FeedScreen({
       />
     ) : (
       <StateCard
-        message={
-          source === 'following'
-            ? 'Posts from people you follow will show up here.'
-            : source === 'show'
-              ? 'Posts from the show floor will appear here.'
-              : 'No posts yet. Check back soon.'
-        }
+        message="No posts yet. Check back soon."
         style={styles.stateCard}
         testID={`${testID}-empty`}
         title="Nothing here yet"
@@ -949,7 +839,6 @@ export function FeedScreen({
           keyExtractor={(row: ForYouRow) => row.key}
           ListEmptyComponent={listEmpty}
           ListFooterComponent={listFooter}
-          ListHeaderComponent={feedShow ? showSourceHeader : null}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.5}
           // Measures the viewport the "Back to top" FAB uses as its threshold —
@@ -969,21 +858,6 @@ export function FeedScreen({
           }
           renderItem={({ item: row, index }: { item: ForYouRow; index: number }) => (
             <>
-              {/*
-                The composer's closing band, drawn BY THE FIRST CELL rather than by
-                the header above it: cell 0 paints over the header's bottom edge on
-                Android, so anything the header drew on the seam was shaved the
-                moment posts loaded. The row below supplies its own top inset.
-              */}
-              {index === 0 && feedShow ? (
-                <View
-                  style={{
-                    backgroundColor: theme.colors.gray50,
-                    height: borderWidths.sectionBand,
-                  }}
-                  testID={`${testID}-first-cell-rule`}
-                />
-              ) : null}
               {row.kind === 'news' ? (
                 // Figma 6642:10973 / 6642:11002: a story with art gets the large
                 // image; one without is the text row.
@@ -1018,7 +892,7 @@ export function FeedScreen({
                     onFollowAuthor={handleFollowAuthor}
                     onUnfollowAuthor={handleUnfollowAuthor}
                     onPressCard={handleOpenCard}
-                    eventBadgeMode={source === 'show' ? 'booth' : 'show'}
+                    eventBadgeMode="show"
                     onRequestDelete={requestDelete}
                     post={row.item.post}
                     testID={`${testID}-post`}
@@ -1227,34 +1101,10 @@ export function GuestSocialScreen({ testID = 'feed' }: { testID?: string }) {
   );
 }
 
-const SOURCE_CHIP_ICON_SIZE = 16;
-
 const styles = StyleSheet.create({
 
-  // The filled pill itself (Figma 4299:94902): 8 padding around a 24pt avatar
-  // makes the 40pt-tall capsule; fill + radius come from the theme inline.
-  // The band is a BORDER on this row, not a sibling View below it. As a
-  // sibling box on the seam between the list header and the first cell, it
-  // showed on first paint and vanished when the post below relaid it out
-  // (Android only). A border is painted inside a row that has real content, so
-  // it has nothing to lose — the same form the DM inbox and follow list use.
-  composeSection: {
-    alignSelf: 'stretch',
-    // 16 below the floating bar's reserved height, and 16 between the pill
-    // and the closing band.
-    paddingBottom: 16,
-    paddingTop: 16,
-    width: '100%',
-  },
   footerSpinner: {
     paddingVertical: 20,
-  },
-  sourceChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginHorizontal: 16,
-    marginTop: 12,
   },
   safeArea: {
     flex: 1,

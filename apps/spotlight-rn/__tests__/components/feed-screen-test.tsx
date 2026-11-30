@@ -242,52 +242,16 @@ describe('FeedScreen', () => {
     expect(screen.queryByTestId('feed-source-chips')).toBeNull();
   });
 
-  describe('show chip', () => {
-    const show = { id: 'hawaii-2026-10', shortTitle: 'Spotlight Hawaii' };
-
-    beforeEach(() => {
-      (useFeedShow as jest.Mock).mockReturnValue(show);
-    });
-
-    afterEach(() => {
+  it('shows no For you · Following · show chip row, even while a show is on', async () => {
+    (useFeedShow as jest.Mock).mockReturnValue({ id: 'hawaii-2026-10', shortTitle: 'Spotlight Hawaii' });
+    try {
+      renderFeed();
+      await screen.findByText('Feed post');
+      expect(screen.queryByTestId('feed-source-chips')).toBeNull();
+      expect(fetchEventPosts).not.toHaveBeenCalled();
+    } finally {
       (useFeedShow as jest.Mock).mockReturnValue(null);
-    });
-
-    it('offers For you · Following · the show while a show is on', async () => {
-      renderFeed();
-      await screen.findByText('Feed post');
-
-      expect(screen.getByTestId('feed-source-for-you')).toBeTruthy();
-      expect(screen.getByTestId('feed-source-following')).toBeTruthy();
-      // Chips are capitals app-wide (Figma 5938:13960).
-      expect(within(screen.getByTestId('feed-source-show')).getByText('SPOTLIGHT HAWAII')).toBeTruthy();
-    });
-
-    it("swaps the list for the show's feed and composes into it", async () => {
-      (fetchEventPosts as jest.Mock).mockResolvedValue([
-        buildPost({ id: 'floor', body: 'From the floor', eventId: show.id, boothVendorId: null }),
-      ]);
-      renderFeed();
-      await screen.findByText('Feed post');
-
-      fireEvent.press(screen.getByTestId('feed-source-show'));
-
-      expect(await screen.findByText('From the floor')).toBeTruthy();
-      expect(screen.queryByText('Feed post')).toBeNull();
-      expect(fetchEventPosts).toHaveBeenCalledWith(show.id, 20, { before: undefined });
-
-      fireEvent.press(screen.getByTestId('feed-header-post'));
-      expect(push).toHaveBeenCalledWith({ pathname: '/new-post', params: { eventId: show.id } });
-    });
-
-    it('reads the following feed from its chip', async () => {
-      (fetchFollowingFeed as jest.Mock).mockResolvedValue([buildPost({ id: 'f', body: 'Followed post' })]);
-      renderFeed();
-      await screen.findByText('Feed post');
-
-      fireEvent.press(screen.getByTestId('feed-source-following'));
-      expect(await screen.findByText('Followed post')).toBeTruthy();
-    });
+    }
   });
 
   /*
