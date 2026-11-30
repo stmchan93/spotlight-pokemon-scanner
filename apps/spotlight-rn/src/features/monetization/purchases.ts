@@ -26,6 +26,8 @@ type StoreProductLike = {
   identifier: string;
   title?: string;
   priceString: string;
+  /** Numeric price in the store currency (only used to compare plans). */
+  price?: number;
   subscriptionPeriod?: string | null;
   introPrice?: { price: number; priceString: string; periodUnit: string; periodNumberOfUnits: number } | null;
   defaultOption?: { freePhase?: { billingPeriod?: PeriodLike | null } | null } | null;
@@ -62,6 +64,8 @@ export type PaywallPackage = {
   periodSuffix: string | null;
   /** "7-day free trial"; null when there's none (or the user isn't eligible). */
   trialText: string | null;
+  /** Numeric store price, for comparing plans ("Save 33%"); never displayed. */
+  priceAmount?: number;
 };
 
 export type PurchaseOutcome =
@@ -269,6 +273,9 @@ export function toPaywallPackage(pkg: PurchasesPackageLike, trialEligible = true
     priceString: pkg.product.priceString,
     periodSuffix: SUFFIX[kind],
     trialText: trialEligible ? freeTrialText(pkg.product) : null,
+    ...(typeof pkg.product.price === 'number' && Number.isFinite(pkg.product.price)
+      ? { priceAmount: pkg.product.price }
+      : {}),
   };
 }
 

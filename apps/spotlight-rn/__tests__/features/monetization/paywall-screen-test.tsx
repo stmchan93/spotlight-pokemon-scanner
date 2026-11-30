@@ -5,7 +5,13 @@ import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client
 import { openLegalUrl } from '@/features/auth/legal-links';
 import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import type { PaywallPackage } from '@/features/monetization/purchases';
-import { PaywallScreen, type PaywallServices } from '@/features/monetization/screens/paywall-screen';
+import {
+  PaywallScreen,
+  annualSavingsPercent,
+  priceSummary,
+  trialFreeText,
+  type PaywallServices,
+} from '@/features/monetization/screens/paywall-screen';
 import { useAuth } from '@/providers/auth-provider';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
@@ -23,8 +29,8 @@ jest.mock('@/lib/observability/posthog', () => ({
 }));
 
 const PACKAGES: PaywallPackage[] = [
-  { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$29.99', periodSuffix: '/yr', trialText: '7-day free trial' },
-  { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$3.99', periodSuffix: '/mo', trialText: null },
+  { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$29.99', periodSuffix: '/yr', trialText: '7-day free trial', priceAmount: 29.99 },
+  { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$3.99', periodSuffix: '/mo', trialText: null, priceAmount: 3.99 },
 ];
 
 function entitlements(overrides: Partial<ProEntitlements> = {}): ProEntitlements {
@@ -80,25 +86,51 @@ beforeEach(() => {
 });
 
 describe('PaywallScreen', () => {
-  it('lists the Pro benefits and the offering with store prices and trial text', async () => {
+  it('lists the Pro benefits and the offering with store prices, billing and savings', async () => {
     renderPaywall(services());
     await screen.findByTestId('paywall-ready');
     expect(screen.getByText('Ekalight Pro')).toBeTruthy();
-    expect(screen.getByText('Compare graders and Best Value Grader')).toBeTruthy();
-    expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$29.99/yr');
-    expect(screen.getByTestId('paywall-package-annual-trial').props.children).toBe('7-day free trial');
-    expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$3.99/mo');
-    expect(screen.getByText('Start free trial')).toBeTruthy();
+    expect(screen.getByText('Your full grading plan, every grader')).toBeTruthy();
+    expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$29.99');
+    expect(screen.getByTestId('paywall-package-annual-billing').props.children).toBe('Billed yearly');
+    expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$3.99');
+    expect(screen.getByTestId('paywall-package-monthly-billing').props.children).toBe('Billed monthly');
+    // 1 - 29.99 / (3.99 * 12) = 37%
+    expect(screen.getByText('Save 37%')).toBeTruthy();
+    expect(screen.queryByTestId('paywall-package-monthly-save')).toBeNull();
+    expect(screen.getByTestId('paywall-package-annual').props.accessibilityState?.checked).toBe(true);
+    expect(screen.getByText('Try 7 days free')).toBeTruthy();
+    expect(screen.getByTestId('paywall-cta-note').props.children).toBe('7 days free, then $29.99 a year. Cancel anytime.');
     expect(screen.getByTestId('paywall-restore')).toBeTruthy();
     expect(mockCapture).toHaveBeenCalledWith('paywall_viewed', { source: 'compare_graders' });
     expect(screen.queryByText(/wishlist/i)).toBeNull();
   });
 
-  it('switches the CTA with the picked package', async () => {
+  it('expands and collapses the full feature list', async () => {
+    renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    expect(screen.queryByTestId('paywall-features')).toBeNull();
+    fireEvent.press(screen.getByText('See everything included'));
+    expect(screen.getByTestId('paywall-features')).toBeTruthy();
+    expect(screen.getByText('Compare graders')).toBeTruthy();
+    expect(screen.getByText('Grade my collection')).toBeTruthy();
+    fireEvent.press(screen.getByText('Hide the full list'));
+    expect(screen.queryByTestId('paywall-features')).toBeNull();
+  });
+
+  it('switches the CTA and price line with the picked package', async () => {
     renderPaywall(services());
     await screen.findByTestId('paywall-ready');
     fireEvent.press(screen.getByTestId('paywall-package-monthly'));
     expect(screen.getByText('Subscribe')).toBeTruthy();
+    expect(screen.getByTestId('paywall-cta-note').props.children).toBe('$3.99 a month. Cancel anytime.');
+  });
+
+  it('hides the savings badge when the store gives no numeric prices', async () => {
+    const bare = PACKAGES.map(({ priceAmount: _unused, ...pkg }) => pkg);
+    renderPaywall(services({ loadPackages: jest.fn(async () => bare) }));
+    await screen.findByTestId('paywall-ready');
+    expect(screen.queryByTestId('paywall-package-annual-save')).toBeNull();
   });
 
   it('buys the picked package, logs it, and shows Pro as active', async () => {
@@ -174,10 +206,12 @@ describe('PaywallScreen', () => {
     const paywallServices = services({ availability: () => 'no_key', appEnv: () => appEnv });
     renderPaywall(paywallServices);
     await screen.findByTestId('paywall-preview');
-    expect(screen.getByText('Preview — purchases arrive with the next app build')).toBeTruthy();
-    expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$X.XX/mo');
-    expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$XX.XX/yr');
-    expect(screen.getByTestId('paywall-package-annual-trial').props.children).toBe('7-day free trial');
+    expect(screen.getByTestId('paywall-preview-banner')).toBeTruthy();
+    expect(screen.getByText('Purchases arrive with the next build')).toBeTruthy();
+    expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$X.XX');
+    expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$XX.XX');
+    expect(screen.getByTestId('paywall-cta-note').props.children).toBe('7 days free, then $XX.XX a year. Cancel anytime.');
+    expect(screen.queryByTestId('paywall-package-annual-save')).toBeNull();
     expect(screen.getByTestId('paywall-purchase').props.accessibilityState?.disabled).toBe(true);
     expect(screen.queryByTestId('paywall-restore')).toBeNull();
     expect(screen.queryByTestId('paywall-unavailable')).toBeNull();
@@ -191,7 +225,9 @@ describe('PaywallScreen', () => {
     );
     await screen.findByTestId('paywall-active');
     await screen.findByTestId('paywall-manage');
+    expect(screen.getByText('You’re on Pro')).toBeTruthy();
     expect(screen.queryByTestId('paywall-purchase')).toBeNull();
+    expect(screen.queryByTestId('paywall-restore')).toBeNull();
   });
 
   it('opens the Terms and Privacy pages on ekalight.com', async () => {
@@ -210,5 +246,20 @@ describe('PaywallScreen', () => {
     );
     await screen.findByTestId('paywall-unavailable');
     await waitFor(() => expect(screen.queryByTestId('paywall-active')).not.toBeOnTheScreen());
+  });
+});
+
+describe('paywall price helpers', () => {
+  it('computes the annual saving only from real store numbers', () => {
+    expect(annualSavingsPercent(PACKAGES)).toBe(37);
+    expect(annualSavingsPercent([{ ...PACKAGES[0]!, priceAmount: 60 }, PACKAGES[1]!])).toBeNull();
+    expect(annualSavingsPercent([PACKAGES[0]!])).toBeNull();
+  });
+
+  it('words the trial and the price line', () => {
+    expect(trialFreeText('7-day free trial')).toBe('7 days free');
+    expect(trialFreeText('1-week free trial')).toBe('1 week free');
+    expect(trialFreeText('something else')).toBeNull();
+    expect(priceSummary(PACKAGES[1]!)).toBe('$3.99 a month. Cancel anytime.');
   });
 });

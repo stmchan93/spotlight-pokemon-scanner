@@ -1,21 +1,24 @@
-import { Check } from 'iconoir-react-native';
+import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   Button,
+  IconButton,
   InlineLoader,
   RadioDot,
   StateCard,
   Text,
   borderWidths,
+  iconButtonDefaultGlyphSize,
+  layout,
   radii,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
-import { ChromeBackButton } from '@/components/chrome-back-button';
+import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL, openLegalUrl } from '@/features/auth/legal-links';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
@@ -36,13 +39,56 @@ import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
-/** The Pro column of the plan's Free vs Pro table. */
-export const PRO_BENEFITS: readonly string[] = [
-  'Price alerts on every watched card (free: 3 cards)',
-  'eBay listing alerts for your Watchlist',
-  'Compare graders and Best Value Grader',
-  'Your full collection grading plan, up to 1,000 cards',
-  'Unlimited Ask Ekalight questions (free: 3 a day)',
+export const PAYWALL_SUBTITLE =
+  "Every price you're watching, every card worth grading, and an AI that knows your collection.";
+
+/** The short checklist under the plans. */
+export const PRO_HIGHLIGHTS: readonly string[] = [
+  'Alerts on every card you watch',
+  'eBay listings under your price',
+  'Your full grading plan, every grader',
+  'Unlimited Ask Ekalight',
+];
+
+/** One row of "See everything included" (the Pro column of the Free vs Pro table). */
+export type ProFeature = {
+  key: string;
+  Icon: typeof Bell;
+  title: string;
+  detail: string;
+};
+
+export const PRO_FEATURES: readonly ProFeature[] = [
+  {
+    key: 'price_alerts',
+    Icon: Bell,
+    title: 'Price alerts on every card',
+    detail: 'Set a target price on any card you watch and get an alert when it gets there. Free covers 3 cards.',
+  },
+  {
+    key: 'listing_alerts',
+    Icon: Label,
+    title: 'eBay listing alerts',
+    detail: 'See new eBay listings for cards on your Watchlist that come in under your price.',
+  },
+  {
+    key: 'grading_plan',
+    Icon: Medal,
+    title: 'Grade my collection',
+    detail: 'Your full collection grading plan, up to 1,000 cards.',
+  },
+  {
+    key: 'compare_graders',
+    Icon: Trophy,
+    title: 'Compare graders',
+    detail: 'Put the grading companies side by side and see the Best Value Grader for each card.',
+  },
+  {
+    key: 'ask_ekalight',
+    Icon: ChatBubble,
+    title: 'Unlimited Ask Ekalight',
+    detail: 'Ask about any card, price or grade, as often as you like. Free covers 3 questions a day.',
+  },
 ];
 
 /**
@@ -53,6 +99,56 @@ export const PREVIEW_PACKAGES: readonly PaywallPackage[] = [
   { id: 'preview-annual', kind: 'annual', title: 'Annual', priceString: '$XX.XX', periodSuffix: '/yr', trialText: '7-day free trial' },
   { id: 'preview-monthly', kind: 'monthly', title: 'Monthly', priceString: '$X.XX', periodSuffix: '/mo', trialText: null },
 ];
+
+const BILLED: Record<PaywallPackage['kind'], string | null> = {
+  annual: 'Billed yearly',
+  monthly: 'Billed monthly',
+  weekly: 'Billed weekly',
+  other: null,
+};
+const PER_PERIOD: Record<PaywallPackage['kind'], string | null> = {
+  annual: 'a year',
+  monthly: 'a month',
+  weekly: 'a week',
+  other: null,
+};
+
+/** "Save 33%": annual vs twelve months, from the store's own numbers; null unless both prices exist. */
+export function annualSavingsPercent(packages: readonly PaywallPackage[]): number | null {
+  const annual = packages.find((pkg) => pkg.kind === 'annual')?.priceAmount;
+  const monthly = packages.find((pkg) => pkg.kind === 'monthly')?.priceAmount;
+  if (annual == null || monthly == null || annual <= 0 || monthly <= 0) {
+    return null;
+  }
+  const percent = Math.round((1 - annual / (monthly * 12)) * 100);
+  return percent > 0 ? percent : null;
+}
+
+/** "7-day free trial" -> "7 days free"; null when the store's wording isn't recognised. */
+export function trialFreeText(trialText: string | null): string | null {
+  const match = trialText ? /^(\d+)-(day|week|month|year) free trial$/.exec(trialText) : null;
+  if (!match) {
+    return null;
+  }
+  const count = Number(match[1]);
+  return `${count} ${match[2]}${count === 1 ? '' : 's'} free`;
+}
+
+/** The pinned line over the CTA: "7 days free, then $39.99 a year. Cancel anytime." */
+export function priceSummary(pkg: PaywallPackage): string {
+  const period = PER_PERIOD[pkg.kind];
+  const price = period ? `${pkg.priceString} ${period}` : `${pkg.priceString}${pkg.periodSuffix ?? ''}`;
+  const trial = trialFreeText(pkg.trialText);
+  return trial ? `${trial}, then ${price}. Cancel anytime.` : `${price}. Cancel anytime.`;
+}
+
+function ctaLabel(pkg: PaywallPackage | null): string {
+  if (!pkg?.trialText) {
+    return 'Subscribe';
+  }
+  const trial = trialFreeText(pkg.trialText);
+  return trial ? `Try ${trial}` : 'Start free trial';
+}
 
 /** The store/RevenueCat seam; tests and dev screens pass fakes. */
 export type PaywallServices = {
@@ -92,56 +188,129 @@ type PaywallScreenProps = {
   testID?: string;
 };
 
-function PackageOption({
+function PlanCard({
   pkg,
   selected,
   disabled,
+  savingsPercent,
   onPress,
   testID,
 }: {
   pkg: PaywallPackage;
   selected: boolean;
   disabled: boolean;
+  savingsPercent: number | null;
   onPress: () => void;
   testID: string;
 }) {
   const theme = useSpotlightTheme();
+  const billed = BILLED[pkg.kind];
   return (
     <Pressable
+      accessibilityLabel={`${pkg.title}, ${pkg.priceString}${billed ? `, ${billed.toLowerCase()}` : ''}`}
       accessibilityRole="radio"
       accessibilityState={{ checked: selected, disabled }}
       disabled={disabled}
       onPress={onPress}
       style={[
-        styles.option,
+        styles.plan,
         {
-          backgroundColor: selected ? theme.colors.purple50 : theme.colors.gray0,
-          borderColor: selected ? theme.colors.brandStrong : theme.colors.gray300,
+          backgroundColor: selected ? theme.colors.gray900 : theme.colors.gray100,
+          borderColor: selected ? theme.colors.gray900 : theme.colors.gray200,
         },
       ]}
       testID={testID}
     >
-      <RadioDot selected={selected} />
-      <View style={styles.optionCopy}>
-        <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{pkg.title}</Text>
-        {pkg.trialText ? (
-          <Text style={[theme.typography.caption, { color: theme.colors.green500 }]} testID={`${testID}-trial`}>
-            {pkg.trialText}
-          </Text>
-        ) : null}
-      </View>
-      <Text style={[theme.typography.label, { color: theme.colors.gray900 }]} testID={`${testID}-price`}>
-        {`${pkg.priceString}${pkg.periodSuffix ?? ''}`}
+      {savingsPercent != null ? (
+        <View
+          style={[styles.saveBadge, { backgroundColor: theme.colors.gray900, borderColor: theme.colors.gray0 }]}
+          testID={`${testID}-save`}
+        >
+          <Text style={[theme.typography.captionStrong, { color: theme.colors.gray0 }]}>{`Save ${savingsPercent}%`}</Text>
+        </View>
+      ) : null}
+      {selected ? (
+        // Filled radio on the black card: a solid white disc with a black check.
+        <View style={[styles.radioOn, { backgroundColor: theme.colors.gray0 }]} testID={`${testID}-radio-on`}>
+          <Check
+            color={theme.colors.gray900}
+            height={layout.paywallCheckIconSize}
+            strokeWidth={2}
+            width={layout.paywallCheckIconSize}
+          />
+        </View>
+      ) : (
+        <RadioDot selected={false} size={layout.paywallCheckBadgeSize} />
+      )}
+      <Text style={[theme.typography.captionMedium, { color: selected ? theme.colors.gray300 : theme.colors.gray600 }]}>
+        {pkg.title}
       </Text>
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        style={[theme.typography.titleLarge, { color: selected ? theme.colors.gray0 : theme.colors.gray900 }]}
+        testID={`${testID}-price`}
+      >
+        {pkg.priceString}
+      </Text>
+      {billed ? (
+        <Text
+          style={[theme.typography.caption, { color: selected ? theme.colors.gray300 : theme.colors.gray600 }]}
+          testID={`${testID}-billing`}
+        >
+          {billed}
+        </Text>
+      ) : null}
     </Pressable>
+  );
+}
+
+function CheckLine({ label }: { label: string }) {
+  const theme = useSpotlightTheme();
+  return (
+    <View style={styles.checkLine}>
+      <View style={[styles.checkBadge, { backgroundColor: theme.colors.gray100 }]}>
+        <Check
+          color={theme.colors.gray900}
+          height={layout.paywallCheckIconSize}
+          strokeWidth={2}
+          width={layout.paywallCheckIconSize}
+        />
+      </View>
+      <Text style={[theme.typography.body, styles.flex, { color: theme.colors.gray900 }]}>{label}</Text>
+    </View>
+  );
+}
+
+function FeatureRow({ feature, first }: { feature: ProFeature; first: boolean }) {
+  const theme = useSpotlightTheme();
+  const { Icon } = feature;
+  return (
+    <View
+      style={[
+        styles.featureRow,
+        first ? null : { borderTopColor: theme.colors.gray200, borderTopWidth: borderWidths.ruleSnapped },
+      ]}
+      testID={`paywall-feature-${feature.key}`}
+    >
+      <View style={[styles.featureIcon, { backgroundColor: theme.colors.gray200 }]}>
+        <Icon color={theme.colors.gray900} height={layout.paywallFeatureIconSize} width={layout.paywallFeatureIconSize} />
+      </View>
+      <View style={[styles.flex, styles.featureCopy]}>
+        <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>{feature.title}</Text>
+        <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>{feature.detail}</Text>
+      </View>
+    </View>
   );
 }
 
 /**
  * Ekalight Pro paywall (docs/ekalight-pro-revenuecat-plan-2026-11-29.md).
- * Slide-up, closes with ✕. Prices, periods and trial text come from the store
- * via RevenueCat; nothing is hard-coded. Without the native module or key it
- * never sells (and never grants) anything.
+ * Slide-up, closes with ✕ (top-right, pinned); the CTA bar is pinned to the
+ * bottom and everything between scrolls. Monochrome on purpose (owner's
+ * reference). Prices, periods and trial text come from the store via
+ * RevenueCat; nothing is hard-coded. Without the native module or key it never
+ * sells (and never grants) anything.
  */
 export function PaywallScreen({
   source,
@@ -256,88 +425,118 @@ export function PaywallScreen({
     }
   }, [busy, entitlement, sessionOwnerKey]);
 
-  const legal = (
-    <View style={styles.legal} testID={`${testID}-legal`}>
+  const [expanded, setExpanded] = useState(false);
+  const showRestore = !isGuest && availability === 'available' && !entitlement.isPro;
+  const linkStyle = [theme.typography.overlineMedium, { color: theme.colors.gray600 }];
+  const separator = <Text style={[theme.typography.overline, { color: theme.colors.gray500 }]}>·</Text>;
+  const links = (
+    <View style={styles.links} testID={`${testID}-legal`}>
+      {showRestore ? (
+        <>
+          <Text
+            accessibilityRole="button"
+            accessibilityState={{ disabled: busy != null }}
+            disabled={busy != null}
+            onPress={() => {
+              void restore();
+            }}
+            style={linkStyle}
+            testID={`${testID}-restore`}
+          >
+            {busy === 'restore' ? 'Restoring…' : 'Restore purchases'}
+          </Text>
+          {separator}
+        </>
+      ) : null}
       <Text
         accessibilityRole="link"
         onPress={() => openLegalUrl(TERMS_OF_USE_URL)}
-        style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]}
+        style={linkStyle}
         testID={`${testID}-terms`}
       >
-        Terms of Use
+        Terms
       </Text>
-      <Text style={[theme.typography.caption, { color: theme.colors.gray500 }]}>·</Text>
+      {separator}
       <Text
         accessibilityRole="link"
         onPress={() => openLegalUrl(PRIVACY_POLICY_URL)}
-        style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]}
+        style={linkStyle}
         testID={`${testID}-privacy`}
       >
-        Privacy Policy
+        Privacy
       </Text>
     </View>
   );
 
-  const packageList = (list: readonly PaywallPackage[], disabled: boolean) => (
-    <View accessibilityRole="radiogroup" style={styles.options} testID={`${testID}-packages`}>
-      {list.map((pkg) => (
-        <PackageOption
-          disabled={disabled}
-          key={pkg.id}
-          onPress={() => setSelectedId(pkg.id)}
-          pkg={pkg}
-          selected={disabled ? pkg.id === list[0]?.id : pkg.id === selectedId}
-          testID={`${testID}-package-${pkg.kind}`}
-        />
-      ))}
-    </View>
-  );
-
-  let body: ReactNode;
-  if (entitlement.isPro) {
-    body = (
-      <View style={styles.block} testID={`${testID}-active`}>
-        <StateCard
-          message="Thanks for supporting Ekalight. Everything above is unlocked."
-          title="You have Ekalight Pro"
-          variant="muted"
-        />
-        {managementUrl ? (
-          <Button
-            label="Manage subscription"
-            onPress={() => {
-              void Linking.openURL(managementUrl).catch(() => undefined);
-            }}
-            shape="rounded"
-            testID={`${testID}-manage`}
-            variant="outline"
+  const planList = (list: readonly PaywallPackage[], disabled: boolean) => {
+    const savings = annualSavingsPercent(list);
+    return (
+      <View
+        accessibilityRole="radiogroup"
+        style={[styles.plans, list.length > 2 ? styles.plansStacked : styles.plansRow]}
+        testID={`${testID}-packages`}
+      >
+        {list.map((pkg) => (
+          <PlanCard
+            disabled={disabled}
+            key={pkg.id}
+            onPress={() => setSelectedId(pkg.id)}
+            pkg={pkg}
+            savingsPercent={pkg.kind === 'annual' ? savings : null}
+            selected={disabled ? pkg.id === list[0]?.id : pkg.id === selectedId}
+            testID={`${testID}-package-${pkg.kind}`}
           />
-        ) : null}
+        ))}
       </View>
     );
-  } else if (isGuest) {
-    body = (
-      <View style={styles.block} testID={`${testID}-guest`}>
-        <Text style={[theme.typography.body, { color: theme.colors.gray700 }]}>
-          Sign in so Pro stays with your account on every device.
+  };
+
+  // `offer` fills the scroll above the checklist; `cta` + `ctaNote` sit in the pinned bottom bar.
+  let offer: ReactNode = null;
+  let offered: PaywallPackage | null = null;
+  let cta: ReactNode = null;
+  if (entitlement.isPro) {
+    offer = (
+      <View style={[styles.activeCard, { backgroundColor: theme.colors.gray100 }]} testID={`${testID}-active`}>
+        <Text style={[theme.typography.titleSmall, styles.centered, { color: theme.colors.gray900 }]}>{"You’re on Pro"}</Text>
+        <Text style={[theme.typography.caption, styles.centered, { color: theme.colors.gray600 }]}>
+          Thanks for supporting Ekalight. Everything below is unlocked.
         </Text>
-        <Button label="Sign in to subscribe" onPress={openLogin} shape="rounded" testID={`${testID}-sign-in`} />
       </View>
     );
+    cta = managementUrl ? (
+      <Button
+        label="Manage subscription"
+        onPress={() => {
+          void Linking.openURL(managementUrl).catch(() => undefined);
+        }}
+        size="lg"
+        testID={`${testID}-manage`}
+        variant="outline"
+      />
+    ) : null;
+  } else if (isGuest) {
+    offer = (
+      <Text style={[theme.typography.body, styles.centered, { color: theme.colors.gray700 }]} testID={`${testID}-guest`}>
+        Sign in so Pro stays with your account on every device.
+      </Text>
+    );
+    cta = <Button label="Sign in to subscribe" onPress={openLogin} size="lg" testID={`${testID}-sign-in`} variant="dark" />;
   } else if (availability !== 'available' && preview) {
-    body = (
-      <View style={styles.block} testID={`${testID}-preview`}>
-        <View style={[styles.banner, { backgroundColor: theme.colors.purple50 }]} testID={`${testID}-preview-banner`}>
-          <Text style={[theme.typography.captionMedium, { color: theme.colors.brandStrong }]}>
-            Preview — purchases arrive with the next app build
-          </Text>
-        </View>
-        {packageList(PREVIEW_PACKAGES, true)}
-        <Button disabled label="Start free trial" shape="rounded" testID={`${testID}-purchase`} />
-      </View>
+    offered = PREVIEW_PACKAGES[0] ?? null;
+    offer = <View testID={`${testID}-preview`}>{planList(PREVIEW_PACKAGES, true)}</View>;
+    cta = (
+      <Button
+        disabled
+        disabledAppearance="faded"
+        label="Purchases arrive with the next build"
+        size="lg"
+        testID={`${testID}-purchase`}
+        variant="dark"
+      />
     );
   } else if (availability !== 'available') {
-    body = (
+    offer = (
       <StateCard
         message="Update Ekalight to the latest version to subscribe."
         testID={`${testID}-unavailable`}
@@ -346,9 +545,9 @@ export function PaywallScreen({
       />
     );
   } else if (packages.kind === 'loading') {
-    body = <InlineLoader label="Loading plans…" testID={`${testID}-loading`} />;
+    offer = <InlineLoader label="Loading plans…" testID={`${testID}-loading`} />;
   } else if (packages.kind === 'error' || packages.packages.length === 0) {
-    body = (
+    offer = (
       <StateCard
         actionLabel="Try again"
         actionTestID={`${testID}-retry`}
@@ -360,140 +559,269 @@ export function PaywallScreen({
       />
     );
   } else {
-    body = (
-      <View style={styles.block} testID={`${testID}-ready`}>
-        {packageList(packages.packages, busy != null)}
-        <Button
-          disabled={!selected || busy != null}
-          label={busy === 'purchase' ? 'Working…' : selected?.trialText ? 'Start free trial' : 'Subscribe'}
-          onPress={() => {
-            void purchase();
-          }}
-          shape="rounded"
-          testID={`${testID}-purchase`}
-        />
-        <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-disclosure`}>
-          {selected?.trialText
-            ? `After the ${selected.trialText}, ${selected.priceString}${selected.periodSuffix ?? ''}. `
-            : ''}
-          Renews automatically until cancelled. Cancel anytime in your store account settings at least 24 hours before
-          the period ends.
-        </Text>
-      </View>
+    offered = selected;
+    offer = <View testID={`${testID}-ready`}>{planList(packages.packages, busy != null)}</View>;
+    cta = (
+      <Button
+        disabled={!selected || busy != null}
+        label={busy === 'purchase' ? 'Working…' : ctaLabel(selected)}
+        leadingAccessory={
+          <Sparks color={theme.colors.gray0} height={iconButtonDefaultGlyphSize} width={iconButtonDefaultGlyphSize} />
+        }
+        onPress={() => {
+          void purchase();
+        }}
+        size="lg"
+        testID={`${testID}-purchase`}
+        variant="dark"
+      />
     );
   }
 
-  const showRestore = !isGuest && availability === 'available';
+  const selling = offered != null;
+  const ctaNote = offered ? priceSummary(offered) : null;
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safeArea, { backgroundColor: theme.colors.gray0 }]} testID={testID}>
+    <View style={[styles.root, { backgroundColor: theme.colors.gray0, paddingTop: insets.top }]} testID={testID}>
       <View style={[styles.header, { paddingHorizontal: theme.layout.pageGutter }]}>
-        <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
+        <IconButton accessibilityLabel="Close" onPress={onClose} testID={`${testID}-close`} variant="outlined">
+          <Xmark color={theme.colors.gray900} height={iconButtonDefaultGlyphSize} width={iconButtonDefaultGlyphSize} />
+        </IconButton>
       </View>
       <ScrollView
-        contentContainerStyle={[
-          styles.body,
-          { paddingBottom: insets.bottom + spacing.xxxl, paddingHorizontal: theme.layout.pageGutter },
-        ]}
+        contentContainerStyle={[styles.body, { paddingHorizontal: theme.layout.pageGutter }]}
         showsVerticalScrollIndicator={false}
+        style={styles.flex}
       >
-        <View style={styles.hero}>
-          <Text style={[theme.typography.display, { color: theme.colors.gray900 }]} testID={`${testID}-title`}>
+        <View style={styles.intro}>
+          <View style={[styles.glyphBadge, { backgroundColor: theme.colors.gray100 }]}>
+            <EkalightAiSparkle size={layout.paywallGlyphSize} />
+          </View>
+          <Text style={[theme.typography.display, styles.centered, { color: theme.colors.gray900 }]} testID={`${testID}-title`}>
             Ekalight Pro
           </Text>
-          <Text style={[theme.typography.body, { color: theme.colors.gray700 }]}>
-            Scanning, your collection and prices stay free. Pro adds:
+          <Text style={[theme.typography.body, styles.centered, { color: theme.colors.gray600 }]} testID={`${testID}-subtitle`}>
+            {PAYWALL_SUBTITLE}
           </Text>
-        </View>
-        <View style={styles.benefits} testID={`${testID}-benefits`}>
-          {PRO_BENEFITS.map((benefit) => (
-            <View key={benefit} style={styles.benefit}>
-              <Check color={theme.colors.brandStrong} height={spacing.lg} width={spacing.lg} />
-              <Text style={[theme.typography.body, styles.benefitText, { color: theme.colors.gray900 }]}>{benefit}</Text>
+          {preview && !entitlement.isPro && !isGuest ? (
+            <View style={[styles.previewPill, { backgroundColor: theme.colors.gray100 }]} testID={`${testID}-preview-banner`}>
+              <Text style={[theme.typography.captionMedium, { color: theme.colors.gray600 }]}>Preview</Text>
             </View>
+          ) : null}
+        </View>
+        {offer}
+        <View style={styles.checklist} testID={`${testID}-benefits`}>
+          {PRO_HIGHLIGHTS.map((label) => (
+            <CheckLine key={label} label={label} />
           ))}
         </View>
-        {body}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          hitSlop={spacing.xxs}
+          onPress={() => setExpanded((value) => !value)}
+          style={styles.expander}
+          testID={`${testID}-see-all`}
+        >
+          <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>
+            {expanded ? 'Hide the full list' : 'See everything included'}
+          </Text>
+          {expanded ? (
+            <NavArrowUp color={theme.colors.gray900} height={layout.paywallCheckIconSize} width={layout.paywallCheckIconSize} />
+          ) : (
+            <NavArrowDown color={theme.colors.gray900} height={layout.paywallCheckIconSize} width={layout.paywallCheckIconSize} />
+          )}
+        </Pressable>
+        {expanded ? (
+          <View style={[styles.featureList, { backgroundColor: theme.colors.gray50 }]} testID={`${testID}-features`}>
+            {PRO_FEATURES.map((feature, index) => (
+              <FeatureRow feature={feature} first={index === 0} key={feature.key} />
+            ))}
+          </View>
+        ) : null}
+        {selling ? (
+          <View style={styles.finePrint}>
+            <Text style={[theme.typography.caption, styles.centered, { color: theme.colors.gray700 }]}>
+              Pro keeps Ekalight running. You can always close this and keep using Ekalight for free.
+            </Text>
+            <Text style={[theme.typography.overline, styles.centered, { color: theme.colors.gray600 }]} testID={`${testID}-disclosure`}>
+              {offered?.trialText
+                ? `After the ${offered.trialText}, ${offered.priceString}${offered.periodSuffix ?? ''}. `
+                : ''}
+              Renews automatically until cancelled. Cancel anytime in your store account Settings at least 24 hours
+              before the period ends.
+            </Text>
+          </View>
+        ) : null}
+      </ScrollView>
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: theme.colors.gray0,
+            borderTopColor: theme.colors.gray200,
+            paddingBottom: Math.max(insets.bottom, spacing.sm),
+            paddingHorizontal: theme.layout.pageGutter,
+          },
+        ]}
+        testID={`${testID}-bottom-bar`}
+      >
         {notice ? (
-          <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]} testID={`${testID}-notice`}>
+          <Text style={[theme.typography.caption, styles.centered, { color: theme.colors.gray700 }]} testID={`${testID}-notice`}>
             {notice}
           </Text>
         ) : null}
-        {showRestore ? (
-          <Button
-            disabled={busy != null}
-            label={busy === 'restore' ? 'Restoring…' : 'Restore purchases'}
-            onPress={() => {
-              void restore();
-            }}
-            shape="rounded"
-            size="sm"
-            testID={`${testID}-restore`}
-            variant="ghost"
-          />
+        {ctaNote ? (
+          <Text style={[theme.typography.caption, styles.centered, { color: theme.colors.gray600 }]} testID={`${testID}-cta-note`}>
+            {ctaNote}
+          </Text>
         ) : null}
-        {legal}
-      </ScrollView>
-    </SafeAreaView>
+        {cta}
+        {links}
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  banner: {
+  activeCard: {
     borderCurve: 'continuous',
-    borderRadius: radii.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  benefit: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  benefitText: {
-    flex: 1,
-  },
-  benefits: {
-    gap: spacing.sm,
-  },
-  block: {
-    gap: spacing.sm,
+    borderRadius: radii.lg,
+    gap: spacing.xxxs,
+    padding: spacing.sm,
   },
   body: {
     gap: spacing.lg,
-    paddingTop: spacing.sm,
+    paddingBottom: spacing.lg,
+    paddingTop: spacing.xxs,
+  },
+  bottomBar: {
+    borderTopWidth: borderWidths.rule,
+    gap: spacing.xs,
+    paddingTop: spacing.xs,
+  },
+  centered: {
+    textAlign: 'center',
+  },
+  checkBadge: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    height: layout.paywallCheckBadgeSize,
+    justifyContent: 'center',
+    width: layout.paywallCheckBadgeSize,
+  },
+  checkLine: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  checklist: {
+    gap: spacing.xs,
+  },
+  expander: {
+    alignItems: 'center',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxxs,
+  },
+  featureCopy: {
+    gap: spacing.xxxs,
+  },
+  featureIcon: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    height: layout.paywallFeatureIconBadgeSize,
+    justifyContent: 'center',
+    width: layout.paywallFeatureIconBadgeSize,
+  },
+  featureList: {
+    borderCurve: 'continuous',
+    borderRadius: radii.lg,
+    paddingHorizontal: spacing.sm,
+  },
+  featureRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: spacing.xs,
+    paddingVertical: spacing.sm,
+  },
+  finePrint: {
+    gap: spacing.xs,
+  },
+  flex: {
+    flex: 1,
+  },
+  glyphBadge: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    height: layout.paywallGlyphBadgeSize,
+    justifyContent: 'center',
+    marginBottom: spacing.xxs,
+    width: layout.paywallGlyphBadgeSize,
   },
   header: {
     alignItems: 'center',
     flexDirection: 'row',
-    paddingTop: spacing.xxs,
+    justifyContent: 'flex-end',
+    paddingVertical: spacing.xxs,
   },
-  hero: {
+  intro: {
+    alignItems: 'center',
     gap: spacing.xxs,
   },
-  legal: {
+  links: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.xxs,
     justifyContent: 'center',
   },
-  option: {
-    alignItems: 'center',
+  plan: {
     borderCurve: 'continuous',
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
     borderWidth: borderWidths.rule,
-    flexDirection: 'row',
-    gap: spacing.sm,
-    padding: spacing.sm,
-  },
-  optionCopy: {
     flex: 1,
     gap: spacing.xxxs,
+    padding: spacing.sm,
   },
-  options: {
+  plans: {
     gap: spacing.xs,
+    paddingTop: spacing.xs,
   },
-  safeArea: {
+  plansRow: {
+    flexDirection: 'row',
+  },
+  plansStacked: {
+    flexDirection: 'column',
+  },
+  previewPill: {
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    marginTop: spacing.xxxs,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xxxs,
+  },
+  radioOn: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    height: layout.paywallCheckBadgeSize,
+    justifyContent: 'center',
+    width: layout.paywallCheckBadgeSize,
+  },
+  root: {
     flex: 1,
+  },
+  saveBadge: {
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    borderWidth: borderWidths.containerRule,
+    paddingHorizontal: spacing.xxs,
+    paddingVertical: spacing.xxxs,
+    position: 'absolute',
+    right: spacing.sm,
+    top: -spacing.xs,
   },
 });

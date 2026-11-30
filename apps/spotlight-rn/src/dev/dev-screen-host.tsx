@@ -393,8 +393,8 @@ const devScreens: Record<string, () => ReactElement> = {
 const DEV_PAYWALL_SERVICES: Partial<PaywallServices> = {
   availability: () => 'available',
   loadPackages: async () => [
-    { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$39.99', periodSuffix: '/yr', trialText: '7-day free trial' },
-    { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$4.99', periodSuffix: '/mo', trialText: null },
+    { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$39.99', periodSuffix: '/yr', trialText: '7-day free trial', priceAmount: 39.99 },
+    { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$4.99', periodSuffix: '/mo', trialText: null, priceAmount: 4.99 },
   ],
   purchase: async () => ({ status: 'cancelled' }),
   restore: async () => ({ status: 'restored', pro: false }),

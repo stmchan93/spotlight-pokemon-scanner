@@ -212,4 +212,19 @@ describe('display helpers', () => {
       },
     })).toEqual({ id: 'custom', kind: 'monthly', title: 'Monthly', priceString: '$1.99', periodSuffix: '/mo', trialText: '1-week free trial' });
   });
+
+  it('carries the numeric store price for plan comparison only when the store gives one', () => {
+    const annual = toPaywallPackage({
+      identifier: '$rc_annual',
+      packageType: 'ANNUAL',
+      product: { identifier: 'a', priceString: '$39.99', price: 39.99, subscriptionPeriod: 'P1Y' },
+    });
+    expect(annual.priceAmount).toBe(39.99);
+    const noPrice = toPaywallPackage({
+      identifier: '$rc_monthly',
+      packageType: 'MONTHLY',
+      product: { identifier: 'm', priceString: '$4.99', subscriptionPeriod: 'P1M' },
+    });
+    expect(noPrice).not.toHaveProperty('priceAmount');
+  });
 });

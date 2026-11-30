@@ -18,6 +18,12 @@ export type ButtonLabelStyleVariant = 'body' | 'bodyMedium' | 'bodyStrong' | 'ca
 type ButtonProps = {
   contentStyle?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  /**
+   * How a disabled filled CTA looks. `flat` (default) = the gray/400 disabled
+   * token. `faded` keeps the variant's own fill at reduced opacity, for a CTA
+   * that is visibly "coming soon" rather than unmet (paywall preview).
+   */
+  disabledAppearance?: 'flat' | 'faded';
   label: string;
   labelStyle?: StyleProp<TextStyle>;
   labelStyleVariant?: ButtonLabelStyleVariant;
@@ -62,9 +68,13 @@ const sizeMetrics: Record<ButtonSize, { minHeight: number; paddingHorizontal: nu
   },
 };
 
+// Matches the '73' (≈45%) premixed alpha the light variants fade to.
+const FADED_DISABLED_OPACITY = 0.45;
+
 export function Button({
   contentStyle,
   disabled = false,
+  disabledAppearance = 'flat',
   label,
   labelStyle,
   labelStyleVariant = 'bodyMedium',
@@ -149,8 +159,9 @@ export function Button({
   // Light / bordered variants keep their subtle premixed alpha fade instead.
   const isFilledVariant =
     variant === 'primary' || variant === 'dark' || variant === 'accent' || variant === 'destructive';
+  const fadedDisabled = disabled && disabledAppearance === 'faded';
   const resolvedColors =
-    !disabled
+    !disabled || fadedDisabled
       ? colors
       : isFilledVariant
         ? {
@@ -179,7 +190,7 @@ export function Button({
           borderRadius: shape === 'rounded' ? theme.radii.sm : 999,
           backgroundColor: resolvedColors.backgroundColor,
           borderColor: resolvedColors.borderColor,
-          opacity: pressed ? 0.88 : 1,
+          opacity: fadedDisabled ? FADED_DISABLED_OPACITY : pressed ? 0.88 : 1,
         },
         style,
       ]}
