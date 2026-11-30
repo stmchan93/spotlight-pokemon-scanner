@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
-import { InventoryCardTile, SpotlightThemeProvider, colors, textStyles } from '@spotlight/design-system';
+import { InventoryCardTile, SpotlightThemeProvider, colors, fontFamilies, textStyles } from '@spotlight/design-system';
 
 import * as mockApiClient from '../mock-api-client';
 
@@ -285,31 +285,23 @@ describe('InventoryCardTile text presets', () => {
     fontSize: style.fontSize,
   });
 
-  it("'collection' (Home grid + Search results, Figma 6876:5039): Bold 15 / Caption 13 / Overline 12 / 14 price", () => {
+  it("'collection' (Collection, Search results, Watchlist grid, COLLECTORS): SemiBold 17 / Caption 13 / Caption 13 / Bold 15 price", () => {
     renderTile({ textPreset: 'collection' });
-
-    expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.feedRowTitle));
-    expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
-    expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.overline));
-    // Figma Bold 14 has no role yet; SemiBold 14 keeps the size.
-    expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.titleXsmall));
-    expect(textStyles.overline.fontSize).toBe(12);
-    expect(textStyles.titleXsmall.fontSize).toBe(14);
-    expect(textStyles.feedRowTitle.fontSize).toBe(15);
-  });
-
-  it("'collectionLarge' (COLLECTORS holdings, Figma 6813:13905) keeps 17 / 13 / 13 / Bold 15", () => {
-    renderTile({ textPreset: 'collectionLarge' });
 
     expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.titleSmall));
     expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
     expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.caption));
     expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.feedRowTitle));
+    expect(textStyles.titleSmall.fontSize).toBe(17);
+    expect(textStyles.titleSmall.fontFamily).toBe(fontFamilies.bodySemiBold);
+    expect(textStyles.caption.fontSize).toBe(13);
+    expect(textStyles.feedRowTitle.fontSize).toBe(15);
+    expect(textStyles.feedRowTitle.fontFamily).toBe(fontFamilies.bodyBold);
   });
 
-  it('spaces details 4 apart and 12 above the price in both collection presets', () => {
-    for (const textPreset of ['collection', 'collectionLarge'] as const) {
-      const { unmount } = renderTile({ textPreset });
+  it("spaces details 4 apart and 12 above the price in the 'collection' preset", () => {
+    {
+      const { unmount } = renderTile({ textPreset: 'collection' });
       let details = screen.getByText('Charizard ex').parent;
       while (details && StyleSheet.flatten(details.props.style)?.gap === undefined) {
         details = details.parent;

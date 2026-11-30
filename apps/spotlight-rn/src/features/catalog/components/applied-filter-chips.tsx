@@ -6,8 +6,8 @@ import { Text, borderWidths, layout, radii, spacing, useSpotlightTheme } from '@
 import type { AppliedFilterChip } from '@/features/catalog/search-filters';
 
 const X_SIZE = 16;
-/** Search's outlined pill (applied filters, recent and trending searches): 10 / 6 from the edge, stroke inside. */
-export const SEARCH_CHIP_PADDING = { horizontal: 10, vertical: 6 } as const;
+/** Applied-filter pill: 10 / 6 from the edge, stroke inside. */
+const SEARCH_CHIP_PADDING = { horizontal: 10, vertical: 6 } as const;
 
 type AppliedFilterChipsProps = {
   chips: readonly AppliedFilterChip[];

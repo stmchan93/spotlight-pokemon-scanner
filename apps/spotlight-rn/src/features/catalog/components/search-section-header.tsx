@@ -9,8 +9,8 @@ type SearchSectionHeaderProps = {
   onViewAll?: () => void;
   /**
    * `rail` (default): Label title, Overline VIEW ALL (Figma 6597:5701).
-   * `section`: Search's landing sections (Figma 6813:13495) — 14 title,
-   * gray Medium 12 VIEW ALL.
+   * `section`: Search's landing sections (Figma 6813:16206) — SemiBold 15
+   * title, gray Caption-medium VIEW ALL.
    */
   variant?: 'rail' | 'section';
   testID: string;
@@ -24,9 +24,9 @@ type SearchSectionHeaderProps = {
 export function SearchSectionHeader({ title, countLabel = null, onViewAll, variant = 'rail', testID }: SearchSectionHeaderProps) {
   const theme = useSpotlightTheme();
   const isSection = variant === 'section';
-  const titleStyle = isSection ? theme.typography.titleXsmall : theme.typography.label;
+  const titleStyle = isSection ? theme.typography.bodyStrong : theme.typography.label;
   const viewAllStyle = isSection
-    ? [theme.typography.overlineMedium, { color: theme.colors.gray500 }]
+    ? [theme.typography.captionMedium, { color: theme.colors.gray500 }]
     : [theme.typography.overline, { color: theme.colors.gray900 }];
   return (
     <View style={styles.row} testID={testID}>

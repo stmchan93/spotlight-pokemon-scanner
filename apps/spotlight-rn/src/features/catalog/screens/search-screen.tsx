@@ -43,7 +43,7 @@ import { ChromeBackButton } from '@/components/chrome-back-button';
 import { ScanPill } from '@/components/scan-pill';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
-import { AppliedFilterChips, SEARCH_CHIP_PADDING } from '@/features/catalog/components/applied-filter-chips';
+import { AppliedFilterChips } from '@/features/catalog/components/applied-filter-chips';
 import { AskEkalightRow } from '@/features/catalog/components/ask-ekalight-row';
 import { CatalogResultsGrid, resultsSpanMultipleGames } from '@/features/catalog/components/catalog-results-grid';
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
@@ -552,7 +552,7 @@ export function SearchScreen({
         testID={`${testID}-${kind}-${item}`}
       >
         {kind === 'trending' ? <GraphUp color={theme.colors.gray900} height={CHIP_GLYPH} strokeWidth={1.5} width={CHIP_GLYPH} /> : null}
-        <Text style={[theme.typography.overline, { color: theme.colors.gray900 }]}>{item}</Text>
+        <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{item}</Text>
       </Pressable>
     ));
 
@@ -566,9 +566,9 @@ export function SearchScreen({
       {recent.items.length > 0 ? (
         <View style={styles.section} testID={`${testID}-recent`}>
           <View style={styles.sectionHeader}>
-            <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>RECENT SEARCHES</Text>
+            <Text style={[theme.typography.bodyStrong, { color: theme.colors.gray900 }]}>RECENT SEARCHES</Text>
             <Pressable accessibilityRole="button" hitSlop={8} onPress={recent.clear} testID={`${testID}-recent-clear`}>
-              <Text style={[theme.typography.overlineMedium, { color: theme.colors.gray500 }]}>CLEAR</Text>
+              <Text style={[theme.typography.captionMedium, { color: theme.colors.gray500 }]}>CLEAR</Text>
             </Pressable>
           </View>
           {/* Recent: one scrolling row. Trending: two rows that scroll together. */}
@@ -585,7 +585,7 @@ export function SearchScreen({
       ) : null}
       {trending.length > 0 ? (
         <View style={styles.section} testID={`${testID}-trending`}>
-          <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>TRENDING SEARCHES</Text>
+          <Text style={[theme.typography.bodyStrong, { color: theme.colors.gray900 }]}>TRENDING SEARCHES</Text>
           <ScrollView
             contentContainerStyle={styles.bleedContent}
             horizontal
@@ -779,7 +779,7 @@ export function SearchScreen({
                 style={({ pressed }) => [styles.suggestion, { opacity: pressed ? 0.6 : 1 }]}
                 testID={`${testID}-suggestion-${item.label}`}
               >
-                <Text numberOfLines={1} style={[theme.typography.caption, styles.suggestionLabel, { color: theme.colors.gray900 }]}>
+                <Text numberOfLines={1} style={[theme.typography.chatBody, styles.suggestionLabel, { color: theme.colors.gray900 }]}>
                   {item.label}
                 </Text>
                 <NavArrowRight color={theme.colors.gray900} height={FIELD_GLYPH} strokeWidth={1.25} width={FIELD_GLYPH} />
@@ -1050,8 +1050,9 @@ const styles = StyleSheet.create({
     borderWidth: borderWidths.containerRule,
     flexDirection: 'row',
     gap: spacing.xxxs,
-    paddingHorizontal: SEARCH_CHIP_PADDING.horizontal - borderWidths.containerRule,
-    paddingVertical: SEARCH_CHIP_PADDING.vertical - borderWidths.containerRule,
+    // 12 / 8 with the stroke inside.
+    paddingHorizontal: spacing.xs - borderWidths.containerRule,
+    paddingVertical: spacing.xxs - borderWidths.containerRule,
   },
   chipRow: {
     flexDirection: 'row',
@@ -1202,6 +1203,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   suggestionList: {
-    gap: spacing.sm,
+    gap: spacing.md,
   },
 });

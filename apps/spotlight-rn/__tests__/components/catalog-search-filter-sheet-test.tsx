@@ -84,10 +84,10 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.queryByTestId(`${ID}-conditions`)).toBeNull();
     press('condition-ungraded');
     for (const label of ['SELECT ALL', 'NEAR MINT', 'LIGHTLY PLAYED', 'MODERATELY PLAYED', 'HEAVILY PLAYED', 'DAMAGED']) {
-      // Figma 6808:13146: checklist labels are Caption 13, 18 under the segmented control.
-      expect(StyleSheet.flatten(screen.getByText(label).props.style).fontSize).toBe(13);
+      // Checklist labels are Chat-body 15, 16 under the segmented control (8 group gap + 8).
+      expect(StyleSheet.flatten(screen.getByText(label).props.style).fontSize).toBe(15);
     }
-    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-conditions`).props.style).marginTop).toBe(10);
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-conditions`).props.style).marginTop).toBe(8);
     press('condition-NM');
     press('condition-LP');
     expect(isChecked(`${ID}-condition-NM`)).toBe(true);

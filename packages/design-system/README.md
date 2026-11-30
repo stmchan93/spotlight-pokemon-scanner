@@ -82,6 +82,7 @@ designer; keep using them where the frame does):
 - `headline` — SemiBold 16, post author, Events section title
 - `bodyStrong` — SemiBold 15, mover-tile price
 - `titleXsmall` — SemiBold 14, toolbar titles ("WISHLIST"), list/tile trend lines, `EditDoneButton`
+- `titleXsmallBold` — Bold 14, event row title
 - `labelStrong` — SemiBold 13, reaction counts, NEW POST / POST, `TrendPill` md
 - `feedRowTitle` — Bold 15, list prices (`CardListRow`, `InventoryCardTile`), event card titles
 - `detailTitleBold` — Bold 19, event detail title
@@ -629,16 +630,13 @@ Current API concepts:
   `showQualityLine={false}` hides just the condition/grade TEXT while keeping
   the slab-case thumbnail frame (Wishlist, where copy-specific condition isn't
   shown)
-- `priceLabel` (14 Bold)
-- optional `textPreset` (`'default'` | `'collection'` | `'collectionLarge'`):
-  - `'collection'` — Home collection grid + Search results (Figma 6876:5039 /
-    6813:13617): name `feedRowTitle` (Bold 15), number · set `caption` (13),
-    condition/grade `overline` (Regular 12, capitals), price `titleXsmall`
-    (Figma says Bold 14; no Bold 14 role exists yet, so SemiBold 14 holds the
-    size). 4 between detail lines, 12 art → details and details → price
-  - `'collectionLarge'` — Search's COLLECTORS holdings (Figma 6813:13905):
-    name `titleSmall` (17), `caption` (13) meta + grade lines, price
-    `feedRowTitle` (Bold 15), same 4 / 12 spacing
+- `priceLabel` (Bold 15)
+- optional `textPreset` (`'default'` | `'collection'`):
+  - `'collection'` — Collection, Search results, inventory browser, Watchlist
+    grid and COLLECTORS holdings: name `titleSmall` (SemiBold 17), number · set
+    and condition/grade lines `caption` (13, grade in capitals), price
+    `feedRowTitle` (Bold 15). Owner kept these sizes over Figma 6876:5039's
+    smaller copy (2026-11-29).
   - `'default'` — headline 16 / Label 14 (design catalog)
   - testIDs: `-quality` (condition/grade line), `-price`
 - `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;

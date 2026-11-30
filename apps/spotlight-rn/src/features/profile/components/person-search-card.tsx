@@ -149,8 +149,7 @@ export const PersonSearchCard = memo(function PersonSearchCard({
                   setName={entry.setName ?? ''}
                   showFavorite={false}
                   testID={`${testID}-holding-${entry.id}`}
-                  // COLLECTORS holdings keep the larger copy (Figma 6813:13905).
-                  textPreset="collectionLarge"
+                  textPreset="collection"
                   variantName={null}
                 />
               </View>

@@ -584,6 +584,14 @@ export const textStyles = {
     lineHeight: 18,
     color: colors.gray900,
   } satisfies TextStyle,
+  // Raw Bold 14 (event row title).
+  titleXsmallBold: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 14,
+    lineHeight: 18,
+    color: colors.gray900,
+  } satisfies TextStyle,
   // Raw SemiBold 13 (scanner pills, sheet actions, sold comps). Color applied separately.
   labelStrong: {
     ...numericFontVariant,

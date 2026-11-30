@@ -397,9 +397,10 @@ describe('Search', () => {
     expect(screen.getByTestId('search-field').props.value).toBe('');
   });
 
-  // Figma 6813:16128 / 6813:16068: recent and trending are the same white outlined
-  // pill (10 / 6 from the edge, Regular 12); suggestions are Caption 13, 16 apart;
-  // FOCUSED spaces its lists 40 apart, TYPING 24.
+  // Recent and trending are the same white outlined pill (12 / 8 from the edge,
+  // stroke inside, Medium 14); section titles SemiBold 15, CLEAR Medium 13;
+  // suggestions are 15, 20 apart; FOCUSED spaces its lists 40 apart, TYPING 24.
+  // (Owner kept the pre-Figma-pass text sizes, 2026-11-29.)
   it('focused / typing metrics follow the frames', async () => {
     mockCatalog();
     act(() => addRecentSearch('anonymous', 'gengar psa 10'));
@@ -410,14 +411,32 @@ describe('Search', () => {
     const trending = await screen.findByTestId('search-trending-umbreon');
     for (const chip of [screen.getByTestId('search-recent-gengar psa 10'), trending]) {
       const style = StyleSheet.flatten(chip.props.style);
-      expect(style).toMatchObject({ backgroundColor: '#FFFFFF', borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5 });
+      expect(style).toMatchObject({ backgroundColor: '#FFFFFF', borderWidth: 1, paddingHorizontal: 11, paddingVertical: 7 });
     }
-    expect(StyleSheet.flatten(within(trending).getByText('umbreon').props.style).fontSize).toBe(12);
+    expect(StyleSheet.flatten(within(trending).getByText('umbreon').props.style)).toMatchObject({
+      fontFamily: 'SpotlightBodyMedium',
+      fontSize: 14,
+    });
+    for (const title of ['RECENT SEARCHES', 'TRENDING SEARCHES']) {
+      expect(StyleSheet.flatten(screen.getByText(title).props.style)).toMatchObject({
+        fontFamily: 'SpotlightBodySemiBold',
+        fontSize: 15,
+      });
+    }
+    expect(StyleSheet.flatten(screen.getByText('CLEAR').props.style)).toMatchObject({
+      fontFamily: 'SpotlightBodyMedium',
+      fontSize: 13,
+    });
     expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle).gap).toBe(40);
 
     fireEvent.changeText(field, 'gen');
     const suggestion = await screen.findByTestId('search-suggestion-gengar psa 10');
-    expect(StyleSheet.flatten(within(suggestion).getByText('gengar psa 10').props.style).fontSize).toBe(13);
+    expect(StyleSheet.flatten(within(suggestion).getByText('gengar psa 10').props.style).fontSize).toBe(15);
+    let suggestionList = suggestion.parent;
+    while (suggestionList && (suggestionList.props.testID === suggestion.props.testID || StyleSheet.flatten(suggestionList.props.style)?.gap === undefined)) {
+      suggestionList = suggestionList.parent;
+    }
+    expect(StyleSheet.flatten(suggestionList?.props.style).gap).toBe(20);
     expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle).gap).toBe(24);
   });
 

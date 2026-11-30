@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { MapPin } from 'iconoir-react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
-import { Text, borderWidths, fontFamilies, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import { Text, borderWidths, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { formatEventDateRange, formatEventHours } from '@/features/events/event-format';
 
@@ -35,8 +35,8 @@ export function EventListCard({ event, onPress, variant = 'list' }: EventListCar
   const theme = useSpotlightTheme();
   const isRail = variant === 'rail';
   const hours = formatEventHours(event);
-  // Title Bold 14 (no library token: titleXsmall's metrics at Bold), meta Regular 12, tags Medium 11.
-  const title = [theme.typography.titleXsmall, { color: theme.colors.gray900, fontFamily: fontFamilies.bodyBold }];
+  // Title Bold 14, meta Regular 12, tags Medium 11.
+  const title = [theme.typography.titleXsmallBold, { color: theme.colors.gray900 }];
   const meta = [theme.typography.overline, { color: theme.colors.gray700 }];
   const tag = [theme.typography.stepperLabel, { color: theme.colors.gray900 }];
   // No sale-date field exists, so only a live ticket link earns the tag.

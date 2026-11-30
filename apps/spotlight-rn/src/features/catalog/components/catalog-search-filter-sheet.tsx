@@ -48,8 +48,6 @@ const CONDITION_MODES: readonly { label: string; value: CatalogConditionMode }[]
 ];
 
 const CHECKBOX_SIZE = 20;
-// Segmented control → first checkbox row (Figma 6808:13146 / 13333).
-const CHECKLIST_TOP_GAP = 18;
 // Checkbox → label gap (Figma 6808:13370); not on the spacing scale.
 const CHECK_LABEL_GAP = 6;
 // Grade chips are a fixed 44 wide so 9.5 and 8 line up (Figma 6808:13377).
@@ -167,7 +165,7 @@ export function CatalogSearchFilterSheet({
       testID={`${testID}-${key}`}
     >
       <Checkbox checked={checked} size={CHECKBOX_SIZE} variant="dark" />
-      <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]}>{label}</Text>
+      <Text style={[theme.typography.chatBody, { color: theme.colors.gray700 }]}>{label}</Text>
     </Pressable>
   );
 
@@ -374,9 +372,9 @@ const styles = StyleSheet.create({
   checklist: {
     gap: spacing.sm,
   },
-  // On top of the group's 8 gap.
+  // 8 group gap + 8: the checklist sits 16 under the segmented control.
   conditionList: {
-    marginTop: CHECKLIST_TOP_GAP - spacing.xxs,
+    marginTop: spacing.xxs,
   },
   chips: {
     flexDirection: 'row',
