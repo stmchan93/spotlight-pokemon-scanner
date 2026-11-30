@@ -251,6 +251,18 @@ class RaritySearchFilterTests(unittest.TestCase):
                 rarity="Rare Shiny",
                 number="SV110/SV122",
             ),
+            catalog_card(
+                card_id="treecko-star",
+                name="Treecko ☆",
+                rarity="Rare Holo ☆",
+                number="109/109",
+            ),
+            catalog_card(
+                card_id="treecko-common",
+                name="Treecko",
+                rarity="Common",
+                number="70/109",
+            ),
         ]
         for card in seed_cards:
             upsert_catalog_card(
@@ -289,6 +301,12 @@ class RaritySearchFilterTests(unittest.TestCase):
         ids = self._ids("special illustration rare umbreon")
         self.assertEqual(ids, {"umbreon-sir", "umbreon-sar-jp"})
 
+    def test_typed_star_glyph_means_gold_star(self) -> None:
+        # Any star people type narrows to the gold star, even sorted by price.
+        for query in ("treecko ☆", "treecko ★", "treecko ⭐", "treecko☆", "gold star treecko"):
+            with self.subTest(query=query):
+                self.assertEqual(self._ids(query), {"treecko-star"})
+
     def test_bare_shinx_does_not_trigger_shiny_alias(self) -> None:
         ids = self._ids("shinx")
         self.assertIn("shinx-common", ids)
@@ -297,7 +315,7 @@ class RaritySearchFilterTests(unittest.TestCase):
     def test_bare_rarity_alias_browses_bucket(self) -> None:
         # "shiny" alone = rarity-only browse of the shiny bucket.
         ids = self._ids("shiny")
-        self.assertEqual(ids, {"zacian-shiny"})
+        self.assertEqual(ids, {"zacian-shiny", "treecko-star"})
 
     def test_bare_structured_rarity_token_browses_bucket(self) -> None:
         ids = self._ids("rarity:sir")

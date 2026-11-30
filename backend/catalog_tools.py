@@ -4249,7 +4249,12 @@ _RARITY_QUERY_ALIASES: dict[str, str] = {
     "rainbow rare": "secret",
     "shiny": "shiny",
     "gold star": "shiny",
+    # The printed star itself ("treecko ☆"); ★ ⭐ ✩ fold to it below.
+    "☆": "shiny",
 }
+
+# Star glyphs people type for a gold star; split off so "treecko☆" works too.
+_STAR_GLYPHS = ("☆", "★", "⭐", "✩", "✪")
 
 _RARITY_QUERY_ALIAS_PHRASES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
     sorted(
@@ -4268,6 +4273,8 @@ def _manual_search_extract_rarity_aliases(free_parts: list[str]) -> tuple[list[s
     """
     tokens: list[str] = []
     for part in free_parts:
+        for glyph in _STAR_GLYPHS:
+            part = part.replace(glyph, " ☆ ")
         tokens.extend(part.split())
 
     remaining: list[str] = []
