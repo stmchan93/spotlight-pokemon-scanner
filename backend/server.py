@@ -2731,7 +2731,10 @@ class SpotlightScanService:
         # "Should I grade this?" / "Plan my grading" (docs/grading-agent-plan-2026-11-29.md).
         self._grading_plan_cache = grading_analysis.GradingAnalysisCache()
         self._collection_grading_plan_cache = grading_analysis.GradingAnalysisCache(max_entries=500)
-        self._grading_plan_jobs = grading_plan_jobs.GradingPlanJobs(self, slot=_background_heavy_read_slot)
+        # Grading chunks yield to running scans, then take only a SPARE heavy-read slot.
+        self._grading_plan_jobs = grading_plan_jobs.GradingPlanJobs(
+            self, slot=_background_heavy_read_slot, scans_busy=lambda: _scan_inference_slots_held() > 0
+        )
         # Payloads run up to ~1.3MB of JSON (several MB as Python objects), and a
         # miss reloads from the disk mirror, so keep the in-memory set small.
         self._dashboard_cache_max_entries = _env_int("SPOTLIGHT_DASHBOARD_CACHE_MAX", 64)

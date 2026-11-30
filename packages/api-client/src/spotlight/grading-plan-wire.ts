@@ -312,7 +312,7 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
   };
 }
 
-const JOB_STATUSES: readonly CollectionGradingPlanJobStatus[] = ['running', 'done', 'failed'];
+const JOB_STATUSES: readonly CollectionGradingPlanJobStatus[] = ['queued', 'running', 'done', 'failed'];
 
 /** A grading-plan job; null when unusable (no id or unknown status). */
 export function parseCollectionGradingPlanJobPayload(value: unknown): CollectionGradingPlanJob | null {
@@ -327,6 +327,7 @@ export function parseCollectionGradingPlanJobPayload(value: unknown): Collection
   }
   const total = Math.max(0, Math.round(numOrNull(raw.total) ?? 0));
   const checked = Math.min(total, Math.max(0, Math.round(numOrNull(raw.checked) ?? 0)));
+  const position = status === 'queued' ? numOrNull(raw.queuePosition) : null;
   return {
     jobId,
     status,
@@ -334,5 +335,6 @@ export function parseCollectionGradingPlanJobPayload(value: unknown): Collection
     total,
     plan: parseCollectionGradingPlanPayload(raw.plan),
     error: str(raw.error),
+    queuePosition: position != null && position >= 1 ? Math.round(position) : null,
   };
 }

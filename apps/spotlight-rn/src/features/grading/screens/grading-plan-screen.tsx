@@ -57,7 +57,8 @@ type State =
   | { kind: 'error' }
   | { kind: 'unavailable' }
   /** A background job: the partial plan grows as chunks finish. */
-  | { kind: 'running'; checked: number; total: number; plan: CollectionGradingPlan | null }
+  /** `queuePosition` set = waiting for the server's one grading runner. */
+  | { kind: 'running'; checked: number; total: number; plan: CollectionGradingPlan | null; queuePosition: number | null }
   | { kind: 'ready'; plan: CollectionGradingPlan };
 
 const PLAN_CARD_CAP = 1000;
@@ -67,6 +68,12 @@ const JOB_POLL_MAX_FAILURES = 3;
 
 export function checkedLine(checked: number, total: number): string {
   return `Checked ${checked.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} card${total === 1 ? '' : 's'}`;
+}
+
+/** While queued; the place in line only when someone besides the running plan is ahead. */
+export function queuedLine(position: number | null): string {
+  const ahead = position != null && position > 1 ? ` (${position.toLocaleString('en-US')} plans ahead of you)` : '';
+  return `You're in line${ahead}. Your plan starts in a moment.`;
 }
 
 const PREFER_ITEMS: readonly { label: string; value: GradingPrefer }[] = [
@@ -300,7 +307,13 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           return;
         }
         rememberGradingPlanJob(sessionOwnerKey, prefer, job.jobId);
-        setState({ kind: 'running', checked: job.checked, total: job.total, plan: job.plan });
+        setState({
+          kind: 'running',
+          checked: job.checked,
+          total: job.total,
+          plan: job.plan,
+          queuePosition: job.status === 'queued' ? (job.queuePosition ?? 1) : null,
+        });
         await wait(JOB_POLL_MS);
         if (!live()) {
           return;
@@ -388,7 +401,11 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       {state.kind === 'loading' || state.kind === 'running' ? (
         <View style={styles.progress}>
           <GradingProgress rawCardCount={state.kind === 'running' && state.total > 0 ? state.total : rawCardCount} />
-          {state.kind === 'running' && state.total > 0 ? (
+          {state.kind === 'running' && state.queuePosition != null ? (
+            <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-queued">
+              {queuedLine(state.queuePosition)}
+            </Text>
+          ) : state.kind === 'running' && state.total > 0 ? (
             <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-checked">
               {checkedLine(state.checked, state.total)}
             </Text>

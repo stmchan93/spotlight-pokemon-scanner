@@ -594,6 +594,45 @@ describe('GradingPlanScreen', () => {
       expect(getCollectionGradingPlanJob).toHaveBeenCalledTimes(2);
     });
 
+    it('shows the queued line (place in line only past 1), keeps polling, then runs', async () => {
+      const queued = (queuePosition: number | null): CollectionGradingPlanJob => ({
+        ...runningJob(0, 120, null), status: 'queued', queuePosition,
+      });
+      const startCollectionGradingPlanJob = jest.fn(async () => queued(2));
+      const getCollectionGradingPlanJob = jest.fn()
+        .mockResolvedValueOnce(queued(1))
+        .mockResolvedValueOnce(queued(null))
+        .mockResolvedValueOnce(runningJob(20, 120, partialPlan));
+      const { repository } = gradingRepository({ startCollectionGradingPlanJob, getCollectionGradingPlanJob });
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-queued'))
+        .toHaveTextContent("You're in line (2 plans ahead of you). Your plan starts in a moment.");
+      expect(screen.getByTestId('grading-plan-progress')).toBeTruthy();
+      expect(screen.queryByTestId('grading-plan-checked')).toBeNull();
+
+      await tick(2000);
+      expect(screen.getByTestId('grading-plan-queued')).toHaveTextContent("You're in line. Your plan starts in a moment.");
+      await tick(2000);
+      expect(screen.getByTestId('grading-plan-queued')).toHaveTextContent("You're in line. Your plan starts in a moment.");
+      await tick(2000);
+      expect(getCollectionGradingPlanJob).toHaveBeenCalledTimes(3);
+      expect(screen.queryByTestId('grading-plan-queued')).toBeNull();
+      expect(screen.getByTestId('grading-plan-checked')).toHaveTextContent('Checked 20 of 120 cards');
+    });
+
+    it('keeps the rotating lines while queued, ending on "you can leave"', async () => {
+      const queued: CollectionGradingPlanJob = { ...runningJob(0, 900, null), status: 'queued', queuePosition: 1 };
+      const { repository } = gradingRepository({
+        startCollectionGradingPlanJob: async () => queued,
+        getCollectionGradingPlanJob: async () => queued,
+      });
+      renderPlan(repository);
+      expect(await screen.findByTestId('grading-plan-queued')).toBeTruthy();
+      await tick(3600 * 10);
+      expect(screen.getByText("You can leave this page. Your plan will be ready when you're back.")).toBeTruthy();
+      expect(screen.getByTestId('grading-plan-queued')).toBeTruthy();
+    });
+
     it('keeps the rotating lines while running, ending on "you can leave"', async () => {
       const { repository } = gradingRepository({
         startCollectionGradingPlanJob: async () => runningJob(0, 900, null),

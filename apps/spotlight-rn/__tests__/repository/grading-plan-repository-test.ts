@@ -200,10 +200,22 @@ describe('collection grading plan jobs', () => {
 
   it('parses jobs defensively', () => {
     expect(parseCollectionGradingPlanJobPayload(null)).toBeNull();
-    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'queued' })).toBeNull();
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'paused' })).toBeNull();
     expect(parseCollectionGradingPlanJobPayload({ status: 'running' })).toBeNull();
     expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'running', checked: 900, total: '120', plan: 'x' }))
-      .toEqual({ jobId: 'j', status: 'running', checked: 120, total: 120, plan: null, error: null });
+      .toEqual({ jobId: 'j', status: 'running', checked: 120, total: 120, plan: null, error: null, queuePosition: null });
+  });
+
+  it('parses the queued state and its place in line defensively', () => {
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'queued', checked: 0, total: 40, queuePosition: 2 }))
+      .toEqual({ jobId: 'j', status: 'queued', checked: 0, total: 40, plan: null, error: null, queuePosition: 2 });
+    // Older servers never send it; junk, zero and negative read as unknown.
+    for (const queuePosition of [undefined, null, 'x', 0, -3, true]) {
+      expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'queued', queuePosition })?.queuePosition).toBeNull();
+    }
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'queued', queuePosition: '3' })?.queuePosition).toBe(3);
+    // Only a queued job has a place in line.
+    expect(parseCollectionGradingPlanJobPayload({ jobId: 'j', status: 'running', queuePosition: 4 })?.queuePosition).toBeNull();
     const done = parseCollectionGradingPlanJobPayload({
       jobId: 'j', status: 'done', checked: 2, total: 2, plan: { checkedCount: 2, groups: { grade: [{ cardId: 'a' }] } },
     });

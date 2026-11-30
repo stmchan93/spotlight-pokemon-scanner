@@ -4066,7 +4066,8 @@ export type CollectionGradingPlan = {
   } | null;
 };
 
-export type CollectionGradingPlanJobStatus = 'running' | 'done' | 'failed';
+/** `queued`: waiting for the server's one grading runner (older servers never send it). */
+export type CollectionGradingPlanJobStatus = 'queued' | 'running' | 'done' | 'failed';
 
 /** POST /api/v1/collection/grading-plan/jobs and GET …/jobs/{jobId}: a background plan run. */
 export type CollectionGradingPlanJob = {
@@ -4078,6 +4079,8 @@ export type CollectionGradingPlanJob = {
   /** The partial plan while running, the final plan when done; null before the first chunk. */
   plan: CollectionGradingPlan | null;
   error?: string | null;
+  /** 1-based place in line while `queued`; null otherwise. */
+  queuePosition?: number | null;
 };
 
 /*

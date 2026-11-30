@@ -191,21 +191,29 @@ v1.1 as built (backend, 2026-11-29; `grading_plan.py` constants `ALT_*`, `TIE_BR
 "Grade my collection" now covers up to 1,000 raw singles (`grading_plan.MAX_COLLECTION_CARDS`). That takes minutes
 on staging (~150-250 ms a card, mostly cold disk reads), past the app's 60 s timeout, so the app runs it as a job.
 
-- `POST /api/v1/collection/grading-plan/jobs` body `{ "prefer"? }` → `{ jobId, status: running|done|failed, checked,
-  total, plan }` (`error` when failed, always the generic "Grading plan failed. Please try again."). 400 bad prefer,
+- `POST /api/v1/collection/grading-plan/jobs` body `{ "prefer"? }` → `{ jobId, status: queued|running|done|failed,
+  checked, total, plan, queuePosition }` (`error` when failed, always the generic "Grading plan failed. Please try
+  again."; `queuePosition` is the 1-based place in line while queued, else null). 400 bad prefer,
   204 unusable fee file, 503 (retryable, Retry-After) when 200 jobs are in memory and none finished.
 - `GET /api/v1/collection/grading-plan/jobs/{jobId}` → same shape; 404 for an unknown, expired or other owner's job.
 - Same auth as the old route. The old `POST /api/v1/collection/grading-plan` stays (older builds): serves the day
   cache, else runs synchronously. The chat's numbers-only read stays synchronous over the 150 most valuable cards.
 - Backend (`backend/grading_plan_jobs.py`): one in-memory job per (owner, prefer, collection fingerprint, UTC day);
-  starting again while it runs rejoins it; a plan already in the day cache comes back as a done job. A background
-  thread checks cards most valuable first in chunks of 50; each chunk takes a SPARE heavy-read slot
-  (`_background_heavy_read_slot`, never queues ahead of users) and gives it back. After each chunk the job publishes
+  starting again while it is queued or running rejoins it; a plan already in the day cache comes back as a done job.
+- One at a time (2026-11-29): only ONE job computes server-wide; the rest wait in a FIFO queue (`queued`,
+  `queuePosition`) holding no slot. The runner is released in a `finally`, so a failed or crashed job (or a thread
+  that never started) advances the queue. A job still queued after 60 min fails (retry re-queues it). Queued jobs
+  count toward the 200-job memory bound.
+- The running job checks cards most valuable first in chunks of 20 (~2-3 s each at ~100-150 ms a card). Before each
+  chunk it yields to scans: while any scan inference slot is held (`_scan_inference_slots_held() > 0`) it waits 1 s
+  and re-checks; then it takes a SPARE heavy-read slot (`_background_heavy_read_slot`, never queues ahead of users)
+  and gives it back. A chunk that cannot start within 10 min (scans busy or no spare slot) fails the job. After each chunk the job publishes
   `checked` and a partial plan (same payload, rules lines). At the end: the one AI call for the top 12, then the day
   cache (same key as the old route, so either path serves the other's plan). Ids are `secrets.token_urlsafe`;
   finished jobs expire after 30 min; a crash marks the job failed.
 - Per-card reads: raw and graded trend lists share one daily-history + cell read (`history_memo`); numbers unchanged
   (equality test in `backend/tests/test_grading_plan_jobs.py`).
 - App: start (or rejoin the job id remembered per account + switch, in memory), poll every 2 s, show
-  "Checked X of Y cards" with the rotating lines and the partial plan under them; stop polling on unmount. Failed →
+  "Checked X of Y cards" with the rotating lines and the partial plan under them (while queued: "You're in line.
+  Your plan starts in a moment.", with "(N plans ahead of you)" when the position is above 1); stop polling on unmount. Failed →
   retry card. Job routes 404 → the old one-shot read; only that read's 404 hides the button.

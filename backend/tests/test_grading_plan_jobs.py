@@ -187,8 +187,9 @@ class JobLifecycleTests(JobServiceBase):
         other = self.service.start_collection_grading_plan_job("alice", "best")
         self.assertEqual(first["jobId"], second["jobId"])
         self.assertNotEqual(first["jobId"], other["jobId"])
-        self.assertEqual(spawn.call_count, 2)
-        self.assertEqual((first["status"], first["plan"]), ("running", None))
+        self.assertEqual(spawn.call_count, 1)  # the other prefer waits its turn
+        self.assertEqual((other["status"], other["queuePosition"]), ("queued", 1))
+        self.assertEqual((first["status"], first["plan"], first["queuePosition"]), ("running", None, None))
         self.assertGreaterEqual(len(first["jobId"]), 20)
 
     def test_owner_isolation(self) -> None:
@@ -243,6 +244,164 @@ class JobLifecycleTests(JobServiceBase):
         self.fee_path.write_text("{}", encoding="utf-8")
         with self.assertRaises(NoGradingData):
             self.service.start_collection_grading_plan_job("alice", "psa")
+
+
+class _Spawner:
+    """Collects job threads so a test decides when each one runs."""
+
+    def __init__(self) -> None:
+        self.pending: list[Any] = []
+
+    def __call__(self, fn: Any) -> None:
+        self.pending.append(fn)
+
+    def run_next(self) -> None:
+        self.pending.pop(0)()
+
+
+class QueueTests(JobServiceBase):
+    def test_chunk_size_is_20(self) -> None:
+        self.assertEqual(grading_plan_jobs.CHUNK_SIZE, 20)
+        jobs = grading_plan_jobs.GradingPlanJobs(self.service, slot=_Slots())
+        self.assertEqual(jobs._chunk_size, 20)
+
+    def test_two_owners_run_one_at_a_time(self) -> None:
+        spawner = _Spawner()
+        slots = _Slots()
+        self.jobs(spawn=spawner, slot=slots)
+        with patch.object(anthropic_adapter, "anthropic_messages_request", _ai_lines({})):
+            alice = self.service.start_collection_grading_plan_job("alice", "psa")
+            bob = self.service.start_collection_grading_plan_job("bob", "psa")
+            self.assertEqual((alice["status"], alice["queuePosition"]), ("running", None))
+            self.assertEqual((bob["status"], bob["queuePosition"], bob["checked"], bob["total"]), ("queued", 1, 0, 1))
+            self.assertEqual(len(spawner.pending), 1)  # only alice's thread
+            self.assertEqual(slots.taken, 0)  # queued jobs hold no slot
+            spawner.run_next()  # alice runs to the end and hands the runner to bob
+            self.assertEqual(self.service.collection_grading_plan_job("alice", alice["jobId"])["status"], "done")
+            polled = self.service.collection_grading_plan_job("bob", bob["jobId"])
+            self.assertEqual((polled["status"], polled["queuePosition"]), ("running", None))
+            self.assertEqual(len(spawner.pending), 1)
+            spawner.run_next()
+        done = self.service.collection_grading_plan_job("bob", bob["jobId"])
+        self.assertEqual((done["status"], done["checked"], done["total"]), ("done", 1, 1))
+
+    def test_queue_positions_are_fifo(self) -> None:
+        jobs = self.jobs(spawn=_Spawner())
+        jobs.start("alice", "psa")
+        second = jobs.start("alice", "best")
+        third = jobs.start("bob", "psa")
+        self.assertEqual((second["queuePosition"], third["queuePosition"]), (1, 2))
+        self.assertEqual(jobs.get("bob", third["jobId"])["queuePosition"], 2)
+
+    def test_rejoin_a_queued_job(self) -> None:
+        spawner = _Spawner()
+        self.jobs(spawn=spawner)
+        self.service.start_collection_grading_plan_job("alice", "psa")
+        queued = self.service.start_collection_grading_plan_job("bob", "psa")
+        again = self.service.start_collection_grading_plan_job("bob", "psa")
+        self.assertEqual(again["jobId"], queued["jobId"])
+        self.assertEqual((again["status"], again["queuePosition"]), ("queued", 1))
+        self.assertEqual(len(spawner.pending), 1)
+
+    def test_a_failure_releases_the_runner(self) -> None:
+        spawner = _Spawner()
+        self.jobs(spawn=spawner)
+        alice = self.service.start_collection_grading_plan_job("alice", "psa")
+        bob = self.service.start_collection_grading_plan_job("bob", "psa")
+        with patch.object(self.service, "collection_grading_entries", Mock(side_effect=RuntimeError("boom"))), \
+                patch("traceback.print_exc"):
+            spawner.run_next()
+        self.assertEqual(self.service.collection_grading_plan_job("alice", alice["jobId"])["status"], "failed")
+        self.assertEqual(self.service.collection_grading_plan_job("bob", bob["jobId"])["status"], "running")
+        with patch.object(anthropic_adapter, "anthropic_messages_request", _ai_lines({})):
+            spawner.run_next()
+        self.assertEqual(self.service.collection_grading_plan_job("bob", bob["jobId"])["status"], "done")
+
+    def test_a_thread_that_will_not_start_fails_the_job_and_moves_on(self) -> None:
+        calls: list[Any] = []
+
+        def spawn(fn: Any) -> None:
+            calls.append(fn)
+            if len(calls) == 1:
+                raise RuntimeError("can't start new thread")
+
+        jobs = self.jobs(spawn=spawn)
+        with patch("traceback.print_exc"):
+            alice = jobs.start("alice", "psa")
+        self.assertEqual(jobs.get("alice", alice["jobId"])["status"], "failed")
+        bob = jobs.start("bob", "psa")
+        self.assertEqual(bob["status"], "running")
+        self.assertEqual(len(calls), 2)
+
+    def test_yields_to_scans_before_each_chunk(self) -> None:
+        clock = _Clock()
+        busy = iter([True, True, True, False, True, False])
+        sleeps: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock.now += seconds
+
+        slots = _Slots()
+        self.jobs(slot=slots, scans_busy=lambda: next(busy), sleep=sleep, clock=clock, chunk_size=2)
+        with patch.object(anthropic_adapter, "anthropic_messages_request", _ai_lines({})):
+            view = self.service.start_collection_grading_plan_job("alice", "psa")
+        self.assertEqual(sleeps, [grading_plan_jobs.SCAN_YIELD_SECONDS] * 4)  # 3 before chunk 1, 1 before chunk 2
+        self.assertEqual(slots.taken, 2)
+        self.assertEqual(self.service.collection_grading_plan_job("alice", view["jobId"])["status"], "done")
+
+    def test_scans_never_free_gives_up_and_releases_the_runner(self) -> None:
+        clock = _Clock()
+
+        def sleep(seconds: float) -> None:
+            clock.now += seconds
+
+        slots = _Slots()
+        spawner = _Spawner()
+        jobs = self.jobs(slot=slots, scans_busy=lambda: True, sleep=sleep, clock=clock,
+                         spawn=spawner, slot_wait_limit_seconds=5)
+        alice = jobs.start("alice", "psa")
+        bob = jobs.start("bob", "psa")
+        with patch("traceback.print_exc"):
+            spawner.run_next()
+        self.assertEqual(slots.taken, 0)
+        self.assertEqual(jobs.get("alice", alice["jobId"])["status"], "failed")
+        self.assertEqual(jobs.get("bob", bob["jobId"])["status"], "running")
+
+    def test_real_scan_counter_drives_the_server_wiring(self) -> None:
+        import server
+        busy = self.service._grading_plan_jobs._scans_busy  # as wired in SpotlightScanService
+        server._mark_scan_inference_slot_held(1)
+        try:
+            self.assertTrue(busy())
+        finally:
+            server._mark_scan_inference_slot_held(-1)
+        self.assertFalse(busy())
+
+    def test_queued_jobs_count_toward_the_memory_bound_and_expire_from_the_line(self) -> None:
+        clock = _Clock()
+        spawner = _Spawner()
+        jobs = self.jobs(clock=clock, max_jobs=3, spawn=spawner)
+        running = jobs.start("alice", "psa")
+        queued = [jobs.start("alice", "best"), jobs.start("bob", "psa")]
+        with self.assertRaises(grading_plan_jobs.JobsBusy):  # one running + two queued fill memory
+            jobs.start("bob", "best")
+        clock.now += grading_plan_jobs.QUEUE_WAIT_LIMIT_SECONDS - 1
+        self.assertEqual(jobs.get("bob", queued[1]["jobId"])["status"], "queued")
+        clock.now += 2
+        stale = jobs.get("bob", queued[1]["jobId"])
+        self.assertEqual((stale["status"], stale["error"], stale["queuePosition"]),
+                         ("failed", grading_plan_jobs.FAILED_MESSAGE, None))
+        self.assertEqual(list(jobs._queue), [])
+        # The running job is never failed for its age; the failed ones expire later.
+        self.assertEqual(jobs.get("alice", running["jobId"])["status"], "running")
+        clock.now += grading_plan_jobs.JOB_TTL_SECONDS + 1
+        self.assertIsNone(jobs.get("bob", queued[1]["jobId"]))
+        self.assertIsNotNone(jobs.get("alice", running["jobId"]))
+        # A retry after the line expired queues fresh.
+        retry = jobs.start("bob", "psa")
+        self.assertNotEqual(retry["jobId"], queued[1]["jobId"])
+        self.assertEqual((retry["status"], retry["queuePosition"]), ("queued", 1))
 
 
 class CapTests(JobServiceBase):
