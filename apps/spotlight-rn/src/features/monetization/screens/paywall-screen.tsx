@@ -40,13 +40,13 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
 export const PAYWALL_SUBTITLE =
-  "Every price you're watching, every card worth grading, and an AI that knows your collection.";
+  'Unlimited alerts, grading plans and AI.';
 
 /** The short checklist under the plans. */
 export const PRO_HIGHLIGHTS: readonly string[] = [
-  'Alerts on every card you watch',
-  'eBay listings under your price',
-  'Your full grading plan, every grader',
+  'Alerts on every card',
+  'eBay deals under your price',
+  'Every grader, every card',
   'Unlimited Ask Ekalight',
 ];
 
@@ -63,31 +63,31 @@ export const PRO_FEATURES: readonly ProFeature[] = [
     key: 'price_alerts',
     Icon: Bell,
     title: 'Price alerts on every card',
-    detail: 'Set a target price on any card you watch and get an alert when it gets there. Free covers 3 cards.',
+    detail: 'Any card, any target. Free: 3 cards.',
   },
   {
     key: 'listing_alerts',
     Icon: Label,
     title: 'eBay listing alerts',
-    detail: 'See new eBay listings for cards on your Watchlist that come in under your price.',
+    detail: 'When a listing hits your price.',
   },
   {
     key: 'grading_plan',
     Icon: Medal,
     title: 'Grade my collection',
-    detail: 'Your full collection grading plan, up to 1,000 cards.',
+    detail: 'Up to 1,000 cards.',
   },
   {
     key: 'compare_graders',
     Icon: Trophy,
     title: 'Compare graders',
-    detail: 'Put the grading companies side by side and see the Best Value Grader for each card.',
+    detail: 'PSA, CGC, BGS, TAG and SGC side by side.',
   },
   {
     key: 'ask_ekalight',
     Icon: ChatBubble,
     title: 'Unlimited Ask Ekalight',
-    detail: 'Ask about any card, price or grade, as often as you like. Free covers 3 questions a day.',
+    detail: 'No daily limit. Free: 3 a day.',
   },
 ];
 
@@ -641,15 +641,8 @@ export function PaywallScreen({
         ) : null}
         {selling ? (
           <View style={styles.finePrint}>
-            <Text style={[theme.typography.caption, styles.centered, { color: theme.colors.gray700 }]}>
-              Pro keeps Ekalight running. You can always close this and keep using Ekalight for free.
-            </Text>
             <Text style={[theme.typography.overline, styles.centered, { color: theme.colors.gray600 }]} testID={`${testID}-disclosure`}>
-              {offered?.trialText
-                ? `After the ${offered.trialText}, ${offered.priceString}${offered.periodSuffix ?? ''}. `
-                : ''}
-              Renews automatically until cancelled. Cancel anytime in your store account Settings at least 24 hours
-              before the period ends.
+              Auto-renews. Cancel in Settings at least 24 hours before it renews.
             </Text>
           </View>
         ) : null}

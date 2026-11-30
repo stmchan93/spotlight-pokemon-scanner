@@ -90,7 +90,7 @@ describe('PaywallScreen', () => {
     renderPaywall(services());
     await screen.findByTestId('paywall-ready');
     expect(screen.getByText('Ekalight Pro')).toBeTruthy();
-    expect(screen.getByText('Your full grading plan, every grader')).toBeTruthy();
+    expect(screen.getByText('Every grader, every card')).toBeTruthy();
     expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$29.99');
     expect(screen.getByTestId('paywall-package-annual-billing').props.children).toBe('Billed yearly');
     expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$3.99');
