@@ -394,11 +394,17 @@ function LightMaterial({
           ]}
           testID="app-tab-bar-glass-lift"
         >
-          {/* frostTint gives the glass a floor: untinted glass is only as bright as
-              the page behind it and read as see-through over content. */}
-          {/* Keyed by `glassEpoch`: rebuilt fresh after the pager was frozen or
+          {/* Figma 6876:3759: CLEAR glass (frost 4, the content shows through), with
+              frostTint as its floor so labels stay legible over busy pages.
+              Keyed by `glassEpoch`: rebuilt fresh after the pager was frozen or
               covered, since UIKit can bring an effect view back blank. */}
-          <GlassSurface key={glassEpoch} fallbackColor={colors.canvasElevated} glassTintColor={colors.frostTint} style={styles.glassFill} />
+          <GlassSurface
+            key={glassEpoch}
+            fallbackColor={colors.canvasElevated}
+            glassEffectStyle="clear"
+            glassTintColor={colors.frostTint}
+            style={styles.glassFill}
+          />
         </Reanimated.View>
       </View>
     );
@@ -408,7 +414,7 @@ function LightMaterial({
       // No opacity here either: a BlurView is the same UIKit effect view as the
       // glass. The opaque dark slab covers it on Scan.
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.hairline]} testID="app-tab-bar-blur">
-        <BlurView intensity={80} key={glassEpoch} style={StyleSheet.absoluteFill} tint="systemChromeMaterialLight" />
+        <BlurView intensity={50} key={glassEpoch} style={StyleSheet.absoluteFill} tint="systemChromeMaterialLight" />
       </View>
     );
   }
