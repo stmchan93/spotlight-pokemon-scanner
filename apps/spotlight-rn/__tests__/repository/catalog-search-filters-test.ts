@@ -2,6 +2,7 @@ import {
   HttpSpotlightRepository,
   MockSpotlightRepository,
   buildCatalogSearchQueryParams,
+  isFilteredCatalogSearch,
   normalizeCatalogSearchDisplayPrice,
 } from '../../../../packages/api-client/src/spotlight/repository';
 
@@ -168,6 +169,27 @@ describe('HttpSpotlightRepository filtered search', () => {
     expect(page.cards[0].marketPrice).toBe(240);
   });
 
+  it('sends an empty-query browse when it carries a filter (VIEW ALL)', async () => {
+    mockFetch([gengar]);
+    const repository = new HttpSpotlightRepository('http://example.test');
+    const page = await repository.searchCatalogCardsPage('', 30, 0, { game: 'all', games: ['pokemon', 'onepiece'] });
+
+    const url = searchUrl();
+    expect(url.searchParams.get('q')).toBeNull();
+    expect(url.searchParams.get('games')).toBe('pokemon,onepiece');
+    expect(page.cards).toHaveLength(1);
+  });
+
+  it('still skips an empty query with no filter, without a request', async () => {
+    const fetchSpy = jest.fn();
+    global.fetch = fetchSpy as never;
+    const repository = new HttpSpotlightRepository('http://example.test');
+    const page = await repository.searchCatalogCardsPage('', 30, 0, { game: 'pokemon' });
+
+    expect(page.cards).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining('/api/v1/cards/search'), expect.anything());
+  });
+
   it('passes priceIndexPending through while the server builds its price index', async () => {
     global.fetch = jest.fn().mockImplementation(async (url: string) => {
       if (url.includes('/api/v1/cards/search')) {
@@ -224,5 +246,19 @@ describe('MockSpotlightRepository filtered search', () => {
     });
     expect(page.cards.length).toBeGreaterThan(0);
     expect(page.cards.every((card) => card.displayPrice?.label === 'CGC 9.5')).toBe(true);
+  });
+});
+
+describe('isFilteredCatalogSearch', () => {
+  it('matches the server rule for an empty-query browse', () => {
+    expect(isFilteredCatalogSearch(undefined)).toBe(false);
+    expect(isFilteredCatalogSearch({ game: 'pokemon' })).toBe(false);
+    expect(isFilteredCatalogSearch({ sort: 'relevance' })).toBe(false);
+    expect(isFilteredCatalogSearch({ games: ['pokemon'] })).toBe(true);
+    expect(isFilteredCatalogSearch({ sort: 'trending' })).toBe(true);
+    expect(isFilteredCatalogSearch({ priceMin: 0 })).toBe(true);
+    expect(isFilteredCatalogSearch({ priceMax: -1 })).toBe(false);
+    expect(isFilteredCatalogSearch({ condition: 'graded' })).toBe(true);
+    expect(isFilteredCatalogSearch({ condition: 'graded', kind: 'sealed' })).toBe(false);
   });
 });

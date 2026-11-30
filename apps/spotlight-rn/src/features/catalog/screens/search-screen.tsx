@@ -148,7 +148,7 @@ export type SearchScreenProps = {
   mode: 'tab' | 'sheet';
   onClose: () => void;
   onOpenCard: (result: CatalogSearchResult) => void;
-  /** A card known only by id (TRENDING CARDS). */
+  /** A card known only by id (the landing's trending CARDS). */
   onOpenCardId: (cardId: string, imageUrl: string | null) => void;
   onOpenProfile: (profile: UserProfile) => void;
   onOpenHolding: (profile: UserProfile, entry: InventoryCardEntry) => void;
@@ -168,15 +168,15 @@ export type SearchScreenProps = {
 /**
  * Search (Figma 6813:16067 flow, 6813:15189 filters):
  * 1. LANDING: the field + filter button, then RECENT SEARCHES, TRENDING
- *    SEARCHES, UPCOMING SHOWS, TRENDING CARDS and SEALED.
+ *    SEARCHES, UPCOMING SHOWS, CARDS and SEALED.
  * 2. FOCUSED: a back chevron, then RECENT and TRENDING only.
  * 3. TYPING: suggestion rows (›) for what is typed, above RECENT and TRENDING.
  * 4. RESULTS: the applied-filter chips, then CARDS | SEALED | COLLECTORS |
  *    EVENTS. The filter sheet holds sort, games + rarity, condition and price;
  *    its choices last for the app session.
  * A landing VIEW ALL never leaves Search: it opens RESULTS as an empty-query
- * browse on the matching chip, with its sort applied as a normal chip. The
- * back chevron returns to the landing and puts the sort back as it was.
+ * browse on the matching chip (SEALED with NEWEST as a normal chip; CARDS with
+ * no sort chip). The back chevron returns to the landing and puts the sort back.
  */
 export function SearchScreen({
   mode,
@@ -296,8 +296,8 @@ export function SearchScreen({
   const hotCards = (hot.data?.items ?? []).slice(0, LANDING_TILE_COUNT);
   const sealedRail = useSealedRail(scope, phase === 'landing');
   const { byGame, games } = useGameExpansions();
-  // PRICIEST CARDS when there is no trending data yet (hot cards need enough
-  // traffic): the newest set's priciest cards, so the landing always shows cards.
+  // CARDS is trending cards, or with no trending data yet (hot cards need enough
+  // traffic) the newest set's priciest cards, so the landing always shows cards.
   const { landingSets, gameBySet } = useMemo(() => {
     const pool = scope === 'all' ? games : [scope];
     const map: Record<string, CardGame> = {};
@@ -362,7 +362,8 @@ export function SearchScreen({
   };
 
   // A landing VIEW ALL: RESULTS on `next` with no query, sorted by `sort`.
-  const viewAll = (next: SearchResultsTab, sort?: Exclude<CatalogSearchSort, 'relevance'>) => {
+  // CARDS passes `relevance`: no sort chip, and an empty-query browse is price high→low.
+  const viewAll = (next: SearchResultsTab, sort?: CatalogSearchSort) => {
     Keyboard.dismiss();
     setBrowse({ priorSort: filters.sort });
     if (sort && sort !== filters.sort) {
@@ -674,11 +675,12 @@ export function SearchScreen({
         </View>
       ) : null}
       {hotCards.length > 0 ? (
-        <View style={styles.railSection} testID={`${testID}-trending-cards`}>
+        // Titled CARDS either way; VIEW ALL is the plain CARDS browse (no sort chip).
+        <View style={styles.railSection} testID={`${testID}-cards`}>
           <SearchSectionHeader
-            onViewAll={() => viewAll('cards', 'trending')}
-            testID={`${testID}-trending-cards-header`}
-            title="TRENDING CARDS"
+            onViewAll={() => viewAll('cards', 'relevance')}
+            testID={`${testID}-cards-header`}
+            title="CARDS"
             variant="section"
           />
           <View style={styles.bleed}>
@@ -707,12 +709,11 @@ export function SearchScreen({
           </View>
         </View>
       ) : fallbackCards.length > 0 ? (
-        // Priced, not trending: VIEW ALL is the price high→low browse.
-        <View style={styles.railSection} testID={`${testID}-priciest`}>
+        <View style={styles.railSection} testID={`${testID}-cards`}>
           <SearchSectionHeader
-            onViewAll={() => viewAll('cards', 'price_desc')}
-            testID={`${testID}-priciest-header`}
-            title="PRICIEST CARDS"
+            onViewAll={() => viewAll('cards', 'relevance')}
+            testID={`${testID}-cards-header`}
+            title="CARDS"
             variant="section"
           />
           <View style={styles.bleed}>
@@ -876,18 +877,6 @@ export function SearchScreen({
           style={styles.stateCard}
           testID={`${testID}-cards-pending`}
           title="Almost ready"
-        />
-      );
-    }
-    // A browse whose last sort/filter chip was removed: the server returns nothing unfiltered.
-    if (browse && !submitted && !cards.hasActiveQuery) {
-      return (
-        <StateCard
-          centered
-          message="Add a sort or filter, or type a search."
-          style={styles.stateCard}
-          testID={`${testID}-cards-browse-empty`}
-          title="Nothing to browse"
         />
       );
     }
@@ -1177,7 +1166,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.pageGutter,
     paddingTop: spacing.lg,
   },
-  // UPCOMING SHOWS, TRENDING CARDS, SEALED: header 12 over its content.
+  // UPCOMING SHOWS, CARDS, SEALED: header 12 over its content.
   railSection: {
     gap: spacing.xs,
   },

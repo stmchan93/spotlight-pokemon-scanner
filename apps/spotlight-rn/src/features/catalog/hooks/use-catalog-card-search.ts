@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { CardGame, CatalogSearchOptions, CatalogSearchResult, RarityFilterBucket } from '@spotlight/api-client';
+import { CARD_GAMES, type CardGame, type CatalogSearchOptions, type CatalogSearchResult, type RarityFilterBucket } from '@spotlight/api-client';
 
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -64,9 +64,9 @@ export type UseCatalogCardSearchOptions = {
   /** Search's filter sheet: sort, games, price range, condition / grades. */
   filters?: SearchFilterOptions;
   /**
-   * An empty query with a filter set is a browse (Search's VIEW ALL): the
-   * server pages the whole catalog for it. Off by default, so a surface whose
-   * box is empty never searches just because a session filter is on.
+   * An empty query is a browse (Search's VIEW ALL): the scope goes out as
+   * `games`, and the server pages the whole catalog for it. Off by default, so
+   * a surface whose box is empty never searches just because it has a scope.
    */
   allowEmptyQuery?: boolean;
 };
@@ -108,20 +108,28 @@ export function useCatalogCardSearch({
   }, [initialQuery]);
 
   const trimmed = query.trim();
-  const filtersKey = JSON.stringify(filters);
+  // An empty-query browse sends its scope as `games`: that alone puts the
+  // request on the server's filtered path, where an empty query browses
+  // (relevance = price high→low) instead of returning [].
+  const browsing = allowEmptyQuery && !sealed && trimmed.length === 0;
+  const effectiveFilters: SearchFilterOptions =
+    browsing && !(filters.games && filters.games.length > 0)
+      ? { ...filters, games: scope === 'all' ? CARD_GAMES : [scope] }
+      : filters;
+  const filtersKey = JSON.stringify(effectiveFilters);
   // A rarity or Sealed chip alone is a valid search (browse, no text); so is
-  // any filter when the surface allows an empty-query browse.
+  // the scope alone when the surface allows an empty-query browse.
   const hasActiveQuery =
     trimmed.length >= MIN_QUERY_LENGTH
     || rarityBucket != null
     || sealed
-    || (allowEmptyQuery && filtersKey !== '{}');
+    || browsing;
   // Text and chip form ONE logical search; the key is what a late page is
   // checked against.
   const searchKey = `${scope}::${trimmed}::${sealed ? 'sealed' : rarityBucket ?? ''}::${filtersKey}`;
   // Callers rebuild the filter object each render; the key keeps it stable.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by its JSON.
-  const stableFilters = useMemo(() => filters, [filtersKey]);
+  const stableFilters = useMemo(() => effectiveFilters, [filtersKey]);
 
   useEffect(() => {
     if (!hasActiveQuery) {

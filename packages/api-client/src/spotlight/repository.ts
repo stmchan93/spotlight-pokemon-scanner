@@ -388,6 +388,23 @@ export type CatalogSearchOptions = {
 };
 
 /**
+ * Mirrors the server's filtered-search rule: games, a non-relevance sort, a
+ * price bound or (cards only) a condition makes an empty query a valid browse.
+ */
+export function isFilteredCatalogSearch(options?: CatalogSearchOptions): boolean {
+  if (!options) {
+    return false;
+  }
+  const hasPrice = (value: number | null | undefined) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  return (options.games?.length ?? 0) > 0
+    || (options.sort != null && options.sort !== 'relevance')
+    || hasPrice(options.priceMin)
+    || hasPrice(options.priceMax)
+    || (options.kind !== 'sealed' && options.condition != null && options.condition !== 'all');
+}
+
+/**
  * The `/api/v1/cards/search` query string for one page. Absent filters send
  * nothing, so a search with none is byte-identical to the pre-filter request.
  */
@@ -5126,7 +5143,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
     const rarityBucket = options?.rarityBucket;
     const sealed = options?.kind === 'sealed';
     // Mirrors the HTTP repository: a rarity or Sealed chip alone is a valid search.
-    if (normalized.length < 2 && !rarityBucket && !sealed) {
+    if (normalized.length < 2 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 
@@ -7484,7 +7501,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     const sealed = options?.kind === 'sealed';
     // A rarity or Sealed chip alone is a valid search (browse with no text);
     // text-only searches keep the existing 2-character minimum.
-    if (normalized.length < 2 && !rarityBucket && !sealed) {
+    if (normalized.length < 2 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 

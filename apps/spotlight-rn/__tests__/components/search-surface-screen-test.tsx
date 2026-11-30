@@ -125,9 +125,9 @@ describe('Search', () => {
   });
 
   // Owner, 2026-11-28: SHOWS, then CARDS, then SEALED. With no trending data
-  // the cards are the newest set's priciest (titled so, never "trending"), and
-  // the filter is the glass circle.
-  it('landing without trending data still shows PRICIEST CARDS, between SHOWS and SEALED', async () => {
+  // the cards are the newest set's priciest, still titled just CARDS (owner,
+  // 2026-11-29), and the filter is the glass circle.
+  it('landing without trending data still shows CARDS, between SHOWS and SEALED', async () => {
     mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
     jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
@@ -138,15 +138,16 @@ describe('Search', () => {
     ] as never);
     renderWithProviders(<SearchSurface mode="tab" />);
 
-    expect(await screen.findByTestId('search-priciest')).toBeTruthy();
-    expect(screen.getByText('PRICIEST CARDS')).toBeTruthy();
+    expect(await screen.findByTestId('search-cards')).toBeTruthy();
+    expect(screen.getByText('CARDS')).toBeTruthy();
+    expect(screen.queryByText('PRICIEST CARDS')).toBeNull();
     expect(screen.queryByText('TRENDING CARDS')).toBeNull();
     expect(screen.getByTestId('search-card-sv8-238')).toBeTruthy();
     expect(await screen.findByTestId('search-sealed')).toBeTruthy();
     const order = screen
-      .getAllByTestId(/^search-(shows|priciest|sealed)$/)
+      .getAllByTestId(/^search-(shows|cards|sealed)$/)
       .map((node) => node.props.testID);
-    expect(order).toEqual(['search-shows', 'search-priciest', 'search-sealed']);
+    expect(order).toEqual(['search-shows', 'search-cards', 'search-sealed']);
     expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(44);
   });
 
@@ -635,20 +636,26 @@ describe('Search landing VIEW ALL', () => {
       (tab) => screen.getByTestId(`search-tabs-tab-${tab}`).props.accessibilityState?.selected,
     );
 
-  it('TRENDING CARDS → CARDS sorted TRENDING, no query, no navigation; back returns to an unfiltered landing', async () => {
+  // Owner, 2026-11-29: the section is just CARDS; its VIEW ALL is the plain
+  // CARDS browse: the type row with CARDS on, no sort chip, the scope as `games`.
+  const ALL_GAMES = { game: 'all', games: ['pokemon', 'onepiece', 'lorcana', 'riftbound', 'gundam'] };
+
+  it('CARDS (trending) → the type row with CARDS on, no sort chip, an empty-query games browse; back returns to the landing', async () => {
     const { searchPage } = mockCatalog();
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
     renderWithProviders(<SearchSurface mode="tab" />);
 
-    fireEvent.press(await screen.findByTestId('search-trending-cards-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-cards', {}, WAIT)).toBeTruthy();
+    expect(screen.getByText('CARDS')).toBeTruthy();
+    expect(screen.queryByText('TRENDING CARDS')).toBeNull();
+    fireEvent.press(screen.getByTestId('search-cards-header-view-all'));
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
     expect(selectedTab()).toEqual(['cards']);
-    expect(screen.getByTestId('search-applied-filters-sort')).toBeTruthy();
-    expect(screen.getByText('TRENDING')).toBeTruthy();
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    expect(screen.queryByTestId('search-applied-filters-sort')).toBeNull();
+    expect(screen.queryByText('TRENDING')).toBeNull();
     expect(screen.getByTestId('search-field').props.value).toBe('');
-    await waitFor(() =>
-      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', sort: 'trending' }),
-    );
+    await waitFor(() => expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, ALL_GAMES));
     expect(mockPush).not.toHaveBeenCalled();
 
     fireEvent.press(screen.getByTestId('search-back'));
@@ -659,14 +666,35 @@ describe('Search landing VIEW ALL', () => {
     expect(screen.getByLabelText('Filters')).toBeTruthy();
   });
 
+  // The staging bug: the repository's empty-query guard answered [] without a
+  // request, so "No matching cards". Runs the repository's real
+  // loadCatalogCards (not a stubbed searchCatalogCardsPage), the device path.
+  it('CARDS VIEW ALL renders the returned cards, not the empty state', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockRestore();
+    const load = jest.spyOn(MockSpotlightRepository.prototype, 'loadCatalogCards');
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    fireEvent.press(await screen.findByTestId('search-cards-header-view-all', {}, WAIT));
+    await waitFor(() => expect(load).toHaveBeenCalledWith('', expect.any(Number), 0, ALL_GAMES));
+    const browseCall = load.mock.calls.findIndex(([query, , , options]) => query === '' && options?.kind !== 'sealed');
+    const page = await load.mock.results[browseCall].value;
+    expect(screen.queryByTestId('search-cards-empty')).toBeNull();
+    expect(page.data?.length ?? 0).toBeGreaterThan(0);
+    expect(await screen.findByTestId(`catalog-result-${page.data![0].id}`, {}, WAIT)).toBeTruthy();
+  });
+
   it('back puts back the sort that was on before VIEW ALL', async () => {
-    mockCatalog();
+    const { searchPage } = mockCatalog();
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
     act(() => setSessionSearchFilters({ ...DEFAULT_SEARCH_FILTERS, sort: 'price_asc' }));
     renderWithProviders(<SearchSurface mode="tab" />);
 
-    fireEvent.press(await screen.findByTestId('search-trending-cards-header-view-all', {}, WAIT));
-    expect(await screen.findByText('TRENDING')).toBeTruthy();
+    fireEvent.press(await screen.findByTestId('search-cards-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(screen.queryByText('PRICE: LOW TO HIGH')).toBeNull();
+    await waitFor(() => expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, ALL_GAMES));
     fireEvent.press(screen.getByTestId('search-back'));
     expect(await screen.findByTestId('search-landing')).toBeTruthy();
     expect(screen.getByLabelText('Filters, 1 on')).toBeTruthy();
@@ -680,14 +708,14 @@ describe('Search landing VIEW ALL', () => {
     act(() => setSessionSearchFilters({ ...DEFAULT_SEARCH_FILTERS, games: ['pokemon'] }));
     renderWithProviders(<SearchSurface mode="tab" />);
 
-    fireEvent.press(await screen.findByTestId('search-trending-cards-header-view-all', {}, WAIT));
+    fireEvent.press(await screen.findByTestId('search-cards-header-view-all', {}, WAIT));
     await waitFor(() =>
-      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'pokemon', sort: 'trending' }),
+      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'pokemon', games: ['pokemon'] }),
     );
     expect(screen.getByTestId('search-applied-filters-game:pokemon')).toBeTruthy();
   });
 
-  it('PRICIEST CARDS → CARDS sorted PRICE: HIGH TO LOW, never a set page', async () => {
+  it('CARDS (fallback, priciest) → the same plain CARDS browse, never a set page', async () => {
     const { searchPage } = mockCatalog();
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
     jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
@@ -698,13 +726,14 @@ describe('Search landing VIEW ALL', () => {
     ] as never);
     renderWithProviders(<SearchSurface mode="tab" />);
 
-    fireEvent.press(await screen.findByTestId('search-priciest-header-view-all', {}, WAIT));
+    expect(await screen.findByText('CARDS', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByText('PRICIEST CARDS')).toBeNull();
+    fireEvent.press(await screen.findByTestId('search-cards-header-view-all', {}, WAIT));
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
     expect(selectedTab()).toEqual(['cards']);
-    expect(screen.getByText('PRICE: HIGH TO LOW')).toBeTruthy();
-    await waitFor(() =>
-      expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, { game: 'all', sort: 'price_desc' }),
-    );
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    expect(screen.queryByText('PRICE: HIGH TO LOW')).toBeNull();
+    await waitFor(() => expect(searchPage).toHaveBeenCalledWith('', expect.any(Number), 0, ALL_GAMES));
     expect(mockPush).not.toHaveBeenCalled();
   });
 
