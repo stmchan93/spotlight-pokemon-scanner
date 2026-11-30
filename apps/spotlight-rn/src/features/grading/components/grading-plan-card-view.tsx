@@ -452,7 +452,7 @@ function CompareGraders({
         onPress={onToggle}
         size="compact"
         testID={`${testID}-graders-toggle`}
-        title={open || !selected ? 'Compare graders' : `Compare graders · ${selected}`}
+        title="Compare graders"
       />
       {open ? (
         <>

@@ -153,9 +153,9 @@ describe('GradingCardScreen', () => {
     // PSA wins outright: no hint, no fallback note.
     expect(screen.queryByTestId('grading-plan-card-alternative')).toBeNull();
     expect(screen.queryByTestId('grading-plan-card-fallback')).toBeNull();
-    // Compare graders starts collapsed, naming the selected grader; opening it logs once.
+    // Compare graders starts collapsed (just the title and chevron); opening it logs once.
     expect(screen.queryByTestId('grading-plan-card-graders-header')).toBeNull();
-    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/Compare graders · PSA/);
+    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/^Compare graders$/);
     expect(capturePostHogEvent).not.toHaveBeenCalledWith('grading_compare_opened', expect.anything());
     openCompare();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'card' });
@@ -185,9 +185,9 @@ describe('GradingCardScreen', () => {
     expect(mathTitleText()).toBe('At least a CGC 9');
     expect(screen.getByTestId('grading-plan-card-math-fee')).toHaveTextContent('Grading fee (Standard)−$55');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$120');
-    // Collapsing keeps the pick in view on the header.
+    // Collapsed, the header is just the title.
     openCompare();
-    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/Compare graders · CGC/);
+    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/^Compare graders$/);
     openCompare();
     fireEvent.press(screen.getByTestId('grading-plan-card-grader-PSA'));
     expect(mathTitleText()).toBe('At least a PSA 9');
