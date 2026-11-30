@@ -667,5 +667,73 @@ class RouteTests(unittest.TestCase):
         handler.service.collection_grading_plan.assert_not_called()
 
 
+
+class ProPaywallRouteTests(RouteTests):
+    """Ekalight Pro gating on the grading plan routes; pro_entitlements.gated is the
+    one switch (False whenever the pro_paywall_enabled flag is off)."""
+
+    CARD = {"cardId": "c1", "verdict": {"grader": "PSA"},
+            "graders": [{"grader": "PSA", "best": True}, {"grader": "CGC", "best": False}]}
+    PLAN = {"prefer": "psa", "summary": {"gradeCount": 5},
+            "groups": {"grade": [{"cardId": f"g{i}", "netAt9Usd": 10.0} for i in range(5)], "sell_raw": []}}
+
+    def test_flag_off_card_plan_untouched(self) -> None:
+        handler, captured = self._handler("/api/v1/cards/c1/grading-plan?prefer=best")
+        handler.service.card_grading_plan.return_value = dict(self.CARD)
+        with patch("pro_entitlements.gated", return_value=False):
+            handler.do_GET()
+        handler.service.card_grading_plan.assert_called_once_with("c1", variant=None, owner_user_id=None, prefer="best")
+        self.assertEqual(len(captured["payload"]["graders"]), 2)
+        self.assertNotIn("gradersLocked", captured["payload"])
+
+    def test_flag_on_card_plan_psa_only(self) -> None:
+        handler, captured = self._handler("/api/v1/cards/c1/grading-plan?prefer=best")
+        handler.service.card_grading_plan.return_value = dict(self.CARD)
+        with patch("pro_entitlements.gated", return_value=True):
+            handler.do_GET()
+        handler.service.card_grading_plan.assert_called_once_with("c1", variant=None, owner_user_id=None, prefer="psa")
+        payload = captured["payload"]
+        self.assertEqual(payload["graders"], [{"grader": "PSA", "best": True}])
+        self.assertEqual((payload["gradersLocked"], payload["preferLocked"]), (True, True))
+
+    def _collection(self, path: str, body: dict, gated: bool):
+        handler, captured = self._handler(path)
+        handler._require_request_identity = Mock(return_value=Mock())  # type: ignore[method-assign]
+        handler._read_json_body = Mock(return_value=body)  # type: ignore[method-assign]
+        handler.service._current_owner_user_id.return_value = "alice"
+        handler.service.collection_grading_plan.return_value = json.loads(json.dumps(self.PLAN))
+        handler.service.start_collection_grading_plan_job.return_value = {
+            "jobId": "j", "status": "running", "plan": json.loads(json.dumps(self.PLAN))}
+        handler.service.collection_grading_plan_job.return_value = {
+            "jobId": "j", "status": "done", "plan": json.loads(json.dumps(self.PLAN))}
+        with patch("pro_entitlements.gated", return_value=gated):
+            if path.endswith("/jobs/j"):
+                handler.do_GET()
+            else:
+                handler.do_POST()
+        return handler, captured
+
+    def test_collection_plan_sync_job_start_and_poll(self) -> None:
+        for path in ("/api/v1/collection/grading-plan", "/api/v1/collection/grading-plan/jobs",
+                     "/api/v1/collection/grading-plan/jobs/j"):
+            with self.subTest(path=path, gated=False):
+                _, captured = self._collection(path, {"prefer": "best"}, gated=False)
+                payload = captured["payload"]
+                plan = payload.get("plan", payload)
+                self.assertEqual(len(plan["groups"]["grade"]), 5)
+                self.assertNotIn("locked", plan)
+            with self.subTest(path=path, gated=True):
+                handler, captured = self._collection(path, {"prefer": "best"}, gated=True)
+                payload = captured["payload"]
+                plan = payload.get("plan", payload)
+                self.assertEqual([r["cardId"] for r in plan["groups"]["grade"]], ["g0", "g1", "g2"])
+                self.assertEqual(plan["locked"], {"count": 2, "expectedProfitUsd": 20.0})
+                if path == "/api/v1/collection/grading-plan":
+                    handler.service.collection_grading_plan.assert_called_once_with("alice", prefer="psa")
+                    self.assertTrue(payload["preferLocked"])
+                elif path.endswith("/jobs"):
+                    handler.service.start_collection_grading_plan_job.assert_called_once_with("alice", "psa")
+                    self.assertTrue(payload["preferLocked"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@ import { GradingScreenChrome } from '@/features/grading/components/grading-scree
 import { usd } from '@/features/grading/grading-format';
 import { planGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
@@ -131,6 +132,16 @@ export function GradingCardScreen({
     capturePostHogEvent(AnalyticsEvent.gradingPlanOpened, { source: sourceRef.current });
   }, []);
 
+  // Ekalight Pro: Compare graders. Bought on the paywall → reload the full list.
+  const { isPro, openGate } = useProGate();
+  const wasProRef = useRef(isPro);
+  useEffect(() => {
+    if (isPro && !wasProRef.current) {
+      load();
+    }
+    wasProRef.current = isPro;
+  }, [isPro, load]);
+
   const plan = state.kind === 'ready' ? state.plan : null;
   const actions = useGradingCardActions(plan, { cardName: name, setName, cardNumber, game });
 
@@ -183,7 +194,9 @@ export function GradingCardScreen({
       {plan ? (
         <GradingPlanCardView
           analyticsSource={fromPlan ? 'plan' : 'card'}
+          compareLocked={plan.gradersLocked === true && !isPro}
           onAskWhy={actions.askWhy}
+          onUnlockCompare={() => openGate('compare_graders')}
           plan={plan}
         />
       ) : null}

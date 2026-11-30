@@ -37,6 +37,8 @@ from mcp_server.assistant.store import (
 )
 from mcp_server.assistant.tools import AssistantToolbox
 
+import pro_entitlements
+
 logger = logging.getLogger("ekalight.assistant")
 
 MAX_TEXT_CHARS = 1000
@@ -108,8 +110,28 @@ class AssistantService:
 
     # --- usage ---------------------------------------------------------------
 
+    def _paywall_sync(self, caller: Caller) -> tuple[bool, bool]:
+        """(Ekalight Pro paywall on, caller is Pro). Off on any read error: the flag
+        must never block chat by accident."""
+        try:
+            conn = self.store.conn
+            if not pro_entitlements.paywall_enabled(conn):
+                return False, False
+            return True, (not caller.is_guest) and pro_entitlements.is_pro(conn, caller.user_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("assistant paywall read failed")
+            return False, False
+
+    def _limit_sync(self, caller: Caller) -> tuple[int | None, bool]:
+        """(questions per UTC day or None, the limit is the paywall's free cap)."""
+        paywall, pro = self._paywall_sync(caller)
+        if not paywall:
+            return self.config.limit_for(caller.user_id, is_guest=caller.is_guest), False
+        limit = self.config.paywalled_limit_for(caller.user_id, is_guest=caller.is_guest, is_pro=pro)
+        return limit, limit is not None and not pro and caller.user_id not in self.config.unlimited_user_ids
+
     def _usage_sync(self, caller: Caller) -> dict[str, Any]:
-        limit = self.config.limit_for(caller.user_id, is_guest=caller.is_guest)
+        limit, _ = self._limit_sync(caller)
         used, _ = self.store.usage_row(caller.user_id, utc_day())
         return {
             "limit": limit,
@@ -243,7 +265,9 @@ class AssistantService:
         scope = await asyncio.to_thread(self._resolve_game_sync, caller, request)
         usage = await asyncio.to_thread(self._usage_sync, caller)
         if usage["limit"] is not None and usage["used_today"] >= usage["limit"]:
-            return 429, {"error": "daily_limit", "usage": usage}
+            _, paywalled = await asyncio.to_thread(self._limit_sync, caller)
+            # `paywall: true` = the free cap of Ekalight Pro (the app shows the paywall).
+            return 429, {"error": "daily_limit", "usage": usage, **({"paywall": True} if paywalled else {})}
         # A shared answer costs nothing, so it is served before the spend cap check.
         shared_key, shared_version, question_norm, knowledge_key = None, None, "", None
         if self.config.shared_answers and shared_answers.request_eligible(request):

@@ -475,6 +475,49 @@ class TargetAlertJobTests(MarketAlertsTestCase):
 # --- deal radar: a listing at the user's own target ---------------------------
 
 
+class ProPaywallTargetAlertTests(MarketAlertsTestCase):
+    """Ekalight Pro: market target alerts only for a free owner's first 3 targeted
+    watches (oldest watch first) while pro_paywall_enabled is ON."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import pro_entitlements
+
+        self.pe = pro_entitlements
+        wt.ensure_schema(self.connection)
+        pro_entitlements.ensure_schema(self.connection)
+        for i, card in enumerate(("c1", "c2", "c3", "c4")):
+            self.card(card)
+            self.connection.execute(
+                "INSERT INTO card_favorites (owner_user_id, card_id, created_at, target_price_cents, target_set_at) "
+                "VALUES ('alice', ?, ?, 4000, '2026-09-01T00:00:00+00:00')",
+                (card, f"2026-09-0{i + 1}T00:00:00+00:00"),
+            )
+        self.connection.commit()
+
+    def run_all(self):
+        baselines = [_baseline("alice", c, target=4000, prices=[4200, 3900]) for c in ("c1", "c2", "c3", "c4")]
+        return wt.run_market_target_alerts(self.connection, now=ALERT_NOW, baselines=baselines)
+
+    def alerted(self) -> set[str]:
+        return {r[0] for r in self.connection.execute("SELECT card_id FROM watch_target_alerts")}
+
+    def test_flag_off_alerts_every_watch(self) -> None:
+        self.assertEqual(self.run_all()["alerts"], 4)
+        self.assertNotIn("proLocked", self.run_all())
+
+    def test_flag_on_free_owner_first_three(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        summary = self.run_all()
+        self.assertEqual((summary["alerts"], summary["proLocked"]), (3, 1))
+        self.assertEqual(self.alerted(), {"c1", "c2", "c3"})
+
+    def test_flag_on_pro_owner_alerts_every_watch(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.pe.grant(self.connection, "alice", days=None)
+        self.assertEqual(self.run_all()["alerts"], 4)
+
+
 class ListingTargetHitTests(unittest.TestCase):
     def baseline(self, *, target: int | None, market: int = 10_000) -> ws.WatchBaseline:
         points = tuple(

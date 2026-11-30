@@ -5,6 +5,7 @@ import {
   GRADING_ACTIONS,
   type CollectionGradingPlan,
   type CollectionGradingPlanJob,
+  type CollectionGradingPlanLocked,
   type CollectionGradingPlanRow,
   type GradingAction,
   type GradingPrefer,
@@ -15,6 +16,7 @@ import {
   StateCard,
   Text,
   borderWidths,
+  radii,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -39,6 +41,7 @@ import {
   rememberedGradingPlanJob,
 } from '@/features/grading/grading-plan-jobs';
 import { DEFAULT_GRADING_PREFER, setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import type { GradingPlanSource } from '@/features/grading/screens/grading-card-screen';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -165,6 +168,35 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
   };
 }
 
+/** Ekalight Pro: "Unlock 9 more cards · about +$1,240" under the free GRADE rows. */
+export function unlockRowLabel(locked: CollectionGradingPlanLocked): string {
+  const cards = `Unlock ${locked.count.toLocaleString('en-US')} more card${locked.count === 1 ? '' : 's'}`;
+  return locked.expectedProfitUsd != null && locked.expectedProfitUsd > 0
+    ? `${cards} · about ${signedUsd(locked.expectedProfitUsd)}`
+    : cards;
+}
+
+function UnlockRow({ locked, onPress }: { locked: CollectionGradingPlanLocked; onPress: () => void }) {
+  const theme = useSpotlightTheme();
+  return (
+    <Pressable
+      accessibilityHint="Opens Ekalight Pro"
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.unlock,
+        { backgroundColor: theme.colors.purple50, opacity: pressed ? 0.7 : 1 },
+      ]}
+      testID="grading-plan-unlock"
+    >
+      <Text style={[theme.typography.label, styles.unlockText, { color: theme.colors.brandStrong }]}>
+        {unlockRowLabel(locked)}
+      </Text>
+      <Text style={[theme.typography.captionMedium, { color: theme.colors.brandStrong }]}>Pro ›</Text>
+    </Pressable>
+  );
+}
+
 function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () => void }) {
   const theme = useSpotlightTheme();
   const headline = rowHeadline(row);
@@ -237,12 +269,25 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every open starts on PSA; Best Value Grader is a per-visit choice.
   const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
+  const { isPro, openGate, requirePro } = useProGate();
   useEffect(() => {
     setPlanGradingPrefer(prefer);
   }, [prefer]);
 
+  // The server answered Best Value Grader as PSA (Pro gate): back to PSA + the paywall.
+  const openGateRef = useRef(openGate);
+  openGateRef.current = openGate;
   const load = useCallback(() => {
     const request = ++requestRef.current;
+    const preferWasLocked = (locked: boolean | undefined) => {
+      if (!locked || prefer !== 'best') {
+        return false;
+      }
+      requestRef.current += 1;
+      setPrefer('psa');
+      openGateRef.current('best_value_grader');
+      return true;
+    };
     const live = () => request === requestRef.current;
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
@@ -269,6 +314,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
         setState({ kind: 'unavailable' });
         return;
       }
+      if (preferWasLocked(plan.preferLocked)) {
+        return;
+      }
       showPlan(plan);
     };
     const start = () => spotlightRepository.startCollectionGradingPlanJob({ prefer });
@@ -287,6 +335,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
         }
         if (!job) {
           await legacy();
+          return;
+        }
+        if (preferWasLocked(job.preferLocked || job.plan?.preferLocked)) {
           return;
         }
       }
@@ -382,9 +433,23 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     if (next === prefer) {
       return;
     }
+    // Best Value Grader is Pro (inert while the paywall flag is off).
+    if (next === 'best' && requirePro('best_value_grader')) {
+      return;
+    }
     capturePostHogEvent(AnalyticsEvent.gradingGraderPrefChanged, { prefer: next });
     setPrefer(next);
-  }, [prefer]);
+  }, [prefer, requirePro]);
+
+  // Bought Pro on the paywall: rebuild without the free cut.
+  const wasProRef = useRef(isPro);
+  useEffect(() => {
+    if (isPro && !wasProRef.current) {
+      load();
+    }
+    wasProRef.current = isPro;
+  }, [isPro, load]);
+  const locked = plan?.locked && !isPro ? plan.locked : null;
 
   return (
     <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title="Plan my grading">
@@ -453,6 +518,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
                 No cards in this group.
               </Text>
             )}
+            {filter === 'grade' && locked ? (
+              <UnlockRow locked={locked} onPress={() => openGate('grading_plan')} />
+            ) : null}
           </View>
         </>
       ) : null}
@@ -484,5 +552,17 @@ const styles = StyleSheet.create({
   rowRight: {
     alignItems: 'flex-end',
     gap: spacing.xxxs,
+  },
+  unlock: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+  },
+  unlockText: {
+    flex: 1,
   },
 });

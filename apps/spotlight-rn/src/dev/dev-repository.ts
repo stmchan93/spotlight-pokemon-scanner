@@ -1210,12 +1210,15 @@ export async function createDevRepository(
     rawPricingMatrices,
     seedFavorites = true,
     grading = false,
+    proGate = false,
   }: {
     /** Printings served by card id ahead of the mock (scanner dev screens). */
     rawPricingMatrices?: Readonly<Record<string, RawPricingMatrix>>;
     seedFavorites?: boolean;
     /** Grading agent on (grading-* screens only). */
     grading?: boolean;
+    /** Ekalight Pro paywall flag ON for a free user (the *-pro-locked screens). */
+    proGate?: boolean;
   } = {},
 ): Promise<SpotlightRepository> {
   const mock = new MockSpotlightRepository();
@@ -1229,6 +1232,16 @@ export async function createDevRepository(
   }
   if (grading) {
     mock.gradingAgentEnabled = true;
+  }
+  if (proGate) {
+    mock.proEntitlements = {
+      pro: false,
+      source: null,
+      expiresAt: null,
+      paywallEnabled: true,
+      limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+      usage: { chatToday: 0, priceAlertCards: 0 },
+    };
   }
   return withLocalImages(mock, rawPricingMatrices);
 }

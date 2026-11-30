@@ -219,6 +219,7 @@ import grading_analysis
 import grading_plan
 import grading_plan_jobs
 import grading_submissions
+import pro_entitlements
 import collection_grading
 import meta_pulse
 import news_feed
@@ -2699,6 +2700,8 @@ class SpotlightScanService:
             vendor_offers.ensure_schema(bootstrap_connection)
             # Grading submissions (draft/sent), owner-scoped; one small table + index.
             grading_submissions.ensure_schema(bootstrap_connection)
+            # Ekalight Pro: entitlements + RevenueCat webhook ledger; two tiny tables.
+            pro_entitlements.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
             bootstrap_connection.commit()
@@ -5804,6 +5807,13 @@ class SpotlightScanService:
             self._flush_ebay_usage(connection, date=today_iso)
 
         baselines = watch_signals.watched_card_baselines(connection, today=today)
+        if pro_entitlements.paywall_enabled(connection):
+            # Ekalight Pro: eBay listing checks are Pro-only while the paywall is on.
+            pro_owners = pro_entitlements.pro_owner_ids(connection, now=moment)
+            summary["proOnlyOwnersSkipped"] = len(
+                {b.owner_user_id for b in baselines if b.owner_user_id not in pro_owners}
+            )
+            baselines = [b for b in baselines if b.owner_user_id in pro_owners]
         by_owner: dict[str, list[Any]] = {}
         for baseline in baselines:
             by_owner.setdefault(baseline.owner_user_id, []).append(baseline)
@@ -11920,6 +11930,7 @@ class SpotlightScanService:
         ("mcp_write_requests", "owner_user_id = :owner"),
         *vendor_offers.OWNER_SCOPED_TABLES,
         *grading_submissions.OWNER_SCOPED_TABLES,
+        *pro_entitlements.OWNER_SCOPED_TABLES,
         ("card_views", "owner_user_id = :owner"),
         ("card_transactions", "owner_user_id = :owner"),
         ("collections", "owner_user_id = :owner"),
@@ -26814,12 +26825,26 @@ class SpotlightScanService:
         source = "error"
         payload: dict[str, Any] | None = None
         try:
+            owner_user_id = self._current_owner_user_id()
             payload, source = self._card_favorites_cached(
-                self._current_owner_user_id(), limit=limit, offset=offset
+                owner_user_id, limit=limit, offset=offset
             )
-            return payload
+            # Ekalight Pro: per-row `alertsLocked`, applied AFTER the cache (it depends
+            # on the paywall flag + entitlement, not on the cache's version token).
+            return self._with_alerts_locked(owner_user_id, payload)
         finally:
             self._log_card_favorites_timing(started_at, source=source, payload=payload)
+
+    def _with_alerts_locked(self, owner_user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        entries = payload.get("entries") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            return payload
+        try:
+            locked = pro_entitlements.mark_alerts_locked(self.connection, owner_user_id, entries)
+        except Exception:  # noqa: BLE001 - the flag must never break the watchlist
+            traceback.print_exc()
+            locked = [{**entry, "alertsLocked": False} for entry in entries]
+        return {**payload, "entries": locked}
 
     def _log_card_favorites_timing(
         self,
@@ -28866,6 +28891,9 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         # Grading submissions (grading_submissions.py).
         if grading_submissions.handle_http(self, "GET", parsed):
             return
+        # Ekalight Pro entitlements (pro_entitlements.py).
+        if pro_entitlements.handle_http(self, "GET", parsed):
+            return
 
         # --- Public App Store ACCESS GATE: status (auth, never access-gated) ---
         if parsed.path == "/api/v1/access/status":
@@ -30752,7 +30780,12 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             job_id = unquote(parsed.path.removeprefix("/api/v1/collection/grading-plan/jobs/").strip("/"))
             with self.service.request_identity_context(identity):
-                job = self.service.collection_grading_plan_job(self.service._current_owner_user_id(), job_id)
+                job_owner = self.service._current_owner_user_id()
+                job = self.service.collection_grading_plan_job(job_owner, job_id)
+            if job is not None and pro_entitlements.gated(self.service.connection, job_owner):
+                job = pro_entitlements.gate_collection_job(
+                    job, pro_entitlements.free_limits()["gradingPlanFreeRows"]
+                )
             if job is None:
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "Grading plan job not found"})
                 return
@@ -30770,10 +30803,18 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             if prefer is None:
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": "prefer must be psa or best"})
                 return
+            grading_owner = self._optional_grading_owner()
+            # Ekalight Pro: Compare graders / Best Value Grader are Pro while the paywall is on.
+            pro_gated = pro_entitlements.gated(self.service.connection, grading_owner)
+            prefer_locked = pro_gated and prefer == "best"
+            if prefer_locked:
+                prefer = "psa"
             try:
                 payload = self.service.card_grading_plan(
-                    card_id, variant=variant, owner_user_id=self._optional_grading_owner(), prefer=prefer
+                    card_id, variant=variant, owner_user_id=grading_owner, prefer=prefer
                 )
+                if pro_gated and payload is not None:
+                    payload = pro_entitlements.gate_card_plan(payload, prefer_locked=prefer_locked)
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -31040,6 +31081,10 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         if grading_submissions.handle_http(self, "POST", parsed):
             return
 
+        # Ekalight Pro: entitlements refresh, RevenueCat webhook, ops grant/flag routes.
+        if pro_entitlements.handle_http(self, "POST", parsed):
+            return
+
         if parsed.path == "/api/v1/collection/grading-plan/jobs":
             identity = self._require_request_identity()
             if identity is None:
@@ -31057,9 +31102,19 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.service.request_identity_context(identity):
-                    job = self.service.start_collection_grading_plan_job(
-                        self.service._current_owner_user_id(), prefer
+                    job_owner = self.service._current_owner_user_id()
+                    pro_gated = pro_entitlements.gated(self.service.connection, job_owner)
+                    prefer_locked = pro_gated and prefer == "best"
+                    if prefer_locked:
+                        prefer = "psa"
+                    job = self.service.start_collection_grading_plan_job(job_owner, prefer)
+                if pro_gated:
+                    # Ekalight Pro: free users see the top N GRADE rows + a locked count.
+                    job = pro_entitlements.gate_collection_job(
+                        job, pro_entitlements.free_limits()["gradingPlanFreeRows"]
                     )
+                    if prefer_locked:
+                        job = {**job, "preferLocked": True}
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -31093,9 +31148,18 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.service.request_identity_context(identity):
-                    payload = self.service.collection_grading_plan(
-                        self.service._current_owner_user_id(), prefer=prefer
+                    plan_owner = self.service._current_owner_user_id()
+                    pro_gated = pro_entitlements.gated(self.service.connection, plan_owner)
+                    prefer_locked = pro_gated and prefer == "best"
+                    if prefer_locked:
+                        prefer = "psa"
+                    payload = self.service.collection_grading_plan(plan_owner, prefer=prefer)
+                if pro_gated:
+                    payload = pro_entitlements.truncate_collection_plan(
+                        payload, pro_entitlements.free_limits()["gradingPlanFreeRows"]
                     )
+                    if prefer_locked and isinstance(payload, dict):
+                        payload = {**payload, "preferLocked": True}
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return

@@ -32,6 +32,8 @@ import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-av
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
 import { InsightsScreen } from '@/features/insights/screens/insights-screen';
+import { clearProEntitlements } from '@/features/monetization/pro-entitlement-store';
+import { PaywallScreen, type PaywallServices } from '@/features/monetization/screens/paywall-screen';
 import { InventoryBrowserScreen } from '@/features/inventory/screens/inventory-browser-screen';
 import { ComingUpBlock } from '@/features/meta-feed/components/coming-up-block';
 import { HotCardsBlock } from '@/features/meta-feed/components/hot-cards-block';
@@ -353,7 +355,50 @@ const devScreens: Record<string, () => ReactElement> = {
   'grading-plan': () => (
     <GradingPlanScreen onClose={noop} onOpenCard={noop} rawCardCount={87} source="collection" />
   ),
+  // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): the paywall's
+  // states with mock store packages, and gated surfaces with the flag on.
+  'paywall': () => <PaywallScreen onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
+  'paywall-guest': () => <PaywallScreen forceGuest onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
+  'paywall-preview': () => (
+    <PaywallScreen onClose={noop} services={DEV_PAYWALL_UNAVAILABLE('staging')} source="settings" />
+  ),
+  'paywall-unavailable': () => (
+    <PaywallScreen onClose={noop} services={DEV_PAYWALL_UNAVAILABLE('production')} source="settings" />
+  ),
+  'grading-plan-pro-locked': () => (
+    <GradingPlanScreen onClose={noop} onOpenCard={noop} rawCardCount={87} source="collection" />
+  ),
+  'grading-card-pro-locked': () => (
+    <GradingCardScreen
+      cardId="swsh7-215"
+      cardNumber="215/203"
+      imageUrl={devImageUriForUrl('https://images.pokemontcg.io/swsh7/215.png')}
+      name="Umbreon VMAX"
+      onClose={noop}
+      setName="Evolving Skies"
+      source="card"
+      variant="Holofoil"
+    />
+  ),
 };
+
+// Mock store packages (USD, as the store would format them) for the paywall dev screens.
+const DEV_PAYWALL_SERVICES: Partial<PaywallServices> = {
+  availability: () => 'available',
+  loadPackages: async () => [
+    { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$39.99', periodSuffix: '/yr', trialText: '7-day free trial' },
+    { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$4.99', periodSuffix: '/mo', trialText: null },
+  ],
+  purchase: async () => ({ status: 'cancelled' }),
+  restore: async () => ({ status: 'restored', pro: false }),
+  managementUrl: async () => null,
+};
+
+function DEV_PAYWALL_UNAVAILABLE(appEnv: string): Partial<PaywallServices> {
+  return { availability: () => 'no_module', appEnv: () => appEnv };
+}
+
+const DEV_SESSION_OWNER_KEY = 'dev-screens';
 
 const DEV_PROGRESS_VALUES = [0, 0.08, 0.45, 0.5, 0.92, 1];
 
@@ -579,10 +624,13 @@ export function DevScreenHost({ screen }: { screen: string }) {
     // The PDP's module-level caches are keyed by cardId only — clear them so a
     // real session's data never bleeds into a dev screenshot (or vice versa).
     clearCardDetailCache();
+    // Each dev screen's mock decides the paywall flag; never reuse another's.
+    clearProEntitlements(DEV_SESSION_OWNER_KEY);
     void createDevRepository({
       rawPricingMatrices: devScannerPricingMatrices,
       seedFavorites: screen !== 'watchlist-empty',
       grading: screen.startsWith('grading-'),
+      proGate: screen.endsWith('-pro-locked'),
     }).then((repo) => {
       if (!cancelled) {
         setRepository(screen === 'feed' || screen === 'feed-empty' ? withDevFeedNews(repo, screen) : repo);
@@ -620,7 +668,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
   }
 
   return (
-    <AppProviders sessionOwnerKey="dev-screens" spotlightRepository={repository}>
+    <AppProviders sessionOwnerKey={DEV_SESSION_OWNER_KEY} spotlightRepository={repository}>
       <StaticTabsPageProvider page="portfolio">
         <StatusBar style="dark" />
         {renderScreen()}

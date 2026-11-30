@@ -2309,6 +2309,12 @@ export type CardFavoriteEntry = {
    * derives state/distance itself and has no momentum, listing or suggestions.
    */
   target?: WatchTarget | null;
+  /**
+   * Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): true when
+   * the paywall is on and this card is past the free price-alert cards, so its
+   * target and price-move alerts don't fire. Absent = alerts work.
+   */
+  alertsLocked?: boolean;
 } & PrintingImageFields;
 
 /** `none` = no target set (the entry still carries suggestions). */
@@ -4004,6 +4010,10 @@ export type CardGradingPlan = {
   /** Echo of the mode the server answered in (absent on older servers). */
   prefer?: GradingPrefer | null;
   alternative?: CardGradingPlanAlternative | null;
+  /** Pro gate: `graders` was cut to the verdict's grader (Compare graders is Pro). */
+  gradersLocked?: boolean;
+  /** Pro gate: Best Value Grader was asked for but answered as PSA. */
+  preferLocked?: boolean;
 };
 
 export type CardGradingPlanQuery = {
@@ -4055,6 +4065,10 @@ export type CollectionGradingPlan = {
   groups: Record<GradingAction, CollectionGradingPlanRow[]>;
   prefer?: GradingPrefer | null;
   summary?: CollectionGradingPlanSummary | null;
+  /** Pro gate: GRADE rows held back past the free ones (null/absent = the full plan). */
+  locked?: CollectionGradingPlanLocked | null;
+  /** Pro gate: Best Value Grader was asked for but answered as PSA. */
+  preferLocked?: boolean;
   suggestedSubmission: {
     grader: string;
     tier: string;
@@ -4064,6 +4078,13 @@ export type CollectionGradingPlan = {
     waitText?: string | null;
     hopedGrade?: string | null;
   } | null;
+};
+
+export type CollectionGradingPlanLocked = {
+  /** GRADE rows not shown. */
+  count: number;
+  /** What those rows would add, USD; null when the server didn't say. */
+  expectedProfitUsd: number | null;
 };
 
 /** `queued`: waiting for the server's one grading runner (older servers never send it). */
@@ -4081,6 +4102,8 @@ export type CollectionGradingPlanJob = {
   error?: string | null;
   /** 1-based place in line while `queued`; null otherwise. */
   queuePosition?: number | null;
+  /** Pro gate (job start only): Best Value Grader was asked for but the job runs as PSA. */
+  preferLocked?: boolean;
 };
 
 /*
@@ -4136,4 +4159,31 @@ export type SmartSearchResult = {
   chips: SmartSearchChip[];
   results: CatalogSearchResult[];
   nextCursor: string | null;
+};
+
+/*
+  Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md).
+  GET /api/v1/me/entitlements. `paywallEnabled` false = today's behaviour for
+  everyone (no limits, no paywall). Guests get pro false + the flag.
+*/
+export type ProEntitlementSource = 'revenuecat' | 'grant';
+
+export type ProEntitlementLimits = {
+  chatPerDay: number | null;
+  priceAlertCards: number | null;
+  gradingPlanFreeRows: number | null;
+};
+
+export type ProEntitlementUsage = {
+  chatToday: number | null;
+  priceAlertCards: number | null;
+};
+
+export type ProEntitlements = {
+  pro: boolean;
+  source: ProEntitlementSource | null;
+  expiresAt: string | null;
+  paywallEnabled: boolean;
+  limits: ProEntitlementLimits;
+  usage: ProEntitlementUsage;
 };

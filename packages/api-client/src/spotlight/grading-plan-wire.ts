@@ -8,6 +8,7 @@ import {
   type CollectionGradingPlan,
   type CollectionGradingPlanJob,
   type CollectionGradingPlanJobStatus,
+  type CollectionGradingPlanLocked,
   type CollectionGradingPlanRow,
   type CollectionGradingPlanSummary,
   type GradingAction,
@@ -219,7 +220,23 @@ export function parseCardGradingPlanPayload(value: unknown): CardGradingPlan | n
     owned: typeof raw.owned === 'boolean' ? raw.owned : null,
     prefer: parseGradingPrefer(raw.prefer),
     alternative: alternative(raw.alternative),
+    // Pro gates: only ever sent as true; anything else is "not locked".
+    ...(raw.gradersLocked === true ? { gradersLocked: true } : {}),
+    ...(raw.preferLocked === true ? { preferLocked: true } : {}),
   };
+}
+
+/** The Pro gate's held-back GRADE rows; null when absent, malformed or zero. */
+export function parseCollectionGradingPlanLocked(value: unknown): CollectionGradingPlanLocked | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const raw = asRecord(value);
+  const count = intOrNull(raw.count);
+  if (count == null || count <= 0) {
+    return null;
+  }
+  return { count, expectedProfitUsd: numOrNull(raw.expectedProfitUsd) };
 }
 
 function planRow(value: unknown, groupAction: GradingAction): CollectionGradingPlanRow | null {
@@ -291,6 +308,7 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
   const suggestedTier = str(suggestedRaw.tier);
   const suggestedIds = stringList(suggestedRaw.cardIds, 500);
   const rowCount = GRADING_ACTIONS.reduce((sum, action) => sum + groups[action].length, 0);
+  const locked = parseCollectionGradingPlanLocked(raw.locked);
   return {
     asOf: str(raw.asOf),
     checkedCount: numOrNull(raw.checkedCount) ?? rowCount,
@@ -298,6 +316,8 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
     groups,
     prefer: parseGradingPrefer(raw.prefer),
     summary: summary(raw.summary),
+    ...(locked ? { locked } : {}),
+    ...(raw.preferLocked === true ? { preferLocked: true } : {}),
     suggestedSubmission: suggestedGrader && suggestedTier && suggestedIds.length > 0
       ? {
         grader: suggestedGrader,
@@ -336,5 +356,6 @@ export function parseCollectionGradingPlanJobPayload(value: unknown): Collection
     plan: parseCollectionGradingPlanPayload(raw.plan),
     error: str(raw.error),
     queuePosition: position != null && position >= 1 ? Math.round(position) : null,
+    ...(raw.preferLocked === true ? { preferLocked: true } : {}),
   };
 }

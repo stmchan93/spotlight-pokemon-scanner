@@ -55,6 +55,9 @@ class AssistantConfig:
     model: str = DEFAULT_MODEL
     daily_limit: int = 3
     guest_daily_limit: int = 1
+    # Ekalight Pro's fair-use ceiling (only read while the pro_paywall_enabled flag is on);
+    # None = unlimited.
+    pro_daily_limit: int | None = 100
     unlimited_user_ids: frozenset[str] = field(default_factory=frozenset)
     # Staging: no per-user limit for anyone; the spend cap still applies.
     unlimited_all: bool = False
@@ -83,6 +86,8 @@ class AssistantConfig:
             model=(os.environ.get("ASSISTANT_MODEL") or DEFAULT_MODEL).strip(),
             daily_limit=max(0, _env_int("ASSISTANT_DAILY_LIMIT", 3)),
             guest_daily_limit=max(0, _env_int("ASSISTANT_GUEST_DAILY_LIMIT", 1)),
+            # 0 or below = no ceiling for Pro.
+            pro_daily_limit=_env_int("ASSISTANT_PRO_DAILY_LIMIT", 100) if _env_int("ASSISTANT_PRO_DAILY_LIMIT", 100) > 0 else None,
             unlimited_user_ids=_env_ids("ASSISTANT_UNLIMITED_USER_IDS"),
             unlimited_all=_env_flag("ASSISTANT_UNLIMITED_ALL"),
             daily_spend_cap_usd=max(0.0, _env_float("ASSISTANT_DAILY_SPEND_CAP_USD", 5.0)),
@@ -109,6 +114,16 @@ class AssistantConfig:
         """Questions per UTC day; None = unlimited."""
         if self.unlimited_all or user_id in self.unlimited_user_ids:
             return None
+        return self.guest_daily_limit if is_guest else self.daily_limit
+
+    def paywalled_limit_for(self, user_id: str, *, is_guest: bool, is_pro: bool) -> int | None:
+        """Questions per UTC day while the Ekalight Pro paywall is ON. The allowlist stays
+        unlimited; Pro gets the fair-use ceiling; everyone else the free/guest cap even
+        when ASSISTANT_UNLIMITED_ALL is set (so staging can exercise the paywall)."""
+        if user_id in self.unlimited_user_ids:
+            return None
+        if is_pro and not is_guest:
+            return self.pro_daily_limit
         return self.guest_daily_limit if is_guest else self.daily_limit
 
 

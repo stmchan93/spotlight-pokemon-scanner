@@ -86,8 +86,13 @@ export type WatchlistRowProps = {
   onPress: () => void;
   /** origin `row_prompt` for a first target, `sheet` to edit one. */
   onEditTarget: (origin: 'row_prompt' | 'sheet') => void;
+  /** Ekalight Pro: this target's alert is paused (past the free alert cards). */
+  alertsLocked?: boolean;
+  onUnlockAlerts?: () => void;
   testID: string;
 };
+
+export const ALERT_LOCKED_LABEL = 'Alert paused · Pro';
 
 function metaLine(entry: CardFavoriteEntry): string {
   return [entry.cardNumber?.trim(), entry.setName?.trim()].filter(Boolean).join(' · ');
@@ -104,6 +109,8 @@ function WatchlistRowInner({
   onCyclePillMode,
   onPress,
   onEditTarget,
+  alertsLocked = false,
+  onUnlockAlerts,
   testID,
 }: WatchlistRowProps) {
   const theme = useSpotlightTheme();
@@ -124,6 +131,7 @@ function WatchlistRowInner({
   };
 
   const hasTarget = target.state !== 'none' && target.targetUsd !== null;
+  const showAlertLock = alertsLocked && hasTarget && !editMode && onUnlockAlerts != null;
   const isHit = target.state === 'hit';
   const pill = watchPillContent(pillMode, entry, target);
   const windowPct = watchWindowChangePct(entry);
@@ -155,6 +163,7 @@ function WatchlistRowInner({
     hasTarget && targetText ? `target ${targetText}` : 'no target',
     hasTarget ? distance : null,
     hitMoment ? 'Hit target' : null,
+    showAlertLock ? 'alert paused, Pro' : null,
   ].filter(Boolean).join(', ');
   const targetActionName = hasTarget ? 'Edit target' : 'Set target';
 
@@ -246,6 +255,19 @@ function WatchlistRowInner({
             <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="overline">
               {meta}
             </AppText>
+          ) : null}
+          {showAlertLock ? (
+            <Pressable
+              accessibilityHint="Opens Ekalight Pro"
+              accessibilityRole="button"
+              hitSlop={spacing.xxs}
+              onPress={onUnlockAlerts}
+              testID={`${testID}-alert-locked`}
+            >
+              <AppText color="brandStrong" numberOfLines={1} variant="captionTinyMedium">
+                {ALERT_LOCKED_LABEL}
+              </AppText>
+            </Pressable>
           ) : null}
         </View>
       </View>

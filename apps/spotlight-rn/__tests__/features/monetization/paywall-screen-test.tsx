@@ -1,0 +1,214 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { useRouter } from 'expo-router';
+
+import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
+import { openLegalUrl } from '@/features/auth/legal-links';
+import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
+import type { PaywallPackage } from '@/features/monetization/purchases';
+import { PaywallScreen, type PaywallServices } from '@/features/monetization/screens/paywall-screen';
+import { useAuth } from '@/providers/auth-provider';
+
+import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
+
+jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
+jest.mock('@/providers/auth-provider', () => ({ useAuth: jest.fn() }));
+jest.mock('@/features/auth/legal-links', () => ({
+  PRIVACY_POLICY_URL: 'https://ekalight.com/privacy/',
+  TERMS_OF_USE_URL: 'https://ekalight.com/terms/',
+  openLegalUrl: jest.fn(),
+}));
+const mockCapture = jest.fn();
+jest.mock('@/lib/observability/posthog', () => ({
+  capturePostHogEvent: (...args: unknown[]) => mockCapture(...args),
+}));
+
+const PACKAGES: PaywallPackage[] = [
+  { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$29.99', periodSuffix: '/yr', trialText: '7-day free trial' },
+  { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$3.99', periodSuffix: '/mo', trialText: null },
+];
+
+function entitlements(overrides: Partial<ProEntitlements> = {}): ProEntitlements {
+  return {
+    pro: false,
+    source: null,
+    expiresAt: null,
+    paywallEnabled: true,
+    limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+    usage: { chatToday: 0, priceAlertCards: 0 },
+    ...overrides,
+  };
+}
+
+function services(overrides: Partial<PaywallServices> = {}): Partial<PaywallServices> {
+  return {
+    availability: () => 'available',
+    loadPackages: jest.fn(async () => PACKAGES),
+    purchase: jest.fn(async () => ({ status: 'purchased', pro: true, trial: true }) as const),
+    restore: jest.fn(async () => ({ status: 'restored', pro: false }) as const),
+    managementUrl: jest.fn(async () => null),
+    appEnv: () => 'production',
+    ...overrides,
+  };
+}
+
+const push = jest.fn();
+
+function mockAuth(isGuest = false) {
+  (useAuth as jest.Mock).mockReturnValue({
+    currentSession: isGuest ? null : { user: { id: 'user-1' } },
+    currentUser: isGuest ? null : { id: 'user-1' },
+    ensureGuestSession: jest.fn(),
+    isGuest,
+  });
+}
+
+function renderPaywall(
+  paywallServices: Partial<PaywallServices>,
+  repository: SpotlightRepository = createTestSpotlightRepository({ getEntitlements: async () => entitlements() }),
+) {
+  return renderWithProviders(
+    <PaywallScreen onClose={jest.fn()} services={paywallServices} source="compare_graders" />,
+    { spotlightRepository: repository },
+  );
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  __resetProEntitlementsForTests();
+  (useRouter as jest.Mock).mockReturnValue({ back: jest.fn(), push });
+  mockAuth();
+});
+
+describe('PaywallScreen', () => {
+  it('lists the Pro benefits and the offering with store prices and trial text', async () => {
+    renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    expect(screen.getByText('Ekalight Pro')).toBeTruthy();
+    expect(screen.getByText('Compare graders and Best Value Grader')).toBeTruthy();
+    expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$29.99/yr');
+    expect(screen.getByTestId('paywall-package-annual-trial').props.children).toBe('7-day free trial');
+    expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$3.99/mo');
+    expect(screen.getByText('Start free trial')).toBeTruthy();
+    expect(screen.getByTestId('paywall-restore')).toBeTruthy();
+    expect(mockCapture).toHaveBeenCalledWith('paywall_viewed', { source: 'compare_graders' });
+    expect(screen.queryByText(/wishlist/i)).toBeNull();
+  });
+
+  it('switches the CTA with the picked package', async () => {
+    renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    fireEvent.press(screen.getByTestId('paywall-package-monthly'));
+    expect(screen.getByText('Subscribe')).toBeTruthy();
+  });
+
+  it('buys the picked package, logs it, and shows Pro as active', async () => {
+    const paywallServices = services();
+    renderPaywall(paywallServices);
+    await screen.findByTestId('paywall-ready');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-purchase'));
+    });
+    expect(paywallServices.purchase).toHaveBeenCalledWith('annual');
+    expect(mockCapture).toHaveBeenCalledWith('purchase_started', { package: 'annual' });
+    expect(mockCapture).toHaveBeenCalledWith('purchase_completed', { package: 'annual', trial: true });
+    await screen.findByTestId('paywall-active');
+  });
+
+  it('logs a cancel as purchase_failed and stays on the offer', async () => {
+    renderPaywall(services({ purchase: jest.fn(async () => ({ status: 'cancelled' }) as const) }));
+    await screen.findByTestId('paywall-ready');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-purchase'));
+    });
+    expect(mockCapture).toHaveBeenCalledWith('purchase_failed', { reason: 'cancelled' });
+    expect(screen.getByTestId('paywall-ready')).toBeTruthy();
+    expect(screen.queryByTestId('paywall-notice')).toBeNull();
+  });
+
+  it('restores purchases and says so when nothing was found', async () => {
+    const paywallServices = services();
+    renderPaywall(paywallServices);
+    await screen.findByTestId('paywall-ready');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-restore'));
+    });
+    expect(paywallServices.restore).toHaveBeenCalled();
+    expect(mockCapture).toHaveBeenCalledWith('purchase_restored', { pro: false });
+    expect(screen.getByTestId('paywall-notice')).toBeTruthy();
+  });
+
+  it('offers a retry when the offering cannot load', async () => {
+    const loadPackages = jest.fn<Promise<PaywallPackage[] | null>, []>(async () => null);
+    renderPaywall(services({ loadPackages }));
+    await screen.findByTestId('paywall-error');
+    loadPackages.mockResolvedValueOnce(PACKAGES);
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-retry'));
+    });
+    await screen.findByTestId('paywall-ready');
+  });
+
+  it('asks guests to sign in instead of selling', async () => {
+    mockAuth(true);
+    const paywallServices = services();
+    renderPaywall(paywallServices);
+    fireEvent.press(await screen.findByTestId('paywall-sign-in'));
+    expect(push).toHaveBeenCalledWith('/login');
+    expect(paywallServices.loadPackages).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('paywall-restore')).toBeNull();
+  });
+
+  it('production without the native module: not available, nothing sold or granted', async () => {
+    const paywallServices = services({ availability: () => 'no_module', appEnv: () => 'production' });
+    renderPaywall(paywallServices);
+    await screen.findByTestId('paywall-unavailable');
+    expect(screen.getByText("Pro isn't available in this build yet")).toBeTruthy();
+    expect(screen.queryByTestId('paywall-preview')).toBeNull();
+    expect(screen.queryByTestId('paywall-purchase')).toBeNull();
+    expect(screen.queryByTestId('paywall-restore')).toBeNull();
+    expect(screen.queryByTestId('paywall-active')).toBeNull();
+    expect(paywallServices.loadPackages).not.toHaveBeenCalled();
+  });
+
+  it.each(['staging', 'development'])('%s without the native module: a disabled preview with placeholder prices', async (appEnv) => {
+    const paywallServices = services({ availability: () => 'no_key', appEnv: () => appEnv });
+    renderPaywall(paywallServices);
+    await screen.findByTestId('paywall-preview');
+    expect(screen.getByText('Preview — purchases arrive with the next app build')).toBeTruthy();
+    expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$X.XX/mo');
+    expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$XX.XX/yr');
+    expect(screen.getByTestId('paywall-package-annual-trial').props.children).toBe('7-day free trial');
+    expect(screen.getByTestId('paywall-purchase').props.accessibilityState?.disabled).toBe(true);
+    expect(screen.queryByTestId('paywall-restore')).toBeNull();
+    expect(screen.queryByTestId('paywall-unavailable')).toBeNull();
+    expect(paywallServices.purchase).not.toHaveBeenCalled();
+  });
+
+  it('shows Pro as active (with Manage) for a Pro user', async () => {
+    renderPaywall(
+      services({ managementUrl: jest.fn(async () => 'https://apps.apple.com/account/subscriptions') }),
+      createTestSpotlightRepository({ getEntitlements: async () => entitlements({ pro: true, source: 'revenuecat' }) }),
+    );
+    await screen.findByTestId('paywall-active');
+    await screen.findByTestId('paywall-manage');
+    expect(screen.queryByTestId('paywall-purchase')).toBeNull();
+  });
+
+  it('opens the Terms and Privacy pages on ekalight.com', async () => {
+    renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    fireEvent.press(screen.getByTestId('paywall-terms'));
+    fireEvent.press(screen.getByTestId('paywall-privacy'));
+    expect(openLegalUrl).toHaveBeenCalledWith('https://ekalight.com/terms/');
+    expect(openLegalUrl).toHaveBeenCalledWith('https://ekalight.com/privacy/');
+  });
+
+  it('never shows Pro as active just because the paywall flag is off', async () => {
+    renderPaywall(
+      services({ availability: () => 'no_module' }),
+      createTestSpotlightRepository({ getEntitlements: async () => entitlements({ paywallEnabled: false }) }),
+    );
+    await screen.findByTestId('paywall-unavailable');
+    await waitFor(() => expect(screen.queryByTestId('paywall-active')).not.toBeOnTheScreen());
+  });
+});

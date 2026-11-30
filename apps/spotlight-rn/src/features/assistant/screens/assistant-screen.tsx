@@ -91,6 +91,7 @@ import {
   type AssistantPendingQuestion,
 } from '@/features/assistant/use-assistant-chat';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { ASSISTANT_TRAY_VIEW, getScanTrayAssistantBridge } from '@/features/scanner/scan-tray-assistant-bridge';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -265,6 +266,10 @@ export function AssistantScreen({
   }, [source]);
 
   const isGuestLimited = chat.isLimitReached && (chat.usage?.isGuest ?? isGuest);
+  // Ekalight Pro: a signed-in user's limit is the free tier's (server says so,
+  // or the paywall flag is on and they aren't Pro) → the paywall is the way on.
+  const { gateActive: proGateActive, openGate: openProGate } = useProGate();
+  const proLimited = chat.isLimitReached && !isGuestLimited && (chat.limitPaywall || proGateActive);
   useEffect(() => {
     if (chat.isLimitReached && !limitReportedRef.current) {
       limitReportedRef.current = true;
@@ -882,7 +887,14 @@ export function AssistantScreen({
     />
   ) : (
     <StateCard
-      message={`You've used today's ${chat.usage?.limit ?? 0} ${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}.`}
+      {...(proLimited
+        ? {
+          actionLabel: 'Get Ekalight Pro',
+          actionTestID: 'assistant-limit-pro',
+          onActionPress: () => openProGate('chat_limit'),
+        }
+        : {})}
+      message={`You've used today's ${chat.usage?.limit ?? 0} ${proLimited ? 'free ' : ''}${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}${proLimited ? ', or ask without limits with Pro' : ''}.`}
       testID="assistant-limit"
       title="That's all for today"
       variant="muted"

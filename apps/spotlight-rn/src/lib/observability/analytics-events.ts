@@ -115,6 +115,16 @@ export const AnalyticsEvent = {
   marketSetOpened: 'market_set_opened',
   // Set Spotlight performance window toggle (`window`: 7d | 30d | 90d | 1y).
   setPerformanceWindowChanged: 'set_performance_window_changed',
+
+  // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md). paywall_viewed
+  // {source}; purchase_started {package}; purchase_completed {package, trial};
+  // purchase_failed {reason}; pro_gate_hit {gate}. `package` = annual | monthly | …
+  paywallViewed: 'paywall_viewed',
+  purchaseStarted: 'purchase_started',
+  purchaseCompleted: 'purchase_completed',
+  purchaseFailed: 'purchase_failed',
+  purchaseRestored: 'purchase_restored',
+  proGateHit: 'pro_gate_hit',
 } as const;
 
 export type AnalyticsEventName = (typeof AnalyticsEvent)[keyof typeof AnalyticsEvent];

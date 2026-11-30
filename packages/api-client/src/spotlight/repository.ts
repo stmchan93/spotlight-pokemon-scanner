@@ -91,6 +91,7 @@ import {
   parseNewsFeedPayload,
   parseSetSpotlightPayload,
 } from './meta-feed-wire';
+import { DEFAULT_PRO_ENTITLEMENTS, parseProEntitlementsPayload } from './entitlements-wire';
 import { parseSimilarCardsPayload } from './similar-cards-wire';
 import {
   buildSmartSearchBody,
@@ -120,6 +121,7 @@ import {
 } from './types';
 import type {
   PriceWithheldStatus,
+  ProEntitlements,
   AccessRedeemResult,
   AccessStatus,
   AccessWaitlistResult,
@@ -914,6 +916,18 @@ export interface SpotlightRepository {
    */
   getSetProgress(game: CardGame): Promise<SetProgress>;
   getAccessStatus(): Promise<AccessStatus>;
+  /**
+   * Ekalight Pro (GET /api/v1/me/entitlements). Never throws: null = couldn't
+   * load (offline, or a server without the route), which callers treat as
+   * "paywall off" (today's behaviour) and never as Pro.
+   */
+  getEntitlements(): Promise<ProEntitlements | null>;
+  /**
+   * POST /api/v1/me/entitlements/refresh: the server re-checks RevenueCat (right
+   * after a purchase/restore, before the webhook lands; throttled 60s/user).
+   * Same payload as getEntitlements; never throws (null = failed / older server).
+   */
+  refreshEntitlements(): Promise<ProEntitlements | null>;
   redeemInviteCode(code: string): Promise<AccessRedeemResult>;
   joinAccessWaitlist(email: string): Promise<AccessWaitlistResult>;
   setCardShowMode(active: boolean, hours?: number): Promise<CardShowModeResult>;
@@ -4875,13 +4889,15 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled || !query.cardId) {
       return null;
     }
-    const best = query.prefer === 'best';
+    const askedBest = query.prefer === 'best';
+    // Gated: Best Value Grader is answered as PSA.
+    const best = askedBest && !this.proGateActive();
     const base = query.cardId === mockCardGradingPlanSellRaw.cardId
       ? mockCardGradingPlanSellRaw
       : query.cardId === mockCardGradingPlanAlternative.cardId
         ? (best ? mockCardGradingPlanAlternativeBest : mockCardGradingPlanAlternative)
         : mockCardGradingPlanGrade;
-    return {
+    return this.gateCardGradingPlan({
       ...base,
       cardId: query.cardId,
       variant: query.variant ?? base.variant,
@@ -4891,6 +4907,39 @@ export class MockSpotlightRepository implements SpotlightRepository {
       checklist: [...base.checklist],
       prefer: best ? 'best' : 'psa',
       alternative: base.alternative ? { ...base.alternative } : null,
+    }, askedBest);
+  }
+
+  /** The server's Pro gate on one card: the verdict's grader only; best answered as PSA. */
+  private gateCardGradingPlan(plan: CardGradingPlan, askedBest: boolean): CardGradingPlan {
+    if (!this.proGateActive()) {
+      return plan;
+    }
+    const grader = plan.verdict.grader;
+    return {
+      ...plan,
+      graders: plan.graders.filter((item) => item.grader === grader).slice(0, 1),
+      gradersLocked: true,
+      ...(askedBest ? { preferLocked: true } : {}),
+    };
+  }
+
+  /** The server's Pro gate on the collection plan: the first N GRADE rows + `locked`. */
+  private gateCollectionGradingPlan(plan: CollectionGradingPlan, askedBest: boolean): CollectionGradingPlan {
+    if (!this.proGateActive()) {
+      return plan;
+    }
+    const free = this.proEntitlements?.limits.gradingPlanFreeRows ?? 3;
+    const hidden = plan.groups.grade.slice(free);
+    if (hidden.length === 0) {
+      return askedBest ? { ...plan, preferLocked: true } : plan;
+    }
+    const profit = hidden.reduce((sum, row) => sum + Math.max(0, row.netAt9Usd ?? row.netAt10Usd ?? 0), 0);
+    return {
+      ...plan,
+      groups: { ...plan.groups, grade: plan.groups.grade.slice(0, free) },
+      locked: { count: hidden.length, expectedProfitUsd: Math.round(profit) },
+      ...(askedBest ? { preferLocked: true } : {}),
     };
   }
 
@@ -4898,8 +4947,8 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled) {
       return null;
     }
-    const plan = query.prefer === 'best' ? mockCollectionGradingPlanBestValue : mockCollectionGradingPlan;
-    return {
+    const plan = query.prefer === 'best' && !this.proGateActive() ? mockCollectionGradingPlanBestValue : mockCollectionGradingPlan;
+    return this.gateCollectionGradingPlan({
       ...plan,
       summary: plan.summary ? { ...plan.summary } : null,
       groups: {
@@ -4911,7 +4960,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       suggestedSubmission: plan.suggestedSubmission
         ? { ...plan.suggestedSubmission, cardIds: [...plan.suggestedSubmission.cardIds] }
         : null,
-    };
+    }, query.prefer === 'best');
   }
 
   async startCollectionGradingPlanJob(query: CollectionGradingPlanQuery = {}): Promise<CollectionGradingPlanJob | null> {
@@ -5880,6 +5929,18 @@ export class MockSpotlightRepository implements SpotlightRepository {
         targetPriceCents: this.favoriteTargetCents.get(watchKey)?.cents ?? null,
       });
     }
+    if (this.proGateActive()) {
+      // The server's gate: alerts only on the oldest N targeted cards.
+      const free = this.proEntitlements?.limits.priceAlertCards ?? 3;
+      const targeted = entries
+        .filter((entry) => entry.targetPriceCents != null)
+        .sort((left, right) => ((left.favoritedAt ?? '') < (right.favoritedAt ?? '') ? -1 : 1));
+      const allowed = new Set(targeted.slice(0, free).map((entry) => entry.watchKey));
+      // Like the server: once the free targeted slots are used, every other row is locked.
+      for (const entry of entries) {
+        entry.alertsLocked = !allowed.has(entry.watchKey) && (entry.targetPriceCents != null || allowed.size >= free);
+      }
+    }
     return entries;
   }
 
@@ -6615,6 +6676,30 @@ export class MockSpotlightRepository implements SpotlightRepository {
       // The radar is ON in mock/dev so the dev screens render it.
       watchDealRadarEnabled: true,
     };
+  }
+
+  /*
+    Ekalight Pro: paywall OFF by default (today's behaviour). Dev screens and
+    tests set `proEntitlements`; with the paywall on and not Pro the mock also
+    applies the server's gates (grading rows/graders, alert-locked watches).
+  */
+  proEntitlements: ProEntitlements | null = {
+    ...DEFAULT_PRO_ENTITLEMENTS,
+    limits: { ...DEFAULT_PRO_ENTITLEMENTS.limits },
+    usage: { ...DEFAULT_PRO_ENTITLEMENTS.usage },
+  };
+
+  private proGateActive(): boolean {
+    return Boolean(this.proEntitlements?.paywallEnabled && !this.proEntitlements.pro);
+  }
+
+  async refreshEntitlements(): Promise<ProEntitlements | null> {
+    return this.getEntitlements();
+  }
+
+  async getEntitlements(): Promise<ProEntitlements | null> {
+    const value = this.proEntitlements;
+    return value ? { ...value, limits: { ...value.limits }, usage: { ...value.usage } } : null;
   }
 
   async redeemInviteCode(code: string): Promise<AccessRedeemResult> {
@@ -8997,6 +9082,8 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           ...(normalizeString(entry.targetSetAt) ? { targetSetAt: normalizeString(entry.targetSetAt) } : {}),
           // Absent on older servers; the row derives what it can client-side.
           ...(target ? { target } : {}),
+          // Pro gate (false whenever the paywall flag is off); absent on older servers.
+          ...(typeof entry.alertsLocked === 'boolean' ? { alertsLocked: entry.alertsLocked } : {}),
           ...normalizePrintingImageFields(entry),
         };
       })
@@ -9709,6 +9796,20 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         canonicalCardId: card.canonicalCardId,
       }];
     });
+  }
+
+  async getEntitlements(): Promise<ProEntitlements | null> {
+    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements`);
+    return response.kind === 'success' ? parseProEntitlementsPayload(response.data) : null;
+  }
+
+  async refreshEntitlements(): Promise<ProEntitlements | null> {
+    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    return response.kind === 'success' ? parseProEntitlementsPayload(response.data) : null;
   }
 
   async getAccessStatus(): Promise<AccessStatus> {

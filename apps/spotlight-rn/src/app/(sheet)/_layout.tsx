@@ -2,6 +2,8 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 
+import { SLIDE_UP_SCREEN_OPTIONS } from '@/lib/navigation-presentation';
+
 export default function SheetLayout() {
   return (
     <>
@@ -31,7 +33,11 @@ export default function SheetLayout() {
           },
           headerShown: false,
         }}
-      />
+      >
+        {/* Ekalight Pro paywall: also slides up when pushed from inside this
+            group (the grading screens), not just when it opens the group. */}
+        <Stack.Screen name="pro" options={SLIDE_UP_SCREEN_OPTIONS} />
+      </Stack>
       </SafeAreaProvider>
     </>
   );

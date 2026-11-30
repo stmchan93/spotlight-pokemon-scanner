@@ -83,6 +83,8 @@ export function useAssistantChat({
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [pending, setPending] = useState<AssistantPendingQuestion | null>(null);
   const [usage, setUsage] = useState<AssistantUsage | null>(null);
+  // Ekalight Pro: the server marked the daily limit as the free tier's.
+  const [limitPaywall, setLimitPaywall] = useState(false);
   const [isLoadingThread, setIsLoadingThread] = useState(Boolean(initialThreadId));
   const [threadError, setThreadError] = useState(false);
   // The reply that just arrived live (animates in, gets scrolled to). Never set
@@ -200,6 +202,7 @@ export function useAssistantChat({
       const code = isAssistantRequestError(error) ? error.code : 'unknown';
       if (code === 'daily_limit') {
         setPending(null);
+        setLimitPaywall(isAssistantRequestError(error) && error.paywall);
         if (isAssistantRequestError(error) && error.usage) {
           setUsage(error.usage);
         } else {
@@ -291,6 +294,7 @@ export function useAssistantChat({
     pending,
     usage,
     isLimitReached,
+    limitPaywall,
     isLoadingThread,
     threadError,
     lastReplyId,

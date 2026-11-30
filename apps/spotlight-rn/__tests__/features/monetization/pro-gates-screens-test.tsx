@@ -1,0 +1,182 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { useRouter } from 'expo-router';
+
+import { MockSpotlightRepository, type ProEntitlements } from '@spotlight/api-client';
+import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
+import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
+import { setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
+import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
+import { GradingPlanScreen, unlockRowLabel } from '@/features/grading/screens/grading-plan-screen';
+import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
+import { AlertSettingsSection } from '@/features/notifications/components/alert-settings-section';
+
+import { renderWithProviders } from '../../test-utils';
+
+jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
+const mockCapture = jest.fn();
+jest.mock('@/lib/observability/posthog', () => ({
+  capturePostHogEvent: (...args: unknown[]) => mockCapture(...args),
+}));
+const mockUpdatePrefs = jest.fn();
+jest.mock('@/features/notifications/use-push-registration', () => ({
+  usePushPermissionPrompt: () => ({
+    enablePushNotifications: jest.fn(async () => true),
+    isBusy: false,
+    isEnabled: true,
+    refresh: jest.fn(async () => undefined),
+  }),
+}));
+jest.mock('@/features/notifications/push-notifications', () => ({ resolveDeviceTimeZone: () => 'UTC' }));
+
+const push = jest.fn();
+const FLAG_ON: ProEntitlements = {
+  pro: false,
+  source: null,
+  expiresAt: null,
+  paywallEnabled: true,
+  limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+  usage: { chatToday: 0, priceAlertCards: 0 },
+};
+
+/** The stock mock with grading on; `flag` turns the Pro paywall on for a free user. */
+function repository(flag: 'on' | 'off' | 'pro') {
+  const mock = new MockSpotlightRepository();
+  mock.gradingAgentEnabled = true;
+  mock.proEntitlements = flag === 'off'
+    ? { ...FLAG_ON, paywallEnabled: false }
+    : flag === 'pro' ? { ...FLAG_ON, pro: true, source: 'grant' } : FLAG_ON;
+  const updateAlertPreferences = mock.updateAlertPreferences.bind(mock);
+  mock.updateAlertPreferences = (patch) => {
+    mockUpdatePrefs(patch);
+    return updateAlertPreferences(patch);
+  };
+  return mock;
+}
+
+beforeEach(() => {
+  __resetProEntitlementsForTests();
+  (useRouter as jest.Mock).mockReturnValue({ push, replace: jest.fn(), back: jest.fn() });
+});
+
+afterEach(() => {
+  setPlanGradingPrefer('psa');
+  resetGradingPlanAvailability();
+  resetGradingPlanJobs();
+  jest.clearAllMocks();
+});
+
+const paywall = (source: string) => ({ pathname: '/pro', params: { source } });
+
+function renderPlan(flag: 'on' | 'off' | 'pro') {
+  return renderWithProviders(
+    <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} rawCardCount={87} source="collection" />,
+    { spotlightRepository: repository(flag) },
+  );
+}
+
+describe('Grade my collection gate', () => {
+  it('flag on, free: 3 GRADE rows + "Unlock N more cards · about +$X" opens the paywall', async () => {
+    renderPlan('on');
+    const unlock = await screen.findByTestId('grading-plan-unlock');
+    // The mock holds 4 GRADE rows; Celebi (+$22 at a 9) is held back.
+    expect(unlock).toHaveTextContent(/Unlock 1 more card · about \+\$22/);
+    expect(screen.queryByTestId('grading-plan-row-xyp-111')).toBeNull();
+    fireEvent.press(unlock);
+    expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'grading_plan' });
+    expect(push).toHaveBeenCalledWith(paywall('grading_plan'));
+  });
+
+  it('flag on, free: Best Value Grader opens the paywall and stays on PSA', async () => {
+    renderPlan('on');
+    await screen.findByTestId('grading-plan-unlock');
+    fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
+    expect(push).toHaveBeenCalledWith(paywall('best_value_grader'));
+    expect(mockCapture).not.toHaveBeenCalledWith('grading_grader_pref_changed', expect.anything());
+  });
+
+  it('flag off: the full plan, no unlock row, Best Value Grader just switches', async () => {
+    renderPlan('off');
+    await screen.findByTestId('grading-plan-row-xyp-111');
+    expect(screen.queryByTestId('grading-plan-unlock')).toBeNull();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
+    });
+    expect(push).not.toHaveBeenCalled();
+    expect(mockCapture).toHaveBeenCalledWith('grading_grader_pref_changed', { prefer: 'best' });
+  });
+
+  it('Pro: the full plan', async () => {
+    renderPlan('pro');
+    await screen.findByTestId('grading-plan-row-xyp-111');
+    expect(screen.queryByTestId('grading-plan-unlock')).toBeNull();
+  });
+
+  it('words the unlock row', () => {
+    expect(unlockRowLabel({ count: 9, expectedProfitUsd: 1240 })).toBe('Unlock 9 more cards · about +$1,240');
+    expect(unlockRowLabel({ count: 1, expectedProfitUsd: null })).toBe('Unlock 1 more card');
+  });
+});
+
+function renderCard(flag: 'on' | 'off') {
+  return renderWithProviders(
+    <GradingCardScreen
+      cardId="swsh7-215"
+      cardNumber="215/203"
+      imageUrl={null}
+      name="Umbreon VMAX"
+      onClose={jest.fn()}
+      setName="Evolving Skies"
+      source="card"
+      variant="Holofoil"
+    />,
+    { spotlightRepository: repository(flag) },
+  );
+}
+
+describe('Compare graders gate', () => {
+  it('flag on, free: Compare graders is a Pro row that opens the paywall', async () => {
+    renderCard('on');
+    const toggle = await screen.findByTestId('grading-plan-card-graders-toggle');
+    expect(toggle).toHaveTextContent(/Compare graders · Pro/);
+    expect(screen.getByTestId('grading-plan-card-graders-locked')).toBeTruthy();
+    fireEvent.press(toggle);
+    expect(push).toHaveBeenCalledWith(paywall('compare_graders'));
+    expect(screen.queryByTestId('grading-plan-card-graders-header')).toBeNull();
+    // The "CGC: +$180 more" hint is a way in too.
+    fireEvent.press(screen.getByTestId('grading-plan-card-alternative'));
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
+  it('flag off: Compare graders opens as today', async () => {
+    renderCard('off');
+    fireEvent.press(await screen.findByTestId('grading-plan-card-graders-toggle'));
+    expect(screen.getByTestId('grading-plan-card-graders-header')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-card-graders-locked')).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe('eBay listing alerts gate', () => {
+  it('flag on, free: the switch reads off and turning it on opens the paywall', async () => {
+    renderWithProviders(<AlertSettingsSection />, { spotlightRepository: repository('on') });
+    await waitFor(() => expect(screen.getByText(/Watched cards listed well below market · Pro/)).toBeTruthy());
+    const toggle = screen.getByTestId('alert-settings-deals');
+    expect(toggle.props.value).toBe(false);
+    await act(async () => {
+      fireEvent(toggle, 'valueChange', true);
+    });
+    expect(push).toHaveBeenCalledWith(paywall('listing_alerts'));
+    expect(mockUpdatePrefs).not.toHaveBeenCalled();
+  });
+
+  it('flag off: the switch works as today', async () => {
+    renderWithProviders(<AlertSettingsSection />, { spotlightRepository: repository('off') });
+    const toggle = await screen.findByTestId('alert-settings-deals');
+    await waitFor(() => expect(toggle.props.value).toBe(true));
+    await act(async () => {
+      fireEvent(toggle, 'valueChange', false);
+    });
+    expect(push).not.toHaveBeenCalled();
+    expect(mockUpdatePrefs).toHaveBeenCalledWith({ dealAlertsEnabled: false, timezone: 'UTC' });
+  });
+});

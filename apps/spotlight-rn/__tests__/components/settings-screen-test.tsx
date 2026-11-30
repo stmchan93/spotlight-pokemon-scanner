@@ -4,6 +4,7 @@ import { Alert } from 'react-native';
 
 import type { Collection, SpotlightRepository } from '@spotlight/api-client';
 
+import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import { exportCollectionCsv } from '@/features/portfolio/export-collection';
 import { SettingsScreen } from '@/features/settings/screens/settings-screen';
 import { openStoreReviewPage } from '@/features/review-prompt/review-prompt';
@@ -220,5 +221,38 @@ describe('SettingsScreen', () => {
     fireEvent.press(screen.getByTestId('settings-row-export-collection'));
     expect(push).toHaveBeenCalledTimes(1);
     expect(exportCollectionCsv).not.toHaveBeenCalled();
+  });
+  describe('Ekalight Pro row', () => {
+    const flag = (paywallEnabled: boolean, pro = false) => createTestSpotlightRepository({
+      getEntitlements: async () => ({
+        pro,
+        source: pro ? 'grant' : null,
+        expiresAt: null,
+        paywallEnabled,
+        limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+        usage: { chatToday: 0, priceAlertCards: 0 },
+      }),
+    });
+
+    beforeEach(() => {
+      __resetProEntitlementsForTests();
+    });
+
+    it('is hidden while the paywall flag is off', async () => {
+      await renderSettings(flag(false));
+      expect(screen.queryByTestId('settings-row-ekalight-pro')).toBeNull();
+    });
+
+    it('opens the paywall once the flag is on', async () => {
+      await renderSettings(flag(true));
+      fireEvent.press(await screen.findByTestId('settings-row-ekalight-pro'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'settings' } });
+      expect(mockCapturePostHogEvent).toHaveBeenCalledWith('settings_item_tapped', { item: 'ekalight_pro' });
+    });
+
+    it('reads Active for a Pro user (a grant shows even with the flag off)', async () => {
+      await renderSettings(flag(false, true));
+      expect(await screen.findByText('EKALIGHT PRO · ACTIVE')).toBeTruthy();
+    });
   });
 });

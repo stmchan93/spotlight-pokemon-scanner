@@ -125,6 +125,8 @@ import { keyboardClearance } from '@/lib/keyboard-insets';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { isNewTargetPastFreeAlerts, PAYWALL_AFTER_SHEET_MS } from '@/features/monetization/pro-gates';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useAppServices } from '@/providers/app-providers';
 
 // Identity block shows the bare number (Figma 992-7373 / 1080-3404: "095/094",
@@ -254,6 +256,8 @@ export function CardDetailScreen({
   const reduceMotion = useReduceMotion();
   const router = useRouter();
   const { gate } = useGuestGate();
+  // Ekalight Pro: a target past the free alert cards (inert while the flag is off).
+  const { gateActive: proGateActive, limits: proLimits, usage: proUsage, openGate: openProGate } = useProGate();
   const {
     spotlightRepository,
     dataVersion,
@@ -1693,11 +1697,31 @@ export function CardDetailScreen({
     };
 
     const kind = isSealed ? 'sealed' : 'card';
+    const hadTarget = targetSheetEntry?.cardId === cardIdForTarget && targetSheetEntry.targetPriceCents != null;
+    const ownWatchKey = buildWatchKey(cardIdForTarget, variant);
+    const rowLocked = watchlistStore.getSnapshot().entries?.find((entry) => entry.watchKey === ownWatchKey)?.alertsLocked;
+    const otherTargetedCards = () => {
+      const entries = watchlistStore.getSnapshot().entries;
+      const ownKey = ownWatchKey;
+      return entries
+        ? entries.filter((entry) => entry.watchKey !== ownKey && entry.targetPriceCents != null).length
+        : proUsage?.priceAlertCards ?? 0;
+    };
     const reportTargetSet = () => {
       capturePostHogEvent(AnalyticsEvent.watchTargetSet, {
         source: 'card_detail',
         cleared: cents === null,
       });
+      // The target saved; past the free alert cards its alert is Pro.
+      if (proGateActive && isNewTargetPastFreeAlerts({
+        hadTarget,
+        hasTarget: cents !== null,
+        rowLocked,
+        otherTargetedCards: otherTargetedCards(),
+        freeCards: proLimits?.priceAlertCards,
+      })) {
+        setTimeout(() => openProGate('price_alert'), PAYWALL_AFTER_SHEET_MS);
+      }
     };
 
     const result = await spotlightRepository.setCardFavoriteTarget(cardIdForTarget, cents, { variant });
@@ -1752,7 +1776,18 @@ export function CardDetailScreen({
     applySaved(retry.target.targetPriceCents);
     reportTargetSet();
     return 'saved';
-  }, [activeCardId, detail, isSealed, spotlightRepository, targetSheetEntry, watchlistStore]);
+  }, [
+    activeCardId,
+    detail,
+    isSealed,
+    openProGate,
+    proGateActive,
+    proLimits,
+    proUsage,
+    spotlightRepository,
+    targetSheetEntry,
+    watchlistStore,
+  ]);
 
   useEffect(() => {
     if (!promptTargetAfterWatch) {

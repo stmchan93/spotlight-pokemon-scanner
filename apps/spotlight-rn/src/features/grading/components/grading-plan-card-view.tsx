@@ -28,6 +28,9 @@ type GradingPlanCardViewProps = {
   onAskWhy: () => void;
   /** Analytics: opened from the collection plan, or a card surface. */
   analyticsSource?: 'card' | 'plan';
+  /** Ekalight Pro: Compare graders is locked; opening it calls `onUnlockCompare`. */
+  compareLocked?: boolean;
+  onUnlockCompare?: () => void;
   testID?: string;
 };
 
@@ -407,6 +410,7 @@ function CompareGraders({
   onSelect,
   open,
   onToggle,
+  locked = false,
   testID,
 }: {
   plan: CardGradingPlan;
@@ -414,9 +418,27 @@ function CompareGraders({
   onSelect: (grader: string) => void;
   open: boolean;
   onToggle: () => void;
+  locked?: boolean;
   testID: string;
 }) {
   const theme = useSpotlightTheme();
+  if (locked) {
+    // Pro: the row stays visible as the way in; the server sent one grader only.
+    return (
+      <View style={styles.section} testID={`${testID}-graders`}>
+        <SectionHeader
+          expanded={false}
+          onPress={onToggle}
+          size="compact"
+          testID={`${testID}-graders-toggle`}
+          title="Compare graders · Pro"
+        />
+        <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID={`${testID}-graders-locked`}>
+          {"See every grader's numbers side by side, and the Best Value Grader, with Ekalight Pro."}
+        </Text>
+      </View>
+    );
+  }
   if (plan.graders.length === 0) {
     return null;
   }
@@ -552,6 +574,8 @@ export function GradingPlanCardView({
   plan,
   onAskWhy,
   analyticsSource = 'card',
+  compareLocked = false,
+  onUnlockCompare,
   testID = 'grading-plan-card',
 }: GradingPlanCardViewProps) {
   const theme = useSpotlightTheme();
@@ -561,6 +585,10 @@ export function GradingPlanCardView({
   const [selected, setSelected] = useState<string | null>(star);
   const [compareOpen, setCompareOpen] = useState(false);
   const openCompare = () => {
+    if (compareLocked) {
+      onUnlockCompare?.();
+      return;
+    }
     if (!compareOpen) {
       capturePostHogEvent(AnalyticsEvent.gradingCompareOpened, { source: analyticsSource });
     }
@@ -590,8 +618,9 @@ export function GradingPlanCardView({
       {plan.outcomes.length > 0 ? <OutcomeBars plan={plan} testID={testID} /> : null}
       <CompareGraders
         onSelect={setSelected}
+        locked={compareLocked}
         onToggle={toggleCompare}
-        open={compareOpen}
+        open={compareOpen && !compareLocked}
         plan={plan}
         selected={selected}
         testID={testID}

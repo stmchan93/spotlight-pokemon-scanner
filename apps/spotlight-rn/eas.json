@@ -20,7 +20,9 @@
         "SPOTLIGHT_APP_SCHEME": "spotlight",
         "SPOTLIGHT_EAS_PROJECT_ID": "bd29d8aa-8a70-45ba-907e-f7136f2be4ff",
         "SPOTLIGHT_EXPO_OWNER": "schan93",
-        "SPOTLIGHT_IOS_BUNDLE_IDENTIFIER": "com.ekalight.app.dev"
+        "SPOTLIGHT_IOS_BUNDLE_IDENTIFIER": "com.ekalight.app.dev",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "REVENUECAT_IOS_KEY_TBD",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "REVENUECAT_ANDROID_KEY_TBD"
       },
       "channel": "development"
     },
@@ -50,7 +52,9 @@
         "EXPO_PUBLIC_SPOTLIGHT_RAW_COLLECTOR_NUMBER_OCR_ENABLED": "1",
         "EXPO_PUBLIC_SPOTLIGHT_AUTH_ISOLATED_REDIRECT_URL": "spotlight-staging://login-callback",
         "GOOGLE_IOS_CLIENT_ID": "47744758128-cne9spm69cpiq2kmm03ujs22i0ag3aqs.apps.googleusercontent.com",
-        "GOOGLE_WEB_CLIENT_ID": "47744758128-53o0dvs5d1g7a2gkccm84pgtdvadgc3n.apps.googleusercontent.com"
+        "GOOGLE_WEB_CLIENT_ID": "47744758128-53o0dvs5d1g7a2gkccm84pgtdvadgc3n.apps.googleusercontent.com",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "REVENUECAT_IOS_KEY_TBD",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "REVENUECAT_ANDROID_KEY_TBD"
       },
       "channel": "staging",
       "autoIncrement": true
@@ -75,7 +79,9 @@
         "SPOTLIGHT_EXPO_OWNER": "schan93",
         "SPOTLIGHT_IOS_BUNDLE_IDENTIFIER": "com.ekalight.app",
         "GOOGLE_IOS_CLIENT_ID": "47744758128-6ccrokc2rq4pkvqrjh3e2d3sa2hmhenv.apps.googleusercontent.com",
-        "GOOGLE_WEB_CLIENT_ID": "47744758128-53o0dvs5d1g7a2gkccm84pgtdvadgc3n.apps.googleusercontent.com"
+        "GOOGLE_WEB_CLIENT_ID": "47744758128-53o0dvs5d1g7a2gkccm84pgtdvadgc3n.apps.googleusercontent.com",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "REVENUECAT_IOS_KEY_TBD",
+        "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "REVENUECAT_ANDROID_KEY_TBD"
       },
       "channel": "production",
       "autoIncrement": true

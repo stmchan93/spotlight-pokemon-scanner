@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ChatBubbleEmpty,
+  Crown,
   Download,
   EditPencil,
   GraphUp,
@@ -31,6 +32,7 @@ import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { exportCollectionCsv } from '@/features/portfolio/export-collection';
 import { getProfileInitials } from '@/features/profile/screens/public-profile-screen';
 import { openStoreReviewPage } from '@/features/review-prompt/review-prompt';
+import { paywallHref, useProEntitlement } from '@/features/monetization/use-pro-entitlement';
 import { ExportScopeSheet } from '@/features/settings/components/export-scope-sheet';
 import { useUnreadMessageCount } from '@/features/social/use-unread-message-count';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -73,6 +75,9 @@ export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
   const { gate, isGuest, openLogin } = useGuestGate();
   const unreadMessageCount = useUnreadMessageCount();
   const { spotlightRepository } = useAppServices();
+  // Ekalight Pro row: only once the paywall flag is on (or for an existing Pro).
+  const pro = useProEntitlement();
+  const showProRow = pro.paywallEnabled || pro.isPro;
   const [exportBusy, setExportBusy] = useState(false);
   // Non-null while the "All / one collection" sheet is up.
   const [exportChoices, setExportChoices] = useState<Collection[] | null>(null);
@@ -163,6 +168,16 @@ export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
 
   const sections: SettingsItem[][] = [
     [
+      ...(showProRow
+        ? [
+            {
+              key: 'ekalight-pro',
+              label: pro.isPro ? 'Ekalight Pro · Active' : 'Ekalight Pro',
+              icon: Crown,
+              onPress: tracked('ekalight_pro', () => router.push(paywallHref('settings'))),
+            },
+          ]
+        : []),
       {
         key: 'edit-profile',
         label: 'Edit profile',

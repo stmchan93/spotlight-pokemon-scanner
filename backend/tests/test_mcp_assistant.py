@@ -346,6 +346,62 @@ class LimitTests(AssistantCase):
         self.assertTrue(reply["text"].startswith("Your top card is"))
 
 
+class ProPaywallLimitTests(AssistantCase):
+    """Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): the chat cap while
+    the pro_paywall_enabled flag is on; OFF = the limits above, unchanged."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import pro_entitlements
+
+        self.pe = pro_entitlements
+        pro_entitlements.ensure_schema(self.conn)
+        self.conn.commit()
+
+    def test_flag_off_keeps_todays_limits_and_shape(self) -> None:
+        self.build(unlimited_all=True)
+        for _ in range(4):
+            self.assertEqual(self.ask().status_code, 200)
+        self.build()
+        response = self.ask()
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("paywall", response.json())
+
+    def test_flag_on_free_user_gets_the_cap_with_paywall_even_when_unlimited_all(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.build(unlimited_all=True)
+        for _ in range(3):
+            self.assertEqual(self.ask().status_code, 200)
+        response = self.ask()
+        self.assertEqual(response.status_code, 429)
+        body = response.json()
+        self.assertEqual((body["error"], body["paywall"]), ("daily_limit", True))
+        self.assertEqual(body["usage"]["limit"], 3)
+        self.assertEqual(len(self.client.messages.calls), 3)
+
+    def test_flag_on_pro_gets_the_fair_use_ceiling(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.pe.grant(self.conn, USER_A, days=None)
+        self.build(pro_daily_limit=5)
+        usage = self.http.get("/api/v1/assistant/usage", headers=bearer(USER_A)).json()
+        self.assertEqual(usage["limit"], 5)
+        for _ in range(5):
+            self.assertEqual(self.ask().status_code, 200)
+        response = self.ask()
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("paywall", response.json())  # a fair-use stop, not an upsell
+
+    def test_flag_on_allowlist_and_guest(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.build()
+        usage = self.http.get("/api/v1/assistant/usage", headers=bearer(FOUNDER)).json()
+        self.assertIsNone(usage["limit"])
+        self.assertEqual(self.ask(user=GUEST, anonymous=True).status_code, 200)
+        response = self.ask(user=GUEST, anonymous=True)
+        self.assertEqual(response.status_code, 429)
+        self.assertTrue(response.json()["paywall"])
+
+
 class IdempotencyAndThreadTests(AssistantCase):
     def test_same_client_message_id_replays_without_charge(self) -> None:
         self.client.queue(message([text("About $144.")]))

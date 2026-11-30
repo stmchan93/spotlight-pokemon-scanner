@@ -1,0 +1,371 @@
+/**
+ * RevenueCat wiring for Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md).
+ *
+ * react-native-purchases is a NATIVE module, so it is lazy-required and every
+ * call is guarded: OTA'd JS on a binary without the module, or a build without
+ * the public SDK key, must never crash. In that state everything here reports
+ * "unavailable" and NOTHING grants Pro — the old free-unlock fallback is gone
+ * on purpose (it was an App Store blocker).
+ *
+ * Keys: EXPO_PUBLIC_REVENUECAT_IOS_KEY / EXPO_PUBLIC_REVENUECAT_ANDROID_KEY
+ * (read as static `process.env.X` so Expo inlines them). appUserID = the
+ * Supabase user id; guests never configure.
+ */
+import { Platform } from 'react-native';
+
+/** Must match the RevenueCat dashboard's entitlement identifier. */
+export const PRO_ENTITLEMENT_ID = 'pro';
+
+// Just the slice of the SDK this file uses (structural, so tests can fake it).
+type CustomerInfoLike = {
+  entitlements?: { active?: Record<string, unknown> };
+  managementURL?: string | null;
+};
+type PeriodLike = { unit?: string; value?: number };
+type StoreProductLike = {
+  identifier: string;
+  title?: string;
+  priceString: string;
+  subscriptionPeriod?: string | null;
+  introPrice?: { price: number; priceString: string; periodUnit: string; periodNumberOfUnits: number } | null;
+  defaultOption?: { freePhase?: { billingPeriod?: PeriodLike | null } | null } | null;
+};
+export type PurchasesPackageLike = {
+  identifier: string;
+  packageType?: string;
+  product: StoreProductLike;
+};
+type PurchasesModule = {
+  configure: (options: { apiKey: string; appUserID?: string | null }) => void;
+  logIn: (appUserID: string) => Promise<{ customerInfo: CustomerInfoLike }>;
+  logOut: () => Promise<CustomerInfoLike>;
+  getCustomerInfo: () => Promise<CustomerInfoLike>;
+  getOfferings: () => Promise<{ current?: { availablePackages?: PurchasesPackageLike[] } | null } | null>;
+  purchasePackage: (pkg: PurchasesPackageLike) => Promise<{ customerInfo: CustomerInfoLike }>;
+  restorePurchases: () => Promise<CustomerInfoLike>;
+  addCustomerInfoUpdateListener: (listener: (info: CustomerInfoLike) => void) => void;
+  checkTrialOrIntroductoryPriceEligibility?: (ids: string[]) => Promise<Record<string, { status?: number }>>;
+};
+
+export type PurchasesAvailability = 'available' | 'no_module' | 'no_key';
+
+export type PaywallPackageKind = 'annual' | 'monthly' | 'weekly' | 'other';
+
+/** One offering package, already in display form (store strings, never computed prices). */
+export type PaywallPackage = {
+  id: string;
+  kind: PaywallPackageKind;
+  title: string;
+  /** Store-formatted price, e.g. "$4.99". */
+  priceString: string;
+  /** "/mo", "/yr"… null when the store gave no period. */
+  periodSuffix: string | null;
+  /** "7-day free trial"; null when there's none (or the user isn't eligible). */
+  trialText: string | null;
+};
+
+export type PurchaseOutcome =
+  | { status: 'purchased'; pro: boolean; trial: boolean }
+  | { status: 'cancelled' }
+  | { status: 'pending' }
+  | { status: 'error'; reason: string }
+  | { status: 'unavailable' };
+
+export type RestoreOutcome =
+  | { status: 'restored'; pro: boolean }
+  | { status: 'error'; reason: string }
+  | { status: 'unavailable' };
+
+// undefined = not injected (use the real loader); null = force "no module".
+let moduleOverride: PurchasesModule | null | undefined;
+let configured = false;
+let identifiedUserId: string | null = null;
+let listenerAttached = false;
+const proListeners = new Set<(active: boolean) => void>();
+const packagesById = new Map<string, PurchasesPackageLike>();
+const trialById = new Map<string, boolean>();
+
+function loadPurchasesModule(): PurchasesModule | null {
+  if (moduleOverride !== undefined) {
+    return moduleOverride;
+  }
+  // Jest never touches the real native module (tests inject a fake).
+  if (process.env.NODE_ENV === 'test') {
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-purchases') as PurchasesModule | { default?: PurchasesModule };
+    const candidate = typeof (mod as PurchasesModule).configure === 'function'
+      ? (mod as PurchasesModule)
+      : (mod as { default?: PurchasesModule }).default;
+    return candidate && typeof candidate.configure === 'function' ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+function platformApiKey(): string | null {
+  // Static reads: Expo only inlines `process.env.EXPO_PUBLIC_*` written out in full.
+  const key = Platform.OS === 'ios'
+    ? process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY
+    : Platform.OS === 'android'
+      ? process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY
+      : undefined;
+  const trimmed = (key ?? '').trim();
+  // eas.json can't hold an empty env value, so it carries `REVENUECAT_*_KEY_TBD`
+  // until the real public key is pasted in: a placeholder is no key.
+  return trimmed && !trimmed.endsWith('_TBD') ? trimmed : null;
+}
+
+export function purchasesAvailability(): PurchasesAvailability {
+  if (!loadPurchasesModule()) {
+    return 'no_module';
+  }
+  return platformApiKey() ? 'available' : 'no_key';
+}
+
+/** Native module AND a platform key: the only state a purchase can run in. */
+export function isPurchasesAvailable(): boolean {
+  return purchasesAvailability() === 'available';
+}
+
+export function hasProEntitlement(info: CustomerInfoLike | null | undefined): boolean {
+  return Boolean(info?.entitlements?.active?.[PRO_ENTITLEMENT_ID]);
+}
+
+function notifyPro(active: boolean) {
+  for (const listener of proListeners) {
+    listener(active);
+  }
+}
+
+/** Live `pro` from RevenueCat (purchases, renewals, expiry while open). */
+export function onPurchasesProChange(listener: (active: boolean) => void): () => void {
+  proListeners.add(listener);
+  return () => {
+    proListeners.delete(listener);
+  };
+}
+
+function ready(): PurchasesModule | null {
+  const purchases = loadPurchasesModule();
+  const apiKey = platformApiKey();
+  return purchases && apiKey && configured ? purchases : null;
+}
+
+/**
+ * Configure (first time) or switch RevenueCat to this signed-in user. Resolves
+ * to their current `pro`, or null when unavailable / the call failed.
+ */
+export async function identifyPurchasesUser(userId: string): Promise<boolean | null> {
+  const purchases = loadPurchasesModule();
+  const apiKey = platformApiKey();
+  const id = userId.trim();
+  if (!purchases || !apiKey || !id) {
+    return null;
+  }
+  try {
+    if (!configured) {
+      purchases.configure({ apiKey, appUserID: id });
+      configured = true;
+      identifiedUserId = id;
+    }
+    if (!listenerAttached) {
+      purchases.addCustomerInfoUpdateListener((info) => notifyPro(hasProEntitlement(info)));
+      listenerAttached = true;
+    }
+    if (identifiedUserId !== id) {
+      const { customerInfo } = await purchases.logIn(id);
+      identifiedUserId = id;
+      return hasProEntitlement(customerInfo);
+    }
+    return hasProEntitlement(await purchases.getCustomerInfo());
+  } catch {
+    return null;
+  }
+}
+
+/** Sign-out: back to an anonymous RevenueCat user so the next account starts clean. */
+export async function logOutPurchasesUser(): Promise<void> {
+  const purchases = ready();
+  if (!purchases || !identifiedUserId) {
+    return;
+  }
+  identifiedUserId = null;
+  packagesById.clear();
+  try {
+    await purchases.logOut();
+  } catch {
+    // Already anonymous, or offline: nothing to undo.
+  }
+}
+
+/** The current user's `pro` per RevenueCat; null when unavailable/failed. */
+export async function getPurchasesPro(): Promise<boolean | null> {
+  const purchases = ready();
+  if (!purchases || !identifiedUserId) {
+    return null;
+  }
+  try {
+    return hasProEntitlement(await purchases.getCustomerInfo());
+  } catch {
+    return null;
+  }
+}
+
+/** Where the store lets the user manage/cancel; null when unknown. */
+export async function getManagementUrl(): Promise<string | null> {
+  const purchases = ready();
+  if (!purchases || !identifiedUserId) {
+    return null;
+  }
+  try {
+    return (await purchases.getCustomerInfo()).managementURL ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const UNIT_WORDS: Record<string, string> = { DAY: 'day', WEEK: 'week', MONTH: 'month', YEAR: 'year' };
+
+/** "7-day free trial" from a unit + count; null for anything unrecognised. */
+export function trialLabel(unit: string | null | undefined, count: number | null | undefined): string | null {
+  const word = unit ? UNIT_WORDS[unit.toUpperCase()] : undefined;
+  if (!word || count == null || !Number.isFinite(count) || count <= 0) {
+    return null;
+  }
+  return `${count}-${word} free trial`;
+}
+
+function freeTrialText(product: StoreProductLike): string | null {
+  // iOS: an introductory price of 0 is a free trial.
+  if (product.introPrice && product.introPrice.price === 0) {
+    return trialLabel(product.introPrice.periodUnit, product.introPrice.periodNumberOfUnits);
+  }
+  // Android: the default offer's free phase.
+  const period = product.defaultOption?.freePhase?.billingPeriod;
+  return period ? trialLabel(period.unit, period.value) : null;
+}
+
+const KIND_BY_PACKAGE_TYPE: Record<string, PaywallPackageKind> = {
+  ANNUAL: 'annual',
+  MONTHLY: 'monthly',
+  WEEKLY: 'weekly',
+};
+const KIND_BY_PERIOD: Record<string, PaywallPackageKind> = { P1Y: 'annual', P1M: 'monthly', P1W: 'weekly' };
+const SUFFIX: Record<PaywallPackageKind, string | null> = { annual: '/yr', monthly: '/mo', weekly: '/wk', other: null };
+const TITLE: Record<PaywallPackageKind, string | null> = { annual: 'Annual', monthly: 'Monthly', weekly: 'Weekly', other: null };
+const ORDER: Record<PaywallPackageKind, number> = { annual: 0, monthly: 1, weekly: 2, other: 3 };
+
+export function toPaywallPackage(pkg: PurchasesPackageLike, trialEligible = true): PaywallPackage {
+  const kind = KIND_BY_PACKAGE_TYPE[pkg.packageType ?? '']
+    ?? KIND_BY_PERIOD[pkg.product.subscriptionPeriod ?? '']
+    ?? 'other';
+  return {
+    id: pkg.identifier,
+    kind,
+    title: TITLE[kind] ?? pkg.product.title ?? pkg.identifier,
+    priceString: pkg.product.priceString,
+    periodSuffix: SUFFIX[kind],
+    trialText: trialEligible ? freeTrialText(pkg.product) : null,
+  };
+}
+
+/** The current offering's packages, annual first; null when unavailable or the read failed. */
+export async function loadPaywallPackages(): Promise<PaywallPackage[] | null> {
+  const purchases = ready();
+  if (!purchases) {
+    return null;
+  }
+  try {
+    const offerings = await purchases.getOfferings();
+    const packages = offerings?.current?.availablePackages ?? [];
+    packagesById.clear();
+    trialById.clear();
+    for (const pkg of packages) {
+      packagesById.set(pkg.identifier, pkg);
+    }
+    // iOS can say who already used a trial; unknown/failed leaves the store's text.
+    let eligibility: Record<string, { status?: number }> = {};
+    if (Platform.OS === 'ios' && purchases.checkTrialOrIntroductoryPriceEligibility && packages.length > 0) {
+      eligibility = await purchases
+        .checkTrialOrIntroductoryPriceEligibility(packages.map((pkg) => pkg.product.identifier))
+        .catch(() => ({}));
+    }
+    const INELIGIBLE = 1;
+    return packages
+      .map((pkg) => {
+        const display = toPaywallPackage(pkg, eligibility[pkg.product.identifier]?.status !== INELIGIBLE);
+        trialById.set(display.id, display.trialText != null);
+        return display;
+      })
+      .sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
+  } catch {
+    return null;
+  }
+}
+
+function errorReason(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === '10') {
+    return 'network';
+  }
+  if (code === '2') {
+    return 'store_problem';
+  }
+  return typeof code === 'string' && code ? `code_${code}` : 'unknown';
+}
+
+export async function purchasePaywallPackage(packageId: string): Promise<PurchaseOutcome> {
+  const purchases = ready();
+  const pkg = packagesById.get(packageId);
+  if (!purchases || !identifiedUserId) {
+    return { status: 'unavailable' };
+  }
+  if (!pkg) {
+    return { status: 'error', reason: 'unknown_package' };
+  }
+  try {
+    const { customerInfo } = await purchases.purchasePackage(pkg);
+    const pro = hasProEntitlement(customerInfo);
+    if (pro) {
+      notifyPro(true);
+    }
+    return { status: 'purchased', pro, trial: trialById.get(packageId) ?? false };
+  } catch (error) {
+    const raw = error as { code?: unknown; userCancelled?: boolean | null } | null;
+    if (raw?.userCancelled || raw?.code === '1') {
+      return { status: 'cancelled' };
+    }
+    if (raw?.code === '20') {
+      return { status: 'pending' };
+    }
+    return { status: 'error', reason: errorReason(error) };
+  }
+}
+
+export async function restorePurchases(): Promise<RestoreOutcome> {
+  const purchases = ready();
+  if (!purchases || !identifiedUserId) {
+    return { status: 'unavailable' };
+  }
+  try {
+    const pro = hasProEntitlement(await purchases.restorePurchases());
+    notifyPro(pro);
+    return { status: 'restored', pro };
+  } catch (error) {
+    return { status: 'error', reason: errorReason(error) };
+  }
+}
+
+/** Tests: inject a fake SDK (null = no native module); resets all state. */
+export function __setPurchasesModuleForTests(mod: PurchasesModule | null | undefined) {
+  moduleOverride = mod;
+  configured = false;
+  identifiedUserId = null;
+  listenerAttached = false;
+  proListeners.clear();
+  packagesById.clear();
+  trialById.clear();
+}

@@ -814,6 +814,8 @@ export class AssistantRequestError extends Error {
     readonly code: AssistantErrorCode,
     readonly status?: number,
     readonly usage: AssistantUsage | null = null,
+    /** Ekalight Pro: the limit is the free tier's, so the app offers the paywall. */
+    readonly paywall: boolean = false,
   ) {
     super(message);
     this.name = 'AssistantRequestError';
@@ -852,7 +854,8 @@ export function assistantErrorFromResponse(status: number, body: unknown): Assis
     code = 'unknown';
   }
   const usage = raw ? parseAssistantUsage(raw.usage) : null;
-  return new AssistantRequestError(errorField ?? `Assistant request failed (${status})`, code, status, usage);
+  const paywall = raw?.paywall === true;
+  return new AssistantRequestError(errorField ?? `Assistant request failed (${status})`, code, status, usage, paywall);
 }
 
 /** RFC-4122 v4 id for `client_message_id` (same scheme the repository uses for labeling ids). */

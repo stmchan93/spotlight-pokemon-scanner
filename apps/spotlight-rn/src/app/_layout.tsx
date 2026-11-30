@@ -49,6 +49,7 @@ import {
 import { AppErrorBoundary } from '@/lib/observability/app-error-boundary';
 import { PostHogAppProvider, identifyPostHogUser } from '@/lib/observability/posthog';
 import { PostHogScreenTracker } from '@/lib/observability/posthog-screen-tracker';
+import { PurchasesBridge } from '@/features/monetization/purchases-bridge';
 import { AppProviders } from '@/providers/app-providers';
 import { CircularTabAvatarProvider } from '@/components/circular-tab-avatar';
 import { PENDING_GUEST_USER_ID } from '@/features/auth/auth-models';
@@ -424,6 +425,8 @@ function RootLayout() {
                           permission — `FirstLaunchPushPrompt` does, once.
                         */}
                         <PushNotificationsBridge />
+                        {/* Ekalight Pro: RevenueCat identity + entitlement refresh (renderless). */}
+                        <PurchasesBridge />
                         <StagingSmokeDiagnostics />
                       </View>
                     </CircularTabAvatarProvider>

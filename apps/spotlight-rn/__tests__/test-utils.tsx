@@ -539,6 +539,14 @@ export function createTestSpotlightRepository(
       return overrides.getAccessStatus?.(...args)
         ?? baseRepository.getAccessStatus(...args);
     },
+    getEntitlements: (...args) => {
+      return overrides.getEntitlements?.(...args)
+        ?? baseRepository.getEntitlements(...args);
+    },
+    refreshEntitlements: (...args) => {
+      return overrides.refreshEntitlements?.(...args)
+        ?? baseRepository.refreshEntitlements(...args);
+    },
     redeemInviteCode: (...args) => {
       return overrides.redeemInviteCode?.(...args)
         ?? baseRepository.redeemInviteCode(...args);

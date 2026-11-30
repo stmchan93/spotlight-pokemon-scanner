@@ -27,6 +27,7 @@ import { AssistantThinkingIndicator } from '@/features/assistant/components/assi
 import { assistantHref } from '@/features/assistant/assistant-route';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -293,6 +294,12 @@ export function GradingAnalysisSheet({
 
   const plan = state.kind === 'plan' ? state.plan : null;
   const planActions = useGradingCardActions(plan, { cardName, setName, cardNumber, game }, onClose);
+  // Ekalight Pro: Compare graders. The paywall can't open over this Modal, so close first.
+  const { isPro, openGate } = useProGate();
+  const unlockCompare = useCallback(() => {
+    onClose();
+    openGate('compare_graders');
+  }, [onClose, openGate]);
   const planShown = visible && plan != null;
   useEffect(() => {
     if (planShown) {
@@ -350,7 +357,9 @@ export function GradingAnalysisSheet({
       case 'plan':
         return (
           <GradingPlanCardView
+            compareLocked={state.plan.gradersLocked === true && !isPro}
             onAskWhy={planActions.askWhy}
+            onUnlockCompare={unlockCompare}
             plan={state.plan}
             testID={`${testID}-plan`}
           />

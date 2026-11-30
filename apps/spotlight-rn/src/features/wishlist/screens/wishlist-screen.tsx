@@ -97,6 +97,8 @@ import {
 } from '@/features/wishlist/watchlist-trend-access';
 import { SharePostSheet } from '@/features/social/components/share-post-sheet';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { isNewTargetPastFreeAlerts, PAYWALL_AFTER_SHEET_MS } from '@/features/monetization/pro-gates';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useAppServices } from '@/providers/app-providers';
 
 // A watch is a (card, printing): one card watched in two printings is two rows,
@@ -221,6 +223,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isGuest } = useGuestGate();
+  // Ekalight Pro: price alerts past the free cards (inert while the flag is off).
+  const { gateActive: proGateActive, isPro, limits: proLimits, openGate: openProGate } = useProGate();
   const isRouteFocused = useIsFocused();
   // Embedded, "in view" means Home is focused AND this is its active tab.
   const isFocused = isRouteFocused && (embedding?.isActive ?? true);
@@ -516,6 +520,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     targetSource: TargetSource,
   ): Promise<TargetPriceSubmitResult> => {
     const { cardId, watchKey } = target;
+    const hadTarget = target.targetPriceCents != null;
     const result = await spotlightRepository.setCardFavoriteTarget(cardId, targetPriceCents, {
       variant: target.watchVariant,
     });
@@ -532,15 +537,31 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       target_source: targetSource,
       cleared: targetPriceCents === null,
     });
+    // The target saves either way; past the free alert cards its alert is Pro.
+    const pastFree = proGateActive && isNewTargetPastFreeAlerts({
+      hadTarget,
+      hasTarget: result.target.targetPriceCents != null,
+      rowLocked: target.alertsLocked,
+      otherTargetedCards: favorites.filter((entry) => entry.watchKey !== watchKey && entry.targetPriceCents != null).length,
+      freeCards: proLimits?.priceAlertCards,
+    });
     // The row re-derives its state from the new target right away.
     setFavorites((current) => current.map((entry) => (
       entry.watchKey === watchKey
-        ? { ...entry, targetPriceCents: result.target.targetPriceCents }
+        ? {
+          ...entry,
+          targetPriceCents: result.target.targetPriceCents,
+          ...(pastFree ? { alertsLocked: true } : {}),
+        }
         : entry
     )));
     void refreshDealAlerts();
+    if (pastFree) {
+      // After the target sheet (a Modal) has slid away.
+      setTimeout(() => openProGate('price_alert'), PAYWALL_AFTER_SHEET_MS);
+    }
     return 'saved';
-  }, [loadFavorites, refreshDealAlerts, setFavorites, spotlightRepository]);
+  }, [favorites, loadFavorites, openProGate, proGateActive, proLimits, refreshDealAlerts, setFavorites, spotlightRepository]);
 
   const handleSubmitTarget = useCallback(async (
     targetPriceCents: number | null,
@@ -769,8 +790,10 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
   const targetActions = useMemo<TargetActions>(() => ({
     onEditTarget: openTargetSheet,
+    // Server-locked alerts show a Pro way in, until this user is Pro.
+    onUnlockAlerts: isPro ? null : () => openProGate('price_alert'),
     targetsByKey,
-  }), [openTargetSheet, targetsByKey]);
+  }), [isPro, openProGate, openTargetSheet, targetsByKey]);
 
   /*
     THE ROW HOOK POINT. Every watch renders through here, so row-level wrappers
@@ -1151,6 +1174,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 type TargetActions = {
   /** Long-press / target tap → sheet; the "+ Target" prompt passes `row_prompt`. */
   onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
+  /** Ekalight Pro: opens the paywall from an alert-locked row; null once Pro. */
+  onUnlockAlerts: (() => void) | null;
   targetsByKey: ReadonlyMap<string, ResolvedWatchTarget>;
 };
 
@@ -1188,9 +1213,11 @@ function WishlistListRow({
     <WatchlistRow
       editMode={editMode}
       entry={entry}
+      alertsLocked={entry.alertsLocked === true && targetActions.onUnlockAlerts != null}
       hitMoment={hitMoment}
       onCyclePillMode={onCyclePillMode}
       onEditTarget={(origin) => targetActions.onEditTarget(entry, origin)}
+      onUnlockAlerts={targetActions.onUnlockAlerts ?? undefined}
       onPress={() => onPress(entry)}
       pillMode={pillMode}
       selected={editMode && selected}
