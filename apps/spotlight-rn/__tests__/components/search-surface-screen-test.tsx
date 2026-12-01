@@ -127,7 +127,7 @@ describe('Search', () => {
 
   // Owner, 2026-11-28: SHOWS, then CARDS, then SEALED. With no trending data
   // the cards are the newest set's priciest, still titled just CARDS (owner,
-  // 2026-11-29), and the filter is the glass circle.
+  // 2026-11-29), and the filter is the square beside the field.
   it('landing without trending data still shows CARDS, between SHOWS and SEALED', async () => {
     mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
@@ -149,7 +149,8 @@ describe('Search', () => {
       .getAllByTestId(/^search-(shows|cards|sealed)$/)
       .map((node) => node.props.testID);
     expect(order).toEqual(['search-shows', 'search-cards', 'search-sealed']);
-    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(44);
+    // Figma 6876:2868: the 40pt square filter button, in the field's row.
+    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(40);
   });
 
   it('a submit shows CARDS | SEALED | COLLECTORS | EVENTS, searches ALL games, logs it and saves it to RECENT', async () => {
@@ -292,6 +293,10 @@ describe('Search', () => {
     });
     expect(screen.getByLabelText('Filters, 4 on')).toBeTruthy();
     expect(screen.getByTestId('search-filter-badge')).toBeTruthy();
+    // Figma 6813:15715: filters on = the black square.
+    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style)).toMatchObject({
+      backgroundColor: '#1A1A1A',
+    });
 
     fireEvent.press(screen.getByTestId('search-applied-filters-price'));
     await waitFor(() =>

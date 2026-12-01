@@ -176,6 +176,7 @@ import type {
   CatalogGradeFilter,
   CatalogRawCondition,
   CatalogSearchDisplayPrice,
+  CatalogSearchLanguage,
   CatalogSearchResult,
   CatalogSearchTrend,
   CatalogSearchSort,
@@ -387,11 +388,13 @@ export type CatalogSearchOptions = {
   conditions?: readonly CatalogRawCondition[];
   /** Grader + grade pairs (`grades=PSA:10,CGC:9.5,PSA:7-`), with `condition: 'graded'`. */
   grades?: readonly CatalogGradeFilter[];
+  /** Card language (`language=en|ja`); absent = every language. Cards only; sealed search ignores it. */
+  language?: CatalogSearchLanguage | null;
 };
 
 /**
  * Mirrors the server's filtered-search rule: games, a non-relevance sort, a
- * price bound or (cards only) a condition makes an empty query a valid browse.
+ * price bound or (cards only) a condition or language makes an empty query a valid browse.
  */
 export function isFilteredCatalogSearch(options?: CatalogSearchOptions): boolean {
   if (!options) {
@@ -403,7 +406,8 @@ export function isFilteredCatalogSearch(options?: CatalogSearchOptions): boolean
     || (options.sort != null && options.sort !== 'relevance')
     || hasPrice(options.priceMin)
     || hasPrice(options.priceMax)
-    || (options.kind !== 'sealed' && options.condition != null && options.condition !== 'all');
+    || (options.kind !== 'sealed' && options.condition != null && options.condition !== 'all')
+    || (options.kind !== 'sealed' && options.language != null);
 }
 
 /**
@@ -457,7 +461,7 @@ export function buildCatalogSearchQueryParams(
   if (priceMax != null) {
     params.set('priceMax', String(priceMax));
   }
-  // Sealed product has no condition or grade: the server supports price + sort only.
+  // Sealed product has no condition, grade or language: the server supports price + sort only.
   if (!sealed) {
     if (options?.condition && options.condition !== 'all') {
       params.set('condition', options.condition);
@@ -467,6 +471,9 @@ export function buildCatalogSearchQueryParams(
     }
     if (options?.grades && options.grades.length > 0) {
       params.set('grades', options.grades.map(({ grader, grade }) => `${grader}:${grade}`).join(','));
+    }
+    if (options?.language) {
+      params.set('language', options.language);
     }
   }
   return params;

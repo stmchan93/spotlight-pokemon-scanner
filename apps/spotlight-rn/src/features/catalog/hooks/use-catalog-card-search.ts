@@ -61,7 +61,7 @@ export type UseCatalogCardSearchOptions = {
   /** Search sealed product instead of cards; ignores `rarityBucket`. */
   sealed?: boolean;
   initialQuery?: string;
-  /** Search's filter sheet: sort, games, price range, condition / grades. */
+  /** Search's filter sheet: sort, games, price range, condition / grades, language. */
   filters?: SearchFilterOptions;
   /**
    * An empty query is a browse (Search's VIEW ALL): the scope goes out as
@@ -69,12 +69,17 @@ export type UseCatalogCardSearchOptions = {
    * a surface whose box is empty never searches just because it has a scope.
    */
   allowEmptyQuery?: boolean;
+  /**
+   * `catalog_search_performed`: false for a lookup the user never asked for (a
+   * typeahead); a function adds context read when the page lands. On by default.
+   */
+  analytics?: false | (() => Record<string, string | number | boolean>);
 };
 
 /** The filter-sheet options the hook passes through to the repository untouched. */
 export type SearchFilterOptions = Pick<
   CatalogSearchOptions,
-  'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades'
+  'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades' | 'language'
 >;
 const NO_FILTERS: SearchFilterOptions = {};
 
@@ -85,7 +90,10 @@ export function useCatalogCardSearch({
   initialQuery = '',
   filters = NO_FILTERS,
   allowEmptyQuery = false,
+  analytics,
 }: UseCatalogCardSearchOptions): CatalogCardSearch {
+  const analyticsRef = useRef(analytics);
+  analyticsRef.current = analytics;
   // Sealed product has no rarity, so the two never combine.
   const rarityBucket = sealed ? null : requestedRarityBucket;
   const { spotlightRepository } = useAppServices();
@@ -170,14 +178,18 @@ export function useCatalogCardSearch({
             around that decision. What this answers is "how often does search
             come back empty", and `scope` says which surface asked.
           */
-          capturePostHogEvent('catalog_search_performed', {
-            has_rarity_filter: rarityBucket != null,
-            has_search_filters: Object.keys(stableFilters).length > 0,
-            is_sealed: sealed,
-            query_length: trimmed.length,
-            result_count: page.cards.length,
-            scope,
-          });
+          const tracking = analyticsRef.current;
+          if (tracking !== false) {
+            capturePostHogEvent('catalog_search_performed', {
+              ...(tracking ? tracking() : {}),
+              has_rarity_filter: rarityBucket != null,
+              has_search_filters: Object.keys(stableFilters).length > 0,
+              is_sealed: sealed,
+              query_length: trimmed.length,
+              result_count: page.cards.length,
+              scope,
+            });
+          }
           setResults(page.cards);
           setHasMore(page.hasMore);
           setPriceIndexPending(page.priceIndexPending === true);

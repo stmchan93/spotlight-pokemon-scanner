@@ -2,6 +2,8 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { layout } from '@spotlight/design-system';
+
 
 /*
   ───────────────────────────────────────────────────────────────────────────────
@@ -39,7 +41,7 @@ import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-
 export const floatingAffordanceGap = 28;
 
 /** Gap between the last card of a tab's list and the tab bar, at full scroll. */
-export const LAST_CARD_TO_TAB_BAR_GAP = 16;
+export const LAST_CARD_TO_TAB_BAR_GAP = layout.pageBottomPadding;
 
 /**
  * Height of the white fade a tab screen draws over its content at the bottom
@@ -183,4 +185,44 @@ export function useAutomaticInsetListBottomPadding(gap: number = LAST_CARD_TO_TA
     // the whole bar. Same source the bar itself is sized from.
     windowBottomInset: initialWindowMetrics?.insets.bottom ?? 0,
   });
+}
+
+type PageBottomPaddingOptions = {
+  /**
+   * The scroll view runs `contentInsetAdjustmentBehavior="automatic"`, so on
+   * iOS UIKit already adds the window's home-indicator inset to it.
+   */
+  automaticInset?: boolean;
+  /**
+   * Space the list's own last element already draws below its content (e.g.
+   * a grid row's bottom gap), subtracted so the visible gap stays exact.
+   */
+  trailingSpace?: number;
+};
+
+/**
+ * THE bottom `paddingBottom` for every scrollable page's content container:
+ * at full scroll the last content ends exactly `layout.pageBottomPadding` (16)
+ * above the visible area's bottom — the tab bar's top on a tab page, the home
+ * indicator / safe area on a stack, modal or sheet screen. Never add
+ * `insets.bottom` or another gap on top of it.
+ */
+export function usePageBottomPadding({
+  automaticInset = false,
+  trailingSpace = 0,
+}: PageBottomPaddingOptions = {}): number {
+  const insets = useSafeAreaInsets();
+  const isTabScreen = useContext(TabScreenContext);
+  const gap = layout.pageBottomPadding - trailingSpace;
+  const args = { os: Platform.OS, safeAreaBottom: insets.bottom, isTabScreen, gap };
+
+  return Math.max(
+    automaticInset
+      ? resolveAutomaticInsetListBottomPadding({
+          ...args,
+          windowBottomInset: initialWindowMetrics?.insets.bottom ?? 0,
+        })
+      : resolveFloatingAffordanceBottom(args),
+    0,
+  );
 }

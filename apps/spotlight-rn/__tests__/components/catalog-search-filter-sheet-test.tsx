@@ -35,9 +35,9 @@ const isDisabled = (testID: string) => screen.getByTestId(testID).props.accessib
 const press = (suffix: string) => fireEvent.press(screen.getByTestId(`${ID}-${suffix}`));
 
 describe('CatalogSearchFilterSheet', () => {
-  it('shows CANCEL · FILTER · RESET, SORT BY, CATEGORY with the rarity row, CONDITION and PRICE', () => {
+  it('shows CANCEL · FILTER · RESET, SORT BY, CATEGORY with the rarity row, LANGUAGE, CONDITION and PRICE', () => {
     renderSheet();
-    for (const label of ['CANCEL', 'FILTER', 'RESET', 'SORT BY', 'CATEGORY', 'CONDITION', 'PRICE', 'CONFIRM']) {
+    for (const label of ['CANCEL', 'FILTER', 'RESET', 'SORT BY', 'CATEGORY', 'LANGUAGE', 'CONDITION', 'PRICE', 'CONFIRM']) {
       expect(screen.getByText(label)).toBeTruthy();
     }
     for (const sort of ['price_asc', 'price_desc', 'trending', 'newest']) {
@@ -50,6 +50,7 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.getByTestId(`${ID}-rarity-chip-sir`)).toBeTruthy();
     expect(screen.queryByText(/sealed/i)).toBeNull();
     expect(isSelected(`${ID}-condition-all`)).toBe(true);
+    expect(isSelected(`${ID}-language-all`)).toBe(true);
     // Nothing changed yet: CONFIRM is off.
     expect(isDisabled(`${ID}-confirm`)).toBe(true);
   });
@@ -138,6 +139,21 @@ describe('CatalogSearchFilterSheet', () => {
 
     press('confirm');
     expect(onApply).toHaveBeenCalledWith({ ...DEFAULT_SEARCH_FILTERS, condition: 'graded', grades: { PSA: ['10', '9.5'] } });
+  });
+
+  it('LANGUAGE is single-select: ALL · ENGLISH · JAPANESE, ALL applies no language', () => {
+    const { onApply, rerender, element } = renderSheet();
+    press('language-ja');
+    expect(isSelected(`${ID}-language-ja`)).toBe(true);
+    expect(isSelected(`${ID}-language-all`)).toBe(false);
+    press('confirm');
+    expect(onApply).toHaveBeenLastCalledWith({ ...DEFAULT_SEARCH_FILTERS, language: 'ja' });
+
+    rerender(element({ active: { ...DEFAULT_SEARCH_FILTERS, language: 'en' }, visible: true }));
+    expect(isSelected(`${ID}-language-en`)).toBe(true);
+    press('language-all');
+    press('confirm');
+    expect(onApply).toHaveBeenLastCalledWith(DEFAULT_SEARCH_FILTERS);
   });
 
   it('CANCEL discards the draft; reopening shows the applied values', () => {

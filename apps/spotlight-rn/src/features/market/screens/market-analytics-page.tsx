@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type MutableRefObject, type RefObject
 import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Xmark } from 'iconoir-react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   CARD_GAMES,
@@ -42,6 +41,7 @@ import { useCalendar } from '@/features/meta-feed/hooks/use-meta-feed';
 import { useMetaFeedNavigation } from '@/features/meta-feed/hooks/use-meta-feed-navigation';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const CLEAR_ICON_SIZE = 16;
 
@@ -79,7 +79,7 @@ export function MarketAnalyticsPage({
   testID = 'market-analytics-page',
 }: MarketAnalyticsPageProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const router = useRouter();
   const navigation = useMetaFeedNavigation();
   const [game, setGame] = useState<CardGame>(initialGame);
@@ -132,6 +132,7 @@ export function MarketAnalyticsPage({
       return;
     }
     setOpeningCardId(card.cardId);
+    capturePostHogEvent(AnalyticsEvent.marketCardOpened, { source: 'set_page' });
     router.push({ pathname: '/cards/[cardId]', params: { cardId: card.cardId, name: card.name } });
   }, [openingCardId, router]);
 
@@ -178,7 +179,10 @@ export function MarketAnalyticsPage({
               <UpcomingSetCard
                 event={event}
                 key={event.id}
-                onPress={() => navigation.openCalendarEvent(event)}
+                onPress={() => {
+                  capturePostHogEvent(AnalyticsEvent.marketUpcomingSetOpened);
+                  navigation.openCalendarEvent(event);
+                }}
                 testID={`${testID}-upcoming-${event.id}`}
               />
             ))}
@@ -190,7 +194,7 @@ export function MarketAnalyticsPage({
 
   return (
     <AnimatedScrollView
-      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: insets.bottom + spacing.lg }]}
+      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
       contentInsetAdjustmentBehavior="automatic"
       onScroll={page.onScroll}
       ref={scrollRef as never}
@@ -329,6 +333,9 @@ export function MarketAnalyticsPage({
         games={CARD_GAMES}
         onClose={() => setGameSheetOpen(false)}
         onSelect={(next) => {
+          if (next !== game) {
+            capturePostHogEvent(AnalyticsEvent.marketGameChanged, { game: next });
+          }
           setGame(next);
           setGameSheetOpen(false);
         }}

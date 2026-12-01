@@ -24,6 +24,8 @@ import {
 } from '@spotlight/design-system';
 
 import { getCardImageUrl } from '@/lib/card-images';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 import {
   WATCH_PRICE_PILL_HEIGHT,
   WATCH_PRICE_PILL_WIDTH,
@@ -297,7 +299,10 @@ function WatchlistRowInner({
                 color: theme.colors.targetLine,
                 label: targetText,
                 // Tap the "$40" tag to edit it; the rest of the row opens the card.
-                onPressLabel: editMode ? null : () => onEditTarget('sheet'),
+                onPressLabel: editMode ? null : () => {
+                  capturePostHogEvent(AnalyticsEvent.watchlistTargetTagTapped);
+                  onEditTarget('sheet');
+                },
               }
               : null}
             testID={`${testID}-sparkline`}

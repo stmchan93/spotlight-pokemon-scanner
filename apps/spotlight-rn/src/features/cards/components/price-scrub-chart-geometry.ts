@@ -226,3 +226,78 @@ export function samePoints(
   }
   return true;
 }
+
+export type ChartRect = { left: number; top: number; right: number; bottom: number };
+
+/** True when the polyline (ascending x) passes through the rect, inclusive. */
+export function polylineHitsRect(coords: readonly ChartXY[], rect: ChartRect): boolean {
+  if (coords.length === 1) {
+    const [only] = coords;
+    return only.x >= rect.left && only.x <= rect.right && only.y >= rect.top && only.y <= rect.bottom;
+  }
+  for (let index = 1; index < coords.length; index += 1) {
+    const a = coords[index - 1];
+    const b = coords[index];
+    const x0 = Math.max(Math.min(a.x, b.x), rect.left);
+    const x1 = Math.min(Math.max(a.x, b.x), rect.right);
+    if (x0 > x1) {
+      continue;
+    }
+    // The segment's y over the overlapping x-span, then a y-range overlap test.
+    const dx = b.x - a.x;
+    const yAt = (x: number) => (dx === 0 ? a.y : a.y + ((x - a.x) / dx) * (b.y - a.y));
+    const ys = dx === 0 ? [a.y, b.y] : [yAt(x0), yAt(x1)];
+    if (Math.max(...ys) >= rect.top && Math.min(...ys) <= rect.bottom) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type ReferenceLabelPlacement = { side: 'right' | 'left'; above: boolean };
+
+const REFERENCE_LABEL_PLACEMENTS: readonly ReferenceLabelPlacement[] = [
+  { side: 'right', above: true },
+  { side: 'left', above: true },
+  { side: 'right', above: false },
+  { side: 'left', above: false },
+];
+
+/**
+ * Where the target label goes: above the dashed line at its right end unless
+ * the series runs through that box, then the left end, then below it. If every
+ * spot is crossed it stays top-right (the label's chip keeps it legible).
+ */
+export function referenceLabelPlacement(
+  coords: readonly ChartXY[],
+  referenceY: number,
+  label: { width: number; height: number },
+  chart: { width: number; height: number },
+  inset: number,
+  gap: number,
+  clearance: number,
+): ReferenceLabelPlacement & { rect: ChartRect; crossed: boolean } {
+  const rectFor = ({ side, above }: ReferenceLabelPlacement): ChartRect => {
+    const left = side === 'right' ? chart.width - inset - label.width : inset;
+    const top = above ? referenceY - gap - label.height : referenceY + gap;
+    return { left, top, right: left + label.width, bottom: top + label.height };
+  };
+  const padded = (rect: ChartRect): ChartRect => ({
+    left: rect.left - clearance,
+    top: rect.top - clearance,
+    right: rect.right + clearance,
+    bottom: rect.bottom + clearance,
+  });
+  for (const placement of REFERENCE_LABEL_PLACEMENTS) {
+    const rect = rectFor(placement);
+    // Below the line must still fit inside the chart.
+    if (rect.top < 0 || rect.bottom > chart.height) {
+      continue;
+    }
+    if (!polylineHitsRect(coords, padded(rect))) {
+      return { ...placement, rect, crossed: false };
+    }
+  }
+  const fallback = REFERENCE_LABEL_PLACEMENTS[0];
+  return { ...fallback, rect: rectFor(fallback), crossed: true };
+}

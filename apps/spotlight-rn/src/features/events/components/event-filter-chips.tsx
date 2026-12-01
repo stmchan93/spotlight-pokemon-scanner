@@ -6,6 +6,8 @@ import { PillButton, spacing, useSpotlightTheme } from '@spotlight/design-system
 
 import { EventFilterSheet } from '@/features/events/components/event-filter-sheet';
 import { ALL_EVENTS_FILTER, type EventFilters } from '@/features/events/hooks/use-event-filters';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 const ARROW_SIZE = 14;
 
@@ -56,7 +58,10 @@ export function EventFilterChips({ filters, toggles, testID, contentContainerSty
           accessibilityLabel={`Location, ${filters.regionLabel}`}
           label={filters.regionLabel}
           labelRole="caption"
-          onPress={() => setOpenSheet('location')}
+          onPress={() => {
+            capturePostHogEvent(AnalyticsEvent.eventsFilterTapped, { filter: 'location' });
+            setOpenSheet('location');
+          }}
           selected={regionOn}
           size="sm"
           testID={`${testID}-filter-location`}
@@ -68,7 +73,10 @@ export function EventFilterChips({ filters, toggles, testID, contentContainerSty
           accessibilityLabel={`Date, ${filters.dateLabel}`}
           label={filters.dateLabel}
           labelRole="caption"
-          onPress={() => setOpenSheet('date')}
+          onPress={() => {
+            capturePostHogEvent(AnalyticsEvent.eventsFilterTapped, { filter: 'date' });
+            setOpenSheet('date');
+          }}
           selected={dateOn}
           size="sm"
           testID={`${testID}-filter-date`}
@@ -81,7 +89,10 @@ export function EventFilterChips({ filters, toggles, testID, contentContainerSty
             <PillButton
               label="SAVED"
               labelRole="caption"
-              onPress={toggles.toggleSaved}
+              onPress={() => {
+                capturePostHogEvent(AnalyticsEvent.eventsFilterTapped, { filter: 'saved', on: !toggles.savedOnly });
+                toggles.toggleSaved();
+              }}
               selected={toggles.savedOnly}
               size="sm"
               testID={`${testID}-filter-saved`}
@@ -90,7 +101,10 @@ export function EventFilterChips({ filters, toggles, testID, contentContainerSty
             <PillButton
               label="PAST EVENTS"
               labelRole="caption"
-              onPress={toggles.togglePast}
+              onPress={() => {
+                capturePostHogEvent(AnalyticsEvent.eventsFilterTapped, { filter: 'past', on: !toggles.pastOnly });
+                toggles.togglePast();
+              }}
               selected={toggles.pastOnly}
               size="sm"
               testID={`${testID}-filter-past`}
@@ -128,7 +142,9 @@ export function EventFilterChips({ filters, toggles, testID, contentContainerSty
 }
 
 const styles = StyleSheet.create({
+  // 12 above and below the chip row on every Events surface; callers add only horizontal padding.
   row: {
     gap: spacing.xxs,
+    paddingVertical: spacing.xs,
   },
 });

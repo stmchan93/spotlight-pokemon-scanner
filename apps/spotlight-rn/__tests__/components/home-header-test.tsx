@@ -153,7 +153,7 @@ describe('HomeHeader', () => {
       expect(screen.getByText('9+')).toBeTruthy();
     });
 
-    it('Home (Figma 6731:9875): the Chat pill top-left, a gear bubble top-right that opens Settings', () => {
+    it('Home (Figma 6731:9875): the Chat pill top-left, a menu bubble top-right that opens Settings', () => {
       const onOpenSettings = jest.fn();
       renderHeader({ floating: true, trailing: profileTrailing(onOpenSettings) });
 
@@ -165,6 +165,9 @@ describe('HomeHeader', () => {
 
       const gear = screen.getByTestId('home-header-settings');
       expect(gear.props.accessibilityLabel).toBe('Settings');
+      // A hamburger glyph, not a gear.
+      expect(within(gear).getByTestId('iconoir-menu')).toBeTruthy();
+      expect(within(gear).queryByTestId('iconoir-settings')).toBeNull();
       expect(StyleSheet.flatten(gear.props.style).width).toBe(glassNavBubbleSizes.medium);
       fireEvent.press(gear);
       expect(onOpenSettings).toHaveBeenCalledTimes(1);

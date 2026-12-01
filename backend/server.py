@@ -15754,7 +15754,7 @@ class SpotlightScanService:
             for pool in pools:
                 if rank < len(pool):
                     card_id = str(pool[rank].get("id") or "")
-                    if card_id and card_id not in seen:
+                    if card_id and card_id not in seen and filters.language_matches(pool[rank]):
                         seen.add(card_id)
                         merged.append(pool[rank])
 
@@ -30499,7 +30499,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             # means cards, which never include sealed rows.
             kind = "sealed" if query_params.get("kind", [""])[0].strip().lower() == "sealed" else "cards"
             # Optional filters (games, sort, priceMin/priceMax, condition,
-            # conditions, grades) — all absent means today's search exactly.
+            # conditions, grades, language) — all absent means today's search exactly.
             try:
                 search_filters = search_price_index.parse_search_filters(query_params)
             except search_price_index.FilterError as error:

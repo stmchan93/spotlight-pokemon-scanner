@@ -7,7 +7,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FilterList } from 'iconoir-react-native';
 
@@ -36,6 +36,7 @@ import { makeInventorySmokeTestID } from '@/features/inventory/inventory-smoke-s
 import { resolveConditionDisplayLabel } from '@/lib/condition-display';
 import { getCardImageUrl } from '@/lib/card-images';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type InventoryBrowserScreenProps = {
   onBack: () => void;
@@ -119,7 +120,7 @@ export function InventoryBrowserScreen({
   onOpenEntry,
 }: InventoryBrowserScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { width } = useWindowDimensions();
   const { spotlightRepository, dataVersion } = useAppServices();
 
@@ -224,10 +225,12 @@ export function InventoryBrowserScreen({
 
   return (
     <SafeAreaView
-      edges={['top', 'left', 'right', 'bottom']}
+      // No bottom edge: the list runs under the home indicator and
+      // `usePageBottomPadding` clears it.
+      edges={['top', 'left', 'right']}
       style={[styles.safeArea, { backgroundColor: colors.gray0 }]}
     >
-      <View style={[styles.screen, { paddingBottom: insets.bottom + 24 }]}>
+      <View style={styles.screen}>
         <View style={styles.navRow}>
           <ChromeBackButton onPress={onBack} testID="inventory-back" />
           <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>
@@ -280,7 +283,7 @@ export function InventoryBrowserScreen({
           )}
         />
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPadding }]} showsVerticalScrollIndicator={false}>
           <SortRow>
             {sortOptions.map((option) => (
               <PillButton
@@ -496,7 +499,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     gap: 18,
-    paddingBottom: 120,
   },
   searchField: {},
   sortPill: {

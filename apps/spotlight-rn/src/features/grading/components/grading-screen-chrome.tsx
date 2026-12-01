@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type GradingScreenChromeProps = {
   title: string;
@@ -18,7 +19,7 @@ type GradingScreenChromeProps = {
 /** Shared frame for the grading screens: glass ✕, title, scrolling body. */
 export function GradingScreenChrome({ title, onClose, glyph = 'close', children, testID }: GradingScreenChromeProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safeArea, { backgroundColor: theme.colors.gray0 }]} testID={testID}>
       <View style={[styles.header, { paddingHorizontal: theme.layout.pageGutter }]}>
@@ -30,7 +31,7 @@ export function GradingScreenChrome({ title, onClose, glyph = 'close', children,
       <ScrollView
         contentContainerStyle={[
           styles.body,
-          { paddingBottom: insets.bottom + spacing.xxxl, paddingHorizontal: theme.layout.pageGutter },
+          { paddingBottom: bottomPadding, paddingHorizontal: theme.layout.pageGutter },
         ]}
         showsVerticalScrollIndicator={false}
       >

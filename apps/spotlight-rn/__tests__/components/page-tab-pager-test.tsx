@@ -619,6 +619,35 @@ describe('CollapsibleTabPager', () => {
   });
 
   /*
+    Social and Watchlist pin the header at its full height (`pinnedTopInset` ==
+    header height), so there is nothing to collapse. The chrome used to fall
+    back to a 1pt interpolation range there and hop 1pt whenever a page left or
+    regained its top — the "little bounce" on those tabs.
+  */
+  it('never moves the chrome when there is nothing to collapse', () => {
+    const scrollY = new Animated.Value(-59);
+    renderPager({ contentInsetTop: 59, pinnedTopInset: 300, scrollY });
+    act(() => {
+      fireEvent(screen.getByTestId('pager-header').parent as never, 'layout', {
+        nativeEvent: { layout: { height: 300, width: 393, x: 0, y: 0 } },
+      });
+    });
+    const chromeTranslate = () => {
+      const style = StyleSheet.flatten(
+        screen.getByTestId('collapsible-tab-pager-chrome').props.style,
+      ) as unknown as { transform: { translateY: number }[] };
+      return style.transform[0].translateY;
+    };
+
+    for (const y of [-59 - 80, -59, -58.5, -58, -59 + 400]) {
+      act(() => {
+        scrollY.setValue(y);
+      });
+      expect(chromeTranslate()).toBe(0);
+    }
+  });
+
+  /*
     PARKING THE INACTIVE PAGES.
 
     The sync exists so a swipe cannot reveal a page whose header sits somewhere

@@ -10,6 +10,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
+
 import {
   CARD_GAMES,
   DEFAULT_CARD_GAME,
@@ -21,8 +24,9 @@ import {
   type SpotlightEvent,
 } from '@spotlight/api-client';
 import {
+  AppliedFilterChips,
   CountBadge,
-  GlassNavBubble,
+  IconButton,
   InlineLoader,
   InventoryCardTile,
   PageTabs,
@@ -31,10 +35,9 @@ import {
   Text,
   borderWidths,
   cardGrid,
-  glassNavBubbleGlyphSize,
-  glassNavBubbleGlyphStrokeWidth,
   layout,
   radii,
+  searchFieldCollectionHeight,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -42,7 +45,6 @@ import {
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
-import { AppliedFilterChips } from '@/features/catalog/components/applied-filter-chips';
 import { AskEkalightRow } from '@/features/catalog/components/ask-ekalight-row';
 import { CatalogResultsGrid, resultsSpanMultipleGames } from '@/features/catalog/components/catalog-results-grid';
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
@@ -82,6 +84,7 @@ import { formatCurrency } from '@/features/portfolio/components/portfolio-format
 import { PeopleSearchResults } from '@/features/profile/components/people-search-results';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Figma 6771:12533: the results tab rail, minus FOR YOU. COLLECTORS is the people search. */
 export type SearchResultsTab = 'cards' | 'sealed' | 'people' | 'events';
@@ -100,6 +103,8 @@ const EVENT_CARD_WIDTH = 316;
 /** Field-row glyphs: the 20pt filter / search icons, the 24pt back chevron (Figma 6813:16118). */
 const FIELD_GLYPH = 20;
 const BACK_GLYPH = 24;
+/** Figma 6876:2869: the filter-list strokes are 1.25. */
+const FILTER_GLYPH_STROKE = 1.25;
 const CHIP_GLYPH = 16;
 /** The count badge overhangs the filter button's top-right corner by 6 (Figma 6813:15745). */
 const BADGE_OVERHANG = -6;
@@ -180,6 +185,8 @@ export type SearchScreenProps = {
  * browse on the matching chip (SEALED with NEWEST as a normal chip; CARDS with
  * no sort chip). The back chevron returns to the landing and puts the sort back.
  */
+type SearchSubmitSource = 'initial' | 'typed' | 'recent' | 'trending' | 'suggestion_recent' | 'suggestion_trending' | 'suggestion_card';
+
 export function SearchScreen({
   mode,
   onClose,
@@ -197,6 +204,9 @@ export function SearchScreen({
 }: SearchScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
+  // The events band closes with its own 4pt gray50 strip (`eventList`).
+  const eventsBottomPadding = usePageBottomPadding({ trailingSpace: spacing.xxxs });
   const { spotlightRepository } = useAppServices();
   const auth = useAuth();
   const viewerId = auth.currentUser?.id ?? null;
@@ -206,6 +216,8 @@ export function SearchScreen({
   const [submitted, setSubmitted] = useState(initialQuery.trim());
   const [focused, setFocused] = useState(initialFocusText != null);
   const [tab, setTab] = useState<SearchResultsTab>(initialTab);
+  // How the current query was submitted, for catalog_search_performed; `initial` = handed in.
+  const submitSourceRef = useRef<SearchSubmitSource>('initial');
   const [visited, setVisited] = useState<ReadonlySet<SearchResultsTab>>(() => new Set(['cards', initialTab]));
   const [filters, setFilters] = useSessionSearchFilters();
   const [filterOpen, setFilterOpen] = useState(false);
@@ -236,6 +248,7 @@ export function SearchScreen({
     filters: filterOptions,
     scope,
     rarityBucket: submitted || browsingCards ? filters.rarity : null,
+    analytics: () => ({ surface: 'search', source: browsingCards ? 'view_all' : submitSourceRef.current }),
   });
   // Enabled for the whole submitted query (not just the results phase), so
   // refocusing the field does not drop and re-ask the model. It cannot sort,
@@ -246,7 +259,8 @@ export function SearchScreen({
     scope,
   });
   // SUGGEST: a live card search under the field for name suggestions.
-  const live = useCatalogCardSearch({ scope });
+  // Typeahead: not a search the user made, so it stays out of analytics.
+  const live = useCatalogCardSearch({ scope, analytics: false });
 
   useEffect(() => {
     cards.setQuery(submitted);
@@ -333,11 +347,12 @@ export function SearchScreen({
   }, [byGame, filters.games, games, smart.isActive, submitted]);
 
   const commit = useCallback(
-    (query: string) => {
+    (query: string, source: SearchSubmitSource) => {
       const trimmed = query.trim();
       if (!trimmed) {
         return;
       }
+      submitSourceRef.current = source;
       setText(trimmed);
       setSubmitted(trimmed);
       setTab('cards');
@@ -370,6 +385,7 @@ export function SearchScreen({
   // CARDS passes `relevance`: no sort chip, and an empty-query browse is price high→low.
   const viewAll = (next: SearchResultsTab, sort?: CatalogSearchSort) => {
     Keyboard.dismiss();
+    capturePostHogEvent(AnalyticsEvent.searchViewAllTapped, { tab: next });
     setBrowse({ priorSort: filters.sort });
     if (sort && sort !== filters.sort) {
       setFilters({ ...filters, sort });
@@ -389,6 +405,9 @@ export function SearchScreen({
   };
 
   const selectTab = (next: SearchResultsTab) => {
+    if (next !== tab) {
+      capturePostHogEvent(AnalyticsEvent.searchTabSelected, { tab: next, has_query: submitted.trim().length > 0 });
+    }
     setVisited((current) => (current.has(next) ? current : new Set([...current, next])));
     if (next === 'events') {
       Keyboard.dismiss();
@@ -398,6 +417,12 @@ export function SearchScreen({
 
   const openResult = (result: CatalogSearchResult) => {
     Keyboard.dismiss();
+    capturePostHogEvent('catalog_search_result_opened', {
+      surface: 'search',
+      tab,
+      has_rarity_filter: filters.rarity != null,
+      is_sealed: tab === 'sealed',
+    });
     onOpenCard(result);
   };
 
@@ -429,33 +454,6 @@ export function SearchScreen({
 
   const renderHeader = () => (
     <View style={{ paddingTop: insets.top }}>
-      {fieldActive ? null : (
-        // The filter button top-right (the SCAN pill was removed, owner 2026-11-30).
-        <View style={styles.toolbarRow}>
-          <View>
-            {/* Figma 6769:7849: the 44pt glass circle. */}
-            <GlassNavBubble
-              accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
-              material="frost"
-              frostTone="onLight"
-              onPress={() => {
-                Keyboard.dismiss();
-                setFilterOpen(true);
-              }}
-              size="medium"
-              testID={`${testID}-filter`}
-            >
-              <FilterList
-                color={filterCount ? theme.colors.purple500 : theme.colors.gray900}
-                height={glassNavBubbleGlyphSize}
-                strokeWidth={glassNavBubbleGlyphStrokeWidth}
-                width={glassNavBubbleGlyphSize}
-              />
-            </GlassNavBubble>
-            <CountBadge count={filterCount} style={styles.filterBadge} testID={`${testID}-filter-badge`} />
-          </View>
-        </View>
-      )}
       <View style={styles.searchRow}>
         {fieldActive || (phase === 'results' && browse) ? (
           <Pressable
@@ -483,7 +481,7 @@ export function SearchScreen({
           onChangeText={setText}
           onFocus={() => setFocused(true)}
           autoFocus={initialFocusText != null}
-          onSubmitEditing={() => commit(text)}
+          onSubmitEditing={() => commit(text, 'typed')}
           placeholder={PLACEHOLDER}
           ref={fieldRef}
           returnKeyType="search"
@@ -506,6 +504,31 @@ export function SearchScreen({
           uppercasePlaceholder
           value={text}
         />
+        {fieldActive ? null : (
+          // Figma 6876:2868: the 40pt square filter button, 8 right of the field.
+          <View>
+            <IconButton
+              accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
+              onPress={() => {
+                Keyboard.dismiss();
+                setFilterOpen(true);
+              }}
+              shape="rounded"
+              size={searchFieldCollectionHeight}
+              testID={`${testID}-filter`}
+              // Filters on: the black square with a white glyph + purple count (Figma 6813:15715).
+              variant={filterCount ? 'dark' : 'hairline'}
+            >
+              <FilterList
+                color={filterCount ? theme.colors.gray0 : theme.colors.gray900}
+                height={FIELD_GLYPH}
+                strokeWidth={FILTER_GLYPH_STROKE}
+                width={FIELD_GLYPH}
+              />
+            </IconButton>
+            <CountBadge count={filterCount} style={styles.filterBadge} testID={`${testID}-filter-badge`} />
+          </View>
+        )}
       </View>
       {/* 8 under the field so scrolled content never butts against it (owner, 2026-11-30). */}
       {phase === 'results' ? null : <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} />}
@@ -515,6 +538,7 @@ export function SearchScreen({
             <View style={styles.appliedFilters}>
               <AppliedFilterChips
                 chips={filterChips}
+                inset={layout.pageGutter}
                 onRemove={(chipId) => setFilters(removeAppliedFilter(filters, chipId))}
                 testID={`${testID}-applied-filters`}
               />
@@ -544,7 +568,7 @@ export function SearchScreen({
         accessibilityLabel={`Search ${item}`}
         accessibilityRole="button"
         key={item}
-        onPress={() => commit(item)}
+        onPress={() => commit(item, kind)}
         style={({ pressed }) => [
           styles.chip,
           { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray200, opacity: pressed ? 0.7 : 1 },
@@ -633,7 +657,7 @@ export function SearchScreen({
 
   const renderLanding = () => (
     <ScrollView
-      contentContainerStyle={[styles.landing, { paddingBottom: insets.bottom + 120 }]}
+      contentContainerStyle={[styles.landing, { paddingBottom: bottomPadding }]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       testID={`${testID}-landing`}
@@ -759,6 +783,7 @@ export function SearchScreen({
     <ScrollView
       contentContainerStyle={[
         styles.fieldActive,
+        { paddingBottom: bottomPadding },
         // TYPING packs suggestions, rule and lists 24 apart; FOCUSED spaces RECENT and TRENDING 40 like the landing.
         phase === 'typing' ? { gap: spacing.lg, paddingTop: spacing.sm } : { gap: spacing.xxxl, paddingTop: spacing.lg },
       ]}
@@ -775,7 +800,7 @@ export function SearchScreen({
                 accessibilityLabel={`Search ${item.label}`}
                 accessibilityRole="button"
                 key={`${item.kind}-${item.label}`}
-                onPress={() => commit(item.label)}
+                onPress={() => commit(item.label, `suggestion_${item.kind}`)}
                 style={({ pressed }) => [styles.suggestion, { opacity: pressed ? 0.6 : 1 }]}
                 testID={`${testID}-suggestion-${item.label}`}
               >
@@ -928,7 +953,7 @@ export function SearchScreen({
       ) : null}
       {visited.has('events') ? (
         <View style={[styles.body, tab === 'events' ? null : styles.hidden]} testID={`${testID}-events`}>
-          <View style={styles.eventChips}>
+          <View>
             <EventFilterChips
               contentContainerStyle={styles.bleedContent}
               filters={eventFilters}
@@ -937,7 +962,7 @@ export function SearchScreen({
             />
           </View>
           {eventFilters.rows.length > 0 ? (
-            <ScrollView contentContainerStyle={[styles.eventListScroll, { paddingBottom: insets.bottom + 120 }]}>
+            <ScrollView contentContainerStyle={{ paddingBottom: eventsBottomPadding }}>
               {/* Figma 6813:14257: white rows on a full-bleed gray-50 band, 4 apart. */}
               <View style={[styles.eventList, { backgroundColor: theme.colors.gray50 }]}>
                 {eventFilters.rows.map((event) => (
@@ -961,6 +986,14 @@ export function SearchScreen({
         active={filters}
         games={games.length > 0 ? games : CARD_GAMES}
         onApply={(next) => {
+          capturePostHogEvent(AnalyticsEvent.searchFiltersApplied, {
+            sort: next.sort,
+            game_count: next.games.length,
+            has_rarity: next.rarity !== null,
+            condition: next.condition,
+            language: next.language ?? 'all',
+            has_price_range: next.priceMin !== null || next.priceMax !== null,
+          });
           setFilters(next);
           setFilterOpen(false);
         }}
@@ -1062,13 +1095,6 @@ const styles = StyleSheet.create({
     gap: spacing.xxs,
   },
   // Figma 6813:14257: the chips 12 under the tab rail.
-  eventChips: {
-    paddingTop: spacing.xs,
-  },
-  // The list 12 under the chips.
-  eventListScroll: {
-    paddingTop: spacing.xs,
-  },
   eventList: {
     gap: spacing.xxxs,
     paddingVertical: spacing.xxxs,
@@ -1111,7 +1137,6 @@ const styles = StyleSheet.create({
     height: borderWidths.containerRule,
   },
   fieldActive: {
-    paddingBottom: spacing.xxxl,
     paddingHorizontal: layout.pageGutter,
   },
   filterBadge: {
@@ -1125,8 +1150,9 @@ const styles = StyleSheet.create({
   appliedFilters: {
     marginTop: spacing.xs,
   },
+  // Figma 6813:15709: the tab rail 28 under the applied-filter chips.
   tabsUnderChips: {
-    marginTop: spacing.lg,
+    marginTop: spacing.xl,
   },
   // Figma 6813:14257: the tab rail about 12 under the field.
   tabsUnderField: {
@@ -1172,14 +1198,6 @@ const styles = StyleSheet.create({
   },
   fieldBottomGap: {
     height: spacing.xxs,
-  },
-  toolbarRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    // Figma 6769:10710: the field sits 24 under the SCAN / filter row.
-    paddingBottom: spacing.lg,
-    paddingHorizontal: layout.pageGutter,
   },
   section: {
     gap: spacing.sm,

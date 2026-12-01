@@ -15,6 +15,7 @@ import {
   markAllNotificationsRead,
   type AppNotification,
 } from '@/features/social/social-service';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /**
  * Notification list. Reached from the bell on the Collection header.
@@ -30,6 +31,7 @@ import {
  */
 export function NotificationsScreen({ testID = 'notifications' }: { testID?: string }) {
   const theme = useSpotlightTheme();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const { accessToken, currentUser } = useAuth();
   const apiBaseUrl = resolveRepositoryBaseUrl();
@@ -285,7 +287,7 @@ export function NotificationsScreen({ testID = 'notifications' }: { testID?: str
       </View>
 
       <FlatList
-        contentContainerStyle={items.length === 0 ? styles.emptyContent : undefined}
+        contentContainerStyle={[items.length === 0 ? styles.emptyContent : null, { paddingBottom: bottomPadding }]}
         data={items}
         keyExtractor={(item) => item.id}
         ListEmptyComponent={

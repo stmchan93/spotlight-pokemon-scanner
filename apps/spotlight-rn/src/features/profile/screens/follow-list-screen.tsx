@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   PageTabs,
@@ -20,6 +20,7 @@ import {
 } from '@/features/profile/profile-service';
 import { ProfileListRow } from '@/features/profile/components/profile-list-row';
 import { getProfileDisplayName } from '@/features/profile/screens/public-profile-screen';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Has the list loaded yet, and did it come back empty? */
 type ListStatus = 'loading' | 'ready' | 'empty';
@@ -58,7 +59,7 @@ export function FollowListScreen({
   testID = 'follow-list',
 }: FollowListScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
 
   const [activeMode, setActiveMode] = useState<FollowListMode>(mode);
@@ -173,7 +174,7 @@ export function FollowListScreen({
       testID={testID}
     >
       <FlatList
-        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
         data={status === 'ready' ? profiles : []}
         ItemSeparatorComponent={RowGap}
         keyExtractor={(item) => item.userID}

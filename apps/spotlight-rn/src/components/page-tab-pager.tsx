@@ -960,9 +960,16 @@ export function CollapsibleTabPager<V extends string>({
    */
   const chromePadding = Math.max(chromeHeight - contentInsetTop, 0);
   const headerTranslate = useMemo(() => {
-    // `interpolate` needs a non-degenerate range; before the first layout there
-    // is nothing to collapse anyway.
-    const distance = Math.max(collapseDistance, 1);
+    // Nothing to collapse (Social / Watchlist pin the header at its full
+    // height, or no layout yet): the chrome must not move at all. A 1pt
+    // fallback range here made the rail hop 1pt every time a page left or
+    // regained its top — the "little bounce" on those tabs. Sub-point, not
+    // `<= 0`, so a header measured a pixel off its pinned inset does not
+    // reintroduce a one-pixel hop.
+    if (collapseDistance < 1) {
+      return 0;
+    }
+    const distance = collapseDistance;
     // Anchored at `pageTop`, NOT at 0, so the chrome starts moving on the first
     // point the page travels from its own top. Anchoring at 0 leaves the header
     // parked for the first `contentInsetTop` points of every scroll, and the

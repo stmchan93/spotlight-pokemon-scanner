@@ -44,6 +44,8 @@ import {
 import { profileRouteSlug } from '@/features/social/profile-link';
 import { signalFeedNeedsRefresh } from '@/features/social/screens/new-post-screen';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAuth } from '@/providers/auth-provider';
 
 type PostCardProps = {
@@ -463,6 +465,9 @@ export function PostCard({
   // it is gone); without it the modal vanished on close and the sheet with it.
   const [shareExiting, setShareExiting] = useState(false);
   const openPrompt = useCallback((kind: 'options' | 'block' | 'share' | 'likes') => {
+    if (kind === 'likes') {
+      capturePostHogEvent(AnalyticsEvent.postLikersOpened);
+    }
     setPrompt({ kind });
     setPromptOpen(true);
     // Share and Likes slide away and report when gone; hold the modal up till then.
@@ -547,6 +552,8 @@ export function PostCard({
       if (!ok) {
         setLiked(wasLiked);
         setLikeCount((count) => Math.max(0, count + (nextLiked ? -1 : 1)));
+      } else {
+        capturePostHogEvent(AnalyticsEvent.postLikeToggled, { liked: nextLiked });
       }
       setLikePending(false);
     })();
@@ -606,6 +613,7 @@ export function PostCard({
         // contain, and both lists are lazy — without this the row only appears
         // after a cold restart. Signalled on undo too, so the row disappears.
         signalFeedNeedsRefresh();
+        capturePostHogEvent(AnalyticsEvent.postRepostToggled, { reposted: nextReposted });
       }
       setRepostPending(false);
     })();

@@ -18,6 +18,7 @@ import { ChangePasswordScreen } from '@/features/auth/screens/change-password-sc
 import { clearCardDetailCache } from '@/features/cards/card-detail-prefetch';
 import { CardSimilarSection } from '@/features/cards/components/card-similar-section';
 import { CardDetailScreen } from '@/features/cards/screens/card-detail-screen';
+import { PriceScrubChart } from '@/features/cards/components/price-scrub-chart';
 import { ScanCandidateReviewScreen } from '@/features/cards/screens/scan-candidate-review-screen';
 import { CatalogSearchFilterSheet, type SearchFilters } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { CatalogSearchScreen } from '@/features/catalog/screens/catalog-search-screen';
@@ -169,6 +170,8 @@ const devScreens: Record<string, () => ReactElement> = {
   'market-analytics-search-name': () => <DevMarketAnalytics query="surging" />,
   'market-analytics-search': () => <DevMarketAnalytics query="top 20 charizard gainers 90 days" />,
   'card-detail-price-position': () => <CardDetailScreen cardId="sm7-1" onBack={() => undefined} />,
+  // PDP price chart with a $20 watch target the series runs through (label placement).
+  'price-chart-target': () => <DevPriceChartTarget />,
   // Ask Ekalight on the mock repository: empty chat (Home), the seeded saved
   // thread, and the Scanner entry with two tray cards as context.
   assistant: () => <AssistantScreen onBack={() => undefined} onOpenCard={() => undefined} source="home" />,
@@ -767,3 +770,42 @@ const styles = StyleSheet.create({
     paddingTop: 59,
   },
 });
+
+const DEV_CHART_DAY = 86_400_000;
+const DEV_CHART_END = Date.UTC(2026, 10, 30);
+const DEV_CHART_START = DEV_CHART_END - 30 * DEV_CHART_DAY;
+// Three shapes against a $20 target: crossing the default (top-right) spot,
+// crossing both right-hand spots, and the owner's Pikachu ex ~$22-26 report.
+const DEV_CHART_SERIES: { title: string; values: number[] }[] = [
+  { title: 'Crosses top-right', values: [26, 25.4, 24.8, 25.1, 24.2, 23.6, 23.9, 22.8, 22.1, 21.4, 20.9, 20.6, 20.7, 20.5] },
+  { title: 'Climbs through the line at the right', values: [17, 17.2, 16.8, 17.1, 16.9, 17.3, 17, 17.2, 17.1, 18, 19.4, 20.8, 22.5, 24] },
+  { title: 'Pikachu ex ~$22-26', values: [24, 25.5, 26, 24.8, 23.4, 22.6, 23.2, 22.4, 22.1, 22.9, 23.6, 22.3, 21.6, 22.2] },
+];
+
+function DevPriceChartTarget() {
+  return (
+    <ScrollView contentContainerStyle={{ gap: spacing.lg, paddingTop: 80, backgroundColor: colors.gray0 }}>
+      {DEV_CHART_SERIES.map(({ title, values }) => (
+        <View key={title}>
+          <Text style={[textStyles.body, { paddingHorizontal: spacing.sm }]}>{title}</Text>
+          <PriceScrubChart
+            areaFill
+            color={colors.purple500}
+            cursor="drop"
+            fillGrid={false}
+            height={210}
+            onScrub={() => undefined}
+            points={values.map((v, index) => ({
+              t: DEV_CHART_START + (index * 30 * DEV_CHART_DAY) / (values.length - 1),
+              v,
+            }))}
+            referenceLine={{ value: 20, label: 'Target $20', color: colors.targetLine }}
+            variant="line"
+            windowEndMs={DEV_CHART_END}
+            windowStartMs={DEV_CHART_START}
+          />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}

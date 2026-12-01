@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Button,
@@ -29,6 +29,7 @@ import { revokePushToken } from '@/features/notifications';
 import { AlertSettingsSection } from '@/features/notifications/components/alert-settings-section';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const ADMIN_EMAIL = 'stmchan8953@gmail.com';
 
@@ -94,7 +95,7 @@ export function AccountScreen() {
   // The strings are written in capitals rather than transformed, so iOS
   // measures what it draws.
   const sectionTitle = [theme.typography.titleSmall, { color: theme.colors.textPrimary }];
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const auth = useAuth();
   const user = auth.currentUser;
   const { isGuest, openLogin } = useGuestGate();
@@ -321,8 +322,8 @@ export function AccountScreen() {
           {
             // Clear the Android system nav bar (3-button ~48dp) / iOS home
             // indicator so Sign out / Delete aren't covered. SafeAreaView omits
-            // the bottom edge here, so add the real inset to the scroll content.
-            paddingBottom: 36 + insets.bottom,
+            // the bottom edge here, so the shared padding adds the real inset.
+            paddingBottom: bottomPadding,
             paddingHorizontal: theme.layout.pageGutter,
             paddingTop: theme.layout.pageTopInset,
           },

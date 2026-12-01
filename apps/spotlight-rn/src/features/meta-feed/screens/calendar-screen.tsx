@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { CalendarEvent } from '@spotlight/api-client';
 import {
@@ -19,6 +19,7 @@ import { trackComingUpEventOpened } from '@/features/meta-feed/meta-analytics';
 import { calendarDateParts, calendarKindLabel } from '@/features/meta-feed/screens/components/meta-format';
 import { MetaPageHeader } from '@/features/meta-feed/screens/components/meta-page-chrome';
 import { useCalendarPageData } from '@/features/meta-feed/screens/components/meta-page-data';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** How many upcoming dates the page asks for. */
 export const CALENDAR_PAGE_LIMIT = 50;
@@ -52,7 +53,7 @@ export type CalendarScreenProps = {
  */
 export function CalendarScreen({ onBack, onOpenEvent }: CalendarScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const [refreshing, setRefreshing] = useState(false);
   const { data: feed, loading, refresh, status } = useCalendarPageData({ limit: CALENDAR_PAGE_LIMIT });
   const months = useMemo(() => groupCalendarByMonth(feed?.items ?? []), [feed]);
@@ -152,7 +153,7 @@ export function CalendarScreen({ onBack, onOpenEvent }: CalendarScreenProps) {
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safeArea, { backgroundColor: theme.colors.gray0 }]}>
       <MetaPageHeader onBack={onBack} subtitle="Dates that move prices" testID="calendar-header" title="Coming up" />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg }}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
         refreshControl={<RefreshControl onRefresh={handleRefresh} refreshing={refreshing} />}
         testID="calendar-scroll"
       >

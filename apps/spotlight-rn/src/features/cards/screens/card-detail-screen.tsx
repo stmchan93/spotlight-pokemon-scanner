@@ -2871,7 +2871,9 @@ export function CardDetailScreen({
         ref={scrollRef}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: headerHeight, paddingBottom: footerHeight + keyboardInset },
+          // The sticky footer is the bottom of the visible area here (it owns
+          // the home-indicator inset), so the last section rests 16 above it.
+          { paddingTop: headerHeight, paddingBottom: footerHeight + theme.layout.pageBottomPadding + keyboardInset },
         ]}
         keyboardShouldPersistTaps="handled"
         onScroll={scrollHandler}

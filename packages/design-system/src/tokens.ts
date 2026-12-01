@@ -283,6 +283,10 @@ export const cardGrid = {
 export const layout = {
   pageGutter: 16,
   pageTopInset: 16,
+  // Gap between a scrolled-to-the-end page's last content and the bottom of
+  // the visible area (the tab bar's top on tab pages, the home indicator /
+  // safe area elsewhere). Apply via `usePageBottomPadding` in the app.
+  pageBottomPadding: 16,
   sectionGap: 16,
   sectionGapLarge: 32,
   titleBodyGap: 14,

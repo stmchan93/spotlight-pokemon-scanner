@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { VendorBoughtEntry, VendorBoughtLog } from '@spotlight/api-client';
 import { StateCard, SurfaceCard, Text, colors, radii, useSpotlightTheme } from '@spotlight/design-system';
@@ -10,6 +10,7 @@ import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useAppServices } from '@/providers/app-providers';
 
 import { formatSignedUsd, formatUsd } from '../vendor-pricing';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const CONDITION_SHORT: Record<string, string> = {
   near_mint: 'NM',
@@ -39,7 +40,7 @@ type LoadState = { status: 'loading' } | { status: 'failed' } | { status: 'ready
 
 export function VendorBoughtScreen({ onBack }: { onBack?: () => void }) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { dataVersion, spotlightRepository } = useAppServices();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
 
@@ -150,7 +151,7 @@ export function VendorBoughtScreen({ onBack }: { onBack?: () => void }) {
         )}
         ListHeaderComponent={header}
         contentContainerStyle={{
-          paddingBottom: theme.spacing.xxxl + insets.bottom,
+          paddingBottom: bottomPadding,
           paddingHorizontal: theme.layout.pageGutter,
           paddingTop: theme.layout.pageTopInset,
         }}

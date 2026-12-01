@@ -47,7 +47,7 @@ Defined in `src/tokens.ts`:
   - `radii.xs` (4) — Figma radius-4, the set page tile's QTY stepper bar
 - `cardGrid` — the card-view grid (gray-50 page, white tiles, 4pt gap/radius, 136pt `artHeight` art slot); `cardGrid.ownedBadge*` size and colour the set page's owned marker (a ✓ for one copy, "×N" for more, top-right of the art); unowned cards are full colour
 - `textStyles.captionTinyMedium` — raw Medium 10 (set page stepper "QTY: 1"), flagged non-library like `captionTiny`
-- `layout` — includes `rowThumbnailWidth`/`rowThumbnailHeight` (58x80, the `CardListRow` raw art slot; radius `inventoryArtRadiusRaw`) and `swipeActionWidth` (88, the action behind a swipe-left row); `tabBarRowHeight` / `tabBarMinBottomPadding` / `tabBarIconSlotHeight` (54 / 25 / 28) plus `tabBarLightTopPadding` / `tabBarScanTopPadding` (16 / 8), `tabBarSidePadding` (25), `tabBarCellOverlap` (8) and `tabBarGlassOutset` (4) — the JS tab bar (Figma 6711:2913 light, 6813:14890 Scan); `colors.tabBarSelection` (#EDEDED) is its light selection pill and `shadows.tabBarCapsule` (0/8, blur 40 @ 12%) its glass lift
+- `layout` — includes `pageBottomPadding` (16, the gap below every scrollable page's last content at full scroll — apply it with the app's `usePageBottomPadding()`, which adds the tab-bar / safe-area inset); `rowThumbnailWidth`/`rowThumbnailHeight` (58x80, the `CardListRow` raw art slot; radius `inventoryArtRadiusRaw`) and `swipeActionWidth` (88, the action behind a swipe-left row); `tabBarRowHeight` / `tabBarMinBottomPadding` / `tabBarIconSlotHeight` (54 / 25 / 28) plus `tabBarLightTopPadding` / `tabBarScanTopPadding` (16 / 8), `tabBarSidePadding` (25), `tabBarCellOverlap` (8) and `tabBarGlassOutset` (4) — the JS tab bar (Figma 6711:2913 light, 6813:14890 Scan); `colors.tabBarSelection` (#EDEDED) is its light selection pill and `shadows.tabBarCapsule` (0/8, blur 40 @ 12%) its glass lift
 - `shadows`
 - `textStyles`
 - `borderWidths` — `rule` (0.5pt hairline); `ruleSnapped` is the same line snapped to whole physical pixels, for stacked list dividers (a raw 0.5pt line renders 1px or 2px depending on its y-offset, so lists zebra)
@@ -177,6 +177,7 @@ Current API concepts:
   - `brand`
   - `ghost`
   - `outlined` (white fill, `gray300` hairline border)
+  - `hairline` (no fill, `gray200` border — Search's filter square beside the field, Figma 6876:2868)
   - `filled` (borderless `gray100` — the Collection / Insights / Wishlist toolbar buttons, Figma 5722:21021)
   - `dark` (solid `gray900`; caller draws a white glyph — Search's filter button with filters on, Figma 6813:15715)
 - `shape`: `circle` (default) or `rounded` (rounded square at `radii.sm`)
@@ -1178,6 +1179,18 @@ File: `src/components/count-badge.tsx`
 A 16pt purple500 count (`typography.countBadge`, SemiBold 10, white) pinned to a
 control's corner — Search's filter button shows how many filters are on (Figma
 6813:15745). Renders nothing at 0; the caller positions it.
+
+### AppliedFilterChips
+
+File: `src/components/applied-filter-chips.tsx`
+
+The removable applied-filter row under a search + filter row (Figma 6813:15734;
+chips 6813:15735 / 6813:15738 / 6935:1887). One white pill per filter: `gray200`
+1pt border, pill radius, 10/6 padding, `typography.overline` `gray900` label and
+a 16pt `gray400` `Xmark` 8 to its right; chips 8 apart in a horizontal scroller.
+Tapping a chip calls `onRemove(chip.id)`. Renders nothing when `chips` is empty.
+`inset` pads the scroll content (pass `layout.pageGutter` when the row bleeds
+edge to edge). Used by Search results and the Watchlist.
 
 ### SegmentedControl
 

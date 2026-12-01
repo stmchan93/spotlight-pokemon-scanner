@@ -141,6 +141,11 @@ describe('EventsScreen', () => {
       .getAllByTestId(/^events-filter-[a-z]+$/)
       .map((node) => node.props.testID);
     expect(chips).toEqual(['events-filter-location', 'events-filter-date', 'events-filter-saved', 'events-filter-past']);
+    // 12 above and below the chip row.
+    const rowStyle = StyleSheet.flatten(screen.getByTestId('events-filters').props.contentContainerStyle);
+    expect(rowStyle.paddingVertical).toBe(12);
+    expect(rowStyle.paddingTop).toBeUndefined();
+    expect(rowStyle.paddingBottom).toBeUndefined();
     expect(screen.queryByTestId('events-tabs')).toBeNull();
     expect(screen.queryByTestId('events-tickets-empty')).toBeNull();
   });

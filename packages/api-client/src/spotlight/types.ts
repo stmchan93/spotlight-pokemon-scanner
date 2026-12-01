@@ -1298,6 +1298,8 @@ export type CatalogSearchResult = {
 export type CatalogSearchSort = 'relevance' | 'price_asc' | 'price_desc' | 'trending' | 'newest';
 /** Which lane of prices a search matches: any, raw only, or slabs only. */
 export type CatalogConditionMode = 'all' | 'ungraded' | 'graded';
+/** Card language filter: `en` = English printings, `ja` = Japanese. Absent = every language. */
+export type CatalogSearchLanguage = 'en' | 'ja';
 /** Raw condition codes, the order the filter sheet lists them. */
 export const CATALOG_RAW_CONDITIONS = ['NM', 'LP', 'MP', 'HP', 'DMG'] as const;
 export type CatalogRawCondition = (typeof CATALOG_RAW_CONDITIONS)[number];

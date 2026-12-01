@@ -19,7 +19,7 @@ import { matchesEventToggles, useEventToggles } from '@/features/events/event-to
 import { useEventFilters } from '@/features/events/hooks/use-event-filters';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { useSavedEvents } from '@/features/events/saved-events-store';
-import { tabBarBottomFadeHeight } from '@/lib/tab-bar-insets';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 import {
   AnimatedScrollView,
   PageSwipeGuard,
@@ -41,6 +41,7 @@ type EventsPageProps = {
  */
 export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPageProps) {
   const theme = useSpotlightTheme();
+  const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const router = useRouter();
   const { events, failed, refresh } = useSpotlightEvents();
   const { savedIds } = useSavedEvents();
@@ -115,7 +116,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={[
         page.contentContainerStyle,
-        { backgroundColor: theme.colors.gray0, paddingBottom: tabBarBottomFadeHeight },
+        { backgroundColor: theme.colors.gray0, paddingBottom: bottomPadding },
       ]}
       keyboardShouldPersistTaps="handled"
       onScroll={page.onScroll}
@@ -137,7 +138,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
       {/* Guarded so dragging the chips scrolls the row, not the pagers. */}
       <PageSwipeGuard>
         <EventFilterChips
-          contentContainerStyle={[styles.chips, { paddingHorizontal: layout.pageGutter }]}
+          contentContainerStyle={styles.padded}
           filters={filters}
           testID={testID}
           toggles={toggles}
@@ -178,9 +179,6 @@ export function EventsScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  chips: {
-    paddingVertical: spacing.md,
   },
   listArea: {
     flexGrow: 1,

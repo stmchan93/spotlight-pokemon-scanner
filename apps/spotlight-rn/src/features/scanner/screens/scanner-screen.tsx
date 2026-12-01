@@ -1361,9 +1361,7 @@ export function ScannerScreen({
       // that covers every deal the presets do not, so it earns the spot next
       // to the one everyone starts from.
       { key: 'custom', label: 'CUSTOM…' },
-      // The vendor's saved rates (Account → Vendor pricing).
-      { key: 'vendor-buy', label: 'MY BUY PRICE' },
-      { key: 'vendor-sell', label: 'MY SELL PRICE' },
+      // MY BUY / MY SELL PRICE (vendor rates) are off the menu (owner, 2026-12-01): unclear here.
       ...[10, 15, 20, 25, 30, 35].map((percent) => ({
         key: String(percent),
         label: `${100 - percent}% OF MARKET`,

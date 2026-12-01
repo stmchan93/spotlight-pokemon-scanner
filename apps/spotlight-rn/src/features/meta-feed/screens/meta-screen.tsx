@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   DEFAULT_CARD_GAME,
@@ -32,6 +32,7 @@ import {
 } from '@/features/meta-feed/screens/components/meta-format';
 import { MetaPageHeader, useSignedColor } from '@/features/meta-feed/screens/components/meta-page-chrome';
 import { useMetaPageData, type MetaPageStatus } from '@/features/meta-feed/screens/components/meta-page-data';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** The Meta page always reads the past week across raw and graded (no toggles). */
 export const META_WINDOW_DAYS = 7;
@@ -67,7 +68,7 @@ export function MetaScreen({
   onOpenGroup,
 }: MetaScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const [game, setGame] = useState<CardGame>(initialGame);
   const lane = META_LANE;
   const windowDays = META_WINDOW_DAYS;
@@ -111,7 +112,7 @@ export function MetaScreen({
         title="Meta"
       />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg }}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
         refreshControl={<RefreshControl onRefresh={handleRefresh} refreshing={refreshing} />}
         testID="meta-scroll"
       >

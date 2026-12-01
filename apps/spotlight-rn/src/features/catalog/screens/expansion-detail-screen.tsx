@@ -48,6 +48,7 @@ import { formatCurrency } from '@/features/portfolio/components/portfolio-format
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { useForegroundRefetch } from '@/lib/use-foreground-refetch';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type ExpansionDetailScreenProps = {
   expansionId: string;
@@ -145,6 +146,7 @@ export function ExpansionDetailScreen({
 }: ExpansionDetailScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const {
     activeCollectionID,
     dataVersion,
@@ -631,7 +633,7 @@ export function ExpansionDetailScreen({
     <View style={[styles.screen, { backgroundColor: cardGrid.background }]}>
       <FlatList
         ListHeaderComponent={header}
-        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.lg }]}
+        contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
         data={items}
         keyExtractor={(item) => item.key}
         keyboardShouldPersistTaps="handled"

@@ -3,7 +3,15 @@ import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-nat
 
 import { useSpotlightTheme } from '../theme';
 
-export type IconButtonVariant = 'elevated' | 'brand' | 'ghost' | 'outlined' | 'filled' | 'subtle' | 'dark';
+export type IconButtonVariant =
+  | 'elevated'
+  | 'brand'
+  | 'ghost'
+  | 'outlined'
+  | 'hairline'
+  | 'filled'
+  | 'subtle'
+  | 'dark';
 export type IconButtonShape = 'circle' | 'rounded';
 
 type IconButtonProps = {
@@ -80,6 +88,12 @@ export function IconButton({
               backgroundColor: theme.colors.gray0,
               borderColor: theme.colors.gray300,
             }
+        : variant === 'hairline'
+          ? {
+              // No fill, gray-200 hairline: Search's filter square (Figma 6876:2868).
+              backgroundColor: 'transparent',
+              borderColor: theme.colors.gray200,
+            }
           : {
               backgroundColor: theme.colors.canvasElevated,
               borderColor: theme.colors.outlineSubtle,
@@ -101,6 +115,8 @@ export function IconButton({
           height: size,
           width: size,
           borderRadius,
+          // Smooth corners on the rounded square; a circle stays a true circle.
+          ...(shape === 'rounded' ? { borderCurve: 'continuous' as const } : null),
           backgroundColor: colors.backgroundColor,
           borderColor: colors.borderColor,
           opacity: disabled ? 0.45 : pressed ? 0.84 : 1,

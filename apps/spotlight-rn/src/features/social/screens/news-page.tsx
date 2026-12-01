@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { ActivityIndicator, RefreshControl, StyleSheet, View, type FlatList } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { NewsItem } from '@spotlight/api-client';
 import { StateCard, spacing, useSpotlightTheme } from '@spotlight/design-system';
@@ -13,6 +12,7 @@ import {
 import { NewsArticleRow } from '@/features/social/components/news-article-row';
 import { useNewsReactions } from '@/features/social/use-news-reactions';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Articles per read; the API caps a page at 50. Same page size FOR YOU reads. */
 const NEWS_PAGE_SIZE = 20;
@@ -32,7 +32,11 @@ type NewsPageProps = {
  */
 export function NewsPage({ page, scrollRef, testID = 'news' }: NewsPageProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  // Rows close with their own 4pt band, which counts toward the 16.
+  const listBottomPadding = usePageBottomPadding({
+    automaticInset: true,
+    trailingSpace: theme.borderWidths.sectionBand,
+  });
   const { spotlightRepository } = useAppServices();
 
   const [items, setItems] = useState<NewsItem[]>([]);
@@ -160,7 +164,7 @@ export function NewsPage({ page, scrollRef, testID = 'news' }: NewsPageProps) {
       }
       contentContainerStyle={[
         page.contentContainerStyle,
-        { paddingBottom: insets.bottom + theme.spacing.xl },
+        { paddingBottom: listBottomPadding },
       ]}
       contentInsetAdjustmentBehavior="automatic"
       data={items}

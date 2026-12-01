@@ -11,6 +11,7 @@ import {
   type CatalogRawCondition,
   type CatalogSearchGrade,
   type CatalogSearchGrader,
+  type CatalogSearchLanguage,
 } from '@spotlight/api-client';
 import {
   Button,
@@ -30,6 +31,7 @@ import {
   DEFAULT_SEARCH_FILTERS,
   GRADERS,
   GRADES,
+  LANGUAGE_LABELS,
   RAW_CONDITIONS,
   SORT_OPTIONS,
   gradeLabel,
@@ -45,6 +47,14 @@ const CONDITION_MODES: readonly { label: string; value: CatalogConditionMode }[]
   { label: 'ALL', value: 'all' },
   { label: 'UNGRADED', value: 'ungraded' },
   { label: 'GRADED', value: 'graded' },
+];
+
+type LanguageMode = 'all' | CatalogSearchLanguage;
+
+const LANGUAGE_MODES: readonly { label: string; value: LanguageMode }[] = [
+  { label: 'ALL', value: 'all' },
+  { label: LANGUAGE_LABELS.en, value: 'en' },
+  { label: LANGUAGE_LABELS.ja, value: 'ja' },
 ];
 
 const CHECKBOX_SIZE = 20;
@@ -85,7 +95,7 @@ function toggle<T>(list: readonly T[], value: T): T[] {
 
 /**
  * Search's filter sheet (Figma 6813:15189): CANCEL · FILTER · RESET, then SORT
- * BY, CATEGORY (games, then the rarity row), CONDITION and PRICE, committed
+ * BY, CATEGORY (games, then the rarity row), LANGUAGE, CONDITION and PRICE, committed
  * by CONFIRM. Everything edits a draft: CANCEL and the backdrop discard it,
  * RESET clears it, CONFIRM applies it.
  */
@@ -258,6 +268,17 @@ export function CatalogSearchFilterSheet({
               )}
             </View>
           </>,
+        )}
+        {group(
+          'LANGUAGE',
+          <SegmentedControl
+            items={LANGUAGE_MODES}
+            onChange={(mode) => update({ language: mode === 'all' ? null : mode })}
+            size="sm"
+            testID={`${testID}-language`}
+            tone="muted"
+            value={draft.language ?? 'all'}
+          />,
         )}
         {group(
           'CONDITION',

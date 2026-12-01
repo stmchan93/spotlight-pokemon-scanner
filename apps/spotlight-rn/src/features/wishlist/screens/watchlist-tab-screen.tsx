@@ -11,6 +11,8 @@ import {
 } from '@/components/page-tab-pager';
 import { useTabLanding, useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useTabsPage } from '@/contexts/tabs-page-context';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 import {
   useAssistantPageContext,
   type AssistantPageExtra,
@@ -49,10 +51,16 @@ export function WatchlistTabScreen({
   const insets = useSafeAreaInsets();
   const { activePage } = useTabsPage();
   const [activeTab, setActiveTab] = useState<WatchlistPageTab>('watchlist');
+  // Read by selectTab so its identity stays stable (the route effect depends on it).
+  const activeTabRef = useRef<WatchlistPageTab>('watchlist');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<WatchlistPageTab>>(() => new Set(['watchlist']));
   const [isWatchlistEditing, setIsWatchlistEditing] = useState(false);
 
   const selectTab = useCallback((next: WatchlistPageTab) => {
+    if (next !== activeTabRef.current) {
+      capturePostHogEvent(AnalyticsEvent.watchlistPageTabSelected, { tab: next });
+    }
+    activeTabRef.current = next;
     setActiveTab(next);
     setVisitedTabs((current) => (current.has(next) ? current : new Set(current).add(next)));
   }, []);

@@ -120,6 +120,46 @@
       "shareUrl": "https://spotlightcardshow.com/seattle-card-show",
       "featured": true,
       "accentColor": "#7519FF"
+    },
+    {
+      "id": "austin-2027-01",
+      "title": "Spotlight at the Fairmont Austin",
+      "shortTitle": "Spotlight Austin",
+      "venue": "Fairmont Austin, Manchester Ballroom",
+      "city": "Austin, TX",
+      "address": "101 Red River St, Austin, TX 78701",
+      "latitude": 30.2618,
+      "longitude": -97.7388,
+      "startDate": "2027-01-30",
+      "endDate": "2027-01-31",
+      "timezone": "America/Chicago",
+      "openTime": "11:00",
+      "closeTime": "17:00",
+      "tableCount": 275,
+      "categories": [
+        "Pokemon",
+        "Sports",
+        "One Piece",
+        "Yu-Gi-Oh",
+        "Magic The Gathering",
+        "Lorcana"
+      ],
+      "about": null,
+      "pricing": {
+        "general": "$10 general",
+        "doorPrice": "$15 at the door",
+        "notes": [
+          "VIP (early entry at 10AM) - $20 for 1-day",
+          "Kids 13 & under - free w/ adult",
+          "Military - 50% off w/ military ID"
+        ],
+        "disclaimer": "All ticket sales are final. No refunds or exchanges unless the event is canceled or rescheduled."
+      },
+      "flyer": "austin-2027-01.jpg",
+      "ticketUrl": null,
+      "shareUrl": "https://spotlightcardshow.com/austin-card-show",
+      "featured": true,
+      "accentColor": "#E9622A"
     }
   ]
 }

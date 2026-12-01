@@ -356,6 +356,8 @@ export function CardPriceChartSection({
             // whatever the trend direction (the delta line carries green/red).
             areaFill
             color={theme.colors.purple500}
+            // Dotted purple drop line from the scrub dot to the baseline.
+            cursor="drop"
             fillGrid={false}
             height={PRICE_CHART_HEIGHT}
             onScrub={setScrubIndex}

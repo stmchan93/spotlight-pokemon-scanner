@@ -10,7 +10,6 @@ import {
 } from 'react';
 import { RefreshControl, StyleSheet, View, type FlatList } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { StateCard, useSpotlightTheme } from '@spotlight/design-system';
 
@@ -32,6 +31,7 @@ import {
 import { usePostDeletion } from '@/features/social/use-post-deletion';
 import { resolveRepositoryBaseUrl } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type Status = 'loading' | 'ready' | 'error';
 
@@ -49,7 +49,11 @@ type YourPostsPageProps = {
  */
 export function YourPostsPage({ page, scrollRef, testID = 'your-posts' }: YourPostsPageProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  // Post cards close with their own 4pt band, which counts toward the 16.
+  const listBottomPadding = usePageBottomPadding({
+    automaticInset: true,
+    trailingSpace: theme.borderWidths.sectionBand,
+  });
   const router = useRouter();
   const { accessToken, currentUser } = useAuth();
   const apiBaseUrl = resolveRepositoryBaseUrl();
@@ -179,7 +183,7 @@ export function YourPostsPage({ page, scrollRef, testID = 'your-posts' }: YourPo
         ListEmptyComponent={empty}
         contentContainerStyle={[
           page.contentContainerStyle,
-          { paddingBottom: insets.bottom + theme.spacing.xl },
+          { paddingBottom: listBottomPadding },
         ]}
         contentInsetAdjustmentBehavior="automatic"
         data={items}

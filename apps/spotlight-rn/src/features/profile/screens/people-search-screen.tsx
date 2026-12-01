@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View, type TextInput } from 'react-native';
 import { useNavigation, useRouter } from 'expo-router';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CheckCircle } from 'iconoir-react-native';
 
@@ -17,6 +17,7 @@ import {
   getProfileDisplayName,
   getProfileInitials,
 } from '@/features/profile/screens/public-profile-screen';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 // Longer than any native push (~350ms iOS / Android) on a slow device.
 const AUTOFOCUS_FALLBACK_MS = 1000;
@@ -31,7 +32,7 @@ const AUTOFOCUS_FALLBACK_MS = 1000;
  */
 export function PeopleSearchScreen({ testID = 'people-search' }: { testID?: string }) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const auth = useAuth();
   const viewerId = auth.currentUser?.id ?? null;
@@ -184,7 +185,7 @@ export function PeopleSearchScreen({ testID = 'people-search' }: { testID?: stri
       </View>
       <FlatList
         contentContainerStyle={{
-          paddingBottom: insets.bottom + 24,
+          paddingBottom: bottomPadding,
           paddingHorizontal: theme.layout.pageGutter,
         }}
         data={isSearching ? results : suggestions}

@@ -12,13 +12,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, ClipPath, Defs, G, Line, LinearGradient, Path, Pattern, Rect, Stop } from 'react-native-svg';
 
-import { Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import { Text, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 
 import {
   MORPH_SAMPLES,
   salesGapThresholdMs,
+  CHART_PAD_BOTTOM,
   areaFillPath,
   baselineSide,
   morphFillPath,
@@ -27,6 +28,7 @@ import {
   polylinePath,
   priceYDomain,
   projectPoints,
+  referenceLabelPlacement,
   referenceLineY,
   resampleSeries,
   samePoints,
@@ -58,6 +60,11 @@ export type PriceScrubChartProps = {
    * small label at its right end. The y-range widens to keep it on screen.
    */
   referenceLine?: { value: number; label: string; color: string } | null;
+  /**
+   * Scrub indicator: 'full' = grey hairline the full height; 'drop' = dotted
+   * line in the series color from the scrub dot down to the plot baseline only.
+   */
+  cursor?: 'full' | 'drop';
   testID?: string;
 };
 
@@ -72,6 +79,12 @@ const FADE_MS = 350;
 const LONG_PRESS_MS = 250;
 const FILL_GRID_CELL = 14;
 const REFERENCE_DASH = [4, 4];
+// Label sits this far off the dashed line, and the series must stay this far
+// from the label's box (covers the stroke's half-width).
+const REFERENCE_LABEL_GAP = 3;
+const REFERENCE_LABEL_CLEARANCE = 2;
+const REFERENCE_LABEL_INSET = spacing.xxs;
+const CURSOR_DOT_DASH = [1, 4];
 // A horizontal drag past this scrubs at once; a vertical one past the fail
 // offset is left to the parent ScrollView.
 const DRAG_ACTIVE_OFFSET_X = 6;
@@ -92,6 +105,7 @@ function PriceScrubChartImpl({
   areaFill = false,
   fillGrid = true,
   referenceLine = null,
+  cursor = 'full',
   testID = 'price-scrub-chart',
 }: PriceScrubChartProps) {
   const theme = useSpotlightTheme();
@@ -99,6 +113,7 @@ function PriceScrubChartImpl({
   const [width, setWidth] = useState(0);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [morph, setMorph] = useState<Morph | null>(null);
+  const [labelSize, setLabelSize] = useState<{ width: number; height: number } | null>(null);
   const clipId = `psc${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const isEmpty = points.length < 2;
 
@@ -117,6 +132,21 @@ function PriceScrubChartImpl({
   );
   const referenceY = referenceValue != null ? referenceLineY(referenceValue, domain, height) : null;
   const xs = useMemo(() => coords.map((c) => c.x), [coords]);
+  // Keeps the target label off the series: above the dashed line (right end, then left), else below it.
+  const labelPlacement = useMemo(
+    () => (referenceY != null && labelSize && width > 0
+      ? referenceLabelPlacement(
+        coords,
+        referenceY,
+        labelSize,
+        { width, height },
+        REFERENCE_LABEL_INSET,
+        REFERENCE_LABEL_GAP,
+        REFERENCE_LABEL_CLEARANCE,
+      )
+      : null),
+    [coords, height, labelSize, referenceY, width],
+  );
 
   const paths = useMemo(() => {
     if (coords.length < 2) {
@@ -374,7 +404,20 @@ function PriceScrubChartImpl({
                   y2={referenceY}
                 />
               ) : null}
-              {active ? (
+              {active && cursor === 'drop' ? (
+                <Line
+                  stroke={color}
+                  strokeDasharray={CURSOR_DOT_DASH}
+                  strokeLinecap="round"
+                  strokeWidth={1.5}
+                  testID={`${testID}-cursor`}
+                  x1={active.x}
+                  x2={active.x}
+                  y1={active.y}
+                  // Stops at the plot's baseline, never below the x-axis.
+                  y2={Math.max(active.y, height - CHART_PAD_BOTTOM)}
+                />
+              ) : active ? (
                 <Line
                   stroke={theme.colors.gray300}
                   strokeWidth={1}
@@ -401,13 +444,22 @@ function PriceScrubChartImpl({
         </GestureDetector>
       ) : null}
       {width > 0 && coords.length >= 2 && referenceLine && referenceY != null ? (
-        // Sits just above the line at its right end; touches pass through to the scrub.
+        // Positioned off the series (see labelPlacement); touches pass through to the scrub.
         <View
+          onLayout={(event) => {
+            const { width: w, height: h } = event.nativeEvent.layout;
+            setLabelSize((prev) => (prev && prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+          }}
           pointerEvents="none"
           style={[
             styles.referenceLabel,
-            { bottom: height - referenceY + spacing.xxxs },
+            labelPlacement
+              ? { left: labelPlacement.rect.left, top: labelPlacement.rect.top }
+              : { bottom: height - referenceY + REFERENCE_LABEL_GAP, right: REFERENCE_LABEL_INSET },
+            // Every spot crossed: a surface chip so the line passes behind the text.
+            labelPlacement?.crossed ? { backgroundColor: theme.colors.gray0 } : null,
           ]}
+          testID={`${testID}-reference-label-box`}
         >
           <Text
             style={[theme.typography.cardMetaStrong, { color: referenceLine.color }]}
@@ -429,7 +481,9 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   referenceLabel: {
+    borderCurve: 'continuous',
+    borderRadius: radii.xs,
+    paddingHorizontal: spacing.xxxs,
     position: 'absolute',
-    right: spacing.xs,
   },
 });

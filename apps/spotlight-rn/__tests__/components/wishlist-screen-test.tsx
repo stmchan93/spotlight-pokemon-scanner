@@ -318,7 +318,17 @@ describe('WishlistScreen', () => {
     });
     expect(screen.getByTestId('wishlist-row-sir-card')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-row-plain-card')).toBeNull();
+    // The applied filter shows as a removable chip; its × clears back to All.
+    fireEvent.press(screen.getByTestId('wishlist-applied-filters-sir'));
+    await waitFor(() => {
+      expect(screen.getByTestId('wishlist-row-plain-card')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('wishlist-applied-filters')).toBeNull();
 
+    fireEvent.press(screen.getByTestId('wishlist-filter-sir'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('wishlist-row-plain-card')).not.toBeOnTheScreen();
+    });
     // Back to All restores every entry.
     fireEvent.press(screen.getByTestId('wishlist-filter-all'));
     await waitFor(() => {

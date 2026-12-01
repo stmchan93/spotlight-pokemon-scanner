@@ -1,4 +1,4 @@
-import { Bell, Plus, Settings } from 'iconoir-react-native';
+import { Bell, Menu, Plus } from 'iconoir-react-native';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,8 +22,8 @@ import { AssistantChatPill } from '@/features/assistant/components/assistant-cha
  * - `social` (Figma 6769:7389): a "+" bubble top-left (it replaces the Chat
  *   pill on Social), the Ekalight wordmark centred, and the bell bubble, with
  *   its badge, top-right.
- * - `profile` (Home, Figma 6731:9875): the Chat pill top-left and a Settings
- *   gear bubble top-right (Figma draws a "…"; owner: make it the gear).
+ * - `profile` (Home, Figma 6731:9875): the Chat pill top-left and a hamburger
+ *   (menu) bubble top-right that opens Settings.
  *
  * A DISCRIMINATED UNION so the two legal shapes are the only shapes; each unread count
  * travels with the bubble it badges. The badges stay INSIDE this file: they hang
@@ -125,7 +125,7 @@ type HomeHeaderProps = {
    * the real inset. Defaults to the safe-area inset for that case.
    */
   topInset?: number;
-  /** Social's "+" + bell, or Home's Settings gear. See `HomeHeaderTrailing`. */
+  /** Social's "+" + bell, or Home's menu bubble (opens Settings). See `HomeHeaderTrailing`. */
   trailing: HomeHeaderTrailing;
   testID?: string;
 };
@@ -182,7 +182,7 @@ export const HOME_HEADER_ROW_HEIGHT = BAR_PADDING_TOP + CONTROL_ROW_HEIGHT;
 export const HEADER_BACKDROP_FADE_DISTANCE = 56;
 /**
  * The shared top bar: "+" top-left, wordmark centred, bell top-right on Social
- * (Figma 6769:7389), and Chat pill + Settings gear on Home; see
+ * (Figma 6769:7389), and Chat pill + menu bubble (opens Settings) on Home; see
  * `HomeHeaderTrailing`.
  *
  * THE ONE TOP BAR. Home (the feed) and Collection both draw this. The feed
@@ -373,7 +373,7 @@ export function HomeHeader({
             surface="onLight"
             testID={`${testID}-settings`}
           >
-            <Settings
+            <Menu
               color={glyphColor}
               height={BUTTON_ICON_SIZE}
               strokeWidth={glassNavBubbleGlyphStrokeWidth}

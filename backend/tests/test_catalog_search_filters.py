@@ -417,6 +417,71 @@ class LiveFacetFilterTests(FilterBehaviorMixin, _FixtureCase):
         self.assertEqual(payload, {"results": [], "hasMore": False, "priceIndexPending": True})
 
 
+class LanguageFilterTests(_FixtureCase):
+    """`language=en|ja`: Beta and Gamma are Japanese printings, the rest English."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.connection.execute("UPDATE cards SET language = 'Japanese' WHERE id IN ('dr-beta', 'dr-gamma')")
+        self.connection.commit()
+
+    def ids(self, payload: dict) -> list[str]:
+        return [card["id"] for card in payload["results"]]
+
+    def test_parsing(self) -> None:
+        self.assertEqual(_filters(language="ja").language, "ja")
+        self.assertEqual(_filters(language="JP").language, "ja")
+        self.assertEqual(_filters(language="English").language, "en")
+        self.assertTrue(_filters(language="en").active)
+        # Unknown or absent = every language, and alone keeps today's path.
+        self.assertIsNone(_filters(language="fr").language)
+        self.assertFalse(_filters(language="fr").active)
+        self.assertIsNone(spi.parse_search_filters({}).language)
+
+    def test_typed_query_live_and_stored(self) -> None:
+        for stored in (False, True):
+            if stored:
+                self.build_index()
+            self.assertEqual(sorted(self.ids(self.search(language="ja"))), ["dr-beta", "dr-gamma"], stored)
+            self.assertEqual(sorted(self.ids(self.search(language="en"))), ["dr-alpha", "dr-delta", "dr-epsilon"], stored)
+            # Combines with the other filters (Beta's only raw price is LP $30).
+            self.assertEqual(self.shown(self.search(language="ja", condition="ungraded", sort="price_desc")),
+                             [("dr-beta", "LIGHTLY PLAYED", 30.0), ("dr-gamma", "NEAR MINT", 5.0)])
+            # Every game (`?game=all`): One Piece's English card stays out of ja.
+            self.assertNotIn("onepiece~OP01-001", self.ids(self.search(game=None, language="ja")))
+            self.assertIn("onepiece~OP01-001", self.ids(self.search(game=None, language="en")))
+
+    def test_empty_query_browse(self) -> None:
+        self.build_index()
+        self.assertEqual(self.ids(self.search("", language="ja", sort="price_desc")), ["dr-beta", "dr-gamma"])
+        typed = self.shown(self.search("dragon", language="en", condition="ungraded", sort="price_asc"))
+        browsed = self.shown(self.search("", language="en", condition="ungraded", sort="price_asc"))
+        self.assertEqual(typed, browsed)
+        self.assertEqual([cid for cid, _, _ in browsed], ["dr-epsilon", "dr-alpha"])
+
+    def test_browse_on_an_index_built_before_the_language_column(self) -> None:
+        self.build_index()
+        table = spi.stored_run(self.service.connection)["table"]
+        self.connection.execute(f"DROP INDEX idx_{table}_browse")
+        self.connection.execute(f"ALTER TABLE {table} DROP COLUMN language")
+        self.connection.commit()
+        self.assertEqual(self.ids(self.search("", language="ja", sort="price_desc")), ["dr-beta", "dr-gamma"])
+
+    def test_sealed_ignores_language(self) -> None:
+        with patch.dict(os.environ, {"RAW_MAIN_PRICE_SOURCE": "tcgcsv"}):
+            self.assertEqual(len(self.ids(self.search(kind="sealed", language="ja"))), 3)
+
+    def test_route_passes_language(self) -> None:
+        handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
+        handler.path = "/api/v1/cards/search?q=dragon&language=ja"
+        handler.service = self.service
+        captured: dict = {}
+        handler._write_json = lambda status, payload: captured.update(status=status, payload=payload)  # type: ignore[method-assign]
+        handler.do_GET()
+        self.assertEqual(captured["status"], HTTPStatus.OK)
+        self.assertEqual(sorted(self.ids(captured["payload"])), ["dr-beta", "dr-gamma"])
+
+
 class RouteTests(_FixtureCase):
     def _get(self, path: str) -> tuple[HTTPStatus, dict]:
         handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)

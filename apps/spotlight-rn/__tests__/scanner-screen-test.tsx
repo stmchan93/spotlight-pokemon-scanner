@@ -1068,7 +1068,7 @@ describe('ScannerScreen', () => {
   // Vendor price tag: each row shows market → the vendor's own price, the
   // TOTAL becomes the offer, BUY/SELL flips both, and BOUGHT records the buy at
   // the offer (default tiers: $50+ at 70%, sell at 100%).
-  it('prices rows at the vendor buy/sell rate and records BOUGHT at the offer', async () => {
+  it('the TOTAL menu has no MY BUY / MY SELL PRICE rows', async () => {
     resetVendorSettingsCache();
     const purchases: any[] = [];
     const spotlightRepository = createTestSpotlightRepository({
@@ -1110,47 +1110,13 @@ describe('ScannerScreen', () => {
     expect(screen.queryByTestId(trayTestId('offer', 0))).toBeNull();
 
     fireEvent.press(screen.getByTestId('scanner-tray-discount-trigger'));
-    fireEvent.press(await screen.findByTestId('discount-menu-vendor-buy'));
-
-    await waitFor(() => {
-      expect(screen.getByTestId(trayTestId('offer', 0)).props.children).toBe('→ OFFER $42.00');
-    });
-    expect(screen.getByTestId('scanner-value-pill-text').props.children).toBe('OFFER: $42.00');
-    expect(screen.getByText('BOUGHT ALL')).toBeTruthy();
-
-    // The toggle flips every row and the total to the sell price.
-    fireEvent.press(screen.getByTestId('scanner-tray-vendor-toggle'));
-    await waitFor(() => {
-      expect(screen.getByTestId(trayTestId('offer', 0)).props.children).toBe('→ SELL $60.00');
-    });
-    expect(screen.getByTestId('scanner-value-pill-text').props.children).toBe('SELL: $60.00');
-    expect(screen.queryByTestId(trayTestId('bought', 0))).toBeNull();
-    expect(screen.getByTestId(trayTestId('add', 0))).toBeTruthy();
-
-    fireEvent.press(screen.getByTestId('scanner-tray-vendor-toggle'));
-    fireEvent.press(await findTrayElement('bought', 0));
-
-    await waitFor(() => {
-      expect(purchases).toHaveLength(1);
-    });
-    expect(purchases[0].batchId).toEqual(expect.any(String));
-    expect(purchases[0].lines).toEqual([expect.objectContaining({
-      cardId: 'sv3pt5-6',
-      condition: 'near_mint',
-      marketUsd: 60,
-      offerUsd: 42,
-      quantity: 1,
-      tier: 'over50',
-      variantName: 'Holofoil',
-    })]);
-    await waitFor(() => {
-      expect(queryTrayRow(0)).not.toBeOnTheScreen();
-    });
+    expect(await screen.findByTestId('discount-menu-custom')).toBeTruthy();
+    expect(screen.queryByTestId('discount-menu-vendor-buy')).toBeNull();
+    expect(screen.queryByTestId('discount-menu-vendor-sell')).toBeNull();
+    expect(screen.queryByText('MY BUY PRICE')).toBeNull();
+    expect(screen.queryByText('MY SELL PRICE')).toBeNull();
   });
 
-  // The tray used to write a holding with NO printing while the row named one,
-  // so a scan could never merge with the same printing added from the card
-  // page — one Maui landed as "Normal", the other blank, two rows for one card.
   it('writes the printing the row shows when a scan is added', async () => {
     const addPayloads: any[] = [];
     const spotlightRepository = createTestSpotlightRepository({

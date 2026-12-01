@@ -169,6 +169,9 @@ export function EditProfileScreen() {
   // column, so an untouched cover must not be part of an ordinary name/bio save.
   const [coverChanged, setCoverChanged] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // Measured height of the pinned CANCEL/SAVE bar (home indicator included):
+  // the scroll content rests 16 above it.
+  const [actionsHeight, setActionsHeight] = useState(0);
 
   /*
     iOS's unsaved-changes rule (Notes, Contacts): with edits pending, leaving
@@ -489,7 +492,7 @@ export function EditProfileScreen() {
         testID="edit-profile-keyboard-avoider"
       >
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={{ paddingBottom: actionsHeight + theme.layout.pageBottomPadding }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -680,9 +683,10 @@ export function EditProfileScreen() {
           does on iOS) and is back the moment the keyboard goes down. Lifting it
           as well would undo the decision recorded above; the reported bug is the
           FIELD being covered, and the field is what the avoider now clears.
-          `scrollContent.paddingBottom` still clears this bar with the keyboard
+          The scroll's bottom padding still clears this bar with the keyboard
           down, which is the state it is visible in. */}
       <View
+        onLayout={(event) => setActionsHeight(event.nativeEvent.layout.height)}
         style={[
           styles.actions,
           {
@@ -867,11 +871,7 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
-  scrollContent: {
-    // Clears the absolutely-pinned action bar (32px buttons + 10 top + ~8 inset)
-    // so the Verify row can still be scrolled clear of it.
-    paddingBottom: 96,
-  },
+
   verifyCard: {
     // Figma 4167:78756 — white card on a 0.5px gray400 hairline, radius 12, even
     // 12 padding, badge left / chevron right.

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import { Alert, ScrollView, StyleSheet, Switch, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { AiSettings } from '@spotlight/api-client';
 import { Button, SurfaceCard, Text, borderWidths, colors, useSpotlightTheme } from '@spotlight/design-system';
@@ -13,6 +13,7 @@ import {
   type ConnectedApp,
 } from '@/features/ai-settings/connected-apps';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** The MCP connector lives at `<API base>/mcp` (Caddy routes it to the MCP process). */
 export function resolveMcpServerUrl(baseUrl: string | null = resolveRepositoryBaseUrl()): string | null {
@@ -46,7 +47,7 @@ export type UseWithAiScreenProps = {
 
 export function UseWithAiScreen({ onBack, mcpUrl = resolveMcpServerUrl() }: UseWithAiScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { spotlightRepository } = useAppServices();
   const sectionTitle = [theme.typography.titleSmall, { color: theme.colors.textPrimary }];
   const bodySecondary = [theme.typography.body, { color: theme.colors.textSecondary }];
@@ -148,7 +149,7 @@ export function UseWithAiScreen({ onBack, mcpUrl = resolveMcpServerUrl() }: UseW
         contentContainerStyle={[
           {
             gap: theme.spacing.md,
-            paddingBottom: theme.spacing.xxxl + insets.bottom,
+            paddingBottom: bottomPadding,
             paddingHorizontal: theme.layout.pageGutter,
             paddingTop: theme.layout.pageTopInset,
           },

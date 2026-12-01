@@ -108,11 +108,7 @@ import { FocusedStatusBar } from '@/components/focused-status-bar';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { EkalightMark } from '@/components/ekalight-mark';
 import { ScanTabIcon } from '@/components/nav-tab-icons';
-import {
-  LAST_CARD_TO_TAB_BAR_GAP,
-  useAutomaticInsetListBottomPadding,
-  useFloatingAffordanceBottom,
-} from '@/lib/tab-bar-insets';
+import { useFloatingAffordanceBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
 import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
 import { usePortfolioViewMode } from '@/features/portfolio/hooks/use-portfolio-view-mode';
 import { usePortfolioSummaryVisibility } from '@/features/portfolio/use-portfolio-summary-visibility';
@@ -620,10 +616,14 @@ export function PortfolioScreen({
   // LIST PADDING: the last card rests 16pt above the tab bar's top edge. The
   // grid's own 4pt closing band counts toward the 16. These lists run
   // `contentInsetAdjustmentBehavior="automatic"`, so UIKit's own bottom inset is
-  // netted out (see `useAutomaticInsetListBottomPadding`).
-  const bottomNavClearance = useAutomaticInsetListBottomPadding(
-    LAST_CARD_TO_TAB_BAR_GAP - (viewMode === 'grid' ? cardGrid.gap : 0),
-  );
+  // netted out (see `usePageBottomPadding`).
+  const bottomNavClearance = usePageBottomPadding({
+    automaticInset: true,
+    trailingSpace: viewMode === 'grid' ? cardGrid.gap : 0,
+  });
+  // Master Set rows close flush, so it takes the plain 16 whatever the
+  // Collection view mode is.
+  const masterSetBottomPadding = usePageBottomPadding({ automaticInset: true });
   const wishlistToastBottom = useFloatingAffordanceBottom(theme.spacing.lg);
 
   const shouldShowInitialError = !model.hasLoadedDashboard
@@ -1634,7 +1634,10 @@ export function PortfolioScreen({
               dashboard={model.dashboard}
               isLoading={(model.isLoadingDashboard && !model.hasLoadedDashboard) || model.isLoadingSelectedRange}
               onActivePointChange={setActiveChartPoint}
-              onRangeChange={model.setSelectedRange}
+              onRangeChange={(range) => {
+                capturePostHogEvent(AnalyticsEvent.collectionChartRangeChanged, { range });
+                model.setSelectedRange(range);
+              }}
               onScrubLockChange={setIsChartScrubbing}
               selectedRange={model.selectedRange}
             />
@@ -1785,7 +1788,7 @@ export function PortfolioScreen({
     if (tab === 'masterset') {
       return (
         <MasterSetPage
-          bottomPadding={bottomNavClearance}
+          bottomPadding={masterSetBottomPadding}
           enabled
           page={page}
           scrollRef={masterSetScrollRef}

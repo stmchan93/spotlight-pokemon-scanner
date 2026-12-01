@@ -8,7 +8,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   CARD_GAMES,
@@ -46,6 +46,7 @@ import { useNewsPageData } from '@/features/meta-feed/screens/components/meta-pa
 import { NewsCardChips, type NewsCardChip } from '@/features/meta-feed/screens/components/news-card-chips';
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 export const NEWS_PAGE_SIZE = 20;
 const LEAD_IMAGE_HEIGHT = 190;
@@ -119,7 +120,7 @@ function openNewsItem(item: NewsItem) {
  */
 export function NewsScreen({ initialGame = null, initialKind = null, onBack, onOpenCard }: NewsScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const footerBottomPadding = usePageBottomPadding({ trailingSpace: spacing.xs });
   const { inventoryEntriesCache, spotlightRepository } = useAppServices();
   const [kind, setKind] = useState<NewsKind | null>(initialKind);
   const [game, setGame] = useState<CardGame | null>(initialGame);
@@ -336,7 +337,8 @@ export function NewsScreen({ initialGame = null, initialKind = null, onBack, onO
           </View>
         }
         ListHeaderComponent={header}
-        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg }}
+        // The always-mounted footer already draws 12 below its note.
+        contentContainerStyle={{ paddingBottom: footerBottomPadding }}
         data={rest}
         keyExtractor={(item) => item.id}
         onEndReached={() => void loadMore()}

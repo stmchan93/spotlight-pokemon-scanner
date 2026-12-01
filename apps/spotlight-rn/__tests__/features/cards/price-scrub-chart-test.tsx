@@ -9,8 +9,11 @@ import {
   areaFillPath,
   morphFillPath,
   morphPath,
+  CHART_PAD_BOTTOM,
   nearestIndexByX,
+  polylineHitsRect,
   priceYDomain,
+  referenceLabelPlacement,
   projectPoints,
   resampleSeries,
   resampleY,
@@ -141,6 +144,33 @@ describe('price-scrub-chart geometry', () => {
     expect(coords[1].y).toBeGreaterThan(top);
   });
 
+  it('detects a polyline crossing a rect', () => {
+    const rect = { left: 10, top: 10, right: 20, bottom: 20 };
+    expect(polylineHitsRect([{ x: 0, y: 15 }, { x: 30, y: 15 }], rect)).toBe(true);
+    expect(polylineHitsRect([{ x: 0, y: 0 }, { x: 30, y: 30 }], rect)).toBe(true);
+    expect(polylineHitsRect([{ x: 0, y: 25 }, { x: 30, y: 25 }], rect)).toBe(false);
+    expect(polylineHitsRect([{ x: 0, y: 0 }, { x: 5, y: 15 }, { x: 8, y: 15 }], rect)).toBe(false);
+  });
+
+  it('moves the target label off the series: above at the right, then the left, then below', () => {
+    const label = { width: 60, height: 14 };
+    const chart = { width: 300, height: 200 };
+    const place = (coords: { x: number; y: number }[]) =>
+      referenceLabelPlacement(coords, 100, label, chart, 8, 3, 2);
+    // Series far below the line: label top-right, above the line.
+    const clear = place([{ x: 0, y: 180 }, { x: 300, y: 180 }]);
+    expect(clear).toMatchObject({ side: 'right', above: true, crossed: false });
+    expect(clear.rect).toEqual({ left: 232, top: 83, right: 292, bottom: 97 });
+    // Series runs along just above the line everywhere: flips below it.
+    expect(place([{ x: 0, y: 90 }, { x: 300, y: 90 }])).toMatchObject({ side: 'right', above: false, crossed: false });
+    // Series climbs through the line at the right end: the left end, above.
+    expect(place([{ x: 0, y: 190 }, { x: 200, y: 190 }, { x: 300, y: 10 }]))
+      .toMatchObject({ side: 'left', above: true, crossed: false });
+    // Everything crossed: top-right with the chip.
+    expect(place([{ x: 0, y: 70 }, { x: 40, y: 130 }, { x: 80, y: 70 }, { x: 240, y: 70 }, { x: 270, y: 130 }, { x: 300, y: 70 }]))
+      .toMatchObject({ side: 'right', above: true, crossed: true });
+  });
+
   it('compares points by content', () => {
     expect(samePoints([{ t: 1, v: 2 }], [{ t: 1, v: 2 }])).toBe(true);
     expect(samePoints([{ t: 1, v: 2 }], [{ t: 1, v: 3 }])).toBe(false);
@@ -188,6 +218,19 @@ describe('PriceScrubChart', () => {
       drag.handlers.onEnd?.({} as never, true);
     });
     expect(screen.queryByTestId('price-scrub-chart-dot')).toBeNull();
+  });
+
+  it("'drop' cursor runs dotted in the series color from the dot to the baseline only", () => {
+    renderChart({ cursor: 'drop', height: 200 });
+    act(() => {
+      getByGestureTestId('price-scrub-chart-drag').handlers.onStart?.({ x: 98 } as never);
+    });
+    const cursor = screen.getByTestId('price-scrub-chart-cursor');
+    const dot = screen.getByTestId('price-scrub-chart-dot');
+    expect(cursor.props.stroke).toEqual(dot.props.fill);
+    expect(cursor.props.y1).toBe(dot.props.cy);
+    expect(cursor.props.y2).toBe(200 - CHART_PAD_BOTTOM);
+    expect(cursor.props.strokeDasharray).toBeTruthy();
   });
 
   it('renders sales data', () => {

@@ -15,7 +15,7 @@ import {
 } from 'iconoir-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Avatar,
@@ -40,6 +40,7 @@ import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 import type { Collection } from '@spotlight/api-client';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type SettingsItem = {
   key: string;
@@ -69,7 +70,7 @@ const EXPORT_SHEET_DISMISS_MS = 400;
  */
 export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const auth = useAuth();
   const { gate, isGuest, openLogin } = useGuestGate();
@@ -258,7 +259,7 @@ export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
     >
       <ScrollView
         contentContainerStyle={{
-          paddingBottom: insets.bottom + spacing.lg,
+          paddingBottom: bottomPadding,
           paddingHorizontal: theme.layout.pageGutter,
         }}
         showsVerticalScrollIndicator={false}

@@ -12,6 +12,7 @@ import {
   type CatalogRawCondition,
   type CatalogSearchGrade,
   type CatalogSearchGrader,
+  type CatalogSearchLanguage,
   type CatalogSearchOptions,
   type CatalogSearchSort,
   type RarityFilterBucket,
@@ -22,7 +23,7 @@ import type { CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-ca
 /**
  * Search's filters (Figma 6813:15189): SORT BY, CATEGORY (games, plus the
  * rarity row), CONDITION (all / ungraded with conditions / graded with
- * graders and grades) and a USD PRICE range.
+ * graders and grades), LANGUAGE (all / English / Japanese) and a USD PRICE range.
  */
 export type SearchFilters = {
   sort: CatalogSearchSort;
@@ -36,6 +37,8 @@ export type SearchFilters = {
   grades: Partial<Record<CatalogSearchGrader, readonly CatalogSearchGrade[]>>;
   priceMin: number | null;
   priceMax: number | null;
+  /** Card language; null = every language. Cards only: sealed search ignores it. */
+  language: CatalogSearchLanguage | null;
 };
 
 export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
@@ -43,6 +46,7 @@ export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
   conditions: [],
   games: [],
   grades: {},
+  language: null,
   priceMax: null,
   priceMin: null,
   rarity: null,
@@ -62,6 +66,11 @@ export const CONDITION_LABELS: Record<CatalogRawCondition, string> = {
   LP: 'LIGHTLY PLAYED',
   MP: 'MODERATELY PLAYED',
   NM: 'NEAR MINT',
+};
+
+export const LANGUAGE_LABELS: Record<CatalogSearchLanguage, string> = {
+  en: 'ENGLISH',
+  ja: 'JAPANESE',
 };
 
 export const RAW_CONDITIONS = CATALOG_RAW_CONDITIONS;
@@ -97,6 +106,8 @@ export function normalizeSearchFilters(filters: SearchFilters): SearchFilters {
     conditions: filters.condition === 'ungraded' ? RAW_CONDITIONS.filter((value) => filters.conditions.includes(value)) : [],
     games: [...filters.games],
     grades,
+    // `?? null`: filters persisted before LANGUAGE existed have no key.
+    language: filters.language ?? null,
     priceMax,
     priceMin,
     rarity: filters.rarity,
@@ -121,6 +132,7 @@ export function hasServerOnlyFilters(filters: SearchFilters): boolean {
     || filters.priceMin != null
     || filters.priceMax != null
     || filters.games.length > 1
+    || filters.language != null
   );
 }
 
@@ -131,7 +143,7 @@ export function hasServerOnlyFilters(filters: SearchFilters): boolean {
 export function searchFiltersToOptions(
   filters: SearchFilters,
   { sealed = false }: { sealed?: boolean } = {},
-): Pick<CatalogSearchOptions, 'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades'> {
+): Pick<CatalogSearchOptions, 'games' | 'sort' | 'priceMin' | 'priceMax' | 'condition' | 'conditions' | 'grades' | 'language'> {
   const normalized = normalizeSearchFilters(filters);
   const options: ReturnType<typeof searchFiltersToOptions> = {};
   if (normalized.games.length > 1) {
@@ -146,7 +158,13 @@ export function searchFiltersToOptions(
   if (normalized.priceMax != null) {
     options.priceMax = normalized.priceMax;
   }
-  if (sealed || normalized.condition === 'all') {
+  if (sealed) {
+    return options;
+  }
+  if (normalized.language != null) {
+    options.language = normalized.language;
+  }
+  if (normalized.condition === 'all') {
     return options;
   }
   options.condition = normalized.condition;
@@ -171,7 +189,7 @@ export function searchFiltersToOptions(
 }
 
 export type AppliedFilterChip = {
-  /** `sort`, `game:<id>`, `rarity`, `condition`, `price`. */
+  /** `sort`, `game:<id>`, `rarity`, `condition`, `language`, `price`. */
   id: string;
   label: string;
   accessibilityLabel: string;
@@ -219,6 +237,10 @@ export function appliedFilterChips(input: SearchFilters): AppliedFilterChip[] {
   if (condition) {
     chips.push({ accessibilityLabel: `Remove ${condition}`, id: 'condition', label: condition });
   }
+  if (filters.language) {
+    const label = LANGUAGE_LABELS[filters.language];
+    chips.push({ accessibilityLabel: `Remove ${label}`, id: 'language', label });
+  }
   if (filters.priceMin != null || filters.priceMax != null) {
     const range = `${filters.priceMin != null ? formatUsd(filters.priceMin) : '$0'} to ${filters.priceMax != null ? formatUsd(filters.priceMax) : 'any'}`;
     chips.push({ accessibilityLabel: `Remove price ${range}`, id: 'price', label: 'PRICE' });
@@ -240,6 +262,9 @@ export function removeAppliedFilter(filters: SearchFilters, chipId: string): Sea
   }
   if (chipId === 'condition') {
     return { ...filters, condition: 'all', conditions: [], grades: {} };
+  }
+  if (chipId === 'language') {
+    return { ...filters, language: null };
   }
   if (chipId === 'price') {
     return { ...filters, priceMax: null, priceMin: null };

@@ -9,7 +9,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { CatalogSearchResult } from '@spotlight/api-client';
-import { SectionHeader, Text, colors, useSpotlightTheme } from '@spotlight/design-system';
+import { SectionHeader, Text, colors, layout, useSpotlightTheme } from '@spotlight/design-system';
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
 import { ChromeBackButton } from '@/components/chrome-back-button';
@@ -249,8 +249,9 @@ const styles = StyleSheet.create({
   scanReviewHeaderSpacer: {
     width: 34,
   },
+  // The SafeAreaView already clears the home indicator.
   scanReviewContent: {
-    paddingBottom: 40,
+    paddingBottom: layout.pageBottomPadding,
   },
   scanReviewSourceImageWrap: {
     alignItems: 'center',

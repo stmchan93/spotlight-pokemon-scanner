@@ -1,6 +1,5 @@
 import { useCallback, useMemo, type ComponentProps } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { InventoryCardEntry } from '@spotlight/api-client';
 import { StateCard, cardGrid, layout, spacing } from '@spotlight/design-system';
@@ -12,6 +11,7 @@ import { usePeopleSearch } from '@/features/profile/hooks/use-people-search';
 import { useProfilesTopHoldings } from '@/features/profile/hooks/use-profiles-top-holdings';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type PeopleSearchResultsProps = {
   query: string;
@@ -28,7 +28,6 @@ type PeopleSearchResultsProps = {
   onOpenHolding: (profile: UserProfile, entry: InventoryCardEntry) => void;
   /** Extra FlatList props (the screen's pull-down-to-dismiss scroll handlers). */
   scrollProps?: Partial<ComponentProps<typeof FlatList<UserProfile>>>;
-  bottomInset?: number;
   testID?: string;
 };
 
@@ -46,10 +45,9 @@ export function PeopleSearchResults({
   onOpenProfile,
   onOpenHolding,
   scrollProps,
-  bottomInset,
   testID = 'search-people',
 }: PeopleSearchResultsProps) {
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const isAll = relation === 'all';
   const people = usePeopleSearch(query, { enabled: enabled && isAll, viewerId });
   const follows = useFollowPeople(relation, query, { enabled, viewerId });
@@ -155,7 +153,7 @@ export function PeopleSearchResults({
     <FlatList
       {...scrollProps}
       // Figma 6813:13917: the first person sits right under the tabs, 4 apart on gray-50.
-      contentContainerStyle={{ paddingBottom: (bottomInset ?? insets.bottom) + spacing.lg }}
+      contentContainerStyle={{ paddingBottom: bottomPadding }}
       data={list}
       ItemSeparatorComponent={Separator}
       keyboardShouldPersistTaps="handled"

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { VendorSettings, VendorTierKey } from '@spotlight/api-client';
 import { Button, SurfaceCard, Text, TextField, colors, useSpotlightTheme } from '@spotlight/design-system';
@@ -8,6 +8,7 @@ import { Button, SurfaceCard, Text, TextField, colors, useSpotlightTheme } from 
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useVendorSettings } from '@/features/vendor/use-vendor-settings';
 import { SELL_PERCENT_MAX, SELL_PERCENT_MIN } from '@/features/vendor/vendor-pricing';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const TIER_ROWS: { key: VendorTierKey; label: string }[] = [
   { key: 'bulk', label: 'Bulk (under $5)' },
@@ -75,7 +76,7 @@ export function vendorSettingsPatchFromDraft(draft: Draft): { patch: Partial<Ven
 
 export function VendorSettingsScreen({ onBack }: { onBack?: () => void }) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { settings, loaded, save } = useVendorSettings();
   const [draft, setDraft] = useState<Draft>(() => draftFrom(settings));
   const [status, setStatus] = useState<{ kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; message: string }>(
@@ -122,7 +123,7 @@ export function VendorSettingsScreen({ onBack }: { onBack?: () => void }) {
       <ScrollView
         contentContainerStyle={{
           gap: theme.spacing.md,
-          paddingBottom: theme.spacing.xxxl + insets.bottom,
+          paddingBottom: bottomPadding,
           paddingHorizontal: theme.layout.pageGutter,
           paddingTop: theme.layout.pageTopInset,
         }}

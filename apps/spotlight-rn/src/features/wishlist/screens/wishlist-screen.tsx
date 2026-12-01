@@ -35,12 +35,14 @@ import {
   type RarityFilterBucket,
 } from '@spotlight/api-client';
 import {
+  AppliedFilterChips,
   IconButton,
   PillButton,
   SearchField,
   StateCard,
   Text,
   colors,
+  spacing,
   textStyles,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -93,7 +95,7 @@ import { getCardImageUrl } from '@/lib/card-images';
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useForegroundRefetch } from '@/lib/use-foreground-refetch';
-import { LAST_CARD_TO_TAB_BAR_GAP, useFloatingAffordanceBottom } from '@/lib/tab-bar-insets';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 import {
   WATCHLIST_TREND_ACCESS,
 } from '@/features/wishlist/watchlist-trend-access';
@@ -256,11 +258,20 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<WishlistFilterKey>('all');
+  // The applied filter as a removable chip (Figma 6813:15734); ALL is no filter.
+  const appliedFilterChips = useMemo(() => {
+    const applied = FILTERS.find((filter) => filter.key === activeFilter && filter.key !== 'all');
+    return applied
+      ? [{ accessibilityLabel: `Remove filter ${applied.label}`, id: applied.key, label: applied.label.toUpperCase() }]
+      : [];
+  }, [activeFilter]);
   // What every row's price pill shows; persisted per owner.
   const [pillMode, setPillMode] = useWatchPillMode();
   // Robinhood tap-to-flip: any pill cycles the mode for all rows.
   const handleCyclePillMode = useCallback(() => {
-    setPillMode(nextWatchPillMode(pillMode));
+    const next = nextWatchPillMode(pillMode);
+    capturePostHogEvent(AnalyticsEvent.watchlistPillModeChanged, { mode: next, via: 'tap' });
+    setPillMode(next);
   }, [pillMode, setPillMode]);
   // Picking "To target" from the menu also drops an explicit A-Z / Price sort,
   // so the list reads closest-to-target first (the default order).
@@ -268,6 +279,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     if (mode === 'toTarget' && isSortFilterKey(activeFilter)) {
       setActiveFilter('all');
     }
+    capturePostHogEvent(AnalyticsEvent.watchlistPillModeChanged, { mode, via: 'menu' });
     setPillMode(mode);
   }, [activeFilter, setPillMode]);
   // Bulk multi-select "edit mode" (mirrors the Collection screen). While active
@@ -292,9 +304,13 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const ownScrollRef = useRef<FlatList<WishlistRow>>(null);
   const scrollRef = (embedding?.scrollRef ?? ownScrollRef) as RefObject<FlatList<WishlistRow> | null>;
 
-  // The list is not inset by UIKit (see `LIST_REST_OFFSET`), so it runs under
-  // the tab bar: clear the bar, then rest the last card 16pt above it.
-  const listBottomPadding = useFloatingAffordanceBottom(LAST_CARD_TO_TAB_BAR_GAP);
+  // Last card rests 16pt above the tab bar. Standalone, the list is not inset
+  // by UIKit (see `LIST_REST_OFFSET`); embedded in the Watchlist pager it runs
+  // `contentInsetAdjustmentBehavior="automatic"`, so UIKit's home-indicator
+  // inset is netted out there.
+  const standaloneBottomPadding = usePageBottomPadding();
+  const embeddedBottomPadding = usePageBottomPadding({ automaticInset: true });
+  const listBottomPadding = embedding?.page ? embeddedBottomPadding : standaloneBottomPadding;
 
   const {
     alerts: dealAlerts,
@@ -667,6 +683,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       toggleSelected(entry.watchKey);
       return;
     }
+    capturePostHogEvent(AnalyticsEvent.watchlistRowOpened, { kind: watchlistKindForCardId(entry.cardId) });
     handleOpenDetail(entry);
   }, [editMode, handleOpenDetail, toggleSelected]);
 
@@ -702,6 +719,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const pendingMenuActionRef = useRef<(() => void) | null>(null);
   const openRowMenu = useCallback((entry: CardFavoriteEntry) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    capturePostHogEvent(AnalyticsEvent.watchlistRowMenuOpened);
     setMenuEntry(entry);
     setIsMenuOpen(true);
   }, []);
@@ -723,6 +741,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         label: menuHasTarget ? 'Edit target…' : 'Set target…',
         Icon: EditPencil,
         onPress: () => {
+          capturePostHogEvent(AnalyticsEvent.watchlistRowMenuAction, { action: 'target', has_target: menuHasTarget });
           pendingMenuActionRef.current = () => openTargetSheet(menuEntry, menuHasTarget ? 'sheet' : 'row_prompt');
           setIsMenuOpen(false);
         },
@@ -732,6 +751,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         label: 'Share',
         Icon: ShareIos,
         onPress: () => {
+          capturePostHogEvent(AnalyticsEvent.watchlistRowMenuAction, { action: 'share' });
           const { message, url } = buildWatchShareContent(menuEntry);
           pendingMenuActionRef.current = () => {
             void Share.share(url ? { message, url } : { message }).catch(() => undefined);
@@ -745,6 +765,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         Icon: Trash,
         destructive: true,
         onPress: () => {
+          capturePostHogEvent(AnalyticsEvent.watchlistRowMenuAction, { action: 'remove' });
           setIsMenuOpen(false);
           handleRemoveEntry(menuEntry);
         },
@@ -986,7 +1007,12 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
                     width={12}
                   />
                 ) : undefined}
-                onPress={() => setActiveFilter(filter.key)}
+                onPress={() => {
+                  if (filter.key !== activeFilter) {
+                    capturePostHogEvent(AnalyticsEvent.watchlistFilterSelected, { filter: filter.key });
+                  }
+                  setActiveFilter(filter.key);
+                }}
                 selected={isSelected}
                 testID={`wishlist-filter-${filter.key}`}
                 tone="filled"
@@ -995,6 +1021,17 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           })}
         </ScrollView>
         </PageSwipeGuard>
+
+        {appliedFilterChips.length > 0 ? (
+          <PageSwipeGuard>
+            <AppliedFilterChips
+              chips={appliedFilterChips}
+              onRemove={() => setActiveFilter('all')}
+              style={styles.appliedFilters}
+              testID="wishlist-applied-filters"
+            />
+          </PageSwipeGuard>
+        ) : null}
 
       </View>
 
@@ -1329,6 +1366,10 @@ const styles = StyleSheet.create({
   filterRow: {
     gap: 8,
     paddingRight: 16,
+  },
+  // 12 under the filter row (controls' 8 gap + 4), as Search (Figma 6813:15734).
+  appliedFilters: {
+    marginTop: spacing.xxxs,
   },
   // 16px gap below the filter row before the first ruled row (Figma 1874-21756
   // rhythm: search → 16 → chips → 16 → list). The old 32px doubled up the

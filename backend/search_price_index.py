@@ -66,7 +66,30 @@ from price_quality import graded_price_guard
 from tcgcsv_adapter import scrydex_variant_label_for_subtype
 
 # 2: junk graded prices dropped (price_quality.graded_price_guard).
-SCHEMA_VERSION = 2
+# 3: `language` column (the `language=en|ja` filter browses on it).
+SCHEMA_VERSION = 3
+
+# Card language filter: API code -> the codes a card's `language` maps to.
+LANGUAGE_ENGLISH = "en"
+LANGUAGE_JAPANESE = "ja"
+_LANGUAGE_CODES = {
+    "en": LANGUAGE_ENGLISH, "english": LANGUAGE_ENGLISH,
+    "ja": LANGUAGE_JAPANESE, "jp": LANGUAGE_JAPANESE, "japanese": LANGUAGE_JAPANESE,
+}
+
+
+def card_language_code(value: Any) -> str:
+    """`cards.language` ('English' / 'Japanese') -> 'en' / 'ja'; other
+    languages keep their lowercased name, so they never match either filter."""
+    text = str(value or "").strip().lower()
+    return _LANGUAGE_CODES.get(text, text)
+
+
+# The same mapping in SQL, for an index table built before the column existed.
+_CARD_LANGUAGE_SQL = (
+    "CASE LOWER(TRIM(language)) WHEN 'english' THEN 'en' WHEN 'en' THEN 'en' "
+    "WHEN 'japanese' THEN 'ja' WHEN 'ja' THEN 'ja' WHEN 'jp' THEN 'ja' ELSE LOWER(TRIM(language)) END"
+)
 
 LANE_MAIN = "main"
 LANE_RAW = "raw"
@@ -341,6 +364,8 @@ class SearchFilters:
     conditions_given: bool = False
     grades: tuple[GradeSelector, ...] = ()
     grades_given: bool = False
+    # 'en' / 'ja'; None = every language.
+    language: str | None = None
 
     @property
     def active(self) -> bool:
@@ -351,7 +376,11 @@ class SearchFilters:
             or self.price_min is not None
             or self.price_max is not None
             or self.condition != CONDITION_ALL
+            or self.language is not None
         )
+
+    def language_matches(self, card: dict[str, Any]) -> bool:
+        return self.language is None or card_language_code(card.get("language")) == self.language
 
     @property
     def lane(self) -> str:
@@ -468,6 +497,9 @@ def parse_search_filters(params: dict[str, list[str]]) -> SearchFilters:
         if selector not in grades:
             grades.append(selector)
 
+    # Unknown languages fall back to every language (like an unknown sort).
+    language = _LANGUAGE_CODES.get(_first(params, "language").lower())
+
     price_min = _price_param(params, "priceMin")
     price_max = _price_param(params, "priceMax")
     if price_min is not None and price_max is not None and price_min > price_max:
@@ -483,6 +515,7 @@ def parse_search_filters(params: dict[str, list[str]]) -> SearchFilters:
         conditions_given=bool(conditions_raw),
         grades=tuple(grades),
         grades_given=bool(grades_raw),
+        language=language,
     )
 
 
@@ -548,6 +581,7 @@ def _create_physical(connection: sqlite3.Connection, table: str) -> None:
             game TEXT NOT NULL,
             release_date TEXT,
             rarity TEXT,
+            language TEXT,
             PRIMARY KEY (card_id, lane, condition, grader, grade)
         ) WITHOUT ROWID
         """
@@ -558,7 +592,7 @@ def _index_physical(connection: sqlite3.Connection, table: str) -> None:
     # Browse: one lane of one game, grouped by card (best pick per card).
     connection.execute(
         f"CREATE INDEX IF NOT EXISTS idx_{table}_browse ON {table}"
-        "(lane, game, card_id, pick_rank, amount_usd, condition, grader, grade_value, grade, release_date, rarity)"
+        "(lane, game, card_id, pick_rank, amount_usd, condition, grader, grade_value, grade, release_date, rarity, language)"
     )
 
 
@@ -586,14 +620,14 @@ def build_search_price_index(
     connection.commit()
 
     cards = connection.execute(
-        "SELECT id, game, rarity, set_release_date FROM cards WHERE supertype IS NOT ?",
+        "SELECT id, game, rarity, set_release_date, language FROM cards WHERE supertype IS NOT ?",
         (SEALED_SUPERTYPE,),
     ).fetchall()
     fx = _FxCache(connection)
     total_rows = 0
     insert_sql = (
         f"INSERT OR REPLACE INTO {target} (card_id, lane, condition, grader, grade, grade_value, pick_rank, "
-        "amount_usd, game, release_date, rarity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "amount_usd, game, release_date, rarity, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
     for start in range(0, len(cards), _BUILD_CHUNK):
         chunk = cards[start : start + _BUILD_CHUNK]
@@ -602,7 +636,7 @@ def build_search_price_index(
         batch: list[tuple[Any, ...]] = []
         for row in chunk:
             card_id = str(row[0])
-            meta = (str(row[1] or "pokemon"), _normalized_release_date(row[3]), row[2])
+            meta = (str(row[1] or "pokemon"), _normalized_release_date(row[3]), row[2], card_language_code(row[4]))
             for facet in facets_by_id.get(card_id, []):
                 batch.append(
                     (
@@ -705,6 +739,10 @@ def _grade_clause(filters: SearchFilters) -> tuple[str, list[Any]]:
     return "(" + " OR ".join(parts) + ")", params
 
 
+def _has_column(connection: sqlite3.Connection, table: str, column: str) -> bool:
+    return any(row[1] == column for row in connection.execute(f"PRAGMA table_info({table})"))
+
+
 def browse(
     connection: sqlite3.Connection,
     table: str,
@@ -741,6 +779,14 @@ def browse(
         if not rarity_parts:
             return []
         where.append("(" + " OR ".join(rarity_parts) + ")")
+    if filters.language is not None:
+        if _has_column(connection, table, "language"):
+            where.append("language = ?")
+        else:
+            # A table built before SCHEMA_VERSION 3 (its rebuild is already
+            # kicked as stale): ask `cards` instead of failing the request.
+            where.append(f"card_id IN (SELECT id FROM cards WHERE {_CARD_LANGUAGE_SQL} = ?)")
+        params.append(filters.language)
 
     columns = "card_id, lane, condition, grader, grade, grade_value, amount_usd, release_date"
     if lane == LANE_MAIN:

@@ -66,6 +66,7 @@ import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRepositoryBaseUrl } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 // Figma 5882:12594. Gradient band 400 tall; flyer 237×296 at 70 under the status bar.
 const GRADIENT_HEIGHT = 400;
@@ -116,6 +117,7 @@ export function formatTicketPrice(pricing: Pick<SpotlightEventPricing, 'general'
 export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: EventDetailScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { event, failed, refresh } = useSpotlightEvent(eventId);
   const { isSaved, toggle } = useSavedEvents();
@@ -397,7 +399,8 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.gray0 }]}>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: spacing.xxl + (canBuy ? 0 : insets.bottom) }}
+        // With Buy Tickets the in-flow footer owns the home indicator.
+        contentContainerStyle={{ paddingBottom: canBuy ? layout.pageBottomPadding : bottomPadding }}
         contentInsetAdjustmentBehavior="never"
         // iOS: room to scroll the vendor search above the keyboard even when results are short.
         automaticallyAdjustKeyboardInsets

@@ -68,4 +68,25 @@ describe('search filters', () => {
     expect(removeAppliedFilter(applied, 'sort').sort).toBe('relevance');
     expect(removeAppliedFilter(applied, 'rarity').rarity).toBeNull();
   });
+
+  it('language goes out for cards, never for sealed, and gets its own chip', () => {
+    const japanese = filters({ condition: 'graded', grades: { PSA: ['10'] }, language: 'ja' });
+    expect(searchFiltersToOptions(filters({ language: 'en' }))).toEqual({ language: 'en' });
+    expect(searchFiltersToOptions(japanese)).toEqual({
+      condition: 'graded',
+      grades: [{ grade: '10', grader: 'PSA' }],
+      language: 'ja',
+    });
+    expect(searchFiltersToOptions(japanese, { sealed: true })).toEqual({});
+    const chips = appliedFilterChips(japanese);
+    expect(chips.map((chip) => chip.id)).toEqual(['condition', 'language']);
+    expect(chips[1]).toEqual({ accessibilityLabel: 'Remove JAPANESE', id: 'language', label: 'JAPANESE' });
+    expect(removeAppliedFilter(japanese, 'language').language).toBeNull();
+  });
+
+  it('filters saved before LANGUAGE existed normalize to every language', () => {
+    const legacy = { ...DEFAULT_SEARCH_FILTERS } as Partial<SearchFilters>;
+    delete legacy.language;
+    expect(normalizeSearchFilters(legacy as SearchFilters).language).toBeNull();
+  });
 });

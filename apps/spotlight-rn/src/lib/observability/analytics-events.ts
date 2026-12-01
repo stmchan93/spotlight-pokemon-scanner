@@ -132,6 +132,42 @@ export const AnalyticsEvent = {
   // paywall_package_selected {source, package}.
   paywallDismissed: 'paywall_dismissed',
   paywallPackageSelected: 'paywall_package_selected',
+
+  // Search screen (landing → suggestions → tabbed results). NEVER the query text.
+  // The search itself is `catalog_search_performed` {surface: search, source:
+  // typed | recent | trending | suggestion_<kind> | view_all | initial, result_count…}.
+  // tab_selected {tab, has_query}; view_all_tapped {tab};
+  // filters_applied {sort, game_count, has_rarity, condition, language: all | en | ja, has_price_range}.
+  searchTabSelected: 'search_tab_selected',
+  searchViewAllTapped: 'search_view_all_tapped',
+  searchFiltersApplied: 'search_filters_applied',
+
+  // Watchlist list. row_opened {kind}; row_menu_action {action: target | share | remove};
+  // pill_mode_changed {mode, via: tap | menu}; filter_selected {filter};
+  // page_tab_selected {tab: watchlist | market} (the WATCHLIST | MARKET ANALYTICS switch).
+  watchlistRowOpened: 'watchlist_row_opened',
+  watchlistRowMenuOpened: 'watchlist_row_menu_opened',
+  watchlistRowMenuAction: 'watchlist_row_menu_action',
+  watchlistTargetTagTapped: 'watchlist_target_tag_tapped',
+  watchlistPillModeChanged: 'watchlist_pill_mode_changed',
+  watchlistFilterSelected: 'watchlist_filter_selected',
+  watchlistPageTabSelected: 'watchlist_page_tab_selected',
+
+  // Market Analytics. card_opened {source: set_page}; game_changed {game}.
+  marketCardOpened: 'market_card_opened',
+  marketUpcomingSetOpened: 'market_upcoming_set_opened',
+  marketGameChanged: 'market_game_changed',
+
+  // Social post interactions (client-side, once the write lands).
+  // like_toggled {liked}; repost_toggled {reposted}; likers_opened = "who liked it".
+  postLikeToggled: 'post_like_toggled',
+  postRepostToggled: 'post_repost_toggled',
+  postLikersOpened: 'post_likers_opened',
+
+  // Events list filters (Events tab + Search EVENTS): {filter: location | date | saved | past, on?}.
+  eventsFilterTapped: 'events_filter_tapped',
+  // Collection chart window {range}.
+  collectionChartRangeChanged: 'collection_chart_range_changed',
 } as const;
 
 export type AnalyticsEventName = (typeof AnalyticsEvent)[keyof typeof AnalyticsEvent];

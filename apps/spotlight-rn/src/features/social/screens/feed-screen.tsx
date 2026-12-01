@@ -71,6 +71,7 @@ import { innerPageForLanding } from '@/lib/tab-pager';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
 import { useAuth } from '@/providers/auth-provider';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const PAGE_SIZE = 20;
 /** Articles per news read; the API caps a page at 50. */
@@ -199,6 +200,11 @@ export function FeedScreen({
 }) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  // Rows close with their own 4pt band, which counts toward the 16.
+  const listBottomPadding = usePageBottomPadding({
+    automaticInset: true,
+    trailingSpace: theme.borderWidths.sectionBand,
+  });
   const router = useRouter();
   const { accessToken, applyFollowingDelta, currentUser } = useAuth();
   const apiBaseUrl = resolveRepositoryBaseUrl();
@@ -831,7 +837,7 @@ export function FeedScreen({
             // No horizontal padding and no inter-item gap: rows are full-bleed,
             // carry their own top inset and close with their own 4pt band.
             // State cards re-inset themselves below.
-            { paddingBottom: insets.bottom + 24 },
+            { paddingBottom: listBottomPadding },
           ]}
           data={rows}
           // Keyed on the ROW, not the post: the same post can legitimately appear

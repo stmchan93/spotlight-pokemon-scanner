@@ -21,6 +21,7 @@ Existing params are unchanged: `q`, `limit`, `offset`, `game`, `rarityBucket`, `
 | `condition` | `all` (default), `ungraded`, `graded` | An unknown value means `all`. |
 | `conditions` | comma list of `NM,LP,MP,HP,DMG` | Used with `ungraded`. Unknown codes are dropped. Empty or absent means all five. |
 | `grades` | comma list of `GRADER:GRADE`, e.g. `PSA:10,PSA:9.5,CGC:10,BGS:9`. `PSA:7-` means PSA 7 **or lower**. | Used with `graded`. The only graders are PSA, CGC and BGS. |
+| `language` | `en` (also `english`), `ja` (also `jp`, `japanese`) | Card language (`cards.language`). An unknown value or absent means every language. Cards only; sealed ignores it. Browse filters on the price index's `language` column (index schema 3); an index built before it falls back to a `cards` subquery until the stale rebuild lands. |
 
 **TAG and other graders are ignored.** An entry like `TAG:10` (or `ACE:9`, or
 `PSA:abc`) is dropped. If the param was sent but every entry was dropped, the

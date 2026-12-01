@@ -71,6 +71,7 @@ import { useUnreadNotificationCount } from '@/features/social/use-unread-notific
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type GameSetsScreenProps = {
   /** The game the chips start on. The chips switch games in place. */
@@ -221,6 +222,7 @@ export function GameSetsScreen({
   const [peopleVisited, setPeopleVisited] = useState(initialSearchTab === 'people');
   const [peopleQuery, setPeopleQuery] = useState('');
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { width: windowWidth } = useWindowDimensions();
   const washHeight = Math.round((windowWidth * WASH_FIGMA_HEIGHT) / FIGMA_FRAME_WIDTH);
   // Search opens on ALL (Figma 6711:4679): every game at once. A game page keeps its game.
@@ -642,7 +644,7 @@ export function GameSetsScreen({
     <GestureDetector gesture={pullDown.scrollGesture}>
       <FlatList
         {...pullDown.scrollProps}
-        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.lg }]}
+        contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
         data={rows}
         key="sets"
         keyExtractor={(row: SetListRow) => row.key}
@@ -785,7 +787,7 @@ export function GameSetsScreen({
             styles.landingContent,
             // Search: the chips above already pay 16 of it (Figma 6642:12697 → 12517).
             isSearch ? styles.searchLandingContent : null,
-            { paddingBottom: insets.bottom + spacing.lg },
+            { paddingBottom: bottomPadding },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}

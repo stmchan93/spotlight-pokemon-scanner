@@ -8,7 +8,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Filter, NavArrowDown, NavArrowLeft, ShareIos } from 'iconoir-react-native';
 
@@ -54,6 +54,7 @@ import {
   PerformanceTableSkeleton,
   allTimeGrowthPercent,
 } from '@/features/insights/components/performance-table';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 // Rows from a server that predates the per-row `game` field still carry the
 // game in their id namespace, so this never has to guess.
@@ -181,7 +182,6 @@ export function applyInsightsSort(
  */
 export function InsightsScreen() {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isGuest, openLogin } = useGuestGate();
   // Belt-and-suspenders: every entry point here is already guest-gated, but if a
@@ -295,7 +295,7 @@ export function InsightsScreen() {
   // pre-tabs chrome and looked nothing like the real tab bar the rest of the app
   // now shows. Nothing sits over the content here, so the table only has to
   // clear the home indicator.
-  const bottomNavClearance = Math.max(insets.bottom, 0);
+  const bottomPadding = usePageBottomPadding();
 
   const allRows = performance?.rows;
   const availableGames = useMemo(() => insightsGamesWithEntries(allRows ?? []), [allRows]);
@@ -472,7 +472,7 @@ export function InsightsScreen() {
               onSelectRow={handleSelectRow}
               onScroll={handleScroll}
               onLayout={handleLayout}
-              contentInsetBottom={bottomNavClearance + 16}
+              contentInsetBottom={bottomPadding}
               refreshControl={
                 // The table's list is WIDER than the screen (it pans
                 // horizontally), so the native spinner centered on it lands at

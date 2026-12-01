@@ -61,6 +61,7 @@ import {
 } from '@/features/social/social-service';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const GRID_TEST_ID = 'public-profile-collection-grid';
 // The pager mounts every page at once, so the Wishlist grid needs its own
@@ -179,6 +180,7 @@ export function PublicProfileScreen({
 }: PublicProfileScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
   const auth = useAuth();
@@ -1029,7 +1031,7 @@ export function PublicProfileScreen({
   const renderProfilePage = (tab: ProfileTab, page: CollapsiblePageProps) => {
     const contentContainerStyle = [
       page.contentContainerStyle,
-      { paddingBottom: insets.bottom + 24 },
+      { paddingBottom: bottomPadding },
     ];
 
     if (tab === 'forsale') {
