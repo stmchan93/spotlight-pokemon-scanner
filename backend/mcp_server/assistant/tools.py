@@ -1774,30 +1774,13 @@ def not_counted_line(count: int) -> str:
 
 
 def with_not_counted(result: dict[str, Any]) -> dict[str, Any]:
-    """Holdings whose price is withheld (stale/untrusted) are left out of the total: the model gets a
-    ready line to say (owner-approved app copy, not a data caveat) and counts that exclude them."""
-    cards = result.get("excluded_card_count")
-    if not isinstance(cards, int) or cards <= 0:
-        return result
-    rows = int(result.get("excluded_holding_count") or 0)
-    out = {
+    """Drops the price-quality exclusion fields from a collection total. Stale prices already count
+    (like the app); the app shows no "N cards not counted" line, so chat doesn't either (owner 2026-12-01)."""
+    return {
         key: value for key, value in result.items()
         if key not in ("stale_price_count", "untrusted_price_count", "excluded_price_note",
                        "excluded_holding_count", "excluded_card_count")
     }
-    out["not_counted_cards"] = cards
-    out["not_counted_holdings"] = rows
-    out["not_counted_line"] = not_counted_line(cards)
-    out["not_counted_note"] = (
-        "The total leaves these cards out (no recent price). Right after the total, say not_counted_line "
-        "word for word. Don't quote a price for them."
-    )
-    if isinstance(out.get("holdings_count"), int):
-        out["holdings_count"] = max(out["holdings_count"] - rows, 0)  # holdings the total counts
-    if isinstance(out.get("total_count"), int):
-        out["counted_count"] = max(out["total_count"] - rows, 0)
-        out["not_counted_note"] += " A holdings count stated with the total is counted_count."
-    return out
 
 
 def neutral_art_coverage(coverage: dict[str, Any]) -> dict[str, Any]:

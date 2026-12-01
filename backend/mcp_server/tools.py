@@ -392,23 +392,26 @@ def _quality_excluded(item: dict[str, Any]) -> bool:
 
 
 def _quality_exclusion_counts(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Holdings left out of value totals because their price is stale or untrusted
-    (counted separately from unpriced_count)."""
+    """Items left out of value totals because their price is withheld (counted separately
+    from unpriced_count). Holdings never carry price_stale (they count at their last price)."""
     stale = sum(1 for item in items if item.get("price_stale"))
     untrusted = sum(1 for item in items if item.get("price_untrusted"))
     if not stale and not untrusted:
         return {}
     excluded = [item for item in items if _quality_excluded(item)]
+    reasons = []
+    if stale:
+        reasons.append(f"price_stale = no price observation in {PRICE_STALE_DAYS} days")
+    if untrusted:
+        reasons.append("price_untrusted = raw price above the card's own PSA 10")
     return {
-        "stale_price_count": stale,
-        "untrusted_price_count": untrusted,
-        # Holdings (rows) and cards (copies, as the app's "N cards not counted" line counts them).
+        **({"stale_price_count": stale} if stale else {}),
+        **({"untrusted_price_count": untrusted} if untrusted else {}),
+        # Holdings (rows) and cards (copies).
         "excluded_holding_count": len(excluded),
         "excluded_card_count": sum(max(int(item.get("quantity") or 1), 1) for item in excluded),
         "excluded_price_note": (
-            f"{stale + untrusted} holding(s) left out of the value: price_stale = no price observation in "
-            f"{PRICE_STALE_DAYS} days; price_untrusted = raw price above the card's own PSA 10. Don't quote a "
-            "price for them."
+            f"{len(excluded)} item(s) left out of the value: {'; '.join(reasons)}. Don't quote a price for them."
         ),
     }
 
@@ -515,6 +518,7 @@ class CollectionTools:
         tcgplayer_id: str | None = None,
         quality: dict[str, Any] | None = None,
         graded: bool = False,
+        count_stale: bool = False,
     ) -> dict[str, Any]:
         # Full internal shape; policy.ResponsePolicy decides what leaves the server.
         price, source = usd_price(pricing)
@@ -527,6 +531,10 @@ class CollectionTools:
             if quality is None:
                 quality = self._price_quality([card["id"]]).get(card["id"], {})
             flags = self._price_quality_flags(pricing or {}, price, source, quality, graded=graded)
+            if count_stale and flags.get("price_stale"):
+                # Holdings count a stale price at its last known value, like the app's
+                # collection total (price_quality.apply_price_quality, owner 2026-11-23).
+                flags = {}
             if flags:
                 price, source = None, None
         game = card.get("game") or GAME
@@ -1450,7 +1458,8 @@ class CollectionTools:
         grader = slab.get("grader")
         grade = slab.get("grade")
         summary = self._card_summary(
-            card, pricing, tcgplayer_id=tcgplayer_id, quality=quality, graded=bool(grader or grade)
+            card, pricing, tcgplayer_id=tcgplayer_id, quality=quality, graded=bool(grader or grade),
+            count_stale=True,
         )
         quantity = int(entry.get("quantity") or 0)
         unit = summary["price_usd"]

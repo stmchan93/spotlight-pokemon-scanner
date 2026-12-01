@@ -100,17 +100,18 @@ class StaleAndUntrustedTests(PriceQualityCase):
         self.assertNotIn("phantom", ids)
         self.assertEqual(ids[:2], ["other-printing", "fresh"])
 
-    def test_collection_total_excludes_and_counts_them(self) -> None:
+    def test_collection_total_counts_stale_and_excludes_untrusted(self) -> None:
+        # Owner 2026-11-23 / 12-01: a stale holding counts at its last price, like the app.
         result = self.call("get_my_collection")
-        self.assertEqual(result["total_value_usd"], 100.0)
-        self.assertEqual((result["stale_price_count"], result["untrusted_price_count"]), (1, 1))
+        self.assertEqual(result["total_value_usd"], 561.96)
+        self.assertNotIn("stale_price_count", result)
+        self.assertEqual(result["untrusted_price_count"], 1)
         self.assertEqual(result["unpriced_count"], 0)
-        self.assertIn("excluded_price_note", result)
         portfolio = self.call("get_portfolio_summary")
-        self.assertEqual(portfolio["value_usd"], 100.0)
-        self.assertEqual((portfolio["stale_price_count"], portfolio["untrusted_price_count"]), (1, 1))
-        self.assertEqual([h["card_id"] for h in portfolio["top_holdings"]], ["fresh"])
-        self.assertEqual((portfolio["excluded_holding_count"], portfolio["excluded_card_count"]), (2, 2))
+        self.assertEqual(portfolio["value_usd"], 561.96)
+        self.assertEqual(portfolio["untrusted_price_count"], 1)
+        self.assertEqual([h["card_id"] for h in portfolio["top_holdings"]], ["stale", "fresh"])
+        self.assertEqual((portfolio["excluded_holding_count"], portfolio["excluded_card_count"]), (1, 1))
         self.assertEqual(portfolio["holdings_count"], 3)
 
     def test_no_flags_when_everything_is_current(self) -> None:

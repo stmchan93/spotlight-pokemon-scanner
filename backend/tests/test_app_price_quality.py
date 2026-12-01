@@ -112,9 +112,11 @@ class AppPriceQualityTests(PriceQualityCase):
         self.assertEqual(fresh["card"]["pricing"]["market"], 50.0)
 
     def test_chat_counts_match_the_app(self) -> None:
+        # Same total as the app's chart (561.96): the stale copy counts, the untrusted one doesn't.
         result = self.call("get_my_collection")
-        self.assertEqual(result["total_value_usd"], 100.0)
-        self.assertEqual((result["stale_price_count"], result["untrusted_price_count"]), (1, 1))
+        self.assertEqual(result["total_value_usd"], 561.96)
+        self.assertNotIn("stale_price_count", result)
+        self.assertEqual(result["untrusted_price_count"], 1)
 
 
 class AssessPriceTests(unittest.TestCase):
