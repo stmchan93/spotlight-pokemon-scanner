@@ -977,17 +977,20 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           ) : null}
         </View>
 
-        {/* A drag on the chips scrolls them; it never switches tabs. */}
-        <PageSwipeGuard>
+        {/* A drag on the chips scrolls them; it never switches tabs. The row
+            bleeds to the screen edges (content starts on the gutter) so a
+            clipped chip at the right edge signals there is more to scroll. */}
+        <PageSwipeGuard style={{ marginHorizontal: -theme.layout.pageGutter }}>
         <ScrollView
-          contentContainerStyle={styles.filterRow}
+          contentContainerStyle={[styles.filterRow, { paddingHorizontal: theme.layout.pageGutter }]}
           horizontal
           showsHorizontalScrollIndicator={false}
           testID="wishlist-filter-row"
         >
-          {/* Same chips as the Collection tab: PillButton tone="filled" — borderless
-              gray100 chip when idle, solid gray900 pill with a white label when
-              selected. The Price chip carries its sort
+          {/* Figma 6813:14278 (same chip as the Events / Search filters):
+              PillButton tone="filter" size="sm" — white chip on a gray-200
+              stroke, radius 8, 12/8 padding, Caption 13, solid gray900 pill
+              with a white label when selected. The Price chip carries its sort
               arrow as a leading icon whose color follows the selected state
               (mirrors the Insights chip row). */}
           {FILTERS.map((filter) => {
@@ -1014,8 +1017,9 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
                   setActiveFilter(filter.key);
                 }}
                 selected={isSelected}
+                size="sm"
                 testID={`wishlist-filter-${filter.key}`}
-                tone="filled"
+                tone="filter"
               />
             );
           })}
@@ -1023,9 +1027,10 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         </PageSwipeGuard>
 
         {appliedFilterChips.length > 0 ? (
-          <PageSwipeGuard>
+          <PageSwipeGuard style={{ marginHorizontal: -theme.layout.pageGutter }}>
             <AppliedFilterChips
               chips={appliedFilterChips}
+              inset={theme.layout.pageGutter}
               onRemove={() => setActiveFilter('all')}
               style={styles.appliedFilters}
               testID="wishlist-applied-filters"
@@ -1363,9 +1368,9 @@ const styles = StyleSheet.create({
   searchFieldWrap: {
     flex: 1,
   },
+  // Figma 6813:14257 chip rail: 8 between chips; the gutter inset is applied inline.
   filterRow: {
-    gap: 8,
-    paddingRight: 16,
+    gap: spacing.xxs,
   },
   // 12 under the filter row (controls' 8 gap + 4), as Search (Figma 6813:15734).
   appliedFilters: {
