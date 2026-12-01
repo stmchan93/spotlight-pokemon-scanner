@@ -59,15 +59,11 @@ jest.mock('@/providers/auth-provider', () => ({
 }));
 
 jest.mock('@/features/events/booth-service', () => ({
-  claimBooth: jest.fn(async () => 'claimed'),
-  unclaimBooth: jest.fn(async () => true),
-  reportBoothClaim: jest.fn(async () => true),
   recordBoothEvent: jest.fn(),
   fetchBoothClaims: jest.fn(async () => new Map()),
   fetchBoothPosts: jest.fn(async () => []),
   touchEventPresence: jest.fn(),
   fetchBrowsingNow: jest.fn(async () => null),
-  suggestMyBooth: jest.fn(async () => []),
   fetchHotBooths: jest.fn(async () => []),
 }));
 
@@ -349,20 +345,20 @@ describe('signed in on a show page: unchanged', () => {
     mockIsGuest = false;
   });
 
-  it('has the Map | Feed switch, save, share and the claim link', async () => {
+  it('has the Map | Feed switch, save and share, and no claim link', async () => {
     const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
     await renderShow();
-    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('FEED'));
     expect(await screen.findByTestId('event-feed')).toBeTruthy();
-    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('Map'));
+    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('MAP'));
 
     fireEvent.press(screen.getByTestId('event-detail-save'));
     expect(screen.getByLabelText('Remove from saved events')).toBeTruthy();
     fireEvent.press(screen.getByTestId('event-detail-share'));
     expect(share).toHaveBeenCalled();
 
-    fireEvent.press(screen.getByTestId('event-vendors-find-booth'));
-    expect(screen.getByText('Tap Claim on your booth')).toBeTruthy();
+    // Booth claiming was removed from the app (owner, 2026-12-01).
+    expect(screen.queryByTestId('event-vendors-find-booth')).toBeNull();
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 
@@ -371,7 +367,8 @@ describe('signed in on a show page: unchanged', () => {
     fireEvent.press(screen.getByTestId(`event-vendor-${IG_VENDOR}`));
     expect(screen.getByTestId('event-vendor-card')).toBeTruthy();
     expect(screen.getByTestId('event-vendor-card-instagram')).toBeTruthy();
-    expect(screen.getByTestId('booth-claim')).toBeTruthy();
+    expect(screen.getByTestId('booth-panel')).toBeTruthy();
+    expect(screen.queryByTestId('booth-claim')).toBeNull();
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 });

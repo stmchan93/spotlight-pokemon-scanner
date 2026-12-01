@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { GestureType, ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useRouter } from 'expo-router';
 import { FireFlame, Instagram, Search, Xmark } from 'iconoir-react-native';
@@ -19,8 +19,8 @@ import {
 } from '@spotlight/design-system';
 
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { recordBoothEvent, reportBoothClaim, type BoothClaim } from '@/features/events/booth-service';
-import { BoothVendorPanel, useClaimBooth } from '@/features/events/components/booth-vendor-panel';
+import { recordBoothEvent, type BoothClaim } from '@/features/events/booth-service';
+import { BoothVendorPanel } from '@/features/events/components/booth-vendor-panel';
 import { EventFloorMap } from '@/features/events/components/event-floor-map';
 import { VendorLogo } from '@/features/events/components/vendor-logo';
 import type { StoryRing } from '@/features/events/booth-stories';
@@ -81,7 +81,7 @@ export type VendorStories = {
 type EventVendorsSectionProps = {
   eventId: string;
   floorMapUrl: string;
-  /** Claims and booth posts for this show; absent = today's plain vendor card. */
+  /** Existing booth holders and booth posts for this show; absent = today's plain vendor card. */
   booth?: BoothFloor | null;
   selectRequest?: VendorSelectRequest | null;
   scrollGesture?: GestureType | React.RefObject<unknown>;
@@ -157,14 +157,9 @@ function EventVendorsBody({
   const controlsRef = useRef<View>(null);
   // A deep link, ticker or story pick scrolls the map (not the row) into view.
   const [scrollToMap, setScrollToMap] = useState(false);
-  // Claim mode: every unclaimed row gets a Claim pill until Done.
-  const [claimMode, setClaimMode] = useState(false);
   const router = useRouter();
-  const refreshClaims = booth?.refreshClaims;
-  const onClaimsChanged = useCallback(() => refreshClaims?.(), [refreshClaims]);
-  const { claim, gate, pendingId } = useClaimBooth(eventId, onClaimsChanged);
-  // Guests look only (owner, 2026-11-21): rows don't open, no claim link, the map card is just the name.
-  const { isGuest } = useGuestGate();
+  // Guests look only (owner, 2026-11-21): rows don't open, the map card is just the name.
+  const { gate, isGuest } = useGuestGate();
 
   // No tables assigned yet: no floor to draw, so the list carries everything and
   // a tapped vendor's card opens in place of its row.
@@ -199,14 +194,6 @@ function EventVendorsBody({
     }
     return ids;
   }, [booth, map.vendors]);
-  // Treasure-email matches the user hasn't claimed yet (theirs already reads "Your booth").
-  const suggestions = useMemo(() => {
-    if (!booth || booth.hasMyBooth || isGuest) {
-      return [];
-    }
-    const ids = new Set(booth.suggestedVendorIds);
-    return map.vendors.filter((vendor) => ids.has(vendor.id) && booth.claims.get(vendor.id)?.userId !== booth.myUserId);
-  }, [booth, isGuest, map.vendors]);
   const matchedTableIds = useMemo(
     () => (isFiltering ? new Set(matches.flatMap((vendor) => vendor.tableIds)) : new Set<string>()),
     [isFiltering, matches],
@@ -417,48 +404,6 @@ function EventVendorsBody({
         ) : null}
       </View>
 
-      {suggestions.map((vendor) => (
-        <ThisIsYouCard
-          claim={booth?.claims.get(vendor.id) ?? null}
-          gate={gate}
-          key={vendor.id}
-          onClaim={gate(() => claim(vendor, 'suggestion'))}
-          pending={pendingId === vendor.id}
-          vendor={vendor}
-        />
-      ))}
-
-      {booth && !booth.hasMyBooth && !isGuest ? (
-        <View style={styles.claimModeBar}>
-          {claimMode ? (
-            <>
-              <Text style={[theme.typography.caption, styles.grow, { color: theme.colors.gray600 }]}>
-                Tap Claim on your booth
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                hitSlop={spacing.xxs}
-                onPress={() => setClaimMode(false)}
-                testID="event-vendors-claim-done"
-              >
-                <Text style={[theme.typography.label, { color: theme.colors.purple500 }]}>Done</Text>
-              </Pressable>
-            </>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              hitSlop={spacing.xxs}
-              onPress={gate(() => setClaimMode(true))}
-              testID="event-vendors-find-booth"
-            >
-              <Text style={[theme.typography.caption, { color: theme.colors.purple500 }]}>
-                Tap here to claim your vendor booth
-              </Text>
-            </Pressable>
-          )}
-        </View>
-      ) : null}
-
       <View style={styles.list}>
         {rows.map((vendor, index) => {
           const isSelected = vendor.id === selectedId;
@@ -480,10 +425,8 @@ function EventVendorsBody({
                 </View>
               ) : (
                 <VendorRow
-                  booth={booth ? rowBoothState(booth.claims.get(vendor.id), booth.myUserId, claimMode && !booth.hasMyBooth) : null}
-                  claimPending={pendingId === vendor.id}
+                  booth={booth ? rowBoothState(booth.claims.get(vendor.id), booth.myUserId) : null}
                   hot={booth?.hotVendorIds.has(vendor.id) ?? false}
-                  onClaim={gate(() => claim(vendor, 'list'))}
                   onPost={gate(() =>
                     router.push(
                       `/new-post?eventId=${encodeURIComponent(eventId)}&vendorId=${encodeURIComponent(vendor.id)}` as never,
@@ -522,19 +465,11 @@ function EventVendorsBody({
   );
 }
 
-type GuestGate = ReturnType<typeof useGuestGate>['gate'];
+/** What a list row shows for its booth: nothing extra, or the owner's actions on a booth they already hold. */
+type RowBoothState = 'mine' | null;
 
-/** What a list row shows for its booth: nothing extra, a Claim pill, "Claimed", or the owner's actions. */
-type RowBoothState = 'mine' | 'claimable' | 'claimed' | null;
-
-function rowBoothState(claim: BoothClaim | undefined, myUserId: string | null, claimMode: boolean): RowBoothState {
-  if (claim && myUserId && claim.userId === myUserId) {
-    return 'mine';
-  }
-  if (!claimMode) {
-    return null;
-  }
-  return claim ? 'claimed' : 'claimable';
+function rowBoothState(claim: BoothClaim | undefined, myUserId: string | null): RowBoothState {
+  return claim && myUserId && claim.userId === myUserId ? 'mine' : null;
 }
 
 type VendorRowProps = {
@@ -545,8 +480,6 @@ type VendorRowProps = {
   ref?: React.Ref<View>;
   hot?: boolean;
   booth?: RowBoothState;
-  claimPending?: boolean;
-  onClaim?: () => void;
   onPost?: () => void;
   storyRing?: StoryRing;
   onOpenStory?: () => void;
@@ -560,8 +493,6 @@ function VendorRow({
   ref,
   hot = false,
   booth = null,
-  claimPending,
-  onClaim,
   onPost,
   storyRing = null,
   onOpenStory,
@@ -610,24 +541,6 @@ function VendorRow({
             variant="primary"
           />
         </>
-      ) : booth === 'claimable' ? (
-        <Button
-          disabled={claimPending}
-          label="Claim"
-          labelStyleVariant="label"
-          onPress={onClaim}
-          shape="rounded"
-          size="xs"
-          testID={`event-vendor-claim-${vendor.id}`}
-          variant="secondary"
-        />
-      ) : booth === 'claimed' ? (
-        <Text
-          style={[theme.typography.caption, { color: selected ? theme.colors.gray400 : theme.colors.gray600 }]}
-          testID={`event-vendor-claimed-${vendor.id}`}
-        >
-          Claimed
-        </Text>
       ) : null}
       {vendor.location ? (
         <Text style={[theme.typography.captionStrong, { color: selected ? theme.colors.gray0 : theme.colors.gray900 }]}>
@@ -654,69 +567,6 @@ function VendorRow({
     >
       {content}
     </Pressable>
-  );
-}
-
-/**
- * Pinned above the list when the signed-in email is this vendor's Treasure
- * email. Claimed by someone else, it offers a report instead.
- */
-function ThisIsYouCard({
-  vendor,
-  claim,
-  gate,
-  pending,
-  onClaim,
-}: {
-  vendor: SpotlightEventMapVendor;
-  claim: BoothClaim | null;
-  gate: GuestGate;
-  pending: boolean;
-  onClaim: () => void;
-}) {
-  const theme = useSpotlightTheme();
-  const report = useCallback(() => {
-    void reportBoothClaim(vendor.id).then((ok) => {
-      Alert.alert(
-        ok ? 'Thanks for letting us know' : 'Couldn’t send the report',
-        ok ? 'We’ll check who this booth belongs to.' : 'Please try again.',
-      );
-    });
-  }, [vendor.id]);
-  return (
-    <View style={[styles.youCard, { backgroundColor: theme.colors.gray100 }]} testID={`event-vendor-you-${vendor.id}`}>
-      <VendorLogo size={ROW_LOGO_SIZE} vendor={vendor} />
-      <View style={styles.rowText}>
-        <Text numberOfLines={1} style={[theme.typography.bodyMedium, { color: theme.colors.gray900 }]}>
-          {`${vendor.name} · This is you`}
-        </Text>
-        <Text numberOfLines={1} style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-          {claim ? `Claimed by ${claim.handle ? `@${claim.handle}` : 'another account'}` : 'Matched to your Treasure email'}
-        </Text>
-      </View>
-      {claim ? (
-        <Button
-          label="Report"
-          labelStyleVariant="label"
-          onPress={gate(report)}
-          shape="rounded"
-          size="xs"
-          testID={`event-vendor-you-report-${vendor.id}`}
-          variant="secondary"
-        />
-      ) : (
-        <Button
-          disabled={pending}
-          label="Claim booth"
-          labelStyleVariant="label"
-          onPress={onClaim}
-          shape="rounded"
-          size="xs"
-          testID={`event-vendor-you-claim-${vendor.id}`}
-          variant="primary"
-        />
-      )}
-    </View>
   );
 }
 
@@ -809,11 +659,9 @@ function SelectedVendorCard({
       </View>
       {booth && !lookOnly ? (
         <BoothVendorPanel
-          canClaim={!booth.hasMyBooth}
           claim={claim}
           eventId={eventId}
           myUserId={booth.myUserId}
-          onClaimsChanged={booth.refreshClaims}
           posts={booth.postsByVendor.get(vendor.id) ?? []}
           vendor={vendor}
         />
@@ -883,22 +731,5 @@ const styles = StyleSheet.create({
   rowText: {
     flex: 1,
     gap: spacing.xxxs,
-  },
-  grow: {
-    flex: 1,
-  },
-  claimModeBar: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxs,
-    paddingHorizontal: spacing.xxs,
-  },
-  youCard: {
-    alignItems: 'center',
-    borderCurve: 'continuous',
-    borderRadius: radii.sm,
-    flexDirection: 'row',
-    gap: spacing.xxs,
-    padding: SELECTED_ROW_PADDING,
   },
 });

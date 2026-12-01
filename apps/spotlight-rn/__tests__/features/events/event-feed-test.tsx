@@ -107,7 +107,7 @@ describe('show page Map | Feed', () => {
     expect(await screen.findByTestId('event-vendors')).toBeTruthy();
     expect(screen.queryByTestId('event-feed')).toBeNull();
 
-    fireEvent.press(within(toggle).getByText('Feed'));
+    fireEvent.press(within(toggle).getByText('FEED'));
 
     expect(await screen.findByTestId('event-feed-post-attendee')).toBeTruthy();
     expect(screen.queryByTestId('event-vendors')).toBeNull();
@@ -125,7 +125,7 @@ describe('show page Map | Feed', () => {
       options?.before ? [post('older', { createdAt: '2026-10-24T00:00:00.000Z' })] : page,
     );
     renderShow();
-    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
     await screen.findByTestId('event-feed-post-p19');
 
     fireEvent.scroll(screen.getByTestId('event-detail-scroll'), {
@@ -149,7 +149,7 @@ describe('show page Map | Feed', () => {
           : [post('wtb', { intent: 'looking_for' }), post('plain')],
     );
     renderShow();
-    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
 
     const wtb = await screen.findByTestId('event-feed-post-wtb');
     expect(within(wtb).getByText('LOOKING FOR')).toBeTruthy();
@@ -175,7 +175,7 @@ describe('show page Map | Feed', () => {
       options?.intent ? [] : [post('plain')],
     );
     renderShow();
-    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
     await screen.findByTestId('event-feed-post-plain');
 
     fireEvent.press(screen.getByTestId('event-feed-intent-buying'));
@@ -192,7 +192,7 @@ describe('show page Map | Feed', () => {
         ],
     );
     renderShow();
-    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
     const sale = await screen.findByTestId('event-feed-post-sale');
     // Attendee "Looking for" posts have no booth to find.
     expect(within(screen.getByTestId('event-feed-post-wtb')).queryByTestId('event-feed-post-find-on-map')).toBeNull();
@@ -206,7 +206,7 @@ describe('show page Map | Feed', () => {
 
   it('offers + Post while the show is on, opening the composer tagged to it', async () => {
     renderShow(liveShow);
-    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
 
     fireEvent.press(await screen.findByTestId('event-feed-compose'));
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/new-post', params: { eventId: liveShow.id } });
@@ -214,7 +214,7 @@ describe('show page Map | Feed', () => {
 
   it('is read-only outside the show window', async () => {
     renderShow();
-    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
     expect(await screen.findByTestId('event-feed-empty')).toBeTruthy();
     expect(screen.queryByTestId('event-feed-compose')).toBeNull();
   });

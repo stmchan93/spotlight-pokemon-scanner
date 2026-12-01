@@ -5,8 +5,9 @@ import { fetchEventPosts, type FeedPost } from '@/features/social/social-service
  * Booth posts (social_27, docs/booth-posts-vendor-spec-2026-10-29.md).
  *
  * Client-direct Supabase, same contract as social-service: never throws, every
- * failure resolves to an empty/neutral value. Every write is an RPC so dedupe,
- * the one-claim-per-booth rule and the stats privacy check live in Postgres.
+ * failure resolves to an empty/neutral value. Every write is an RPC so dedupe
+ * and the stats privacy check live in Postgres. Claiming a booth was removed
+ * from the app (owner, 2026-12-01); existing claims are still read.
  */
 
 export type BoothClaim = {
@@ -15,8 +16,6 @@ export type BoothClaim = {
   handle: string | null;
   claimedAt: string;
 };
-
-export type ClaimBoothResult = 'claimed' | 'already_yours' | 'taken' | 'limit' | 'unauthenticated' | 'error';
 
 export type BoothEventKind = 'card_open' | 'instagram_tap' | 'message_start' | 'post_view';
 
@@ -46,7 +45,7 @@ const EMPTY_STATS: BoothStats = {
 /**
  * Active claims for these vendors, keyed by vendor id, with the holder's handle.
  * Null when booths aren't available (no client, or social_27 not applied), so
- * the map can hide the claim button instead of offering one that fails.
+ * the map falls back to the plain vendor card.
  */
 export async function fetchBoothClaims(vendorIds: string[]): Promise<Map<string, BoothClaim> | null> {
   const claims = new Map<string, BoothClaim>();
@@ -88,51 +87,6 @@ export async function fetchBoothClaims(vendorIds: string[]): Promise<Map<string,
     return claims;
   } catch {
     return null;
-  }
-}
-
-export async function claimBooth(vendorId: string, eventId: string): Promise<ClaimBoothResult> {
-  if (!supabase) {
-    return 'error';
-  }
-  try {
-    const { data, error } = await supabase.rpc('claim_booth', { p_vendor_id: vendorId, p_event_id: eventId });
-    if (error || typeof data !== 'string') {
-      return 'error';
-    }
-    return data as ClaimBoothResult;
-  } catch {
-    return 'error';
-  }
-}
-
-export async function unclaimBooth(vendorId: string): Promise<boolean> {
-  if (!supabase) {
-    return false;
-  }
-  try {
-    const { data, error } = await supabase.rpc('unclaim_booth', { p_vendor_id: vendorId });
-    return !error && data === true;
-  } catch {
-    return false;
-  }
-}
-
-export async function reportBoothClaim(vendorId: string): Promise<boolean> {
-  if (!supabase) {
-    return false;
-  }
-  try {
-    const { data: session } = await supabase.auth.getSession();
-    const me = session?.session?.user?.id;
-    if (!me) {
-      return false;
-    }
-    const { error } = await supabase.from('booth_reports').insert({ vendor_id: vendorId, reporter_id: me });
-    // A repeat report hits the primary key; it was already recorded.
-    return !error || error.code === '23505';
-  } catch {
-    return false;
   }
 }
 
@@ -274,25 +228,6 @@ function vendorIdRows(data: unknown[], fn: string): string[] {
     const value = typeof row === 'object' && row != null ? (row as Record<string, unknown>)[fn] : row;
     return typeof value === 'string' && value ? [value] : [];
   });
-}
-
-/**
- * Vendors at this show whose Treasure application email is the signed-in
- * user's own (social_29 compares hashes server side; no email leaves Postgres).
- */
-export async function suggestMyBooth(eventId: string): Promise<string[]> {
-  if (!supabase || !eventId) {
-    return [];
-  }
-  try {
-    const { data, error } = await supabase.rpc('suggest_my_booth', { p_event_id: eventId });
-    if (error || !Array.isArray(data)) {
-      return [];
-    }
-    return vendorIdRows(data, 'suggest_my_booth');
-  } catch {
-    return [];
-  }
 }
 
 /** Booths with card opens from several people in the last 30 minutes, hottest first; never counts. */

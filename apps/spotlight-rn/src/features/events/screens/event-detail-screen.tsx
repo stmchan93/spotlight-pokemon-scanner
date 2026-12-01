@@ -86,8 +86,8 @@ const FEED_LOAD_MORE_DISTANCE = 600;
 
 type ShowArea = 'map' | 'feed';
 const SHOW_AREA_ITEMS = [
-  { label: 'Map', value: 'map' },
-  { label: 'Feed', value: 'feed' },
+  { label: 'MAP', value: 'map' },
+  { label: 'FEED', value: 'feed' },
 ] as const;
 
 const ticketIcon = require('../../../../assets/images/events/ticket-icon.png');
@@ -332,7 +332,10 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
             <SegmentedControl
               items={SHOW_AREA_ITEMS}
               onChange={setShowArea}
+              // Same shell as the filter sheet's CONDITION toggle (Figma 6876:4274).
+              size="sm"
               testID="event-detail-show-area"
+              tone="muted"
               value={showArea}
             />
           ) : (

@@ -5,16 +5,12 @@ import { Alert, Linking } from 'react-native';
 import { mockSpotlightEventMap, type SpotlightEventMap } from '@spotlight/api-client';
 import type { BoothClaim, BoothPost } from '@/features/events/booth-service';
 import {
-  claimBooth,
   fetchBoothClaims,
   fetchBoothPosts,
   fetchBrowsingNow,
   fetchHotBooths,
   recordBoothEvent,
-  reportBoothClaim,
-  suggestMyBooth,
   touchEventPresence,
-  unclaimBooth,
 } from '@/features/events/booth-service';
 import { requestBoothVendorSelect, resetBoothStoriesForTests } from '@/features/events/booth-stories-store';
 import { eventLocalDate } from '@/features/events/hooks/use-active-show';
@@ -40,9 +36,6 @@ jest.mock('expo-router', () => {
 });
 
 jest.mock('@/features/events/booth-service', () => ({
-  claimBooth: jest.fn(async () => 'claimed'),
-  unclaimBooth: jest.fn(async () => true),
-  reportBoothClaim: jest.fn(async () => true),
   recordBoothEvent: jest.fn(),
   fetchBoothClaims: jest.fn(async () => new Map()),
   fetchBoothPosts: jest.fn(async () => []),
@@ -56,7 +49,6 @@ jest.mock('@/features/events/booth-service', () => ({
   })),
   touchEventPresence: jest.fn(),
   fetchBrowsingNow: jest.fn(async () => null),
-  suggestMyBooth: jest.fn(async () => []),
   fetchHotBooths: jest.fn(async () => []),
 }));
 
@@ -224,46 +216,19 @@ describe('booth vendor card', () => {
     alert.mockRestore();
   });
 
-  it('unclaimed: "This is my booth" claims it, confirms, and re-reads claims', async () => {
+  it('unclaimed: the card records the open and offers no way to claim the booth', async () => {
     await renderShow();
+    expect(screen.queryByTestId('event-vendors-find-booth')).toBeNull();
+    expect(screen.queryByText('Tap here to claim your vendor booth')).toBeNull();
+    expect(screen.queryByTestId(`event-vendor-claim-${VENDOR}`)).toBeNull();
     await openVendor();
     expect(recordBoothEvent).toHaveBeenCalledWith(EVENT.id, VENDOR, 'card_open');
     expect(capturePostHogEvent).toHaveBeenCalledWith('booth_card_opened', expect.objectContaining({ vendor_id: VENDOR }));
-    const before = jest.mocked(fetchBoothClaims).mock.calls.length;
-
-    await act(async () => fireEvent.press(screen.getByTestId('booth-claim')));
-    expect(claimBooth).toHaveBeenCalledWith(VENDOR, EVENT.id);
-    expect(alert).toHaveBeenCalledWith('Booth claimed', expect.any(String));
-    expect(capturePostHogEvent).toHaveBeenCalledWith('booth_claimed', {
-      event_id: EVENT.id,
-      vendor_id: VENDOR,
-      source: 'card',
-    });
-    expect(jest.mocked(fetchBoothClaims).mock.calls.length).toBeGreaterThan(before);
-  });
-
-  it('unclaimed: an unauthenticated claim opens sign-in; a limit shows an alert', async () => {
-    jest.mocked(claimBooth).mockResolvedValueOnce('unauthenticated').mockResolvedValueOnce('limit');
-    await renderShow();
-    await openVendor();
-    await act(async () => fireEvent.press(screen.getByTestId('booth-claim')));
-    expect(mockPush).toHaveBeenCalledWith('/login');
-    await act(async () => fireEvent.press(screen.getByTestId('booth-claim')));
-    expect(alert).toHaveBeenCalledWith('You already have a booth', expect.any(String));
-  });
-
-  it('one booth per person: holding a booth hides every claim prompt for the show', async () => {
-    const otherVendor = mockSpotlightEventMap.vendors.find((vendor) => vendor.id !== VENDOR)!.id;
-    jest.mocked(fetchBoothClaims).mockResolvedValue(
-      new Map([[otherVendor, { vendorId: otherVendor, userId: ME, handle: 'me', claimedAt: '2026-10-29T00:00:00Z' }]]),
-    );
-    await renderShow();
-    await waitFor(() => expect(screen.queryByTestId('event-vendors-find-booth')).not.toBeOnTheScreen());
-    await openVendor();
     expect(screen.queryByTestId('booth-claim')).toBeNull();
+    expect(screen.queryByText('This is my booth')).toBeNull();
   });
 
-  it('claimed by someone else: handle, Message, Follow and Report', async () => {
+  it('claimed by someone else: handle, Message and Follow, no Report', async () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(claim('user-2'));
     await renderShow();
     await openVendor();
@@ -285,9 +250,7 @@ describe('booth vendor card', () => {
     expect(followUser).toHaveBeenCalledWith('user-2');
     expect(screen.getByText('Following')).toBeTruthy();
 
-    await act(async () => fireEvent.press(screen.getByTestId('booth-report')));
-    expect(reportBoothClaim).toHaveBeenCalledWith(VENDOR);
-    expect(alert).toHaveBeenCalledWith('Thanks for letting us know', expect.any(String));
+    expect(screen.queryByTestId('booth-report')).toBeNull();
   });
 
   it('records Instagram taps on a vendor card', async () => {
@@ -298,7 +261,7 @@ describe('booth vendor card', () => {
     expect(recordBoothEvent).toHaveBeenCalledWith(EVENT.id, VENDOR, 'instagram_tap');
   });
 
-  it('mine: live show count, Post to your booth, and Unclaim; my own opens are not counted', async () => {
+  it('mine: live show count and Post to your booth, no Unclaim; my own opens are not counted', async () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(claim(ME));
     jest.mocked(fetchBrowsingNow).mockResolvedValue(12);
     await renderShow();
@@ -311,10 +274,7 @@ describe('booth vendor card', () => {
     fireEvent.press(screen.getByTestId('booth-post'));
     expect(mockPush).toHaveBeenCalledWith(`/new-post?eventId=${EVENT.id}&vendorId=${VENDOR}`);
 
-    fireEvent.press(screen.getByTestId('booth-unclaim'));
-    const buttons = alert.mock.calls.at(-1)?.[2] as { text: string; onPress?: () => void }[];
-    await act(async () => buttons.find((button) => button.text === 'Unclaim')?.onPress?.());
-    expect(unclaimBooth).toHaveBeenCalledWith(VENDOR);
+    expect(screen.queryByTestId('booth-unclaim')).toBeNull();
   });
 
   it('shows booth photos on the card, a pin dot, and a stories strip', async () => {
@@ -416,14 +376,13 @@ describe('vendors-only show (no tables yet)', () => {
     expect(screen.getByTestId('event-vendor-aloha-puddin')).toBeTruthy();
   });
 
-  it('a tapped vendor opens the full booth card in the list, and it can be claimed', async () => {
+  it('a tapped vendor opens the full booth card in the list', async () => {
     await renderShow(null, VENDORS_ONLY_MAP);
     await openVendor();
     expect(screen.getByTestId('event-vendor-card-name').props.children).toBe('Main Street Cards');
     expect(screen.getByText('Table TBA')).toBeTruthy();
     expect(recordBoothEvent).toHaveBeenCalledWith(EVENT.id, VENDOR, 'card_open');
-    await act(async () => fireEvent.press(screen.getByTestId('booth-claim')));
-    expect(claimBooth).toHaveBeenCalledWith(VENDOR, EVENT.id);
+    expect(screen.queryByTestId('booth-claim')).toBeNull();
 
     fireEvent.press(screen.getByTestId('event-vendor-card-close'));
     expect(screen.queryByTestId('event-vendor-card')).toBeNull();
@@ -463,7 +422,7 @@ describe('vendors-only show (no tables yet)', () => {
   });
 });
 
-describe('one-tap claim from the list', () => {
+describe('booth state on the vendor list', () => {
   let alert: jest.SpyInstance;
 
   beforeEach(async () => {
@@ -471,7 +430,6 @@ describe('one-tap claim from the list', () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(new Map());
     jest.mocked(fetchBoothPosts).mockResolvedValue([]);
     jest.mocked(fetchBrowsingNow).mockResolvedValue(null);
-    jest.mocked(suggestMyBooth).mockResolvedValue([]);
     jest.mocked(fetchHotBooths).mockResolvedValue([]);
     resetSavedEventsForTests();
     resetBoothStoriesForTests();
@@ -482,65 +440,6 @@ describe('one-tap claim from the list', () => {
 
   afterEach(() => {
     alert.mockRestore();
-  });
-
-  it('"This is you": an email-matched vendor is pinned with one-tap Claim booth', async () => {
-    jest.mocked(suggestMyBooth).mockResolvedValue([VENDOR]);
-    await renderShow();
-    expect(suggestMyBooth).toHaveBeenCalledWith(EVENT.id);
-    const card = await screen.findByTestId(`event-vendor-you-${VENDOR}`);
-    expect(card).toBeTruthy();
-    expect(screen.getByText('Main Street Cards · This is you')).toBeTruthy();
-
-    jest.mocked(fetchBoothClaims).mockResolvedValue(claim(ME));
-    await act(async () => fireEvent.press(screen.getByTestId(`event-vendor-you-claim-${VENDOR}`)));
-    expect(claimBooth).toHaveBeenCalledWith(VENDOR, EVENT.id);
-    expect(capturePostHogEvent).toHaveBeenCalledWith('booth_claimed', {
-      event_id: EVENT.id,
-      vendor_id: VENDOR,
-      source: 'suggestion',
-    });
-    // Mine now: the pinned card goes, the row carries "Your booth".
-    await waitFor(() => expect(screen.queryByTestId(`event-vendor-you-${VENDOR}`)).not.toBeOnTheScreen());
-    expect(screen.getByTestId(`event-vendor-mine-${VENDOR}`)).toBeTruthy();
-  });
-
-  it('"This is you" on a booth someone else holds offers Report instead', async () => {
-    jest.mocked(suggestMyBooth).mockResolvedValue([VENDOR]);
-    jest.mocked(fetchBoothClaims).mockResolvedValue(claim('user-2'));
-    await renderShow();
-    expect(await screen.findByText('Claimed by @islandslabs')).toBeTruthy();
-    expect(screen.queryByTestId(`event-vendor-you-claim-${VENDOR}`)).toBeNull();
-    await act(async () => fireEvent.press(screen.getByTestId(`event-vendor-you-report-${VENDOR}`)));
-    expect(reportBoothClaim).toHaveBeenCalledWith(VENDOR);
-  });
-
-  it('claim mode: Claim pills on unclaimed rows, "Claimed" on held ones, Done exits', async () => {
-    const other = mockSpotlightEventMap.vendors.find((vendor) => vendor.id !== VENDOR)!;
-    jest.mocked(fetchBoothClaims).mockResolvedValue(
-      new Map([[other.id, { vendorId: other.id, userId: 'user-2', handle: null, claimedAt: '2026-10-29T00:00:00Z' }]]),
-    );
-    await renderShow();
-    expect(screen.queryByTestId(`event-vendor-claim-${VENDOR}`)).toBeNull();
-
-    fireEvent.press(await screen.findByTestId('event-vendors-find-booth'));
-    expect(screen.getByTestId(`event-vendor-claim-${VENDOR}`)).toBeTruthy();
-    expect(screen.getByTestId(`event-vendor-claimed-${other.id}`)).toBeTruthy();
-    expect(screen.queryByTestId(`event-vendor-claim-${other.id}`)).toBeNull();
-
-    await act(async () => fireEvent.press(screen.getByTestId(`event-vendor-claim-${VENDOR}`)));
-    expect(claimBooth).toHaveBeenCalledWith(VENDOR, EVENT.id);
-    expect(capturePostHogEvent).toHaveBeenCalledWith('booth_claimed', {
-      event_id: EVENT.id,
-      vendor_id: VENDOR,
-      source: 'list',
-    });
-    // The pill claims without opening the card.
-    expect(screen.queryByTestId('event-vendor-card')).toBeNull();
-
-    fireEvent.press(screen.getByTestId('event-vendors-claim-done'));
-    expect(screen.queryByTestId(`event-vendor-claim-${VENDOR}`)).toBeNull();
-    expect(screen.queryByTestId(`event-vendor-claimed-${other.id}`)).toBeNull();
   });
 
   it('your booth row: "Your booth" + Post opens the composer for that booth', async () => {
@@ -583,7 +482,6 @@ describe('live ticker and booth stories on the show page', () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(new Map());
     jest.mocked(fetchBoothPosts).mockResolvedValue([]);
     jest.mocked(fetchBrowsingNow).mockResolvedValue(null);
-    jest.mocked(suggestMyBooth).mockResolvedValue([]);
     jest.mocked(fetchHotBooths).mockResolvedValue([]);
     resetSavedEventsForTests();
     resetBoothStoriesForTests();
