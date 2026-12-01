@@ -59,7 +59,7 @@ export function SecondaryField({
         ) : null}
         <TextInput
           placeholder={placeholder}
-          placeholderTextColor={theme.colors.gray400}
+          placeholderTextColor={theme.colors.gray600}
           style={[styles.input, placeholderStyle, { color: theme.colors.gray900 }]}
           testID={testID}
           value={value}
@@ -507,7 +507,7 @@ const styles = StyleSheet.create({
     ...textStyles.body,
   },
   headingTitle: {
-    ...textStyles.titleMedium,
+    ...textStyles.titleXlarge,
   },
   // Body per the Figma input spec (2161:1636) MINUS its lineHeight: on iOS a
   // lineHeight near the fontSize clips the custom font's descenders inside

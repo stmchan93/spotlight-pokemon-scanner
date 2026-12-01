@@ -421,6 +421,14 @@ export const textStyles = {
     lineHeight: 64,
     color: colors.gray900,
   } satisfies TextStyle,
+  // Non-library: step headings on the sign-in flow ("Welcome to Ekalight") — 28/700.
+  titleXlarge: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 28,
+    lineHeight: 34,
+    color: colors.gray900,
+  } satisfies TextStyle,
   // Figma "Title-large" — 23/700
   titleLarge: {
     ...numericFontVariant,
