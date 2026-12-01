@@ -90,6 +90,24 @@ class FlagTests(DbCase):
         pe.grant(self.conn, "alice", days=None)
         self.assertFalse(pe.gated(self.conn, "alice"))
 
+    def test_tester_gets_the_paywall_while_the_flag_is_off(self) -> None:
+        self.assertEqual(pe.paywall_testers(self.conn), frozenset())
+        state = pe.set_paywall_tester(self.conn, "alice", enabled=True)
+        self.assertEqual((state["enabled"], state["testers"]), (False, ["alice"]))
+        self.assertFalse(pe.paywall_enabled(self.conn))  # the global flag is untouched
+        self.assertTrue(pe.paywall_enabled_for(self.conn, "alice"))
+        self.assertFalse(pe.paywall_enabled_for(self.conn, "bob"))
+        self.assertFalse(pe.paywall_enabled_for(self.conn, None))  # guests: global flag only
+        self.assertTrue(pe.gated(self.conn, "alice"))
+        self.assertFalse(pe.gated(self.conn, "bob"))
+        self.assertFalse(pe.gated(self.conn, None))
+        pe.grant(self.conn, "alice", days=None)
+        self.assertFalse(pe.gated(self.conn, "alice"))  # a Pro tester sees Pro
+        pe.set_paywall_tester(self.conn, "alice", enabled=False)
+        self.assertFalse(pe.paywall_enabled_for(self.conn, "alice"))
+        with self.assertRaises(ValueError):
+            pe.set_paywall_tester(self.conn, "  ", enabled=True)
+
     def test_limits_from_env(self) -> None:
         self.assertEqual(pe.free_limits({}), {"chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3})
         env = {"ASSISTANT_DAILY_LIMIT": "5", "PRO_FREE_PRICE_ALERT_CARDS": "2", "PRO_FREE_GRADING_PLAN_ROWS": "x"}
@@ -308,6 +326,24 @@ class PayloadTests(DbCase):
         pro = pe.mark_alerts_locked(self.conn, "alice", entries)
         self.assertEqual([r["alertsLocked"] for r in pro], [False] * 5)
 
+    def test_tester_alert_limits_leave_everyone_else_alone(self) -> None:
+        for i, card in enumerate(["a", "b", "c", "d"]):
+            self.favorite("bob", card, 1000 + i, f"2026-11-0{i + 1}T00:00:00Z")
+        self.conn.commit()
+        pe.set_paywall_tester(self.conn, "alice", enabled=True)
+        entries = [{"watchKey": f"{c}|", "targetPriceCents": 1} for c in "abcd"]
+        self.assertEqual([r["alertsLocked"] for r in pe.mark_alerts_locked(self.conn, "alice", entries)],
+                         [False, False, False, True])
+        self.assertEqual([r["alertsLocked"] for r in pe.mark_alerts_locked(self.conn, "bob", entries)],
+                         [False] * 4)
+        scope = pe.alert_scope(self.conn)  # the hourly job's whole-run read
+        self.assertFalse(scope.watch_allowed("alice", "d", ""))
+        self.assertTrue(scope.watch_allowed("bob", "d", ""))
+        self.assertTrue(scope.unrestricted("carol"))
+        payload = pe.entitlements_payload(self.conn, "alice", is_guest=False, now=NOW, environ={})
+        self.assertTrue(payload["paywallEnabled"])
+        self.assertFalse(pe.entitlements_payload(self.conn, "bob", is_guest=False, now=NOW, environ={})["paywallEnabled"])
+
     def test_truncate_collection_plan(self) -> None:
         rows = [{"cardId": f"c{i}", "netAt9Usd": 10.0 * i, "netAt10Usd": 99.0} for i in range(1, 6)]
         rows[4]["netAt9Usd"] = None  # falls back to the 10
@@ -417,6 +453,19 @@ class ServiceAndRouteTests(unittest.TestCase):
             handler, captured = self.handler("/api/v1/admin/pro-paywall?token=ops", body={"enabled": "yes"})
             handler.do_POST()
             self.assertEqual(captured["status"], HTTPStatus.BAD_REQUEST)
+            handler, captured = self.handler(
+                "/api/v1/admin/pro-paywall-tester?token=ops", body={"userId": "u3", "enabled": True}
+            )
+            handler.do_POST()
+            self.assertEqual((captured["status"], captured["payload"]["testers"]), (HTTPStatus.OK, ["u3"]))
+            handler, captured = self.handler("/api/v1/admin/pro-paywall-tester?token=ops", body={"userId": "u3"})
+            handler.do_POST()
+            self.assertEqual(captured["status"], HTTPStatus.BAD_REQUEST)
+            handler, captured = self.handler(
+                "/api/v1/admin/pro-paywall-tester?token=nope", body={"userId": "u4", "enabled": True}
+            )
+            handler.do_POST()
+            self.assertEqual(captured["status"], HTTPStatus.UNAUTHORIZED)
 
     def test_refresh_route_without_key_skips_network(self) -> None:
         handler, captured = self.handler("/api/v1/me/entitlements/refresh", auth="Bearer t")

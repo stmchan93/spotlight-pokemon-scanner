@@ -9,6 +9,9 @@ Contract: docs/ekalight-pro-revenuecat-plan-2026-11-29.md ("Contract", "Backend 
 - The paywall flag is the ``pro_paywall_enabled`` runtime setting, DEFAULT OFF (absent
   row = off). Every enforcement helper here is a no-op while it is off, so production
   behaves exactly as before until the owner flips it.
+- ``pro_paywall_testers`` (runtime setting): user ids that get the paywall even while the
+  flag is off, so the owner can test every limit on their own account without limiting
+  anyone else. ``paywall_enabled_for(owner)`` = flag on OR owner is a tester.
 - Every read tolerates missing tables (the MCP assistant process and the hourly
   market-alerts job share the DB but may start before the server's ensure_schema).
 
@@ -32,6 +35,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
 
 PAYWALL_SETTING_KEY = "pro_paywall_enabled"
+PAYWALL_TESTERS_SETTING_KEY = "pro_paywall_testers"
 ENTITLEMENT_ID = "pro"
 
 SOURCE_REVENUECAT = "revenuecat"
@@ -184,7 +188,52 @@ def paywall_state(connection: sqlite3.Connection) -> dict[str, Any]:
 
 
 def paywall_enabled(connection: sqlite3.Connection) -> bool:
+    """The GLOBAL flag. Per-caller checks use ``paywall_enabled_for``."""
     return bool(paywall_state(connection)["enabled"])
+
+
+def paywall_testers(connection: sqlite3.Connection) -> frozenset[str]:
+    """User ids that get the paywall while the global flag is off. Fail-closed to empty."""
+    try:
+        row = connection.execute(
+            "SELECT value_json FROM runtime_settings WHERE key = ? LIMIT 1", (PAYWALL_TESTERS_SETTING_KEY,)
+        ).fetchone()
+        payload = json.loads(row[0] or "{}") if row is not None else {}
+    except (sqlite3.Error, TypeError, ValueError):
+        return frozenset()
+    ids = payload.get("userIds") if isinstance(payload, dict) else None
+    if not isinstance(ids, list):
+        return frozenset()
+    return frozenset(str(i).strip() for i in ids if str(i or "").strip())
+
+
+def paywall_enabled_for(connection: sqlite3.Connection, owner_user_id: str | None) -> bool:
+    """The paywall applies to this caller: the flag is on, or they're a tester. A guest
+    (None) only by the global flag."""
+    if paywall_enabled(connection):
+        return True
+    return bool(owner_user_id) and str(owner_user_id) in paywall_testers(connection)
+
+
+def set_paywall_tester(connection: sqlite3.Connection, owner_user_id: str, *, enabled: bool) -> dict[str, Any]:
+    owner = str(owner_user_id or "").strip()
+    if not owner:
+        raise ValueError("userId is required")
+    current = set(paywall_testers(connection))
+    if enabled:
+        current.add(owner)
+    else:
+        current.discard(owner)
+    stamp = _iso(_now())
+    connection.execute(
+        """
+        INSERT INTO runtime_settings (key, value_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+        """,
+        (PAYWALL_TESTERS_SETTING_KEY, json.dumps({"userIds": sorted(current), "updatedAt": stamp}), stamp),
+    )
+    connection.commit()
+    return {**paywall_state(connection), "testers": sorted(current)}
 
 
 def set_paywall(connection: sqlite3.Connection, *, enabled: bool, note: str | None = None) -> dict[str, Any]:
@@ -284,9 +333,9 @@ def pro_owner_ids(connection: sqlite3.Connection, *, now: datetime | None = None
 
 
 def gated(connection: sqlite3.Connection, owner_user_id: str | None) -> bool:
-    """True = apply the free-tier limits to this caller (paywall ON and not Pro).
-    A guest (None) is gated whenever the paywall is on."""
-    if not paywall_enabled(connection):
+    """True = apply the free-tier limits to this caller (paywall on for them and not Pro).
+    A guest (None) is gated whenever the global paywall is on."""
+    if not paywall_enabled_for(connection, owner_user_id):
         return False
     return not is_pro(connection, owner_user_id)
 
@@ -302,9 +351,13 @@ class AlertScope:
     limit: int = DEFAULT_FREE_LIMIT
     pro_owners: frozenset[str] = frozenset()
     allowed: dict[str, frozenset[tuple[str, str]]] = field(default_factory=dict)
+    # Global flag off but testers set: ONLY these owners are restricted.
+    only_owners: frozenset[str] | None = None
 
     def unrestricted(self, owner_user_id: str) -> bool:
-        return not self.enabled or str(owner_user_id) in self.pro_owners
+        if not self.enabled or str(owner_user_id) in self.pro_owners:
+            return True
+        return self.only_owners is not None and str(owner_user_id) not in self.only_owners
 
     def watch_allowed(self, owner_user_id: str, card_id: str, variant_key: str | None = "") -> bool:
         if self.unrestricted(owner_user_id):
@@ -362,16 +415,22 @@ def alert_scope(
     now: datetime | None = None,
 ) -> AlertScope:
     """One read for a whole job run (or one owner's request)."""
+    only_owners: frozenset[str] | None = None
     if not paywall_enabled(connection):
-        return AlertScope(enabled=False)
+        only_owners = paywall_testers(connection)
+        if not only_owners:
+            return AlertScope(enabled=False)
     limit = free_limits(environ)["priceAlertCards"]
     pros = frozenset(pro_owner_ids(connection, now=now))
+    if only_owners is not None:
+        candidates = only_owners if owner_user_ids is None else {str(o) for o in owner_user_ids} & only_owners
+        owner_user_ids = sorted(candidates)
     owners = None if owner_user_ids is None else [o for o in owner_user_ids if str(o) not in pros]
     try:
         allowed = _first_targeted_watches(connection, limit, owners)
     except sqlite3.Error:
         allowed = {}
-    return AlertScope(enabled=True, limit=limit, pro_owners=pros, allowed=allowed)
+    return AlertScope(enabled=True, limit=limit, pro_owners=pros, allowed=allowed, only_owners=only_owners)
 
 
 def targeted_watch_count(connection: sqlite3.Connection, owner_user_id: str | None) -> int:
@@ -508,7 +567,7 @@ def entitlements_payload(
     )
     return {
         **ent,
-        "paywallEnabled": paywall_enabled(connection),
+        "paywallEnabled": paywall_enabled_for(connection, None if is_guest else owner_user_id),
         "limits": free_limits(environ, is_guest=is_guest),
         "usage": {
             "chatToday": chat_used_today(connection, owner_user_id, now=now),
@@ -835,6 +894,7 @@ REFRESH_PATH = "/api/v1/me/entitlements/refresh"
 WEBHOOK_PATH = "/api/v1/webhooks/revenuecat"
 ADMIN_GRANT_PATH = "/api/v1/admin/pro-grant"
 ADMIN_PAYWALL_PATH = "/api/v1/admin/pro-paywall"
+ADMIN_PAYWALL_TESTER_PATH = "/api/v1/admin/pro-paywall-tester"
 
 
 def _ops_token_ok(handler: Any, parsed: Any) -> bool:
@@ -869,7 +929,9 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
     from http import HTTPStatus  # noqa: PLC0415
 
     path = parsed.path.rstrip("/")
-    if path not in (ENTITLEMENTS_PATH, REFRESH_PATH, WEBHOOK_PATH, ADMIN_GRANT_PATH, ADMIN_PAYWALL_PATH):
+    if path not in (
+        ENTITLEMENTS_PATH, REFRESH_PATH, WEBHOOK_PATH, ADMIN_GRANT_PATH, ADMIN_PAYWALL_PATH, ADMIN_PAYWALL_TESTER_PATH,
+    ):
         return False
     service = handler.service
     connection = service.connection
@@ -946,6 +1008,23 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
             handler._write_json(HTTPStatus.BAD_REQUEST, {"error": "enabled must be a boolean"})
             return True
         handler._write_json(HTTPStatus.OK, set_paywall(connection, enabled=enabled, note=body.get("note")))
+        return True
+
+    if path == ADMIN_PAYWALL_TESTER_PATH and method == "POST":
+        # {"userId": "...", "enabled": true|false}: the paywall for ONE account (testing).
+        body = _read_body(handler)
+        if body is None or not _ops_token_ok(handler, parsed):
+            return True
+        enabled = body.get("enabled")
+        if not isinstance(enabled, bool):
+            handler._write_json(HTTPStatus.BAD_REQUEST, {"error": "enabled must be a boolean"})
+            return True
+        try:
+            result = set_paywall_tester(connection, str(body.get("userId") or ""), enabled=enabled)
+        except ValueError as error:
+            handler._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            return True
+        handler._write_json(HTTPStatus.OK, result)
         return True
 
     handler._write_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})

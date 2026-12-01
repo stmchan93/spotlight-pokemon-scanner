@@ -115,7 +115,7 @@ class AssistantService:
         must never block chat by accident."""
         try:
             conn = self.store.conn
-            if not pro_entitlements.paywall_enabled(conn):
+            if not pro_entitlements.paywall_enabled_for(conn, None if caller.is_guest else caller.user_id):
                 return False, False
             return True, (not caller.is_guest) and pro_entitlements.is_pro(conn, caller.user_id)
         except Exception:  # noqa: BLE001
