@@ -3479,6 +3479,8 @@ export type AssistantGradingListVerdict = {
     nextGradeGainVsRawUsd: number | null;
     gradingCostUsd: number;
   }[];
+  /** Ekalight Pro: the cards past the free rows (only for a free caller with the paywall on). */
+  locked?: { count: number; gainVsRawUsd: number | null } | null;
 };
 
 export type AssistantVerdict =

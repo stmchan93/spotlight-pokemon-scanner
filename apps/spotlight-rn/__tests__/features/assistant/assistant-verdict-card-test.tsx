@@ -15,6 +15,12 @@ import { createWatchlistStore } from '@/features/wishlist/watchlist-store';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
+const mockRouterPush = jest.fn();
+jest.mock('expo-router', () => ({
+  ...jest.requireActual('expo-router'),
+  useRouter: () => ({ push: mockRouterPush, replace: jest.fn(), back: jest.fn() }),
+}));
+
 const dealWire = {
   kind: 'deal',
   verdict: 'fair',
@@ -128,6 +134,25 @@ describe('grading list card', () => {
     fireEvent.press(screen.getByTestId(`${id}-see-all`));
     expect(screen.getByTestId(`${id}-row-c6`)).toBeTruthy();
     expect(screen.queryByTestId(`${id}-see-all`)).toBeNull();
+  });
+
+  it('a free user sees the free rows and an Unlock row that opens Ekalight Pro', () => {
+    renderBubble(reply([{
+      kind: 'grading_list',
+      count: 7,
+      cards: [1937, 1779, 800].map((gain, index) => listCard(`c${index}`, gain)),
+      locked: { count: 4, gain_vs_raw_usd: 2429 },
+    }]));
+    expect(screen.getByTestId(`${id}-title`)).toHaveTextContent('✦ 7 of your cards are worth grading');
+    expect(screen.queryByTestId(`${id}-see-all`)).toBeNull();
+    fireEvent.press(screen.getByTestId(`${id}-unlock`));
+    expect(screen.getByTestId(`${id}-unlock`)).toHaveTextContent('✦ Unlock 4 more cards · about +$2,429 ›');
+    expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'grading_plan' } });
+  });
+
+  it('shows no Unlock row without a lock', () => {
+    renderBubble(reply([gradingListWire]));
+    expect(screen.queryByTestId(`${id}-unlock`)).toBeNull();
   });
 
   it('a row opens its 4-line math, and Open card goes to the card page', () => {

@@ -657,7 +657,16 @@ export function parseAssistantVerdict(value: unknown): AssistantVerdict | null {
     }
     case 'grading_list': {
       const cards = parseList(raw.cards, parseGradingListCard);
-      return cards.length > 0 ? { kind: 'grading_list', count: Math.max(cards.length, asInt(raw.count) ?? 0), cards } : null;
+      const locked = asRecord(raw.locked);
+      const lockedCount = locked ? asInt(locked.count) ?? 0 : 0;
+      return cards.length > 0
+        ? {
+          kind: 'grading_list',
+          count: Math.max(cards.length, asInt(raw.count) ?? 0),
+          cards,
+          locked: lockedCount > 0 ? { count: lockedCount, gainVsRawUsd: asNumber(locked?.gain_vs_raw_usd) } : null,
+        }
+        : null;
     }
     default:
       return null;

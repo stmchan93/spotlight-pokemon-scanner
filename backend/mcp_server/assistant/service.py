@@ -299,6 +299,14 @@ class AssistantService:
         if spent >= self.config.daily_spend_cap_usd:
             logger.warning("assistant daily spend cap reached: %.4f >= %.2f", spent, self.config.daily_spend_cap_usd)
             return 503, {"error": "assistant_busy"}
+        user_cap = self.config.user_daily_spend_cap_usd
+        if user_cap > 0 and user_id not in self.config.unlimited_user_ids:
+            _, user_spent = await asyncio.to_thread(self.store.usage_row, user_id, day)
+            if user_spent >= user_cap:
+                # Fair use: this person's own budget for today, not the shared one. No paywall
+                # flag: Pro doesn't lift it (it's the ceiling under "unlimited").
+                logger.warning("assistant user spend cap reached user=%s %.4f >= %.2f", user_id, user_spent, user_cap)
+                return 429, {"error": "daily_limit", "usage": usage}
 
         history = await asyncio.to_thread(self.store.history, user_id, thread_id) if thread_id else []
         thread_refs = await asyncio.to_thread(self.store.thread_card_refs, user_id, thread_id) if thread_id else []

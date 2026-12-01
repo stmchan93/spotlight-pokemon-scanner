@@ -20,6 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import collection_grading
+import pro_entitlements
 from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, card_by_id, game_display_name
 
 from mcp_server.filters import ToolInputError, uses_art_filters
@@ -1889,9 +1890,24 @@ class AssistantToolbox:
 
     # --- reads ---------------------------------------------------------------
 
+    def _pro_gated(self, owner_user_id: str) -> bool:
+        """Ekalight Pro free-tier limits apply to this caller. Never blocks on a read error."""
+        try:
+            return pro_entitlements.gated(self.conn, owner_user_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("assistant pro gate read failed")
+            return False
+
     def _read(self, name: str, args: dict[str, Any], owner_user_id: str, *, question: str = "") -> ToolOutcome:
         if name == "worth_grading":
             return self._worth_grading(args, owner_user_id)
+        gated_graders = False
+        if name == "grading_upside" and self._pro_gated(owner_user_id):
+            # Compare graders is Pro: a free caller gets PSA only (+ a note for the answer).
+            others = [g for g in args.get("graders") or [] if str(g).upper() != "PSA"]
+            if others:
+                args = {**args, "graders": ["PSA"]}
+                gated_graders = True
         kwargs: dict[str, Any] = {}
         if name in FILTER_TOOLS:
             kwargs["card_filter"] = args.get("filter")
@@ -1960,22 +1976,31 @@ class AssistantToolbox:
                 result, name=card.get("name") if card else None, range_key=kwargs.get("range_key") or "90d"
             )
         verdict = grading_card(result) if name == "grading_upside" and isinstance(result, dict) else None
+        if gated_graders and isinstance(result, dict):
+            result = {**result, "pro_locked": (
+                "Comparing BGS and CGC is Ekalight Pro. These are PSA's numbers; say other graders are in Pro."
+            )}
         return ToolOutcome(strip_for_model(result), cards=result_refs(result), chart=chart, verdict=verdict)
 
     def _worth_grading(self, args: dict[str, Any], owner_user_id: str) -> ToolOutcome:
         card_ids = [str(card_id) for card_id in args.get("card_ids") or [] if str(card_id or "").strip()]
         service = self.tools.service
+        gated = self._pro_gated(owner_user_id)
+        free_rows = pro_entitlements.free_limits()["gradingPlanFreeRows"]
         if card_ids:
             result = collection_grading.cards_candidates(service, self.conn, card_ids)
             lines = result["cards"]
             plans = self._grading_plans(lambda: collection_grading.plans_for_cards(service, self.conn, card_ids))
             if plans:
-                result = {**result, "plans": plans}
+                result = {**result, "plans": collection_grading.gate_card_plans(plans) if gated else plans}
         else:
             result = collection_grading.collection_candidates(service, self.conn, owner_user_id)
             summary = self._grading_plans(lambda: collection_grading.plan_summary(service, owner_user_id))
             if summary:
-                result = {**result, "plan_summary": summary}
+                result = {**result, "plan_summary": collection_grading.gate_plan_summary(summary, free_rows) if gated else summary}
+            if gated:
+                # Grade my collection is Pro past the top rows; the chat list matches it.
+                result = collection_grading.gate_candidates(result, free_rows)
             # The list card shows every card; no tiles, and the AI reads only the top few.
             return ToolOutcome(
                 strip_for_model(collection_grading.for_model(result)),

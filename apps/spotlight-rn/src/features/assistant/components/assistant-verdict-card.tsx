@@ -13,6 +13,8 @@ import type {
 import { AppText, radii, spacing, Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import { CachedImage } from '@/components/cached-image';
+import { unlockRowLabel } from '@/features/grading/screens/grading-plan-screen';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 
 // Same thumb as the assistant card rows (tile art ratio 86x120).
@@ -374,6 +376,8 @@ function GradingListCard({
   const theme = useSpotlightTheme();
   const [showAll, setShowAll] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const { openGate } = useProGate();
+  const locked = verdict.locked ?? null;
   const shown = showAll ? verdict.cards : verdict.cards.slice(0, GRADING_LIST_TOP);
   const hidden = verdict.cards.length - shown.length;
   return (
@@ -416,6 +420,20 @@ function GradingListCard({
       {hidden > 0 ? (
         <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setShowAll(true)} testID={`${testID}-see-all`}>
           <Text style={[theme.typography.captionMedium, { color: theme.colors.gray900 }]}>{`See all ${verdict.cards.length} ›`}</Text>
+        </Pressable>
+      ) : null}
+      {locked ? (
+        // Ekalight Pro: the rest of the list, as on Grade my collection.
+        <Pressable
+          accessibilityHint="Opens Ekalight Pro"
+          accessibilityRole="button"
+          hitSlop={6}
+          onPress={() => openGate('grading_plan')}
+          testID={`${testID}-unlock`}
+        >
+          <Text style={[theme.typography.captionMedium, { color: theme.colors.brandStrong }]}>
+            {`✦ ${unlockRowLabel({ count: locked.count, expectedProfitUsd: locked.gainVsRawUsd })} ›`}
+          </Text>
         </Pressable>
       ) : null}
       <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID={`${testID}-hint`}>

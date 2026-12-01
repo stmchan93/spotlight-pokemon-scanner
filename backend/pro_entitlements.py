@@ -501,6 +501,16 @@ def truncate_collection_plan(plan: dict[str, Any] | None, free_rows: int) -> dic
     hidden = grade_rows[max(0, int(free_rows)) :]
     groups["grade"] = grade_rows[: max(0, int(free_rows))]
     out["groups"] = groups
+    suggestion = plan.get("suggestedSubmission")
+    if hidden and isinstance(suggestion, dict) and isinstance(suggestion.get("cardIds"), list):
+        # The package's card ids would name the hidden rows; keep the visible ones only
+        # (its count and profit stay: they are the teaser, like the summary).
+        visible = {str(row.get("cardId")) for row in groups["grade"] if isinstance(row, dict)}
+        out["suggestedSubmission"] = {
+            **suggestion,
+            "cardIds": [card_id for card_id in suggestion["cardIds"] if str(card_id) in visible],
+            "cardCount": len(suggestion["cardIds"]),
+        }
     out["locked"] = (
         {"count": len(hidden), "expectedProfitUsd": round(sum(_row_expected_usd(r) for r in hidden), 2)}
         if hidden

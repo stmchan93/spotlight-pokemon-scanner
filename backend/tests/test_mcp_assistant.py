@@ -326,6 +326,27 @@ class LimitTests(AssistantCase):
         self.assertEqual(response.json(), {"error": "assistant_busy"})
         self.assertEqual(self.client.messages.calls, [])
 
+    def test_per_user_spend_cap_stops_only_that_user(self) -> None:
+        day = datetime.now(timezone.utc).date().isoformat()
+        self.conn.execute(
+            "INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, 0, 0.51)",
+            (USER_A, day),
+        )
+        self.conn.commit()
+        response = self.ask(user=USER_A)
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["error"], "daily_limit")
+        self.assertNotIn("paywall", response.json())
+        self.assertEqual(self.client.messages.calls, [])
+        # The shared budget is untouched: the founder (unlimited) still gets answers.
+        self.conn.execute(
+            "INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, 0, 0.9)",
+            (FOUNDER, day),
+        )
+        self.conn.commit()
+        self.client.queue(message([text("Hi.")]))
+        self.assertEqual(self.ask(user=FOUNDER).status_code, 200)
+
     def test_refusal_is_polite_and_not_counted(self) -> None:
         self.client.queue(message([], "refusal"))
         response = self.ask("something off-limits")

@@ -357,6 +357,9 @@ class PayloadTests(DbCase):
         job = pe.gate_collection_job({"jobId": "j", "status": "running", "plan": plan}, 3)
         self.assertEqual(job["plan"]["locked"]["count"], 2)
         self.assertEqual(pe.gate_collection_job({"jobId": "j", "plan": None}, 3)["plan"], None)
+        submission = {**plan, "suggestedSubmission": {"cardIds": ["c1", "c4", "c5"], "expectedProfitUsd": 200.0}}
+        gated = pe.truncate_collection_plan(submission, 3)["suggestedSubmission"]
+        self.assertEqual((gated["cardIds"], gated["cardCount"], gated["expectedProfitUsd"]), (["c1"], 3, 200.0))
 
     def test_gate_card_plan(self) -> None:
         plan = {"verdict": {"grader": "PSA"}, "graders": [
