@@ -2706,6 +2706,10 @@ class SpotlightScanService:
             grading_daily_caps.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
+            # The vendor pricing + Bought log feature was deleted (owner, 2026-12-01); drop its tables.
+            bootstrap_connection.execute("DROP INDEX IF EXISTS idx_vendor_purchases_owner")
+            bootstrap_connection.execute("DROP TABLE IF EXISTS vendor_purchases")
+            bootstrap_connection.execute("DROP TABLE IF EXISTS vendor_settings")
             bootstrap_connection.commit()
             self.index = load_index(bootstrap_connection)
         finally:
@@ -11932,13 +11936,6 @@ class SpotlightScanService:
     #     run before user_emails is deleted.
     #   - user_emails / access_grants / access_waitlist hold the user's EMAIL —
     #     the single most important value for an erasure claim.
-    # Tables of removed features that may still hold a user's rows on an existing
-    # box (never created on a fresh one). Purged only when present.
-    _ACCOUNT_DELETION_LEGACY_TABLE_PREDICATES: tuple[tuple[str, str], ...] = (
-        # Vendor pricing + Bought log (removed 2026-12-01; tables left in place).
-        ("vendor_purchases", "owner_user_id = :owner"),
-        ("vendor_settings", "owner_user_id = :owner"),
-    )
     _ACCOUNT_DELETION_TABLE_PREDICATES: tuple[tuple[str, str], ...] = (
         (
             "scan_prediction_candidates",
@@ -12213,14 +12210,6 @@ class SpotlightScanService:
         counts: dict[str, int] = {}
         try:
             for table_name, predicate in self._ACCOUNT_DELETION_TABLE_PREDICATES:
-                cursor = self.connection.execute(
-                    f"DELETE FROM {table_name} WHERE {predicate}",  # noqa: S608 - static table/predicate pairs
-                    {"owner": owner_user_id},
-                )
-                counts[table_name] = max(0, int(cursor.rowcount or 0))
-            for table_name, predicate in self._ACCOUNT_DELETION_LEGACY_TABLE_PREDICATES:
-                if not _sqlite_table_exists(self.connection, table_name):
-                    continue
                 cursor = self.connection.execute(
                     f"DELETE FROM {table_name} WHERE {predicate}",  # noqa: S608 - static table/predicate pairs
                     {"owner": owner_user_id},
