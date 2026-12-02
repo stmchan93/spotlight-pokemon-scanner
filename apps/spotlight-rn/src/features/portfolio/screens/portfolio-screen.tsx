@@ -124,6 +124,12 @@ import { MasterSetPage } from '@/features/portfolio/components/master-set-page';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAuth } from '@/providers/auth-provider';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
+import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import {
+  LIVE_SHOW_PILL_GAP,
+  liveShowPillOffset,
+  useLiveShowPill,
+} from '@/features/events/hooks/use-live-show-pill';
 
 const GRID_TEST_ID = 'collection-masonry-grid';
 
@@ -593,6 +599,9 @@ export function PortfolioScreen({
   // page props so `handleSearchFocus` can convert a layout y inside the page's
   // own header into a content offset.
   const chromePaddingRef = useRef(0);
+  // LIVE show pill under the top bubbles: everything below the bar shifts down by its slot.
+  const liveShowPill = useLiveShowPill();
+  const livePillOffset = liveShowPillOffset(liveShowPill);
   // Y offset of the search row within the page header chrome, captured on
   // layout so focusing the field can scroll it into a keyboard-safe position.
   const searchRowYRef = useRef(0);
@@ -1300,10 +1309,10 @@ export function PortfolioScreen({
   // tab bar, so you could not see what you typed.
   const handleSearchFocus = useCallback(() => {
     const rowContentY = chromePaddingRef.current + searchRowYRef.current;
-    const pinnedBottom = insets.top + HOME_HEADER_ROW_HEIGHT + tabBarHeightRef.current;
+    const pinnedBottom = insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset + tabBarHeightRef.current;
     const offset = Math.max(rowContentY - pinnedBottom - SEARCH_FOCUS_TOP_GAP, 0);
     scrollRef.current?.scrollToOffset({ offset, animated: true });
-  }, [insets.top]);
+  }, [insets.top, livePillOffset]);
 
   // The horizontal page-tab swipe stands down while the collection filter field
   // has focus — the keyboard is up and the user is typing, not paging. Read from
@@ -1465,12 +1474,14 @@ export function PortfolioScreen({
   const backdropFadeStart = Math.max(
     profileBlockHeight -
       PROFILE_SHEET_OVERLAP -
-      (insets.top + HOME_HEADER_BAR_HEIGHT) -
+      (insets.top + HOME_HEADER_BAR_HEIGHT + livePillOffset) -
       HEADER_BACKDROP_FADE_DISTANCE,
     0,
   );
   const homeHeader = (
     <HomeHeader
+      belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID="portfolio-live-show-pill" /> : null}
+      belowRowGap={LIVE_SHOW_PILL_GAP}
       onOverCoverChange={setIsBarOverCover}
       trailing={{
         kind: 'profile',
@@ -1523,7 +1534,7 @@ export function PortfolioScreen({
       style={[styles.pinnedBlock, { backgroundColor: theme.colors.gray0 }]}
     >
       <ProfileHeader
-        avatarTop={HOME_AVATAR_TOP}
+        avatarTop={HOME_AVATAR_TOP + livePillOffset}
         avatarUrl={currentUser?.avatarURL}
         bio={currentUser?.bio}
         // Without this your cover shows on Edit Profile and on your PUBLIC
@@ -1992,7 +2003,7 @@ export function PortfolioScreen({
         // Fades the profile block across exactly the strip it would park in, so
         // scrolled down you see only the bubbles and the tabs. Same expression as
         // `pinnedTopInset` below by necessity — keep the two together.
-        headerFadeDistance={insets.top + HOME_HEADER_ROW_HEIGHT}
+        headerFadeDistance={insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset}
         onChange={setActiveProfileTab}
         onPageScroll={handlePageScroll}
         order={PROFILE_TAB_ORDER}
@@ -2003,7 +2014,7 @@ export function PortfolioScreen({
         // its own height, so a parked gap is a see-through strip with cards
         // sliding through it. The designed 16 below the toolbar is the tab-bar
         // wrapper's own OPAQUE paddingTop instead (Figma 4134:51191).
-        pinnedTopInset={insets.top + HOME_HEADER_ROW_HEIGHT}
+        pinnedTopInset={insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset}
         renderPage={renderProfilePage}
         scrollY={pagerScrollY}
         shouldStandDown={isSearchFieldFocused}

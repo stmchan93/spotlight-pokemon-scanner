@@ -127,6 +127,13 @@ type HomeHeaderProps = {
   topInset?: number;
   /** Social's "+" + bell, or Home's menu bubble (opens Settings). See `HomeHeaderTrailing`. */
   trailing: HomeHeaderTrailing;
+  /**
+   * Full-width row under the controls (the LIVE show pill), hung `belowRowGap`
+   * under the bubbles. The bubbles never move; the caller reserves its height.
+   */
+  belowRow?: ReactNode;
+  /** Gap between the bubbles and `belowRow`. */
+  belowRowGap?: number;
   testID?: string;
 };
 
@@ -220,6 +227,8 @@ export function HomeHeader({
   scrollY,
   topInset,
   trailing,
+  belowRow,
+  belowRowGap = 0,
   testID = 'portfolio-header',
 }: HomeHeaderProps) {
   const theme = useSpotlightTheme();
@@ -331,7 +340,7 @@ export function HomeHeader({
         style={[
           styles.row,
           {
-            paddingBottom: BAR_PADDING_BOTTOM,
+            paddingBottom: belowRow ? belowRowGap : BAR_PADDING_BOTTOM,
             paddingHorizontal: theme.layout.pageGutter,
             paddingTop: BAR_PADDING_TOP,
           },
@@ -382,6 +391,15 @@ export function HomeHeader({
           </GlassNavBubble>
         )}
       </View>
+      {belowRow ? (
+        <View
+          pointerEvents="box-none"
+          style={{ paddingBottom: BAR_PADDING_BOTTOM, paddingHorizontal: theme.layout.pageGutter }}
+          testID={`${testID}-below-row`}
+        >
+          {belowRow}
+        </View>
+      ) : null}
     </View>
   );
 }

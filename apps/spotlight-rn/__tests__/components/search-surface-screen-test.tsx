@@ -10,7 +10,8 @@ import { resetSavedEventsForTests, toggleSavedEvent } from '@/features/events/sa
 import { searchUsers } from '@/features/profile/profile-service';
 import * as authProvider from '@/providers/auth-provider';
 
-import { makeEvent } from '../features/events/event-fixtures';
+import { resetLiveShowPillForTests } from '@/features/events/live-show-pill-store';
+import { makeEvent, makeLiveEvent } from '../features/events/event-fixtures';
 import { renderWithProviders } from '../test-utils';
 
 /**
@@ -941,5 +942,54 @@ describe('Search landing VIEW ALL', () => {
 
     fireEvent.press(screen.getByTestId('search-back'));
     expect(await screen.findByTestId('search-landing')).toBeTruthy();
+  });
+});
+
+describe('Search LIVE show pill', () => {
+  beforeEach(() => {
+    resetLiveShowPillForTests();
+    (searchUsers as jest.Mock).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  it('is absent when no show runs today', async () => {
+    mockCatalog();
+    renderWithProviders(<SearchSurface mode="tab" />);
+    expect(await screen.findByTestId('event-card-future-show')).toBeTruthy();
+    expect(screen.queryByTestId('search-live-show-pill')).toBeNull();
+  });
+
+  it('sits 8 under the search row on the tab, steps aside while typing, and opens the show', async () => {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({ items: [makeLiveEvent()] });
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    const pill = await screen.findByTestId('search-live-show-pill');
+    expect(StyleSheet.flatten(pill.props.style).marginTop).toBe(8);
+
+    fireEvent(screen.getByTestId('search-field'), 'focus');
+    expect(screen.queryByTestId('search-live-show-pill')).toBeNull();
+    fireEvent.press(screen.getByTestId('search-back'));
+
+    fireEvent.press(await screen.findByTestId('search-live-show-pill-open'));
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+
+    fireEvent.press(screen.getByTestId('search-live-show-pill-dismiss'));
+    expect(screen.queryByTestId('search-live-show-pill')).toBeNull();
+  });
+
+  it('is not drawn on the search sheet', async () => {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({ items: [makeLiveEvent()] });
+    renderWithProviders(<SearchSurface mode="sheet" />);
+    expect(await screen.findByTestId('search-field')).toBeTruthy();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('search-live-show-pill')).toBeNull();
   });
 });

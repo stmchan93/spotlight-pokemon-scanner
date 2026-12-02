@@ -41,6 +41,12 @@ import {
 } from '@/components/page-tab-pager';
 
 import { HOME_HEADER_BAR_HEIGHT, HomeHeader, type HomeHeaderTrailing } from '@/components/home-header';
+import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import {
+  LIVE_SHOW_PILL_GAP,
+  liveShowPillOffset,
+  useLiveShowPill,
+} from '@/features/events/hooks/use-live-show-pill';
 import { NewsArticleRow } from '@/features/social/components/news-article-row';
 import { PostCard } from '@/features/social/components/post-card';
 import { RepostAttribution } from '@/features/social/components/repost-attribution';
@@ -981,7 +987,6 @@ type SocialHubFrameProps = {
 function SocialHubFrame({
   activeTab,
   children,
-  hubHeaderHeight,
   listTopOffset,
   onChange,
   onPageScroll,
@@ -992,9 +997,13 @@ function SocialHubFrame({
   tabs,
   testID,
   trailing,
+  hubHeaderHeight: baseHubHeaderHeight,
 }: SocialHubFrameProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  // The LIVE show pill hangs under the bubbles; the header grows by its slot.
+  const liveShowPill = useLiveShowPill();
+  const hubHeaderHeight = baseHubHeaderHeight + liveShowPillOffset(liveShowPill);
   return (
     <SafeAreaView
       // 'top' is consumed HERE, once. The bar is a row of the list below, so if
@@ -1046,6 +1055,8 @@ function SocialHubFrame({
         `subviews[0]` walk still reaches the scroller for minimize-on-scroll.
       */}
       <HomeHeader
+        belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID={`${testID}-live-show-pill`} /> : null}
+        belowRowGap={LIVE_SHOW_PILL_GAP}
         floating
         scrollRestOffset={listTopOffset}
         scrollY={scrollY}

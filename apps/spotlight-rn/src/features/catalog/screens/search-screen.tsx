@@ -89,6 +89,8 @@ import { PeopleSearchResults } from '@/features/profile/components/people-search
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LIVE_SHOW_PILL_GAP, useLiveShowPill } from '@/features/events/hooks/use-live-show-pill';
 
 /** Figma 6771:12533: the results tab rail, minus FOR YOU. COLLECTORS is the people search. */
 export type SearchResultsTab = 'cards' | 'sealed' | 'people' | 'events';
@@ -460,6 +462,9 @@ export function SearchScreen({
   const filterCount = filterChips.length;
   const fieldActive = phase === 'focused' || phase === 'typing';
   const showAppliedFilters = !fieldActive && filterChips.length > 0;
+  // Tab only, and not while typing: the header is in flow, so content follows it down.
+  const liveShowPill = useLiveShowPill();
+  const showLivePill = mode === 'tab' && !fieldActive && liveShowPill.visible;
 
   const renderHeader = () => (
     <View style={{ paddingTop: insets.top }}>
@@ -539,6 +544,9 @@ export function SearchScreen({
           </View>
         )}
       </View>
+      {showLivePill ? (
+        <LiveShowPill pill={liveShowPill} style={styles.livePill} testID={`${testID}-live-show-pill`} />
+      ) : null}
       {/*
         Figma 6813:15734: one removable chip per applied filter, 12 under the
         field, wherever the filter button shows (LANDING and RESULTS) — a
@@ -1225,6 +1233,10 @@ const styles = StyleSheet.create({
   },
   fieldBottomGap: {
     height: spacing.xxs,
+  },
+  livePill: {
+    marginTop: LIVE_SHOW_PILL_GAP,
+    paddingHorizontal: layout.pageGutter,
   },
   section: {
     gap: spacing.sm,

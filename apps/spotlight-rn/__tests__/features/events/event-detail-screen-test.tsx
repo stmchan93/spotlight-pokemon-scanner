@@ -8,7 +8,7 @@ import { EventDetailScreen, formatTicketPrice, openEventInMaps } from '@/feature
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
-import { makeEvent, pastFeatured, upcomingFeatured } from './event-fixtures';
+import { makeEvent, makeLiveEvent, pastFeatured, upcomingFeatured } from './event-fixtures';
 
 // No navigator here: focus effects run as plain effects; pushes are recorded.
 const mockPush = jest.fn();
@@ -40,6 +40,11 @@ jest.mock('@/features/events/components/event-map', () => {
 jest.mock('@/providers/auth-provider', () => ({
   ...jest.requireActual('@/providers/auth-provider'),
   useAuth: () => ({ accessToken: null }),
+}));
+
+let mockBrowsingNow: number | null = null;
+jest.mock('@/features/events/hooks/use-event-presence', () => ({
+  useEventPresence: () => mockBrowsingNow,
 }));
 
 jest.mock('@react-native-async-storage/async-storage', () => {
@@ -97,6 +102,7 @@ function renderDetail(eventId: string, fetchSpotlightEvents: () => Promise<Spotl
 describe('EventDetailScreen', () => {
   beforeEach(async () => {
     resetSavedEventsForTests();
+    mockBrowsingNow = null;
     await AsyncStorage.clear();
     jest.mocked(openLinkOut).mockClear();
     jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -211,6 +217,20 @@ describe('EventDetailScreen', () => {
     await screen.findByTestId('event-detail-title');
     fireEvent.press(screen.getByTestId('event-detail-address'));
     expect(openURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the browsing ticker for a live show with no floor map', async () => {
+    mockBrowsingNow = 5;
+    const live = makeLiveEvent({ floorMapUrl: null });
+    renderDetail(live.id, async () => ({ items: [live] }));
+    expect((await screen.findByTestId('booth-live-ticker-text')).props.children).toBe('👀 5 people browsing');
+  });
+
+  it('keeps the ticker off for a show that is not live, map or not', async () => {
+    mockBrowsingNow = 5;
+    renderDetail('hawaii-2026-10');
+    await screen.findByTestId('event-detail-title');
+    expect(screen.queryByTestId('booth-live-ticker-text')).toBeNull();
   });
 });
 

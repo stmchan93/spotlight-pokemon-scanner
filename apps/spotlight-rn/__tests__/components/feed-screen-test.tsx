@@ -19,7 +19,8 @@ import { FeedScreen, parseSocialTab, SOCIAL_TAB_ORDER } from '@/features/social/
 import { getFeedRefreshVersion, signalFeedNeedsRefresh } from '@/features/social/screens/new-post-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
-import { upcomingFeatured } from '../features/events/event-fixtures';
+import { makeLiveEvent, upcomingFeatured } from '../features/events/event-fixtures';
+import { resetLiveShowPillForTests } from '@/features/events/live-show-pill-store';
 
 jest.mock('expo-router', () => ({
   useRouter: jest.fn(),
@@ -468,8 +469,8 @@ describe('FeedScreen', () => {
         spotlightRepository: createTestSpotlightRepository({ fetchSpotlightEvents }),
       });
       await waitFor(() => expect(screen.getByText('Feed post')).toBeTruthy());
+      // The page stays unmounted; the list itself is read up front for the LIVE show pill.
       expect(screen.queryByTestId('feed-events-scroll')).toBeNull();
-      expect(fetchSpotlightEvents).not.toHaveBeenCalled();
 
       fireEvent.press(screen.getByTestId('feed-tabs-tab-events'));
 
@@ -1099,6 +1100,40 @@ describe('FeedScreen', () => {
       expect(screen.getByTestId('feed-post-card-chip')).toBeTruthy();
     });
     expect(screen.getByText('View card')).toBeTruthy();
+  });
+
+  describe('LIVE show pill', () => {
+    beforeEach(() => {
+      resetLiveShowPillForTests();
+    });
+
+    function hubHeaderHeight() {
+      return StyleSheet.flatten(screen.getByTestId('feed-hub-header').props.style).height as number;
+    }
+
+    it('hangs under the bubbles while a show runs today and pushes the rail down by its slot', async () => {
+      const quiet = renderWithProviders(<FeedScreen />, {
+        spotlightRepository: createTestSpotlightRepository({ fetchSpotlightEvents: async () => ({ items: [upcomingFeatured] }) }),
+      });
+      await waitFor(() => expect(screen.getByText('Feed post')).toBeTruthy());
+      expect(screen.queryByTestId('feed-live-show-pill')).toBeNull();
+      const baseHeight = hubHeaderHeight();
+      quiet.unmount();
+
+      renderWithProviders(<FeedScreen />, {
+        spotlightRepository: createTestSpotlightRepository({ fetchSpotlightEvents: async () => ({ items: [makeLiveEvent()] }) }),
+      });
+      const pill = await screen.findByTestId('feed-live-show-pill');
+      expect(within(screen.getByTestId('feed-header-below-row')).getByTestId('feed-live-show-pill')).toBe(pill);
+      expect(hubHeaderHeight()).toBe(baseHeight + 52);
+
+      fireEvent.press(screen.getByTestId('feed-live-show-pill-open'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+
+      fireEvent.press(screen.getByTestId('feed-live-show-pill-dismiss'));
+      expect(screen.queryByTestId('feed-live-show-pill')).toBeNull();
+      expect(hubHeaderHeight()).toBe(baseHeight);
+    });
   });
 });
 

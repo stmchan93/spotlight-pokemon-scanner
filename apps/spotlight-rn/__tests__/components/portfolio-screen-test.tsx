@@ -23,6 +23,8 @@ import { __resetPortfolioViewModeForTests } from '@/features/portfolio/hooks/use
 
 import * as mockApiClient from '../mock-api-client';
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
+import { makeLiveEvent } from '../features/events/event-fixtures';
+import { resetLiveShowPillForTests } from '@/features/events/live-show-pill-store';
 
 jest.mock('expo-router', () => ({
   useRouter: jest.fn(),
@@ -2737,5 +2739,37 @@ describe('PortfolioScreen', () => {
       fireEvent.press(screen.getByTestId('portfolio-header-settings'));
     });
     expect(push).toHaveBeenLastCalledWith('/settings');
+  });
+
+  describe('LIVE show pill', () => {
+    beforeEach(() => {
+      resetLiveShowPillForTests();
+    });
+
+    function avatarPaddingTop() {
+      return StyleSheet.flatten(screen.getByTestId('portfolio-header-title-content').props.style).paddingTop as number;
+    }
+
+    it('sits under the Chat pill and gear while a show runs today, with the profile pushed below it', async () => {
+      const quiet = renderPortfolioScreen();
+      await waitFor(() => expect(screen.getByTestId('portfolio-header-title-content')).toBeTruthy());
+      expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
+      const basePadding = avatarPaddingTop();
+      quiet.unmount();
+
+      renderPortfolioScreen({
+        repository: createTestSpotlightRepository({ fetchSpotlightEvents: async () => ({ items: [makeLiveEvent()] }) }),
+      });
+      const pill = await screen.findByTestId('portfolio-live-show-pill');
+      expect(within(screen.getByTestId('portfolio-header-below-row')).getByTestId('portfolio-live-show-pill')).toBe(pill);
+      expect(avatarPaddingTop()).toBe(basePadding + 52);
+
+      fireEvent.press(screen.getByTestId('portfolio-live-show-pill-open'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+
+      fireEvent.press(screen.getByTestId('portfolio-live-show-pill-dismiss'));
+      expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
+      expect(avatarPaddingTop()).toBe(basePadding);
+    });
   });
 });

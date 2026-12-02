@@ -167,6 +167,11 @@ export const AnalyticsEvent = {
 
   // Events list filters (Events tab + Search EVENTS): {filter: location | date | saved | past, on?}.
   eventsFilterTapped: 'events_filter_tapped',
+  // LIVE show pill on the main tabs, while a show is running today. Carry `event_id`.
+  // shown fires once per show per day.
+  liveShowPillShown: 'live_show_pill_shown',
+  liveShowPillTapped: 'live_show_pill_tapped',
+  liveShowPillDismissed: 'live_show_pill_dismissed',
   // Collection chart window {range}.
   collectionChartRangeChanged: 'collection_chart_range_changed',
 } as const;

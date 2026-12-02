@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { WatchlistTabScreen } from '@/features/wishlist/screens/watchlist-tab-screen';
+
+import { makeLiveEvent } from '../events/event-fixtures';
 import {
   MARKET_ANALYTICS_HREF,
   WATCHLIST_HREF,
@@ -49,6 +51,18 @@ jest.mock('@/components/page-tab-pager', () => {
   };
 });
 
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, back: jest.fn(), replace: jest.fn() }),
+}));
+
+// The LIVE show pill has its own suite; here it is off unless a test turns it on.
+const mockLiveShowPill = jest.fn(() => ({ show: null, visible: false, dismiss: jest.fn(), height: 44 }));
+jest.mock('@/features/events/hooks/use-live-show-pill', () => ({
+  ...jest.requireActual('@/features/events/hooks/use-live-show-pill'),
+  useLiveShowPill: () => mockLiveShowPill(),
+}));
+
 const mockAssistantContext = jest.fn();
 jest.mock('@/features/assistant/page-context/assistant-page-context', () => ({
   useAssistantPageContext: (extra: unknown) => mockAssistantContext(extra),
@@ -66,6 +80,7 @@ function renderScreen(element: ReactElement) {
 describe('WatchlistTabScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLiveShowPill.mockReturnValue({ show: null, visible: false, dismiss: jest.fn(), height: 44 });
   });
 
   it('shows the WATCHLIST · MARKET ANALYTICS rail, on WATCHLIST', () => {
@@ -144,6 +159,35 @@ describe('WatchlistTabScreen', () => {
       marketProps.assistantContextRef.current = { label: 'Market · Pokémon' };
     });
     expect(read()).toEqual({ label: 'Market · Pokémon' });
+  });
+
+  describe('LIVE show pill', () => {
+    function headerHeight() {
+      return StyleSheet.flatten(screen.getByTestId('watchlist-tab-header').props.style).height as number;
+    }
+
+    it('is absent, and reserves nothing, when no show runs today', () => {
+      renderScreen(<WatchlistTabScreen />);
+      expect(screen.queryByTestId('watchlist-tab-live-show-pill')).toBeNull();
+      // 59 inset + 12 air above the rail.
+      expect(headerHeight()).toBe(71);
+      expect(mockPagerProps.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ pinnedTopInset: 71 }));
+    });
+
+    it('sits 8 under the safe area and pushes the rail down by its slot', () => {
+      const dismiss = jest.fn();
+      mockLiveShowPill.mockReturnValue({ show: makeLiveEvent(), visible: true, dismiss, height: 44 } as never);
+      renderScreen(<WatchlistTabScreen />);
+      const pill = screen.getByTestId('watchlist-tab-live-show-pill');
+      expect(StyleSheet.flatten(pill.props.style).top).toBe(59 + 8);
+      expect(headerHeight()).toBe(71 + 52);
+      expect(mockPagerProps.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ pinnedTopInset: 71 + 52 }));
+
+      fireEvent.press(screen.getByTestId('watchlist-tab-live-show-pill-open'));
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+      fireEvent.press(screen.getByTestId('watchlist-tab-live-show-pill-dismiss'));
+      expect(dismiss).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

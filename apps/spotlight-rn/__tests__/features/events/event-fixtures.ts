@@ -1,5 +1,7 @@
 import type { SpotlightEvent } from '@spotlight/api-client';
 
+import { eventLocalDate } from '@/features/events/live-show';
+
 import { mockSpotlightEventsFeed } from '../../mock-api-client';
 
 /** Hawaii: featured, upcoming, ticketed, has coordinates. */
@@ -9,4 +11,19 @@ export const pastFeatured = mockSpotlightEventsFeed.items[1];
 
 export function makeEvent(overrides: Partial<SpotlightEvent> = {}): SpotlightEvent {
   return { ...upcomingFeatured, categories: [...upcomingFeatured.categories], ...overrides };
+}
+
+export const LIVE_EVENT_TZ = 'America/Los_Angeles';
+
+/** A show running today (in its own timezone), for the LIVE show pill. */
+export function makeLiveEvent(overrides: Partial<SpotlightEvent> = {}): SpotlightEvent {
+  const today = eventLocalDate(LIVE_EVENT_TZ, new Date());
+  return makeEvent({
+    id: 'live-show',
+    shortTitle: 'Spotlight Ontario',
+    startDate: today,
+    endDate: today,
+    timezone: LIVE_EVENT_TZ,
+    ...overrides,
+  });
 }

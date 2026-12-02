@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PageTabs, spacing, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
+import { PageTabs, layout, spacing, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
 
 import {
   CollapsibleTabPager,
@@ -17,6 +17,12 @@ import {
   useAssistantPageContext,
   type AssistantPageExtra,
 } from '@/features/assistant/page-context/assistant-page-context';
+import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import {
+  LIVE_SHOW_PILL_GAP,
+  liveShowPillOffset,
+  useLiveShowPill,
+} from '@/features/events/hooks/use-live-show-pill';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
 import { WatchlistPage } from '@/features/wishlist/screens/wishlist-screen';
 import { WATCHLIST_PAGE_TABS, type WatchlistPageTab } from '@/lib/watchlist-tab';
@@ -92,7 +98,9 @@ export function WatchlistTabScreen({
   );
 
   const isPageActive = activePage === 'portfolio';
-  const headerHeight = insets.top + spacing.xs;
+  // No top buttons here: the LIVE show pill sits 8 under the safe area, the rail 12 under it.
+  const liveShowPill = useLiveShowPill();
+  const headerHeight = insets.top + spacing.xs + liveShowPillOffset(liveShowPill);
 
   const renderPage = (tab: WatchlistPageTab, page: CollapsiblePageProps) => {
     if (!visitedTabs.has(tab)) {
@@ -133,7 +141,15 @@ export function WatchlistTabScreen({
         header={(
           // No toolbar (the SCAN pill was removed, owner 2026-11-30): just the
           // safe area plus a little air above the WATCHLIST | MARKET ANALYTICS rail.
-          <View style={{ backgroundColor: theme.colors.gray0, height: headerHeight }} testID={`${testID}-header`} />
+          <View style={{ backgroundColor: theme.colors.gray0, height: headerHeight }} testID={`${testID}-header`}>
+            {liveShowPill.visible ? (
+              <LiveShowPill
+                pill={liveShowPill}
+                style={[styles.livePill, { top: insets.top + LIVE_SHOW_PILL_GAP }]}
+                testID={`${testID}-live-show-pill`}
+              />
+            ) : null}
+          </View>
         )}
         onChange={selectTab}
         order={WATCHLIST_PAGE_TABS}
@@ -163,5 +179,10 @@ export function WatchlistTabScreen({
 const styles = StyleSheet.create({
   fill: {
     flex: 1,
+  },
+  livePill: {
+    left: layout.pageGutter,
+    position: 'absolute',
+    right: layout.pageGutter,
   },
 });

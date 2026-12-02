@@ -153,12 +153,10 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
   const activeShow = useActiveShow();
   const [now] = useState(() => new Date());
   const live = event != null && (activeShow?.id === eventId || isInBoothWindow(event, now));
+  // Map or not: presence counts Map and Feed viewers alike.
   const tickerItems = useMemo(
-    () =>
-      live && map
-        ? buildBoothTickerItems({ browsingNow })
-        : [],
-    [browsingNow, live, map],
+    () => (live ? buildBoothTickerItems({ browsingNow }) : []),
+    [browsingNow, live],
   );
 
   // Booth stories: photo posts from the last day. Images stream with a bearer token only.

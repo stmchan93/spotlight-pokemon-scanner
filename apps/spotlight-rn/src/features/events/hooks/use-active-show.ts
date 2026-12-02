@@ -2,27 +2,15 @@ import { useMemo, useState } from 'react';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
 
+import { eventLocalDate } from '@/features/events/live-show';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { useSavedEvents } from '@/features/events/saved-events-store';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 
 const STAGING = resolveRuntimeAppEnv() === 'staging';
 
-/** `YYYY-MM-DD` for `now` in the show's own timezone; the device's day if the zone is unusable. */
-export function eventLocalDate(timezone: string, now: Date): string {
-  try {
-    // en-CA formats as YYYY-MM-DD.
-    return new Intl.DateTimeFormat('en-CA', {
-      day: '2-digit',
-      month: '2-digit',
-      timeZone: timezone || undefined,
-      year: 'numeric',
-    }).format(now);
-  } catch {
-    const pad = (value: number) => String(value).padStart(2, '0');
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  }
-}
+// Re-exported: existing callers import it from here.
+export { eventLocalDate, isShowDay, pickLiveShow } from '@/features/events/live-show';
 
 function dayBefore(date: string): string {
   const [year, month, day] = date.split('-').map(Number);
