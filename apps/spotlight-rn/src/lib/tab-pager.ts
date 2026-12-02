@@ -22,12 +22,13 @@ export const TAB_PAGE_COUNT = TAB_PAGER_ORDER.length;
 export const SCAN_PAGE_INDEX = TAB_PAGER_ORDER.indexOf('scan');
 
 /**
- * The tabs a GUEST can open: Scan, Search and Social (it shows a guest its
- * Events page). Home and Watchlist need an account — tapping one opens sign-in and stays put.
+ * The tabs a GUEST can open: Scan and Social (it shows a guest its Events
+ * page). Home, Search and Watchlist need an account (Search: owner, 2026-12-02)
+ * — tapping one opens sign-in and stays put.
  * Guests can't swipe the strip at all; they tap. The Settings button beside the
  * bar is open to guests too (its gated rows open sign-in).
  */
-export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(['scan', 'search', 'social']);
+export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(['scan', 'social']);
 
 /** Per page, whether a guest is kept off it. Plain array so a worklet can read it. */
 export function guestBlockedPages(isGuest: boolean): boolean[] {

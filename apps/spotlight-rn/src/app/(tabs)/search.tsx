@@ -7,8 +7,7 @@ import { SearchSurface } from '@/features/catalog/search-surface';
  * button, no pull-down. The sheet route stays for deep links and the in-page
  * entry points that still push it.
  *
- * Open to guests (`GUEST_OPEN_TABS`): catalog browsing was already reachable
- * signed-out from the Scanner.
+ * Signed-in only (not in `GUEST_OPEN_TABS`, owner 2026-12-02).
  */
 export default function SearchRoute() {
   return (

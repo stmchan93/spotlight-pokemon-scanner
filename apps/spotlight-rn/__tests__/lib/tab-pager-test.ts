@@ -166,9 +166,9 @@ describe('isPageLive (camera / data-load gating)', () => {
 });
 
 describe('guest tabs', () => {
-  it('keeps guests off Home and Watchlist only', () => {
+  it('keeps guests off Home, Search and Watchlist', () => {
     const blocked = guestBlockedPages(true);
-    expect(TAB_PAGER_ORDER.filter((_, page) => !blocked[page])).toEqual(['search', 'scan', 'social']);
+    expect(TAB_PAGER_ORDER.filter((_, page) => !blocked[page])).toEqual(['scan', 'social']);
     expect(guestBlockedPages(false).every((value) => !value)).toBe(true);
   });
 });
