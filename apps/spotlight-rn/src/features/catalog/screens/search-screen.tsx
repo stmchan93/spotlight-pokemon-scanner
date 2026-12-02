@@ -451,6 +451,7 @@ export function SearchScreen({
   // One per applied-filter chip, so the badge and the chips agree.
   const filterCount = filterChips.length;
   const fieldActive = phase === 'focused' || phase === 'typing';
+  const showAppliedFilters = !fieldActive && filterChips.length > 0;
 
   const renderHeader = () => (
     <View style={{ paddingTop: insets.top }}>
@@ -530,20 +531,25 @@ export function SearchScreen({
           </View>
         )}
       </View>
+      {/*
+        Figma 6813:15734: one removable chip per applied filter, 12 under the
+        field, wherever the filter button shows (LANDING and RESULTS) — a
+        filter applied from the landing must show its chip there too.
+      */}
+      {showAppliedFilters ? (
+        <View style={styles.appliedFilters}>
+          <AppliedFilterChips
+            chips={filterChips}
+            inset={layout.pageGutter}
+            onRemove={(chipId) => setFilters(removeAppliedFilter(filters, chipId))}
+            testID={`${testID}-applied-filters`}
+          />
+        </View>
+      ) : null}
       {/* 8 under the field so scrolled content never butts against it (owner, 2026-11-30). */}
       {phase === 'results' ? null : <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} />}
       {phase === 'results' ? (
         <>
-          {filterChips.length > 0 ? (
-            <View style={styles.appliedFilters}>
-              <AppliedFilterChips
-                chips={filterChips}
-                inset={layout.pageGutter}
-                onRemove={(chipId) => setFilters(removeAppliedFilter(filters, chipId))}
-                testID={`${testID}-applied-filters`}
-              />
-            </View>
-          ) : null}
           <View style={filterChips.length > 0 ? styles.tabsUnderChips : styles.tabsUnderField}>
             {/* Figma 6771:12533: the underline rail, tab boxes touching, like Social. */}
             <PageTabs

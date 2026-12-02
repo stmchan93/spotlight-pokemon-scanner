@@ -321,6 +321,33 @@ describe('Search', () => {
     expect(screen.getByLabelText('Filters, 2 on')).toBeTruthy();
   });
 
+  // Owner, 2026-12-01: ONE PIECE picked from the landing showed no chip.
+  it('a category picked on the landing shows its chip under the field; removing it clears the filter', async () => {
+    mockCatalog();
+    renderWithProviders(<SearchSurface mode="tab" />);
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('search-filter'));
+    fireEvent.press(await screen.findByTestId('search-filter-sheet-game-onepiece'));
+    fireEvent.press(screen.getByTestId('search-filter-sheet-confirm'));
+
+    expect(await screen.findByTestId('search-applied-filters-game:onepiece')).toBeTruthy();
+    expect(within(screen.getByTestId('search-applied-filters-game:onepiece')).getByText('ONE PIECE')).toBeTruthy();
+    expect(screen.getByTestId('search-landing')).toBeTruthy();
+    expect(screen.getByLabelText('Filters, 1 on')).toBeTruthy();
+
+    // Focusing the field hides the filter button, so the chips go with it.
+    fireEvent(screen.getByTestId('search-field'), 'focus');
+    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    fireEvent(screen.getByTestId('search-field'), 'blur');
+    expect(await screen.findByTestId('search-applied-filters-game:onepiece')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('search-applied-filters-game:onepiece'));
+    await waitFor(() => expect(screen.queryByTestId('search-applied-filters')).not.toBeOnTheScreen());
+    expect(screen.getByLabelText('Filters')).toBeTruthy();
+  });
+
   it('applied filters last for the session: a remounted Search keeps them', async () => {
     const { searchPage } = mockCatalog();
     const first = renderWithProviders(<SearchSurface mode="tab" />);

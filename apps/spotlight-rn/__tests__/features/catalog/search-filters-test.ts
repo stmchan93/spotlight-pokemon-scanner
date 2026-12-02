@@ -69,6 +69,36 @@ describe('search filters', () => {
     expect(removeAppliedFilter(applied, 'rarity').rarity).toBeNull();
   });
 
+  it('a category (game) alone gets its own removable chip', () => {
+    const onePiece = filters({ games: ['onepiece'] });
+    expect(appliedFilterChips(onePiece)).toEqual([
+      { accessibilityLabel: 'Remove ONE PIECE', id: 'game:onepiece', label: 'ONE PIECE' },
+    ]);
+    const cleared = removeAppliedFilter(onePiece, 'game:onepiece');
+    expect(cleared.games).toEqual([]);
+    expect(appliedFilterChips(cleared)).toEqual([]);
+    expect(searchFiltersScope(cleared)).toBe('all');
+  });
+
+  it('every filter kind gets exactly one chip, in the sheet order', () => {
+    const all = filters({
+      condition: 'ungraded',
+      conditions: ['NM'],
+      games: ['pokemon', 'onepiece'],
+      language: 'ja',
+      priceMin: 5,
+      rarity: 'sir',
+      sort: 'newest',
+    });
+    const ids = appliedFilterChips(all).map((chip) => chip.id);
+    expect(ids).toEqual(['sort', 'game:pokemon', 'game:onepiece', 'rarity', 'condition', 'language', 'price']);
+    let next = all;
+    for (const id of ids) {
+      next = removeAppliedFilter(next, id);
+    }
+    expect(appliedFilterChips(next)).toEqual([]);
+  });
+
   it('language goes out for cards, never for sealed, and gets its own chip', () => {
     const japanese = filters({ condition: 'graded', grades: { PSA: ['10'] }, language: 'ja' });
     expect(searchFiltersToOptions(filters({ language: 'en' }))).toEqual({ language: 'en' });
