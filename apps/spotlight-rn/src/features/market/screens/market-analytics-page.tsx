@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type MutableRefObject, type ReactNode, type RefObject } from 'react';
-import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Xmark } from 'iconoir-react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
@@ -98,6 +98,10 @@ export function MarketAnalyticsPage({
   const [openingCardId, setOpeningCardId] = useState<string | null>(null);
   // The set chart's scrub holds the page still, as on Collection.
   const [isChartScrubbing, setIsChartScrubbing] = useState(false);
+  // iOS: the chart's active pan already keeps the page from scrolling, and flipping
+  // `scrollEnabled` mid-touch makes UIKit re-clamp the content offset, so the page jumped
+  // under a held finger. Android has no such side effect and keeps the explicit lock.
+  const lockPageScroll = Platform.OS !== 'ios' && isChartScrubbing;
   const search = useMarketSearch(query, game, window);
 
   // A zoomed set is a drill-down: a right swipe (or Android back) returns to
@@ -224,7 +228,7 @@ export function MarketAnalyticsPage({
           tintColor={theme.colors.gray400}
         />
       }
-      scrollEnabled={!isChartScrubbing}
+      scrollEnabled={!lockPageScroll}
       scrollEventThrottle={page.scrollEventThrottle}
       scrollToOverflowEnabled={page.scrollToOverflowEnabled}
       testID={testID}
