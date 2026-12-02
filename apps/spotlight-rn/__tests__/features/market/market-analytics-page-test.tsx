@@ -14,12 +14,15 @@ import type { CollapsiblePageProps } from '@/components/page-tab-pager';
 import {
   buildDevMarketAnalytics,
   buildDevMarketHeatmapSet,
+  buildDevMarketSetCards,
   buildDevMarketSetPerformance,
 } from '@/dev/dev-market-analytics';
 import type { AssistantPageExtra } from '@/features/assistant/page-context/assistant-page-context';
 import { formatSignedPct } from '@/features/market/components/set-performance-view';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
+import { sortSetCards } from '@/features/market/set-cards-model';
 import { clearMarketAnalyticsCache } from '@/features/market/use-market-analytics';
+import { clearMarketSetCardsCache } from '@/features/market/use-market-set-cards';
 import { clearMarketSetPerformanceCache } from '@/features/market/use-market-set-performance';
 import { clearMarketSetSearchCache } from '@/features/market/use-market-set-search';
 
@@ -66,15 +69,18 @@ function renderPage(
   const getMarketHeatmapSet = jest.fn(async ({ game, setId, window }) => buildDevMarketHeatmapSet(game, setId, window));
   const getMarketSetPerformance = jest.fn(async ({ game, setId, window }) =>
     buildDevMarketSetPerformance(game ?? 'pokemon', setId, window));
+  const getMarketSetCards = jest.fn(async ({ game, setId, window }) =>
+    buildDevMarketSetCards(game ?? 'pokemon', setId, window));
   const spotlightRepository = createTestSpotlightRepository({
     getMarketAnalytics,
     getMarketHeatmapSet,
     getMarketSetPerformance,
+    getMarketSetCards,
     fetchCalendar: async () => ({ items: [] }),
     ...overrides,
   });
   renderWithProviders(<MarketAnalyticsPage assistantContextRef={assistantContextRef} page={page} />, { spotlightRepository });
-  return { getMarketAnalytics, getMarketHeatmapSet, getMarketSetPerformance };
+  return { getMarketAnalytics, getMarketHeatmapSet, getMarketSetPerformance, getMarketSetCards };
 }
 
 type JsonNode = { props?: { testID?: unknown }; children?: (JsonNode | string)[] | null };
@@ -109,6 +115,7 @@ function treePosition(testID: string) {
 beforeEach(() => {
   clearMarketAnalyticsCache();
   clearMarketSetPerformanceCache();
+  clearMarketSetCardsCache();
   clearMarketSetSearchCache();
   mockCapture.mockClear();
   mockPush.mockClear();
@@ -283,13 +290,16 @@ describe('MarketAnalyticsPage top sets', () => {
     expect(getMarketSetPerformance).toHaveBeenCalledWith({ game: 'pokemon', setId: set.setId, window: '30d' });
     expect(screen.getByTestId(`${ID}-set-typical`)).toHaveTextContent(/^Typical card [+−]?\d/);
     expect(screen.getByTestId(`${ID}-set-chart`)).toBeTruthy();
-    expect(screen.getByTestId(`${ID}-set-risers-${perf.risers[0].cardId}`)).toBeTruthy();
+    // Every card in the set replaces the risers / fallers; Gainers leads.
+    const top = sortSetCards(buildDevMarketSetCards('pokemon', set.setId, '30d')!.cards, 'gainers')[0];
+    expect(await screen.findByTestId(`${ID}-set-cards-${top.cardId}`)).toBeTruthy();
+    expect(screen.queryByTestId(`${ID}-set-risers`)).toBeNull();
     await waitFor(() => expect(assistantContextRef.current?.params).toMatchObject({ set_id: set.setId }));
 
-    fireEvent.press(screen.getByTestId(`${ID}-set-risers-${perf.risers[0].cardId}`));
+    fireEvent.press(screen.getByTestId(`${ID}-set-cards-${top.cardId}`));
     expect(mockPush).toHaveBeenLastCalledWith({
       pathname: '/cards/[cardId]',
-      params: { cardId: perf.risers[0].cardId, name: perf.risers[0].name },
+      params: { cardId: top.cardId, name: top.name },
     });
 
     fireEvent.press(screen.getByTestId(`${ID}-set-back`));

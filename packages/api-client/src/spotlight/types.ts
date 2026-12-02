@@ -3862,6 +3862,33 @@ export type MarketSetPerformanceQuery = {
   game?: CardGame | null;
 };
 
+/*
+  Every card in a set (GET /api/v1/market/sets/{setId}/cards): the set page's
+  full list, sorted and searched client-side. Prices are raw NM USD; a card
+  without a price at both ends of the window has a null change.
+*/
+export type MarketSetCard = MarketCardTile & {
+  rarity: string | null;
+  priceUsd: number | null;
+  thenPriceUsd: number | null;
+  changePct: number | null;
+  changeUsd: number | null;
+};
+
+export type MarketSetCards = {
+  setId: string;
+  game: CardGame;
+  window: MarketWindow;
+  asOf: string | null;
+  cards: MarketSetCard[];
+};
+
+export type MarketSetCardsQuery = {
+  setId: string;
+  window: MarketWindow;
+  game?: CardGame | null;
+};
+
 export type CardPricePosition = {
   currentUsd: number;
   lowUsd: number;

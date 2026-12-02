@@ -45,6 +45,7 @@ import {
   mockCardPricePosition,
   mockMarketAnalytics,
   mockMarketHeatmapSet,
+  mockMarketSetCards,
   mockMarketSetPerformance,
   mockMarketSetSearchHit,
 } from './market-analytics-mock-data';
@@ -52,6 +53,7 @@ import {
   parseCardPricePositionPayload,
   parseMarketAnalyticsPayload,
   parseMarketHeatmapSetPayload,
+  parseMarketSetCardsPayload,
   parseMarketSetPerformancePayload,
   parseMarketSetSearchPayload,
 } from './market-analytics-wire';
@@ -236,6 +238,8 @@ import type {
   MarketAnalyticsQuery,
   MarketHeatmapSet,
   MarketHeatmapSetQuery,
+  MarketSetCards,
+  MarketSetCardsQuery,
   MarketSetPerformance,
   MarketSetPerformanceQuery,
   MarketSetSearchQuery,
@@ -686,6 +690,11 @@ export interface SpotlightRepository {
   getMarketHeatmapSet(query: MarketHeatmapSetQuery): Promise<MarketHeatmapSet | null>;
   /** Null for an unknown set (404); throws on transport/HTTP failure so the block can retry. */
   getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null>;
+  /**
+   * Every card in the set with its price and window move. Null on 404 (an
+   * unknown set, or a server that predates the route); throws on other failures.
+   */
+  getMarketSetCards(query: MarketSetCardsQuery): Promise<MarketSetCards | null>;
   /**
    * Sets named like the text (≤ 20, the game's first) with full-set stats.
    * No sets when the server predates the route (404); throws on other failures.
@@ -4839,6 +4848,15 @@ export class MockSpotlightRepository implements SpotlightRepository {
     }
     const base = structuredCloneMarket(mockMarketHeatmapSet);
     return { ...base, setId: tile.setId, name: tile.name, window: query.window };
+  }
+
+  async getMarketSetCards(query: MarketSetCardsQuery): Promise<MarketSetCards | null> {
+    const tile = mockMarketAnalytics.heatmap.find((item) => item.setId === query.setId);
+    if (!tile) {
+      return null;
+    }
+    const base = structuredCloneMarket(mockMarketSetCards);
+    return { ...base, setId: tile.setId, window: query.window };
   }
 
   async getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null> {
@@ -10068,6 +10086,25 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       throw new Error('market heatmap set read failed');
     }
     return parseMarketHeatmapSetPayload(response.data, query);
+  }
+
+  async getMarketSetCards(query: MarketSetCardsQuery): Promise<MarketSetCards | null> {
+    const params = new URLSearchParams({ window: query.window });
+    if (query.game) {
+      params.set('game', query.game);
+    }
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/market/sets/${encodeURIComponent(query.setId)}/cards?${params.toString()}`,
+      undefined,
+      { allowNotFound: true },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('market set cards read failed');
+    }
+    return parseMarketSetCardsPayload(response.data, query);
   }
 
   async getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null> {

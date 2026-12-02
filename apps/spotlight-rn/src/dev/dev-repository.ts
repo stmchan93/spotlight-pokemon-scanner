@@ -24,6 +24,7 @@ import {
   type CardPricePositionQuery,
   type MarketAnalyticsQuery,
   type MarketHeatmapSetQuery,
+  type MarketSetCardsQuery,
   type MarketSetPerformanceQuery,
   type MarketSetSearchQuery,
 } from '@spotlight/api-client';
@@ -32,6 +33,7 @@ import {
   buildDevCardPricePosition,
   buildDevMarketAnalytics,
   buildDevMarketHeatmapSet,
+  buildDevMarketSetCards,
   buildDevMarketSetPerformance,
   buildDevMarketSetSearch,
 } from './dev-market-analytics';
@@ -1036,6 +1038,10 @@ function withLocalImages(
       if (property === 'getMarketSetPerformance') {
         return async (query: MarketSetPerformanceQuery) =>
           rewriteImageUrls(buildDevMarketSetPerformance(query.game ?? 'pokemon', query.setId, query.window));
+      }
+      if (property === 'getMarketSetCards') {
+        return async (query: MarketSetCardsQuery) =>
+          rewriteImageUrls(buildDevMarketSetCards(query.game ?? 'pokemon', query.setId, query.window));
       }
       if (property === 'searchMarketSets') {
         return async (query: MarketSetSearchQuery) =>

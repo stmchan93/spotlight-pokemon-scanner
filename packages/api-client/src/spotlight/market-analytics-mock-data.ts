@@ -7,6 +7,8 @@ import type {
   MarketHeatmapTile,
   MarketPoint,
   MarketSetMove,
+  MarketSetCard,
+  MarketSetCards,
   MarketSetPerformance,
   MarketSetSearchHit,
   MarketWindow,
@@ -245,5 +247,32 @@ export const mockMarketSetPerformance: MarketSetPerformance = {
   ],
   fallers: [
     move(card('sv3pt5-199', 'Charizard ex', 'sv3pt5', '151', '199', 'Holofoil'), 214.87, -4.3),
+  ],
+};
+
+function setCard(tile: MarketCardTile, rarity: string | null, priceUsd: number | null, changePct: number | null): MarketSetCard {
+  if (priceUsd == null || changePct == null) {
+    return { ...tile, rarity, priceUsd, thenPriceUsd: null, changePct: null, changeUsd: null };
+  }
+  const { thenPriceUsd, changeUsd } = move(tile, priceUsd, changePct);
+  return { ...tile, rarity, priceUsd, thenPriceUsd, changePct, changeUsd };
+}
+
+/** Every card in the mock set: chase cards, bulk under $1, and unpriced rows. */
+export const mockMarketSetCards: MarketSetCards = {
+  setId: 'sv3pt5',
+  game: 'pokemon',
+  window: '30d',
+  asOf: '2026-11-22',
+  cards: [
+    setCard(card('sv3pt5-1', 'Bulbasaur', 'sv3pt5', '151', '1'), 'Common', 0.24, 41.2),
+    setCard(card('sv3pt5-4', 'Charmander', 'sv3pt5', '151', '4'), 'Common', 0.61, -12.9),
+    setCard(card('sv3pt5-25', 'Pikachu', 'sv3pt5', '151', '25'), 'Common', 1.35, 8.1),
+    setCard(card('sv3pt5-151', 'Mew ex', 'sv3pt5', '151', '151'), 'Double Rare', 4.1, null),
+    setCard(card('sv3pt5-166', 'Dragonair', 'sv3pt5', '151', '181', 'Holofoil'), 'Illustration Rare', 39.9, 5.1),
+    setCard(card('sv3pt5-199', 'Charizard ex', 'sv3pt5', '151', '199', 'Holofoil'), 'Special Illustration Rare', 214.87, -4.3),
+    setCard(card('sv3pt5-200', 'Blastoise ex', 'sv3pt5', '151', '200', 'Holofoil'), 'Special Illustration Rare', 88.15, 31.2),
+    setCard(card('sv3pt5-205', 'Mew ex', 'sv3pt5', '151', '205', 'Holofoil'), 'Hyper Rare', 142.3, 15.4),
+    setCard(card('sv3pt5-207', 'Zapdos ex', 'sv3pt5', '151', '207'), 'Hyper Rare', null, null),
   ],
 };

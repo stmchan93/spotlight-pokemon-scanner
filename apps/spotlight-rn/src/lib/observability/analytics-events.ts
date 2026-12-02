@@ -114,6 +114,10 @@ export const AnalyticsEvent = {
   marketSetOpened: 'market_set_opened',
   // Set Spotlight performance window toggle (`window`: 7d | 30d | 90d | 1y).
   setPerformanceWindowChanged: 'set_performance_window_changed',
+  // The set page's full card list: sort chip tapped (`sort`: gainers | losers |
+  // price | number); a search settled (`result_count`), once per query. NEVER the text.
+  marketSetCardsSorted: 'market_set_cards_sorted',
+  marketSetCardsSearched: 'market_set_cards_searched',
 
   // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md). paywall_viewed
   // {source}; purchase_started {package}; purchase_completed {package, trial};

@@ -1,6 +1,7 @@
 import {
   isChangeSort,
   parseMarketAnalyticsPayload,
+  parseMarketSetCardsPayload,
   parseMarketSetPerformancePayload,
   parseMarketSetSearchPayload,
   parseSearchResultTrend,
@@ -271,5 +272,55 @@ describe('market v2 wire: set stats, sparks, set summaries', () => {
     expect(ranked.intent).toBe('search');
     const changes = ranked.results.map((row) => row.trend?.changePct ?? 0);
     expect(changes).toEqual([...changes].sort((a, b) => a - b));
+  });
+});
+
+describe('getMarketSetCards', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('parses rows tolerantly: nulls kept, rows without an id dropped, change derived', () => {
+    const parsed = parseMarketSetCardsPayload({
+      setId: 'sv8',
+      window: '7d',
+      cards: [
+        { cardId: 'sv8-1', name: 'Pikachu', number: '1', priceUsd: '0.40', thenPriceUsd: 0.5, changePct: -20, rarity: 'Common' },
+        { cardId: 'sv8-2', name: 'Raichu', number: '2', priceUsd: null, changePct: 'x' },
+        { name: 'no id' },
+      ],
+    }, { setId: 'sv8', window: '30d', game: 'pokemon' });
+    expect(parsed).toMatchObject({ setId: 'sv8', game: 'pokemon', window: '7d', asOf: null });
+    expect(parsed.cards).toHaveLength(2);
+    expect(parsed.cards[0]).toMatchObject({ priceUsd: 0.4, thenPriceUsd: 0.5, changePct: -20, rarity: 'Common' });
+    expect(parsed.cards[0].changeUsd).toBeCloseTo(-0.1);
+    expect(parsed.cards[1]).toMatchObject({ priceUsd: null, thenPriceUsd: null, changePct: null, changeUsd: null, rarity: null });
+    expect(parseMarketSetCardsPayload(null, { setId: 'sv8', window: '30d' }).cards).toEqual([]);
+  });
+
+  it('reads the contract route, null on 404, throws on 5xx', async () => {
+    const fetchMock = jest.fn()
+      .mockResolvedValueOnce(jsonResponse(200, { setId: 'sv8', cards: [{ cardId: 'sv8-1', name: 'Pikachu', priceUsd: 3 }] }))
+      .mockResolvedValueOnce(jsonResponse(404, { error: 'not_found' }))
+      .mockResolvedValue(jsonResponse(500, { error: 'boom' }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const repository = new HttpSpotlightRepository('http://example.test');
+
+    const data = await repository.getMarketSetCards({ setId: 'sv8', window: '90d', game: 'pokemon' });
+    expect(data?.cards[0]).toMatchObject({ cardId: 'sv8-1', priceUsd: 3, changePct: null });
+    expect(String(fetchMock.mock.calls[0][0])).toBe('http://example.test/api/v1/market/sets/sv8/cards?window=90d&game=pokemon');
+    await expect(repository.getMarketSetCards({ setId: 'nope', window: '30d' })).resolves.toBeNull();
+    await expect(repository.getMarketSetCards({ setId: 'sv8', window: '30d' })).rejects.toThrow();
+  });
+
+  it('mock repository serves known sets (with sub-$1 and unpriced rows) and null for unknown ones', async () => {
+    const repository = new MockSpotlightRepository();
+    const data = await repository.getMarketSetCards({ setId: 'sv3pt5', window: '90d' });
+    expect(data).toMatchObject({ setId: 'sv3pt5', window: '90d' });
+    expect(data?.cards.some((item) => item.priceUsd != null && item.priceUsd < 1)).toBe(true);
+    expect(data?.cards.some((item) => item.changePct == null)).toBe(true);
+    await expect(repository.getMarketSetCards({ setId: 'nope', window: '30d' })).resolves.toBeNull();
   });
 });

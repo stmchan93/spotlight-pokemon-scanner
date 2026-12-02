@@ -254,6 +254,10 @@ export function createTestSpotlightRepository(
       return overrides.getMarketSetPerformance?.(...args)
         ?? baseRepository.getMarketSetPerformance(...args);
     },
+    getMarketSetCards: (...args) => {
+      return overrides.getMarketSetCards?.(...args)
+        ?? baseRepository.getMarketSetCards(...args);
+    },
     searchMarketSets: (...args) => {
       return overrides.searchMarketSets?.(...args)
         ?? baseRepository.searchMarketSets(...args);

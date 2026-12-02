@@ -2333,6 +2333,7 @@ META_EXPOSURE_CACHE_MAX_ENTRIES = 2048
 SET_SPOTLIGHT_CACHE_TTL_SECONDS = 3600.0
 SET_SPOTLIGHT_CACHE_MAX_ENTRIES = 256
 SET_PERFORMANCE_CACHE_MAX_ENTRIES = 512
+SET_CARDS_CACHE_MAX_ENTRIES = 256
 # Sets-list totals (cardCount/setValue) recompute at least this often even when
 # the pricing version token holds still.
 EXPANSION_TOTALS_CACHE_TTL_SECONDS = 2 * 60 * 60
@@ -2807,6 +2808,8 @@ class SpotlightScanService:
         self._set_catalog_cache: tuple[float, list[dict[str, Any]]] | None = None
         # Set performance: (set_id, window) -> (price version|day, payload or None).
         self._set_performance_cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any] | None]] = OrderedDict()
+        # Set card list: (set_id, window) -> (same version token, payload or None).
+        self._set_cards_cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any] | None]] = OrderedDict()
         # Sets list totals per game: (version token, computed-at monotonic, totals).
         # Sets list totals + per-card USD price per game:
         # (version token, computed-at monotonic, set totals, {card_id: usd}).
@@ -26154,6 +26157,37 @@ class SpotlightScanService:
         """GET /api/v1/market/sets/{setId}/performance. None = unknown set."""
         return self._market_set_performances([set_id], window).get(set_id)
 
+    def _set_price_version(self, today: date) -> str | None:
+        """The set performance / set cards cache token: price version + day (the
+        day moves price_quality's stale cutoff) + payload schema. None = no token."""
+        try:
+            prices = price_lows.price_lows_version_token(self.connection)
+        except sqlite3.Error:
+            return None
+        if prices is None:
+            return None
+        return f"{prices}|{today.isoformat()}|schema:{market_analytics.PAYLOAD_SCHEMA}"
+
+    def market_set_cards(self, *, set_id: str, window: str) -> dict[str, Any] | None:
+        """GET /api/v1/market/sets/{setId}/cards. None = unknown set."""
+        today = datetime.now(timezone.utc).date()
+        version = self._set_price_version(today)
+        key = (set_id, window)
+        if version is not None:
+            with self._feed_cache_lock:
+                cached = self._set_cards_cache.get(key)
+                if cached is not None and cached[0] == version:
+                    self._set_cards_cache.move_to_end(key)
+                    return cached[1]
+        payload = market_analytics.set_cards(self.connection, set_id, window, today=today)
+        if version is not None:
+            with self._feed_cache_lock:
+                self._set_cards_cache[key] = (version, payload)
+                self._set_cards_cache.move_to_end(key)
+                while len(self._set_cards_cache) > SET_CARDS_CACHE_MAX_ENTRIES:
+                    self._set_cards_cache.popitem(last=False)
+        return payload
+
     def market_sets_search(self, *, query: str, window: str, game: str | None) -> dict[str, Any]:
         """GET /api/v1/market/sets/search: sets named like the text (from the
         cards, so sets missing from expansions still match) with their stats."""
@@ -30280,6 +30314,38 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             finally:
                 _release_heavy_read_slot()
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
+        # Set card list (Market Analytics set view): public, stored prices only.
+        if parsed.path.startswith("/api/v1/market/sets/") and parsed.path.endswith("/cards"):
+            set_id = unquote(parsed.path[len("/api/v1/market/sets/"):-len("/cards")]).strip()
+            if not set_id or "/" in set_id:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
+            query_params = parse_qs(parsed.query)
+            window = query_params.get("window", ["30d"])[0].strip().lower() or "30d"
+            if window not in market_analytics.WINDOWS:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "window must be 7d, 30d, 90d or 1y"})
+                return
+            game = query_params.get("game", [""])[0].strip().lower() or None
+            if game is not None and game not in SUPPORTED_GAMES:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "unsupported game"})
+                return
+            # A cache miss reads the set's price history for the window.
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_set_cards(set_id=set_id, window=window)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set cards failed: {error}"})
+                return
+            finally:
+                _release_heavy_read_slot()
+            if payload is None or (game is not None and payload.get("game") != game):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
             self._write_json(HTTPStatus.OK, payload)
             return
 

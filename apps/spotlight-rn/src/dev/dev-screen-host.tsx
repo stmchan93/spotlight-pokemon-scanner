@@ -167,6 +167,13 @@ const devScreens: Record<string, () => ReactElement> = {
   'market-analytics-set': () => (
     <DevMarketAnalytics zoomedSet={{ setId: 'sv8', game: 'pokemon', name: 'Surging Sparks', logoUrl: null }} />
   ),
+  // The zoomed set scrolled to its full card list (sub-$1 bulk, unpriced and unmoved rows).
+  'market-analytics-set-cards': () => (
+    <DevMarketAnalytics
+      scrollY={480}
+      zoomedSet={{ setId: 'sv8', game: 'pokemon', name: 'Surging Sparks', logoUrl: null }}
+    />
+  ),
   'market-analytics-search-name': () => <DevMarketAnalytics query="surging" />,
   'market-analytics-search': () => <DevMarketAnalytics query="top 20 charizard gainers 90 days" />,
   'card-detail-price-position': () => <CardDetailScreen cardId="sm7-1" onBack={() => undefined} />,

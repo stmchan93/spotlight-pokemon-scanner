@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { CardGame, MarketCardTile, MarketWindow } from '@spotlight/api-client';
-import { spacing, StateCard, Text, useSpotlightTheme } from '@spotlight/design-system';
+import { InlineLoader, spacing, StateCard, Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import { PageSwipeGuard } from '@/components/page-tab-pager';
 import { ChromeBackButton } from '@/components/chrome-back-button';
@@ -18,6 +18,8 @@ import {
   SetLogoTile,
   WindowToggle,
 } from '@/features/market/components/market-analytics-sections';
+import { SetCardsList, useSetCardsControls } from '@/features/market/components/set-cards-list';
+import { useMarketSetCards } from '@/features/market/use-market-set-cards';
 import { useMarketSetPerformance } from '@/features/market/use-market-set-performance';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 
@@ -54,7 +56,9 @@ function toChartPoints(series: { date: string; value: number }[]): PriceChartPoi
 
 /**
  * A set's performance, zoomed inside the Market tab: window toggle, full-set
- * value + change, its chart, the typical card's change, then risers / fallers.
+ * value + change, its chart, the typical card's change, then every card in
+ * the set (searchable, sorted by chip). Servers without the card list fall
+ * back to the risers / fallers the performance read carries.
  */
 export function SetPerformanceView({
   set,
@@ -76,6 +80,9 @@ export function SetPerformanceView({
 }) {
   const theme = useSpotlightTheme();
   const performance = useMarketSetPerformance(set.setId, set.game, window);
+  // Read alongside the performance so the list is usually in when the chart paints.
+  const setCards = useMarketSetCards(set.setId, set.game, window);
+  const setCardsControls = useSetCardsControls();
   const data = performance.data;
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const points = useMemo(() => toChartPoints(data?.series ?? []), [data]);
@@ -216,24 +223,51 @@ export function SetPerformanceView({
             ) : null}
           </View>
 
-          {data.risers.length > 0 ? (
+          {setCards.data ? (
             <>
               <SectionBand />
-              <View style={styles.section} testID={`${testID}-risers`}>
-                <MarketSectionTitle caption={capitalize(data.windowLabel)} title="Risers" />
-                <CardMoveRows items={data.risers} onPressCard={onPressCard} testID={`${testID}-risers`} />
-              </View>
+              <SetCardsList
+                cards={setCards.data.cards}
+                controls={setCardsControls}
+                onPressCard={onPressCard}
+                testID={`${testID}-cards`}
+              />
             </>
-          ) : null}
-          {data.fallers.length > 0 ? (
-            <>
-              <SectionBand />
-              <View style={styles.section} testID={`${testID}-fallers`}>
-                <MarketSectionTitle caption={capitalize(data.windowLabel)} title="Fallers" />
-                <CardMoveRows items={data.fallers} onPressCard={onPressCard} testID={`${testID}-fallers`} />
-              </View>
-            </>
-          ) : null}
+          ) : setCards.notFound || setCards.failed ? (
+            // A server without the card list (404) or a failed read: the old risers / fallers.
+            data.risers.length > 0 || data.fallers.length > 0 ? (
+              <>
+                {data.risers.length > 0 ? (
+                  <>
+                    <SectionBand />
+                    <View style={styles.section} testID={`${testID}-risers`}>
+                      <MarketSectionTitle caption={capitalize(data.windowLabel)} title="Risers" />
+                      <CardMoveRows items={data.risers} onPressCard={onPressCard} testID={`${testID}-risers`} />
+                    </View>
+                  </>
+                ) : null}
+                {data.fallers.length > 0 ? (
+                  <>
+                    <SectionBand />
+                    <View style={styles.section} testID={`${testID}-fallers`}>
+                      <MarketSectionTitle caption={capitalize(data.windowLabel)} title="Fallers" />
+                      <CardMoveRows items={data.fallers} onPressCard={onPressCard} testID={`${testID}-fallers`} />
+                    </View>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <StateCard
+                message="This set's card list isn't available yet."
+                style={styles.stateCard}
+                testID={`${testID}-cards-unavailable`}
+                title="No card list"
+                variant="field"
+              />
+            )
+          ) : (
+            <InlineLoader style={styles.loader} testID={`${testID}-cards-loading`} />
+          )}
         </View>
       )}
     </View>
@@ -250,6 +284,9 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     paddingHorizontal: spacing.sm,
     paddingTop: spacing.xs,
+  },
+  loader: {
+    paddingVertical: spacing.lg,
   },
   section: {
     gap: spacing.xs,
