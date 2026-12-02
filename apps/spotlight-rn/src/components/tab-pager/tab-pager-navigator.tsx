@@ -69,9 +69,7 @@ import {
   clampWithRubberBand,
   guestBlockedPages,
   isPageLive,
-  landingEdgeForDirection,
   pageIndexForState,
-  requestTabLanding,
   resolveOuterSwipe,
   resolveSettlePage,
   swipeDirectionFromDx,
@@ -594,13 +592,13 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     });
   }, []);
 
-  /** A neighbour starts sliding in: mount it and ask it for its near inner page. */
-  const handleReveal = useCallback((page: number, step: number) => {
+  /**
+   * A neighbour starts sliding in: mount it. Its inner pager stays where it
+   * was — a tab swipe never also pages the destination's inner pager (it used
+   * to land on the near edge: Search -> Home opened MASTER SET; owner 12/1).
+   */
+  const handleReveal = useCallback((page: number) => {
     mountPage(page);
-    const tab = TAB_PAGER_ORDER[page];
-    if (tab) {
-      requestTabLanding(tab, landingEdgeForDirection(step > 0 ? 'next' : 'previous'));
-    }
   }, [mountPage]);
 
   const handleSelectPage = useCallback((page: number) => {
@@ -696,7 +694,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
         return;
       }
       if (decision.target !== null) {
-        runOnJS(handleReveal)(decision.target, direction === 'next' ? 1 : -1);
+        runOnJS(handleReveal)(decision.target);
       }
       stateManager.activate();
     })

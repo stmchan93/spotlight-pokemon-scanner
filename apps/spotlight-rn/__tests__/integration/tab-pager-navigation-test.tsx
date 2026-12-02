@@ -8,6 +8,16 @@ import { useTabsPage } from '@/contexts/tabs-page-context';
 
 import { renderAppRouter } from '../test-utils';
 
+// The real Watchlist tab host (it has an inner pager), with its two pages stubbed.
+jest.mock('@/features/wishlist/screens/wishlist-screen', () => {
+  const { Text: MockText } = jest.requireActual('react-native');
+  return { WatchlistPage: () => <MockText>watchlist page</MockText> };
+});
+jest.mock('@/features/market/screens/market-analytics-page', () => {
+  const { Text: MockText } = jest.requireActual('react-native');
+  return { MarketAnalyticsPage: () => <MockText>market page</MockText> };
+});
+
 /** A tab stub that reports what the pager tells it: navigation focus + activePage. */
 function makeStub(name: string) {
   return function TabStub() {
@@ -30,6 +40,8 @@ const STUBS = {
 };
 
 // Off-screen pages are hidden from accessibility, so include hidden elements.
+type TestNode = ReturnType<typeof screen.getByTestId>;
+
 const stubText = (name: string) =>
   screen.getByTestId(`stub-${name}`, { includeHiddenElements: true }).props.children as string;
 
@@ -185,6 +197,43 @@ describe('tab pager <-> expo-router', () => {
     expect(screen.getByTestId('app-tab-wishlist').props.accessibilityState).toEqual({ selected: true });
     fireEvent.press(screen.getByTestId('app-tab-social'));
     await waitFor(() => expect(app.getPathname()).toBe('/social'));
+  });
+
+  it('a tab swipe never pages the destination tab\'s inner pager (Social -> Watchlist stays on WATCHLIST)', async () => {
+    // Required lazily: loading gesture-handler before the router harness breaks its setup.
+    const { WatchlistTabScreen } = jest.requireActual('@/features/wishlist/screens/watchlist-tab-screen');
+    const { GestureDetector } = jest.requireActual<typeof import('react-native-gesture-handler')>('react-native-gesture-handler');
+    const app = renderAppRouter('/wishlist', { ...STUBS, '(tabs)/wishlist': () => <WatchlistTabScreen /> });
+    const watchlistTab = () => screen.getByTestId('watchlist-tab-tabs-tab-watchlist', { includeHiddenElements: true });
+    await waitFor(() => expect(watchlistTab().props.accessibilityState).toEqual(expect.objectContaining({ selected: true })));
+    fireEvent.press(screen.getByTestId('app-tab-social'));
+    await waitFor(() => expect(app.getPathname()).toBe('/social'));
+
+    // Drive the strip's own Pan (RNGH's jest utils don't fire touch events).
+    const pager = screen.UNSAFE_getAllByType(GestureDetector).find(
+      (detector: TestNode) => detector.findAll((node: TestNode) => node.props.testID === 'tab-pager-strip').length > 0,
+    );
+    const handlers = (pager?.props.gesture as { handlers: Record<string, (...args: unknown[]) => void> }).handlers;
+    const stateManager = { activate: jest.fn(), begin: jest.fn(), end: jest.fn(), fail: jest.fn() };
+    const touch = (x: number) => ({ absoluteX: x, absoluteY: 400, id: 0, x, y: 400 });
+    act(() => {
+      handlers.onTouchesDown!({ allTouches: [touch(40)], changedTouches: [touch(40)], numberOfTouches: 1 }, stateManager);
+      // Rightward drag = the previous tab, Watchlist.
+      handlers.onTouchesMove!({ allTouches: [touch(80)], changedTouches: [touch(80)], numberOfTouches: 1 }, stateManager);
+    });
+    expect(stateManager.fail).not.toHaveBeenCalled();
+    expect(stateManager.activate).toHaveBeenCalled();
+    act(() => {
+      handlers.onStart!({ translationX: 40, velocityX: 0 });
+      handlers.onUpdate!({ translationX: 300, velocityX: 1200 });
+      handlers.onEnd!({ translationX: 300, velocityX: 1200 }, true);
+    });
+
+    await waitFor(() => expect(app.getPathname()).toBe('/wishlist'));
+    // Not MARKET ANALYTICS: it used to land on the "near edge" inner page.
+    expect(watchlistTab().props.accessibilityState).toEqual(expect.objectContaining({ selected: true }));
+    expect(screen.getByTestId('watchlist-tab-tabs-tab-market', { includeHiddenElements: true }).props.accessibilityState)
+      .toEqual(expect.objectContaining({ selected: false }));
   });
 
   it('redirects /events onto Social, opening its Events page', async () => {

@@ -1,15 +1,9 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
 import type { SharedValue } from 'react-native-reanimated';
 
-import {
-  consumeTabLanding,
-  subscribeTabLanding,
-  type InnerPagePosition,
-  type LandingEdge,
-  type PagerTab,
-} from '@/lib/tab-pager';
+import type { InnerPagePosition } from '@/lib/tab-pager';
 
 /**
  * What a page of the bottom-tab pager can tell the outer strip. Provided per
@@ -153,33 +147,6 @@ export function PagerTouchGuard({
       <View collapsable={false}>{children}</View>
     </GestureDetector>
   );
-}
-
-/**
- * Lets a page with inner pages open on the edge the pager asked for — fired
- * when the outer strip starts revealing it from a neighbour (see
- * `requestTabLanding`), immediately if mounted, or on mount if this reveal is
- * what mounted it.
- */
-export function useTabLanding(tab: PagerTab, onLand: (edge: LandingEdge) => void) {
-  const onLandRef = useRef(onLand);
-  onLandRef.current = onLand;
-
-  useEffect(() => {
-    const pending = consumeTabLanding(tab);
-    if (pending) {
-      onLandRef.current(pending);
-    }
-    return subscribeTabLanding((requested) => {
-      if (requested !== tab) {
-        return;
-      }
-      const edge = consumeTabLanding(tab);
-      if (edge) {
-        onLandRef.current(edge);
-      }
-    });
-  }, [tab]);
 }
 
 /**

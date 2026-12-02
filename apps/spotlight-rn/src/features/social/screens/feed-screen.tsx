@@ -66,8 +66,7 @@ import { useNewsReactions } from '@/features/social/use-news-reactions';
 import { usePostDeletion } from '@/features/social/use-post-deletion';
 import { fetchFollowing, followUser, unfollowUser } from '@/features/profile/profile-service';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
-import { useTabLanding, useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
-import { innerPageForLanding } from '@/lib/tab-pager';
+import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
 import { useAuth } from '@/providers/auth-provider';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
@@ -958,14 +957,6 @@ function useSocialHubTabs(order: readonly SocialTab[], initialTab: SocialTab, re
       selectTab(requestedTab);
     }
   }, [order, requestedTab, selectTab]);
-  // Revealed from the outer strip: land on the NEAR edge (FOR YOU from Scan, EVENTS
-  // coming back from the next tab), so the strip reads as one row of pages.
-  useTabLanding('social', (edge) => {
-    const page = innerPageForLanding(order, edge);
-    if (page) {
-      selectTab(page);
-    }
-  });
   // Lets the outer pager hand a drag past FOR YOU back to Scan, and past EVENTS on to the next tab.
   useTabPagerInnerPosition({ count: order.length, index: Math.max(order.indexOf(activeTab), 0) });
   return { activeTab, selectTab, visitedTabs };

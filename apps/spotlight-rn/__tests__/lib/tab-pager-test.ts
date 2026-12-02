@@ -2,20 +2,14 @@ import {
   COMMIT_VELOCITY,
   TAB_PAGER_ORDER,
   clampWithRubberBand,
-  consumeTabLanding,
-  innerPageForLanding,
   isPageLive,
-  landingEdgeForDirection,
   pageIndexForRoute,
   pageIndexForState,
   pageSelectedness,
-  requestTabLanding,
-  resetTabLandingsForTests,
   resolveOuterSwipe,
   resolveSettlePage,
   rubberBand,
   scanProximity,
-  subscribeTabLanding,
   swipeDirectionFromDx,
   guestBlockedPages,
 } from '@/lib/tab-pager';
@@ -94,27 +88,6 @@ describe('resolveOuterSwipe (inner -> outer hand-off)', () => {
   it('reads the direction off the finger: right-to-left is next', () => {
     expect(swipeDirectionFromDx(-20)).toBe('next');
     expect(swipeDirectionFromDx(20)).toBe('previous');
-  });
-});
-
-describe('landing on the near inner page', () => {
-  afterEach(() => resetTabLandingsForTests());
-
-  it('lands going forward on the first inner page, going back on the last', () => {
-    expect(landingEdgeForDirection('next')).toBe('first');
-    expect(landingEdgeForDirection('previous')).toBe('last');
-    expect(innerPageForLanding(['collection', 'activity'], 'last')).toBe('activity');
-    expect(innerPageForLanding(['social', 'news', 'market'], 'first')).toBe('social');
-  });
-
-  it('delivers a landing once, to subscribers and to a later consume', () => {
-    const listener = jest.fn();
-    const unsubscribe = subscribeTabLanding(listener);
-    requestTabLanding('index', 'last');
-    expect(listener).toHaveBeenCalledWith('index');
-    expect(consumeTabLanding('index')).toBe('last');
-    expect(consumeTabLanding('index')).toBeNull();
-    unsubscribe();
   });
 });
 

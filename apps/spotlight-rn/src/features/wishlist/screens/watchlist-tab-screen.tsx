@@ -9,7 +9,7 @@ import {
   type CollapsiblePageProps,
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
-import { useTabLanding, useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
+import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useTabsPage } from '@/contexts/tabs-page-context';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -19,7 +19,6 @@ import {
 } from '@/features/assistant/page-context/assistant-page-context';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
 import { WatchlistPage } from '@/features/wishlist/screens/wishlist-screen';
-import { innerPageForLanding } from '@/lib/tab-pager';
 import { WATCHLIST_PAGE_TABS, type WatchlistPageTab } from '@/lib/watchlist-tab';
 
 
@@ -75,14 +74,6 @@ export function WatchlistTabScreen({
     onRequestedTabHandled?.();
   }, [onRequestedTabHandled, requestedTab, selectTab]);
 
-  // Revealed from the outer strip: land on the near edge (WATCHLIST from Scan,
-  // MARKET ANALYTICS coming back from Social).
-  useTabLanding('wishlist', (edge) => {
-    const page = innerPageForLanding(WATCHLIST_PAGE_TABS, edge);
-    if (page) {
-      selectTab(page);
-    }
-  });
   useTabPagerInnerPosition({
     count: WATCHLIST_PAGE_TABS.length,
     index: WATCHLIST_PAGE_TABS.indexOf(activeTab),

@@ -91,11 +91,9 @@ import {
   tcgPlayerProductIdFromCardId,
 } from '@/features/cards/marketplace-urls';
 import {
-  useTabLanding,
   useTabPagerHideBackdrop,
   useTabPagerInnerPosition,
 } from '@/components/tab-pager/tab-pager-page-context';
-import { innerPageForLanding } from '@/lib/tab-pager';
 import {
   AnimatedFlatList,
   AnimatedScrollView,
@@ -407,14 +405,6 @@ export function PortfolioScreen({
     }
     onRequestedProfileTabHandled?.();
   }, [onRequestedProfileTabHandled, requestedProfileTab]);
-  // Revealed by a drag back from the next bottom tab: show the NEAR edge, so the
-  // strip reads as one continuous row of pages.
-  useTabLanding('index', (edge) => {
-    const page = innerPageForLanding(PROFILE_TAB_ORDER, edge);
-    if (page) {
-      setActiveProfileTab(page);
-    }
-  });
   // The bottom-tab pager reads this to hand a drag past the last tab to the outer strip.
   useTabPagerInnerPosition({
     count: PROFILE_TAB_ORDER.length,

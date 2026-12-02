@@ -37,9 +37,6 @@ export function guestBlockedPages(isGuest: boolean): boolean[] {
 /** `next` = the page to the RIGHT, reached by a right-to-left finger drag. */
 export type SwipeDirection = 'next' | 'previous';
 
-/** Which inner page a tab should show when it slides in: the near edge. */
-export type LandingEdge = 'first' | 'last';
-
 /** Where a page's own inner pager is. `null` for pages without one. */
 export type InnerPagePosition = { count: number; index: number };
 
@@ -99,16 +96,6 @@ export function resolveOuterSwipe(
     return { owner: 'outer', target: null };
   }
   return { owner: 'outer', target };
-}
-
-/** Arriving by `direction`, a page with inner pages shows its NEAR edge. */
-export function landingEdgeForDirection(direction: SwipeDirection): LandingEdge {
-  return direction === 'next' ? 'first' : 'last';
-}
-
-/** Maps a landing edge onto a concrete inner page of an ordered list. */
-export function innerPageForLanding<V>(order: readonly V[], edge: LandingEdge): V | undefined {
-  return edge === 'first' ? order[0] : order[order.length - 1];
 }
 
 /** Release past this fraction of a page commits the move… */
@@ -216,40 +203,4 @@ export function isPageLive({
   settledPage: number;
 }): boolean {
   return parentFocused && focusedPage === page && settledPage === page;
-}
-
-// ─── Cross-page "land on" signal ────────────────────────────────────────────
-// Module scope: the pager knows a neighbour is about to slide in, and the
-// neighbour's screen (which may not even be mounted yet) needs to pick its near
-// inner page before it is seen. A one-shot, per-process hint with no user data.
-
-type LandingListener = (tab: PagerTab) => void;
-
-const pendingLandings = new Map<PagerTab, LandingEdge>();
-const landingListeners = new Set<LandingListener>();
-
-/** Ask `tab` to show its `edge` inner page the next time it is revealed. */
-export function requestTabLanding(tab: PagerTab, edge: LandingEdge) {
-  pendingLandings.set(tab, edge);
-  landingListeners.forEach((listener) => listener(tab));
-}
-
-/** Take (and clear) the pending landing for `tab`, if any. */
-export function consumeTabLanding(tab: PagerTab): LandingEdge | null {
-  const edge = pendingLandings.get(tab) ?? null;
-  pendingLandings.delete(tab);
-  return edge;
-}
-
-export function subscribeTabLanding(listener: LandingListener): () => void {
-  landingListeners.add(listener);
-  return () => {
-    landingListeners.delete(listener);
-  };
-}
-
-/** Test-only reset. */
-export function resetTabLandingsForTests() {
-  pendingLandings.clear();
-  landingListeners.clear();
 }
