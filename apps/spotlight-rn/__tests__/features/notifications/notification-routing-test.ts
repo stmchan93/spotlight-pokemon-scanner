@@ -67,6 +67,12 @@ describe('parseNotificationRoute', () => {
     expect(pushOpenedAnalyticsProps(data)).toEqual({ kind: 'target_hit' });
   });
 
+  it('routes a show doors-open push to the show page', () => {
+    const data = { type: 'show_doors_open', url: '/events/seattle-2026-12', eventId: 'seattle-2026-12' };
+    expect(parseNotificationRoute(data)).toEqual({ alertId: null, cardId: null, url: '/events/seattle-2026-12' });
+    expect(pushOpenedAnalyticsProps(data)).toEqual({ kind: 'show_doors_open' });
+  });
+
   it('returns null when there is no data object at all', () => {
     expect(parseNotificationRoute(undefined)).toBeNull();
     expect(parseNotificationRoute(null)).toBeNull();

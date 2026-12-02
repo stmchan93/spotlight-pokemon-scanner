@@ -6,7 +6,7 @@
 # Reads the local DB only; the limiter (1 push/user/day, 3-day card cooldown,
 # quiet-hours deferral) lives in market_alerts.py. Stays dark unless
 # MARKET_ALERTS_ENABLED is truthy in the env files. Flags (--dry-run, --now)
-# are forwarded.
+# are forwarded. Also runs the show doors-open push first (see below).
 
 set -euo pipefail
 
@@ -34,6 +34,29 @@ fi
 . "$RUNTIME_CONFIG_FILE"
 set +a
 
+PYTHON_BIN="${SPOTLIGHT_VM_PYTHON:-$SCRIPT_DIR/.venv/bin/python}"
+DATABASE_PATH="${SPOTLIGHT_DATABASE_PATH:-$SCRIPT_DIR/data/spotlight_scanner.sqlite}"
+MARKET_ALERTS_LOCK_FILE="${SPOTLIGHT_MARKET_ALERTS_LOCK_FILE:-$SCRIPT_DIR/data/market-alerts.lock}"
+SHOW_DOORS_LOCK_FILE="${SPOTLIGHT_SHOW_DOORS_LOCK_FILE:-$SCRIPT_DIR/data/show-doors-push.lock}"
+FLOCK_BIN="${FLOCK_BIN_OVERRIDE:-$(command -v flock || true)}"
+HOSTNAME_VALUE="$(hostname -s 2>/dev/null || hostname)"
+export SPOTLIGHT_RUNTIME_LABEL="${SPOTLIGHT_RUNTIME_LABEL:-vm-market-alerts:${HOSTNAME_VALUE}}"
+
+# Show doors-open pushes (show_doors_push.py) run FIRST so a doors push takes
+# the owner's day slot before price moves. Own flag (SHOW_DOORS_PUSH_ENABLED,
+# checked in Python) and own lock. Hourly at :03, so a 10:00 open sends ~10:03.
+# Only --dry-run is forwarded.
+DOORS_ARGS=()
+for arg in "$@"; do
+  if [ "$arg" = "--dry-run" ]; then DOORS_ARGS+=("--dry-run"); fi
+done
+if [ -n "$FLOCK_BIN" ]; then
+  if ! (cd "$SCRIPT_DIR" && "$FLOCK_BIN" -n "$SHOW_DOORS_LOCK_FILE" \
+    "$PYTHON_BIN" "$SCRIPT_DIR/show_doors_push.py" --database-path "$DATABASE_PATH" ${DOORS_ARGS[@]+"${DOORS_ARGS[@]}"}); then
+    echo "[show-doors] run failed or lock already held (non-fatal)" >&2
+  fi
+fi
+
 case "$(printf '%s' "${MARKET_ALERTS_ENABLED:-0}" | tr '[:upper:]' '[:lower:]')" in
   1|true|yes|on) ;;
   *)
@@ -41,13 +64,6 @@ case "$(printf '%s' "${MARKET_ALERTS_ENABLED:-0}" | tr '[:upper:]' '[:lower:]')"
     exit 0
     ;;
 esac
-
-PYTHON_BIN="${SPOTLIGHT_VM_PYTHON:-$SCRIPT_DIR/.venv/bin/python}"
-DATABASE_PATH="${SPOTLIGHT_DATABASE_PATH:-$SCRIPT_DIR/data/spotlight_scanner.sqlite}"
-MARKET_ALERTS_LOCK_FILE="${SPOTLIGHT_MARKET_ALERTS_LOCK_FILE:-$SCRIPT_DIR/data/market-alerts.lock}"
-FLOCK_BIN="${FLOCK_BIN_OVERRIDE:-$(command -v flock || true)}"
-HOSTNAME_VALUE="$(hostname -s 2>/dev/null || hostname)"
-export SPOTLIGHT_RUNTIME_LABEL="${SPOTLIGHT_RUNTIME_LABEL:-vm-market-alerts:${HOSTNAME_VALUE}}"
 
 if [ -z "$FLOCK_BIN" ]; then
   echo "flock is required to run the market alerts job." >&2
