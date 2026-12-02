@@ -101,16 +101,6 @@ import {
 } from './smart-search-wire';
 import { parseWatchlistSuggestionsPayload } from './watchlist-suggestions-wire';
 import {
-  DEFAULT_VENDOR_SETTINGS,
-  parseVendorBoughtLog,
-  parseVendorPurchaseResult,
-  parseVendorSettings,
-  type VendorBoughtLog,
-  type VendorPurchaseInput,
-  type VendorPurchaseResult,
-  type VendorSettings,
-} from './vendor-wire';
-import {
   ALL_COLLECTIONS_ID,
   CARD_GAMES,
   DEFAULT_CARD_GAME,
@@ -846,14 +836,6 @@ export interface SpotlightRepository {
   getAiSettings(): Promise<AiSettings | null>;
   /** Non-throwing; `status` is what an optimistic toggle reverts on. */
   setAiSettings(next: AiSettings): Promise<AiSettingsResult>;
-  /** Vendor buy/sell %. Never throws; null = couldn't load (the tray falls back to defaults). */
-  getVendorSettings(): Promise<VendorSettings | null>;
-  /** Partial write; null = failed (the screen reverts). */
-  setVendorSettings(patch: Partial<VendorSettings>): Promise<VendorSettings | null>;
-  /** Record accepted tray rows at the offer price. Throws on failure. */
-  recordVendorPurchase(input: VendorPurchaseInput): Promise<VendorPurchaseResult>;
-  /** The Bought log, newest first. Never throws; null = couldn't load. */
-  fetchVendorBoughtLog(): Promise<VendorBoughtLog | null>;
   /**
    * The Alerts screen's three switches. Never throws: a failed read is the
    * server defaults (all on), never "off".
@@ -979,6 +961,18 @@ export function isSpotlightRepositoryRequestError(
   error: unknown,
 ): error is SpotlightRepositoryRequestError {
   return error instanceof SpotlightRepositoryRequestError;
+}
+
+/** The device's IANA zone, sent on every request so daily caps reset at the user's midnight. */
+export const CLIENT_TIMEZONE_HEADER = 'X-Client-Timezone';
+
+export function clientTimeZone(): string | null {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' && zone.trim() ? zone.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 export type SpotlightDailyLimitKind = 'daily_limit' | 'collection_plan_daily_limit';
@@ -6106,74 +6100,6 @@ export class MockSpotlightRepository implements SpotlightRepository {
     return { status: 'ok', settings: { ...this.aiSettings } };
   }
 
-  private vendorSettings: VendorSettings = {
-    ...DEFAULT_VENDOR_SETTINGS,
-    tiers: { ...DEFAULT_VENDOR_SETTINGS.tiers },
-  };
-
-  private vendorBought: VendorBoughtLog['entries'] = [];
-
-  async getVendorSettings(): Promise<VendorSettings | null> {
-    return { ...this.vendorSettings, tiers: { ...this.vendorSettings.tiers } };
-  }
-
-  async setVendorSettings(patch: Partial<VendorSettings>): Promise<VendorSettings | null> {
-    this.vendorSettings = {
-      ...this.vendorSettings,
-      ...patch,
-      tiers: { ...this.vendorSettings.tiers, ...(patch.tiers ?? {}) },
-    };
-    return this.getVendorSettings();
-  }
-
-  async recordVendorPurchase(input: VendorPurchaseInput): Promise<VendorPurchaseResult> {
-    const boughtAt = new Date().toISOString();
-    const recorded: number[] = [];
-    const already: number[] = [];
-    input.lines.forEach((line, lineIndex) => {
-      if (this.vendorBought.some((entry) => entry.batchId === input.batchId && entry.lineIndex === lineIndex)) {
-        already.push(lineIndex);
-        return;
-      }
-      recorded.push(lineIndex);
-      this.vendorBought.unshift({
-        batchId: input.batchId,
-        lineIndex,
-        cardId: line.cardId,
-        name: line.cardId,
-        setName: '',
-        number: '',
-        imageUrl: null,
-        variantName: line.variantName ?? null,
-        condition: line.condition ?? null,
-        grader: line.grader ?? null,
-        grade: line.grade ?? null,
-        quantity: line.quantity,
-        paidUsd: line.offerUsd * line.quantity,
-        marketAtBuyUsd: line.marketUsd == null ? null : line.marketUsd * line.quantity,
-        currentValueUsd: line.marketUsd == null ? null : line.marketUsd * line.quantity,
-        profitUsd: line.marketUsd == null ? null : (line.marketUsd - line.offerUsd) * line.quantity,
-        boughtAt,
-      });
-    });
-    return { recordedLineIndexes: recorded, alreadyRecordedLineIndexes: already };
-  }
-
-  async fetchVendorBoughtLog(): Promise<VendorBoughtLog | null> {
-    const entries = this.vendorBought.map((entry) => ({ ...entry }));
-    const sum = (pick: (entry: VendorBoughtLog['entries'][number]) => number | null) =>
-      entries.reduce((total, entry) => total + (pick(entry) ?? 0), 0);
-    return {
-      entries,
-      summary: {
-        count: entries.length,
-        paidUsd: sum((entry) => entry.paidUsd),
-        marketAtBuyUsd: sum((entry) => entry.marketAtBuyUsd),
-        currentValueUsd: sum((entry) => entry.currentValueUsd),
-      },
-    };
-  }
-
   async setNotificationPrefs(patch: Partial<NotificationPrefs>): Promise<NotificationPrefsResult> {
     // Partial, like the server: an absent key leaves that flag alone.
     if (typeof patch.dealAlertsEnabled === 'boolean') {
@@ -6844,17 +6770,20 @@ export class HttpSpotlightRepository implements SpotlightRepository {
   }
 
   private async requestInitWithAuth(init?: RequestInit) {
-    if (!this.getAccessToken) {
-      return init;
-    }
-
-    const accessToken = await this.getAccessToken();
-    if (!accessToken) {
+    const accessToken = this.getAccessToken ? await this.getAccessToken() : null;
+    const timeZone = clientTimeZone();
+    if (!accessToken && !timeZone) {
       return init;
     }
 
     const headers = new Headers(init?.headers ?? undefined);
-    headers.set('Authorization', `Bearer ${accessToken}`);
+    if (accessToken) {
+      headers.set('Authorization', `Bearer ${accessToken}`);
+    }
+    // Per-user daily caps reset at the user's own midnight (backend client_day.py).
+    if (timeZone && !headers.has(CLIENT_TIMEZONE_HEADER)) {
+      headers.set(CLIENT_TIMEZONE_HEADER, timeZone);
+    }
     return {
       ...init,
       headers,
@@ -9303,38 +9232,6 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     });
     const settings = response.kind === 'success' ? buildAiSettings(response.data) : null;
     return settings ? { status: 'ok', settings } : { status: 'failed', settings: null };
-  }
-
-  async getVendorSettings(): Promise<VendorSettings | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/vendor-settings`);
-    return response.kind === 'success' ? parseVendorSettings(response.data) : null;
-  }
-
-  async setVendorSettings(patch: Partial<VendorSettings>): Promise<VendorSettings | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/vendor-settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    return response.kind === 'success' ? parseVendorSettings(response.data) : null;
-  }
-
-  async recordVendorPurchase(input: VendorPurchaseInput): Promise<VendorPurchaseResult> {
-    const data = await this.requestJsonOrThrow<unknown>(`${this.baseUrl}/api/v1/vendor/bought`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, currencyCode: 'USD' }),
-    });
-    const result = parseVendorPurchaseResult(data);
-    if (!result) {
-      throw new SpotlightRepositoryRequestError('Unexpected Bought response.', 'invalid_response');
-    }
-    return result;
-  }
-
-  async fetchVendorBoughtLog(): Promise<VendorBoughtLog | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/vendor/bought`);
-    return response.kind === 'success' ? parseVendorBoughtLog(response.data) : null;
   }
 
   async fetchAlertPreferences(): Promise<AlertPreferences> {

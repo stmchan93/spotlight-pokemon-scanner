@@ -21,7 +21,7 @@ from art_search import ART_FACETS, LIST_FILTER_FACETS, THEME_LABELS
 from catalog_tools import SUPPORTED_GAMES, cards_by_ids, game_display_name
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
-from mcp_server.assistant.store import AssistantStore, utc_day
+from mcp_server.assistant.store import AssistantStore, user_day, utc_day
 from mcp_server.assistant.tools import _FILTER_SCHEMA
 from mcp_server.filters import ART_FILTER_FIELDS, ALL_FIELDS, ToolInputError, normalize_card_filter
 from mcp_server.tools import (
@@ -405,8 +405,10 @@ class SmartSearch:
             logger.warning("assistant_search interpret failed: %s", type(error).__name__)
             return "error", plain
         try:
+            # The user's own spend row is their local day (the chat's per-user spend cap).
             await asyncio.to_thread(
-                self.store.record_spend, caller.user_id, day, cost_usd(getattr(response, "usage", None))
+                self.store.record_spend, caller.user_id, user_day(getattr(caller, "timezone", None)),
+                cost_usd(getattr(response, "usage", None)),
             )
         except Exception:  # noqa: BLE001
             logger.exception("assistant_search spend record failed")

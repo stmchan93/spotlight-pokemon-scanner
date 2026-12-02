@@ -241,6 +241,8 @@ describe('HttpSpotlightRepository — assistant', () => {
     expect(url).toBe('http://example.test/api/v1/assistant/messages');
     expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer tok');
+    // Daily caps reset at the user's own midnight: every request carries the device zone.
+    expect(new Headers(init?.headers).get('X-Client-Timezone')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(JSON.parse(String(init?.body))).toEqual({
       thread_id: null,
       client_message_id: 'client-1',
@@ -349,5 +351,39 @@ describe('MockSpotlightRepository — assistant', () => {
     expect(threads.threads[0].id).toBe(first.threadId);
     const confirmed = await repo.setAssistantActionState(first.message.actions[0].id, 'confirmed');
     expect(confirmed.state).toBe('confirmed');
+  });
+});
+
+describe('HttpSpotlightRepository — client timezone header', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  function pinZone(timeZone: string) {
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...args: ConstructorParameters<typeof Intl.DateTimeFormat>) => {
+      const real = new RealDateTimeFormat(...args);
+      return Object.assign(Object.create(real), { resolvedOptions: () => ({ ...real.resolvedOptions(), timeZone }) });
+    }) as unknown as typeof Intl.DateTimeFormat);
+  }
+
+  it('sends X-Client-Timezone on grading requests, with or without a session', async () => {
+    pinZone('America/Los_Angeles');
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse(200, {
+      jobId: 'job-1', status: 'queued', checked: 0, total: 3, plan: null, queuePosition: 1,
+    })) as typeof fetch;
+
+    await new HttpSpotlightRepository('http://example.test', { getAccessToken: () => 'tok' })
+      .startCollectionGradingPlanJob({ prefer: 'best' });
+    let headers = new Headers(lastRequest()[1]?.headers);
+    expect(headers.get('X-Client-Timezone')).toBe('America/Los_Angeles');
+    expect(headers.get('Authorization')).toBe('Bearer tok');
+
+    await new HttpSpotlightRepository('http://example.test').startCollectionGradingPlanJob({ prefer: 'psa' });
+    headers = new Headers(lastRequest()[1]?.headers);
+    expect(headers.get('X-Client-Timezone')).toBe('America/Los_Angeles');
+    expect(headers.get('Authorization')).toBeNull();
   });
 });

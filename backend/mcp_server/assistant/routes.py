@@ -18,6 +18,7 @@ import anyio
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+import client_day
 from mcp_server.assistant.service import AssistantService, Caller
 from mcp_server.auth import McpConfig, McpTokenValidator
 
@@ -48,7 +49,12 @@ class AssistantAuth:
         verified = await anyio.to_thread.run_sync(self.validator.validate, token)
         if verified is None or not str(verified.identity.user_id or "").strip():
             return None
-        return Caller(user_id=str(verified.identity.user_id).strip(), is_guest=bool(verified.identity.is_anonymous))
+        return Caller(
+            user_id=str(verified.identity.user_id).strip(),
+            is_guest=bool(verified.identity.is_anonymous),
+            # Daily caps reset at the user's local midnight; no header = UTC.
+            timezone=client_day.header_timezone(request.headers),
+        )
 
 
 def _json(status: int, payload: dict[str, Any]) -> JSONResponse:

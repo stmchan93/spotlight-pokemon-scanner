@@ -135,7 +135,8 @@ describe('scanner multipart transport', () => {
       type: 'image/jpeg',
     });
     // fetch must generate the multipart boundary itself.
-    expect(matchCall[1]?.headers).toBeUndefined();
+    // (Only X-Client-Timezone rides along; no Content-Type.)
+    expect(new Headers(matchCall[1]?.headers).get('Content-Type')).toBeNull();
 
     // --- scan-artifacts ---
     expect(artifactResult?.status).toBe('uploaded');

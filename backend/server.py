@@ -219,6 +219,7 @@ import grading_analysis
 import grading_plan
 import grading_plan_jobs
 import grading_daily_caps
+import client_day
 import grading_submissions
 import pro_entitlements
 import collection_grading
@@ -8833,7 +8834,8 @@ class SpotlightScanService:
         singles = collection_grading.owned_raw_singles_by_value(
             self.connection, owner_user_id, grading_plan.MAX_COLLECTION_CARDS
         )
-        today = datetime.now(timezone.utc).date().isoformat()
+        # The caller's local day (client_day.py): the day cache and the daily cap agree.
+        today = grading_daily_caps.usage_day()
         try:
             price_version = price_lows.price_lows_version_token(self.connection)
         except Exception:  # noqa: BLE001 - bookkeeping must never break the read
@@ -8903,8 +8905,9 @@ class SpotlightScanService:
 
     def admit_collection_grading_run(self, owner_user_id: str, prefer: str) -> Callable[[], None]:
         """Count a NEW collection plan computation against the owner's daily cap; returns
-        the refund for a run that fails. Raises ``grading_daily_caps.CollectionPlanDailyLimit``."""
-        day = grading_daily_caps.utc_day()
+        the refund for a run that fails. Raises ``grading_daily_caps.CollectionPlanDailyLimit``.
+        One run a day across every mode, on the caller's local day."""
+        day = grading_daily_caps.usage_day()
         limit = grading_daily_caps.collection_limit(self.connection, owner_user_id)
         grading_daily_caps.admit_collection_run(self.connection, owner_user_id, prefer, limit=limit, day=day)
         return lambda: grading_daily_caps.refund_collection_run(self.connection, owner_user_id, prefer, day)
@@ -27839,6 +27842,11 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         identity = self._optional_grading_identity()
         return identity.user_id if identity is not None else None
 
+    def _client_timezone(self) -> str:
+        """The app's IANA zone (X-Client-Timezone): per-user daily caps reset at the
+        user's local midnight. Missing/invalid = UTC."""
+        return client_day.header_timezone(getattr(self, "headers", None))
+
     @staticmethod
     def _grading_cap_owner(identity: RequestIdentity | None) -> str | None:
         """Who the free-release daily cap meters on the card grading reads: a definite
@@ -27856,7 +27864,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         if owner is None:
             return "go", None
         connection = self.service.connection
-        day = grading_daily_caps.utc_day()
+        day = client_day.local_day(self._client_timezone())
         key = grading_daily_caps.card_key(card_id, variant)
         stored = grading_daily_caps.stored_card_result(connection, owner, key, kind, day)
         if stored is not None:
@@ -27868,7 +27876,10 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             "error": grading_daily_caps.CARD_LIMIT_MESSAGE.format(limit=limit),
             "errorType": grading_daily_caps.DAILY_LIMIT_ERROR,
             "code": grading_daily_caps.DAILY_LIMIT_ERROR,
-            "usage": grading_daily_caps.usage_payload(connection, owner, limit, day),
+            "usage": {
+                **grading_daily_caps.usage_payload(connection, owner, limit, day),
+                "resets_at": client_day.next_local_midnight(self._client_timezone()),
+            },
         }
 
     def _grading_card_cap_finish(
@@ -27878,7 +27889,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         if owner is None or not isinstance(payload, dict):
             return
         connection = self.service.connection
-        day = grading_daily_caps.utc_day()
+        day = client_day.local_day(self._client_timezone())
         key = grading_daily_caps.card_key(card_id, variant)
         grading_daily_caps.store_card_result(connection, owner, key, kind, day, payload)
         grading_daily_caps.charge_card_check(connection, owner, key, day)
@@ -31209,14 +31220,15 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     if prefer_locked:
                         prefer = "psa"
                     try:
-                        job = self.service.start_collection_grading_plan_job(job_owner, prefer)
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            job = self.service.start_collection_grading_plan_job(job_owner, prefer)
                     except grading_daily_caps.CollectionPlanDailyLimit as limit_error:
                         # Past the daily cap: today's last plan with the notice, else a 429.
-                        job = grading_daily_caps.collection_limit_job(limit_error)
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            job = grading_daily_caps.collection_limit_job(limit_error)
+                            limit_body = grading_daily_caps.collection_limit_error(limit_error)
                         if job is None:
-                            self._write_json(
-                                HTTPStatus.TOO_MANY_REQUESTS, grading_daily_caps.collection_limit_error(limit_error)
-                            )
+                            self._write_json(HTTPStatus.TOO_MANY_REQUESTS, limit_body)
                             return
                 if pro_gated:
                     # Ekalight Pro: free users see the top N GRADE rows + a locked count.
@@ -31264,13 +31276,14 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     if prefer_locked:
                         prefer = "psa"
                     try:
-                        payload = self.service.collection_grading_plan(plan_owner, prefer=prefer)
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            payload = self.service.collection_grading_plan(plan_owner, prefer=prefer)
                     except grading_daily_caps.CollectionPlanDailyLimit as limit_error:
-                        limited = grading_daily_caps.collection_limit_job(limit_error)
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            limited = grading_daily_caps.collection_limit_job(limit_error)
+                            limit_body = grading_daily_caps.collection_limit_error(limit_error)
                         if limited is None:
-                            self._write_json(
-                                HTTPStatus.TOO_MANY_REQUESTS, grading_daily_caps.collection_limit_error(limit_error)
-                            )
+                            self._write_json(HTTPStatus.TOO_MANY_REQUESTS, limit_body)
                             return
                         payload = {**limited["plan"], "dailyLimit": limited["dailyLimit"]}
                 if pro_gated:

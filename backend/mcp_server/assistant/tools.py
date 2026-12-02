@@ -1973,7 +1973,7 @@ class AssistantToolbox:
         free_rows = pro_entitlements.free_limits()["gradingPlanFreeRows"]
         if card_ids:
             # The question already counted; opening these cards in the app later today is free.
-            grading_daily_caps.mark_cards_checked(self.conn, owner_user_id, card_ids, grading_daily_caps.utc_day())
+            grading_daily_caps.mark_cards_checked(self.conn, owner_user_id, card_ids, grading_daily_caps.usage_day())
             result = collection_grading.cards_candidates(service, self.conn, card_ids)
             lines = result["cards"]
             plans = self._grading_plans(lambda: collection_grading.plans_for_cards(service, self.conn, card_ids))

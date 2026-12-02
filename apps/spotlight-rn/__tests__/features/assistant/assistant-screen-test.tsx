@@ -17,7 +17,7 @@ import {
   assistantGreeting,
   assistantRemainingCaption,
 } from '@/features/assistant/assistant-prompts';
-import { AssistantScreen, assistantLimitCopy } from '@/features/assistant/screens/assistant-screen';
+import { AssistantScreen, assistantLimitCopy, resetTimeLabel } from '@/features/assistant/screens/assistant-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
@@ -397,6 +397,16 @@ describe('AssistantScreen', () => {
     expect(limit).toHaveTextContent(/You've used today's 10 questions\. Try again (at .+|tomorrow)\./);
     expect(screen.queryByTestId('assistant-limit-pro')).toBeNull();
     expect(assistantLimitCopy(10, null)).toBe("You've used today's 10 questions. Try again tomorrow.");
+  });
+
+  it('the cap resets at the user\'s local midnight, so the copy says "Try again tomorrow."', () => {
+    // The server's resets_at is the next midnight in the zone the app sent (X-Client-Timezone).
+    const localMidnight = new Date(2026, 11, 2, 0, 0, 0).toISOString();
+    expect(assistantLimitCopy(10, localMidnight)).toBe("You've used today's 10 questions. Try again tomorrow.");
+    expect(assistantLimitCopy(1, localMidnight)).toBe("You've used today's 1 question. Try again tomorrow.");
+    expect(resetTimeLabel(localMidnight)).toBe('tomorrow');
+    // An older server still resetting at UTC midnight keeps the clock time.
+    expect(resetTimeLabel(new Date(2026, 11, 1, 16, 0, 0).toISOString())).toMatch(/^at 4:00\sPM$/);
   });
 
   it('a guest tapping Confirm on a saved chat is sent to sign in instead of writing', async () => {

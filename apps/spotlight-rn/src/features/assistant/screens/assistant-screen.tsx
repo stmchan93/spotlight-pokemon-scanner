@@ -153,14 +153,22 @@ type ComposerPhoto =
 /** What the next content-size change should do with the scroll position. */
 type ScrollIntent = 'none' | 'end' | 'jump' | 'reply';
 
-/** The daily cap's message (no paywall): "You've used today's 10 questions. Try again at 4:00 PM." */
+/** The daily cap's message (no paywall): "You've used today's 10 questions. Try again tomorrow." */
 export function assistantLimitCopy(limit: number, resetsAt: string | null): string {
   return `You've used today's ${limit} ${limit === 1 ? 'question' : 'questions'}. Try again ${resetTimeLabel(resetsAt)}.`;
 }
 
-function resetTimeLabel(resetsAt: string | null): string {
+/**
+ * The cap resets at the user's own midnight (the app sends its timezone; backend
+ * client_day.py), so it reads "tomorrow". A reset at any other local time (an older
+ * server still on UTC) keeps the clock time.
+ */
+export function resetTimeLabel(resetsAt: string | null): string {
   const date = resetsAt ? new Date(resetsAt) : null;
   if (!date || Number.isNaN(date.getTime())) {
+    return 'tomorrow';
+  }
+  if (date.getHours() === 0 && date.getMinutes() === 0) {
     return 'tomorrow';
   }
   return `at ${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;

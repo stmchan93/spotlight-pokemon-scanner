@@ -7,7 +7,6 @@ export * from './spotlight/spotlight-events';
 export * from './spotlight/assistant-wire';
 export * from './spotlight/smart-search-wire';
 export * from './spotlight/assistant-mock-data';
-export * from './spotlight/vendor-wire';
 export * from './spotlight/market-analytics-mock-data';
 export * from './spotlight/market-analytics-wire';
 export * from './spotlight/grading-analysis-mock-data';

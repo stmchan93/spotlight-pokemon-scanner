@@ -30,6 +30,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import client_day
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
@@ -547,10 +549,14 @@ def gate_card_plan(plan: dict[str, Any] | None, *, prefer_locked: bool = False) 
 # --- chat usage --------------------------------------------------------------------
 
 
-def chat_used_today(connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None) -> int:
+def chat_used_today(
+    connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None,
+    time_zone: str | None = None,
+) -> int:
+    """Questions used on the caller's local day (``time_zone``; missing/invalid = UTC)."""
     if not owner_user_id:
         return 0
-    day = _now(now).astimezone(timezone.utc).date().isoformat()
+    day = client_day.local_day(time_zone, _now(now))
     try:
         row = connection.execute(
             "SELECT questions FROM assistant_usage WHERE owner_user_id = ? AND day = ?",
@@ -568,6 +574,7 @@ def entitlements_payload(
     is_guest: bool,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
+    time_zone: str | None = None,
 ) -> dict[str, Any]:
     """GET /api/v1/me/entitlements. A guest is never Pro (purchases need sign-in)."""
     ent = (
@@ -580,7 +587,7 @@ def entitlements_payload(
         "paywallEnabled": paywall_enabled_for(connection, None if is_guest else owner_user_id),
         "limits": free_limits(environ, is_guest=is_guest),
         "usage": {
-            "chatToday": chat_used_today(connection, owner_user_id, now=now),
+            "chatToday": chat_used_today(connection, owner_user_id, now=now, time_zone=time_zone),
             "priceAlertCards": 0 if is_guest else targeted_watch_count(connection, owner_user_id),
         },
     }
@@ -945,12 +952,14 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
         return False
     service = handler.service
     connection = service.connection
+    # The app's zone: "chatToday" counts the user's local day, like the chat's own cap.
+    time_zone = client_day.header_timezone(getattr(handler, "headers", None))
 
     if path == ENTITLEMENTS_PATH and method == "GET":
         owner, is_guest, ok = _caller(handler)
         if not ok:
             return True
-        handler._write_json(HTTPStatus.OK, entitlements_payload(connection, owner, is_guest=is_guest))
+        handler._write_json(HTTPStatus.OK, entitlements_payload(connection, owner, is_guest=is_guest, time_zone=time_zone))
         return True
 
     if path == REFRESH_PATH and method == "POST":
@@ -961,10 +970,10 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
             return True
         if identity.is_anonymous:
             handler._write_json(HTTPStatus.OK, {"checked": False, "reason": "guest",
-                                                **entitlements_payload(connection, identity.user_id, is_guest=True)})
+                                                **entitlements_payload(connection, identity.user_id, is_guest=True, time_zone=time_zone)})
             return True
         result = recheck(connection, identity.user_id)
-        payload = entitlements_payload(connection, identity.user_id, is_guest=False)
+        payload = entitlements_payload(connection, identity.user_id, is_guest=False, time_zone=time_zone)
         payload["checked"] = result.get("checked", False)
         if result.get("reason"):
             payload["reason"] = result["reason"]

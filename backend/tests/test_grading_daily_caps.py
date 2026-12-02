@@ -1,5 +1,6 @@
 """Free-release daily caps (owner, 2026-12-01): chat + single-card grading checks share
-the per-user 10/day; "Grade my collection" runs once a day per mode (grading_daily_caps.py)."""
+the per-user 10/day; "Grade my collection" runs once a day TOTAL across grading modes
+(grading_daily_caps.py). Every per-user day is the user's local day (client_day.py)."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ import os
 import sys
 import unittest
 from http import HTTPStatus
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,6 +18,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 import anthropic_adapter  # noqa: E402
+import client_day  # noqa: E402
 import grading_daily_caps as caps  # noqa: E402
 import pro_entitlements  # noqa: E402
 from request_auth import RequestIdentity  # noqa: E402
@@ -66,10 +69,12 @@ class CapsBase(JobServiceBase):
         self.conn.commit()
 
     def request(self, path: str, *, user: str | None = "alice", anonymous: bool = False, method: str = "GET",
-                body: dict | None = None) -> dict:
+                body: dict | None = None, tz: str | None = None) -> dict:
         handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
         handler.path = path
         handler.headers = {"Authorization": "Bearer t"} if user else {}
+        if tz is not None:
+            handler.headers["X-Client-Timezone"] = tz
         handler.service = self.service
         captured: dict = {}
 
@@ -218,20 +223,52 @@ class CollectionRunTests(CapsBase):
         sync = self.request("/api/v1/collection/grading-plan", method="POST", body={"prefer": "psa"})
         self.assertEqual(sync["status"], HTTPStatus.TOO_MANY_REQUESTS)
 
-    def test_each_mode_once_and_unlimited_ids_exempt(self) -> None:
+    def test_one_run_a_day_across_modes(self) -> None:
         self.jobs()
         with patch.object(anthropic_adapter, "anthropic_messages_request", _ai_lines({})):
             psa = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "psa"})
-            best = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "best"})
-            for _ in range(2):
-                caps.admit_collection_run(self.conn, "founder", "psa", limit=caps.collection_limit(self.conn, "founder"),
-                                          day=self.day)
-        self.assertEqual((psa["status"], best["status"]), (HTTPStatus.OK, HTTPStatus.OK))
-        self.assertNotIn("dailyLimit", best["payload"])
-        runs = self.conn.execute(
-            "SELECT runs FROM grading_collection_runs WHERE owner_user_id = 'founder' AND day = ?", (self.day,)
-        ).fetchone()[0]
-        self.assertEqual(runs, 2)  # past the cap of 1, never refused
+            # Switching to Best Value Grader after the day's run: no second computation.
+            with patch.object(self.service, "collection_grading_entries",
+                              wraps=self.service.collection_grading_entries) as entries:
+                best = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "best"})
+                sync_best = self.request("/api/v1/collection/grading-plan", method="POST", body={"prefer": "best"})
+                # Back to PSA: today's plan, a reopen (no notice).
+                psa_again = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "psa"})
+        entries.assert_not_called()
+        self.assertEqual(psa["status"], HTTPStatus.OK)
+        self.assertNotIn("dailyLimit", psa["payload"])
+        self.assertEqual(best["status"], HTTPStatus.OK)
+        self.assertEqual(best["payload"]["status"], "done")
+        self.assertEqual(best["payload"]["dailyLimit"]["message"],
+                         "You can plan your collection once a day. Try again tomorrow.")
+        # Today's plan keeps showing: the PSA one.
+        self.assertEqual(best["payload"]["plan"]["prefer"], "psa")
+        self.assertEqual(best["payload"]["plan"], psa_again["payload"]["plan"])
+        self.assertEqual(sync_best["payload"]["dailyLimit"]["error"], "collection_plan_daily_limit")
+        self.assertNotIn("dailyLimit", psa_again["payload"])
+        self.assertEqual(caps.collection_runs_used(self.conn, "alice", self.day), 1)
+
+    def test_other_mode_first_with_no_plan_yet_is_a_429(self) -> None:
+        caps.admit_collection_run(self.conn, "alice", "best", limit=1, day=self.day)
+        self.jobs()
+        result = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "psa"})
+        self.assertEqual(result["status"], HTTPStatus.TOO_MANY_REQUESTS)
+        self.assertEqual(result["payload"]["errorType"], "collection_plan_daily_limit")
+
+    def test_per_mode_counts_from_before_the_change_still_count(self) -> None:
+        self.conn.execute(
+            "INSERT INTO grading_collection_runs (owner_user_id, day, prefer, runs, updated_at) VALUES (?, ?, 'psa', 1, 'x')",
+            ("alice", self.day),
+        )
+        self.conn.commit()
+        with self.assertRaises(caps.CollectionPlanDailyLimit):
+            caps.admit_collection_run(self.conn, "alice", "best", limit=1, day=self.day)
+
+    def test_unlimited_ids_exempt(self) -> None:
+        for prefer in ("psa", "best", "psa"):
+            caps.admit_collection_run(self.conn, "founder", prefer, limit=caps.collection_limit(self.conn, "founder"),
+                                      day=self.day)
+        self.assertEqual(caps.collection_runs_used(self.conn, "founder", self.day), 3)  # never refused
 
     def test_failed_run_is_refunded(self) -> None:
         self.jobs()
@@ -243,6 +280,91 @@ class CollectionRunTests(CapsBase):
             retry = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "psa"})
         self.assertEqual(retry["status"], HTTPStatus.OK)
         self.assertNotIn("dailyLimit", retry["payload"])
+
+
+LA = "America/Los_Angeles"
+# 5 PM PT on Dec 1 = 01:00 UTC on Dec 2.
+PT_5PM = datetime(2026, 12, 2, 1, 0, tzinfo=timezone.utc)
+PT_MIDNIGHT = datetime(2026, 12, 2, 8, 0, tzinfo=timezone.utc)
+
+
+class ClientDayTests(unittest.TestCase):
+    def test_local_day_and_reset(self) -> None:
+        self.assertEqual(client_day.local_day(LA, PT_5PM), "2026-12-01")
+        self.assertEqual(client_day.next_local_midnight(LA, PT_5PM), "2026-12-02T00:00:00-08:00")
+        self.assertEqual(client_day.local_day(LA, PT_MIDNIGHT), "2026-12-02")
+        self.assertEqual(client_day.local_day("Asia/Tokyo", PT_5PM), "2026-12-02")
+        # DST: the summer offset.
+        self.assertEqual(client_day.next_local_midnight(LA, datetime(2026, 7, 1, 12, tzinfo=timezone.utc)),
+                         "2026-07-02T00:00:00-07:00")
+
+    def test_missing_or_invalid_is_utc(self) -> None:
+        for raw in (None, "", "Mars/Olympus", "../../etc/passwd", "/etc/localtime", "x" * 100, "America/Los Angeles"):
+            self.assertEqual(client_day.normalize_timezone(raw), "UTC", raw)
+            self.assertEqual(client_day.local_day(raw, PT_5PM), "2026-12-02")
+            self.assertEqual(client_day.next_local_midnight(raw, PT_5PM), "2026-12-03T00:00:00Z")
+        self.assertEqual(client_day.header_timezone({}), "UTC")
+        self.assertEqual(client_day.header_timezone({"X-Client-Timezone": LA}), LA)
+
+    def test_scope_binds_and_resets(self) -> None:
+        with client_day.client_timezone_scope(LA):
+            self.assertEqual(client_day.usage_day(PT_5PM), "2026-12-01")
+        self.assertEqual(client_day.usage_day(PT_5PM), "2026-12-02")
+
+
+class LocalDayCapTests(CapsBase):
+    """Caps follow the user's own midnight, not UTC's."""
+
+    def at(self, moment: datetime):
+        return patch.object(client_day, "_utcnow", return_value=moment)
+
+    def test_card_checks_count_on_the_local_day(self) -> None:
+        self.day = "2026-12-01"  # LA's day at 5 PM PT (UTC is already Dec 2)
+        self.set_used(9)
+        with self.at(PT_5PM), patch.object(anthropic_adapter, "anthropic_messages_request", _card_llm()):
+            ok = self.request("/api/v1/cards/c1/grading-plan", tz=LA)
+            refused = self.request("/api/v1/cards/c2/grading-plan", tz=LA)
+        self.assertEqual(ok["status"], HTTPStatus.OK)
+        self.assertEqual(refused["status"], HTTPStatus.TOO_MANY_REQUESTS)
+        self.assertEqual(refused["payload"]["usage"]["used_today"], 10)
+        self.assertEqual(refused["payload"]["usage"]["resets_at"], "2026-12-02T00:00:00-08:00")
+        # Local midnight: a fresh day.
+        with self.at(PT_MIDNIGHT), patch.object(anthropic_adapter, "anthropic_messages_request", _card_llm()):
+            next_day = self.request("/api/v1/cards/c2/grading-plan", tz=LA)
+        self.assertEqual(next_day["status"], HTTPStatus.OK)
+        self.assertEqual(caps.questions_used(self.conn, "alice", "2026-12-02"), 1)
+
+    def test_no_header_is_the_utc_day(self) -> None:
+        self.day = "2026-12-01"
+        self.set_used(10)
+        with self.at(PT_5PM), patch.object(anthropic_adapter, "anthropic_messages_request", _card_llm()):
+            utc = self.request("/api/v1/cards/c1/grading-plan")
+            bogus = self.request("/api/v1/cards/c2/grading-plan", tz="Not/AZone")
+        self.assertEqual((utc["status"], bogus["status"]), (HTTPStatus.OK, HTTPStatus.OK))
+        self.assertEqual(caps.questions_used(self.conn, "alice", "2026-12-02"), 2)
+
+    def test_collection_run_resets_at_local_midnight(self) -> None:
+        self.jobs()
+        with patch.object(anthropic_adapter, "anthropic_messages_request", _ai_lines({})):
+            with self.at(PT_5PM):
+                first = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "psa"}, tz=LA)
+                capped = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "best"}, tz=LA)
+            with self.at(PT_MIDNIGHT):
+                tomorrow = self.request("/api/v1/collection/grading-plan/jobs", method="POST", body={"prefer": "best"}, tz=LA)
+        self.assertNotIn("dailyLimit", first["payload"])
+        self.assertEqual(capped["payload"]["dailyLimit"]["resetsAt"], "2026-12-02T00:00:00-08:00")
+        self.assertEqual(capped["payload"]["jobId"], "daily-limit-2026-12-01")
+        self.assertEqual(tomorrow["status"], HTTPStatus.OK)
+        self.assertNotIn("dailyLimit", tomorrow["payload"])
+        self.assertEqual(caps.collection_runs_used(self.conn, "alice", "2026-12-01"), 1)
+        self.assertEqual(caps.collection_runs_used(self.conn, "alice", "2026-12-02"), 1)
+
+    def test_entitlements_chat_today_is_the_local_day(self) -> None:
+        self.day = "2026-12-01"
+        self.set_used(4)
+        with self.at(PT_5PM):
+            self.assertEqual(pro_entitlements.chat_used_today(self.conn, "alice", time_zone=LA), 4)
+            self.assertEqual(pro_entitlements.chat_used_today(self.conn, "alice"), 0)
 
 
 if __name__ == "__main__":

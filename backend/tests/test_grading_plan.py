@@ -532,7 +532,9 @@ class ServiceTests(PlanFeeMixin, unittest.TestCase):
         self.assertNotIn("salesByGrade90d", best["market"])
 
     def test_collection_plan_prefer_best_cached_apart(self) -> None:
-        with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=OSError("x"))):
+        # Both modes for one owner: the one-run-a-day cap is off (test_grading_daily_caps.py covers it).
+        with patch.object(anthropic_adapter, "anthropic_messages_request", Mock(side_effect=OSError("x"))), \
+                patch.dict(os.environ, {"GRADING_COLLECTION_DAILY_LIMIT": "0"}):
             psa = self.service.collection_grading_plan("alice")
             best = self.service.collection_grading_plan("alice", prefer="best")
         self.assertEqual((psa["prefer"], best["prefer"]), ("psa", "best"))

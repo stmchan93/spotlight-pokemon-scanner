@@ -1,15 +1,20 @@
 """Daily caps on the AI features while everything ships free (owner, 2026-12-01).
 
-- Ask Ekalight + single-card grading checks share ONE per-user counter per UTC day:
+Every per-user "day" here is the user's OWN local day (client_day.py: the app's
+X-Client-Timezone header; missing/invalid = UTC), so caps reset at their midnight.
+
+- Ask Ekalight + single-card grading checks share ONE per-user counter per day:
   ``assistant_usage.questions`` (the chat's own table). A chat question is 1; the
   worth-grading tool inside that turn adds nothing. Opening a card's grading check in
   the app (card page "Grade" sheet / "Should I grade this?") is 1 the first time that
-  card + printing is opened that UTC day; re-opening it is free and served from the
+  card + printing is opened that day; re-opening it is free and served from the
   stored result (no recompute, no model call).
-- "Grade my collection": one NEW computation per user per UTC day per grading mode
-  (PSA only / Best Value Grader). Rejoining a running job, polling, or reopening a plan
-  the day cache still holds never counts. Past the cap the last plan of the day comes
-  back (or a 429 when there is none).
+- "Grade my collection": one NEW computation per user per day TOTAL, whatever the
+  grading mode (owner, 2026-12-01: switching PSA only -> Best Value Grader after the
+  day's run is not a second run). Rejoining a running job, polling, or reopening a plan
+  the day cache still holds never counts; a failed run is refunded. Past the cap the
+  day's plan comes back (the asked mode's, else the latest of any mode), or a 429 when
+  there is none.
 
 Limits come from the environment (the assistant's own variables, so chat and the app
 can't drift): ASSISTANT_DAILY_LIMIT / ASSISTANT_GUEST_DAILY_LIMIT / ASSISTANT_PRO_DAILY_LIMIT,
@@ -29,6 +34,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
+import client_day
 import pro_entitlements
 
 logger = logging.getLogger("ekalight.daily_caps")
@@ -42,6 +48,9 @@ DEFAULT_QUESTION_LIMIT = 3  # mirrors AssistantConfig.daily_limit
 DEFAULT_GUEST_QUESTION_LIMIT = 1
 DEFAULT_PRO_QUESTION_LIMIT = 100
 DEFAULT_COLLECTION_LIMIT = 1
+# grading_collection_runs row that counts the day's runs across every mode; the per-mode
+# rows only hold that mode's plan.
+ALL_MODES = "*"
 # Stored per-card results older than this are dropped when the owner checks a new card.
 KEEP_DAYS = 2
 
@@ -98,12 +107,21 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
 
 
 def utc_day(now: datetime | None = None) -> str:
-    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date().isoformat()
+    return client_day.utc_day(now)
 
 
 def next_utc_midnight(now: datetime | None = None) -> str:
-    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    return f"{(moment.date() + timedelta(days=1)).isoformat()}T00:00:00Z"
+    return client_day.next_local_midnight(None, now)
+
+
+def usage_day(now: datetime | None = None) -> str:
+    """The caller's local day (the request's bound zone, else UTC)."""
+    return client_day.usage_day(now)
+
+
+def resets_at(now: datetime | None = None) -> str:
+    """The caller's next local midnight (ISO-8601 with offset)."""
+    return client_day.usage_resets_at(now)
 
 
 def _stamp() -> str:
@@ -147,7 +165,7 @@ def question_limit(
     is_guest: bool = False,
     environ: Mapping[str, str] | None = None,
 ) -> int | None:
-    """Chat questions + card grading checks per UTC day; None = unlimited. Same rules as
+    """Chat questions + card grading checks per day; None = unlimited. Same rules as
     AssistantService._limit_sync (config.limit_for / paywalled_limit_for)."""
     env = _env(environ)
     if unlimited(owner_user_id, env):
@@ -172,7 +190,7 @@ def question_limit(
 def collection_limit(
     connection: sqlite3.Connection, owner_user_id: str, *, environ: Mapping[str, str] | None = None
 ) -> int | None:
-    """New "Grade my collection" runs per UTC day per grading mode; None = no cap."""
+    """New "Grade my collection" runs per day, all grading modes together; None = no cap."""
     env = _env(environ)
     if unlimited(owner_user_id, env):
         return None
@@ -209,7 +227,7 @@ def usage_payload(connection: sqlite3.Connection, owner_user_id: str, limit: int
         "limit": limit,
         "used_today": used,
         "remaining_today": None if limit is None else max(0, limit - used),
-        "resets_at": next_utc_midnight(),
+        "resets_at": resets_at(),
     }
 
 
@@ -321,10 +339,17 @@ def store_card_result(
 def last_collection_plan(
     connection: sqlite3.Connection, owner_user_id: str, prefer: str, day: str
 ) -> dict[str, Any] | None:
+    """The day's plan for ``prefer``, else the day's latest plan of any mode (the one
+    run of the day may have been the other mode)."""
     try:
         row = connection.execute(
-            "SELECT plan_json FROM grading_collection_runs WHERE owner_user_id = ? AND day = ? AND prefer = ?",
-            (owner_user_id, day, prefer),
+            """
+            SELECT plan_json FROM grading_collection_runs
+            WHERE owner_user_id = ? AND day = ? AND prefer != ? AND plan_json IS NOT NULL
+            ORDER BY (prefer = ?) DESC, updated_at DESC
+            LIMIT 1
+            """,
+            (owner_user_id, day, ALL_MODES, prefer),
         ).fetchone()
         plan = json.loads(row[0]) if row is not None and row[0] else None
     except (sqlite3.Error, TypeError, ValueError):
@@ -335,23 +360,29 @@ def last_collection_plan(
 def admit_collection_run(
     connection: sqlite3.Connection, owner_user_id: str, prefer: str, *, limit: int | None, day: str
 ) -> None:
-    """Count a NEW collection plan computation, or raise CollectionPlanDailyLimit. The
-    conditional UPDATE keeps two racing starts from both getting in."""
+    """Count a NEW collection plan computation (any mode) or raise CollectionPlanDailyLimit.
+    The day's count lives on the ALL_MODES row; the conditional UPDATE keeps two racing
+    starts from both getting in. A new counter row starts from any per-mode counts written
+    before the counter existed (rows from the per-mode cap)."""
     try:
         connection.execute(
-            "INSERT OR IGNORE INTO grading_collection_runs (owner_user_id, day, prefer, runs, updated_at) VALUES (?, ?, ?, 0, ?)",
-            (owner_user_id, day, prefer, _stamp()),
+            """
+            INSERT OR IGNORE INTO grading_collection_runs (owner_user_id, day, prefer, runs, updated_at)
+            SELECT ?, ?, ?, COALESCE(SUM(runs), 0), ? FROM grading_collection_runs
+            WHERE owner_user_id = ? AND day = ? AND prefer != ?
+            """,
+            (owner_user_id, day, ALL_MODES, _stamp(), owner_user_id, day, ALL_MODES),
         )
         if limit is None:
             cursor = connection.execute(
                 "UPDATE grading_collection_runs SET runs = runs + 1, updated_at = ? WHERE owner_user_id = ? AND day = ? AND prefer = ?",
-                (_stamp(), owner_user_id, day, prefer),
+                (_stamp(), owner_user_id, day, ALL_MODES),
             )
         else:
             cursor = connection.execute(
                 "UPDATE grading_collection_runs SET runs = runs + 1, updated_at = ? "
                 "WHERE owner_user_id = ? AND day = ? AND prefer = ? AND runs < ?",
-                (_stamp(), owner_user_id, day, prefer, limit),
+                (_stamp(), owner_user_id, day, ALL_MODES, limit),
             )
         admitted = cursor.rowcount == 1
         connection.commit()
@@ -366,13 +397,26 @@ def admit_collection_run(
         raise CollectionPlanDailyLimit(last_collection_plan(connection, owner_user_id, prefer, day), int(limit or 0))
 
 
+def collection_runs_used(connection: sqlite3.Connection, owner_user_id: str, day: str) -> int:
+    try:
+        row = connection.execute(
+            "SELECT runs FROM grading_collection_runs WHERE owner_user_id = ? AND day = ? AND prefer = ?",
+            (owner_user_id, day, ALL_MODES),
+        ).fetchone()
+    except sqlite3.Error:
+        return 0
+    return int(row[0] or 0) if row else 0
+
+
 def refund_collection_run(connection: sqlite3.Connection, owner_user_id: str, prefer: str, day: str) -> None:
-    """A run that failed (server error, queue timeout) doesn't use up the day."""
+    """A run that failed (server error, queue timeout) doesn't use up the day. ``prefer``
+    is kept for callers; the count is shared by every mode."""
+    del prefer
     try:
         connection.execute(
             "UPDATE grading_collection_runs SET runs = MAX(0, runs - 1), updated_at = ? "
             "WHERE owner_user_id = ? AND day = ? AND prefer = ?",
-            (_stamp(), owner_user_id, day, prefer),
+            (_stamp(), owner_user_id, day, ALL_MODES),
         )
         connection.commit()
     except sqlite3.Error:
@@ -410,14 +454,14 @@ def collection_limit_job(error: CollectionPlanDailyLimit) -> dict[str, Any] | No
     checked = int(error.plan.get("checkedCount") or 0) if isinstance(error.plan, dict) else 0
     return {
         # Not a live job (a poll 404s); the app only polls queued/running ones.
-        "jobId": f"daily-limit-{utc_day()}",
+        "jobId": f"daily-limit-{usage_day()}",
         "status": "done",
         "checked": checked,
         "total": checked,
         "plan": error.plan,
         "queuePosition": None,
         "dailyLimit": {"error": COLLECTION_LIMIT_ERROR, "message": COLLECTION_LIMIT_MESSAGE, "limit": error.limit,
-                       "resetsAt": next_utc_midnight()},
+                       "resetsAt": resets_at()},
     }
 
 
@@ -428,6 +472,6 @@ def collection_limit_error(error: CollectionPlanDailyLimit) -> dict[str, Any]:
         "errorType": COLLECTION_LIMIT_ERROR,
         "code": COLLECTION_LIMIT_ERROR,
         "limit": error.limit,
-        "resetsAt": next_utc_midnight(),
+        "resetsAt": resets_at(),
         "plan": None,
     }

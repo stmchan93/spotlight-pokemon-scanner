@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
 import {
@@ -130,5 +130,43 @@ describe('daily caps (no paywall)', () => {
     );
     expect(await screen.findByTestId('grading-plan-limit-notice')).toHaveTextContent(COLLECTION_PLAN_LIMIT_COPY);
     expect(screen.getByTestId('grading-plan-ready')).toBeTruthy();
+    // Same mode as the plan: no "showing …" line.
+    expect(screen.queryByTestId('grading-plan-limit-mode')).toBeNull();
+  });
+
+  it('Grade my collection: switching to Best Value Grader after today\'s run keeps today\'s plan with the notice', async () => {
+    // Strictly one run a day across modes: the server answers Best with today's PSA plan + dailyLimit.
+    const startCollectionGradingPlanJob = jest.fn(async (query?: { prefer?: string }) => {
+      const prefer = query?.prefer;
+      return {
+        jobId: prefer === 'best' ? 'daily-limit-2026-12-01' : 'job-psa',
+        status: 'done' as const,
+        checked: mockCollectionGradingPlan.checkedCount,
+        total: mockCollectionGradingPlan.checkedCount,
+        plan: mockCollectionGradingPlan,
+        ...(prefer === 'best'
+          ? { dailyLimit: { message: COLLECTION_PLAN_LIMIT_COPY, resetsAt: '2026-12-02T00:00:00-08:00' } }
+          : {}),
+      };
+    });
+    renderWithProviders(
+      <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} source="collection" />,
+      { spotlightRepository: repository({ startCollectionGradingPlanJob }) },
+    );
+    expect(await screen.findByTestId('grading-plan-ready')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-limit-notice')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
+    expect(await screen.findByTestId('grading-plan-limit-notice')).toHaveTextContent(COLLECTION_PLAN_LIMIT_COPY);
+    expect(screen.getByTestId('grading-plan-limit-mode')).toHaveTextContent("Showing today's PSA only plan.");
+    expect(screen.getByTestId('grading-plan-ready')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-error')).toBeNull();
+    await waitFor(() => expect(startCollectionGradingPlanJob).toHaveBeenLastCalledWith({ prefer: 'best' }));
+  });
+
+  it('the grading limit messages say "Try again tomorrow."', () => {
+    expect(COLLECTION_PLAN_LIMIT_COPY).toBe('You can plan your collection once a day. Try again tomorrow.');
+    expect(GRADING_CHECKS_LIMIT_COPY).toMatch(/Try again tomorrow\.$/);
+    // The chat's copy (assistantLimitCopy) is covered in assistant-screen-test.tsx.
   });
 });

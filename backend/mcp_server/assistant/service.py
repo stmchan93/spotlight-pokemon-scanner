@@ -32,11 +32,13 @@ from mcp_server.assistant.store import (
     FEEDBACK_RATINGS,
     FEEDBACK_REASONS,
     AssistantStore,
-    next_utc_midnight,
+    user_day,
+    user_resets_at,
     utc_day,
 )
 from mcp_server.assistant.tools import AssistantToolbox
 
+import client_day
 import pro_entitlements
 
 logger = logging.getLogger("ekalight.assistant")
@@ -62,6 +64,13 @@ USER_LOCK_WAIT_SECONDS = 15.0
 class Caller:
     user_id: str
     is_guest: bool
+    # The app's IANA zone (X-Client-Timezone): the daily cap resets at the user's local
+    # midnight. None (MCP connector, evals, older apps) = UTC.
+    timezone: str | None = None
+
+    @property
+    def day(self) -> str:
+        return user_day(self.timezone)
 
 
 def _bad(detail: str) -> tuple[int, dict[str, Any]]:
@@ -123,7 +132,7 @@ class AssistantService:
             return False, False
 
     def _limit_sync(self, caller: Caller) -> tuple[int | None, bool]:
-        """(questions per UTC day or None, the limit is the paywall's free cap)."""
+        """(questions per day or None, the limit is the paywall's free cap)."""
         paywall, pro = self._paywall_sync(caller)
         if not paywall:
             return self.config.limit_for(caller.user_id, is_guest=caller.is_guest), False
@@ -132,12 +141,12 @@ class AssistantService:
 
     def _usage_sync(self, caller: Caller) -> dict[str, Any]:
         limit, _ = self._limit_sync(caller)
-        used, _ = self.store.usage_row(caller.user_id, utc_day())
+        used, _ = self.store.usage_row(caller.user_id, caller.day)
         return {
             "limit": limit,
             "used_today": used,
             "remaining_today": None if limit is None else max(0, limit - used),
-            "resets_at": next_utc_midnight(),
+            "resets_at": user_resets_at(caller.timezone),
             "is_guest": caller.is_guest,
         }
 
@@ -230,7 +239,9 @@ class AssistantService:
             logger.warning("assistant user lock wait timed out user=%s", caller.user_id)
             return 503, {"error": "assistant_busy"}
         try:
-            return await self._send_locked(caller, request, deadline)
+            # The turn's tools (worth-grading marks today's cards) read the caller's day.
+            with client_day.client_timezone_scope(caller.timezone):
+                return await self._send_locked(caller, request, deadline)
         finally:
             lock.release()
 
@@ -261,7 +272,8 @@ class AssistantService:
         if thread_id is not None and await asyncio.to_thread(self.store.owned_thread, user_id, thread_id) is None:
             return NOT_FOUND
 
-        day = utc_day()
+        # The caller's local day: their question count + their own spend.
+        day = caller.day
         scope = await asyncio.to_thread(self._resolve_game_sync, caller, request)
         usage = await asyncio.to_thread(self._usage_sync, caller)
         if usage["limit"] is not None and usage["used_today"] >= usage["limit"]:
@@ -295,7 +307,8 @@ class AssistantService:
                 cached = await asyncio.to_thread(self.shared.get, shared_key, shared_version)
                 if cached is not None:
                     return await self._send_cached(caller, request, cached, day, scope)
-        spent = await asyncio.to_thread(self.store.spend_today, day)
+        # The server-wide budget stays on the UTC day.
+        spent = await asyncio.to_thread(self.store.spend_today, utc_day())
         if spent >= self.config.daily_spend_cap_usd:
             logger.warning("assistant daily spend cap reached: %.4f >= %.2f", spent, self.config.daily_spend_cap_usd)
             return 503, {"error": "assistant_busy"}

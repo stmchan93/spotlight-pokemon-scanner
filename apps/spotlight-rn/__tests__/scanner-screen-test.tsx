@@ -19,7 +19,6 @@ import { __resetScannerTargetConfigForTests } from '@/features/scanner/use-scann
 import { getScanTrayAssistantBridge } from '@/features/scanner/scan-tray-assistant-bridge';
 
 import { createTestSpotlightRepository, renderWithProviders } from './test-utils';
-import { resetVendorSettingsCache } from '@/features/vendor/use-vendor-settings';
 
 // Tray row testIDs carry the capture id, not the position; these resolve the
 // nth row ON SCREEN (newest first) to its id-based testIDs. The tray is a
@@ -1065,17 +1064,9 @@ describe('ScannerScreen', () => {
     expect(input.props.placeholderTextColor).toBe('#BEBEBE');
   });
 
-  // Vendor price tag: each row shows market → the vendor's own price, the
-  // TOTAL becomes the offer, BUY/SELL flips both, and BOUGHT records the buy at
-  // the offer (default tiers: $50+ at 70%, sell at 100%).
+  // Vendor buy/sell pricing was deleted (owner, 2026-12-01).
   it('the TOTAL menu has no MY BUY / MY SELL PRICE rows', async () => {
-    resetVendorSettingsCache();
-    const purchases: any[] = [];
     const spotlightRepository = createTestSpotlightRepository({
-      recordVendorPurchase: async (input: any) => {
-        purchases.push(input);
-        return { recordedLineIndexes: input.lines.map((_: unknown, index: number) => index), alreadyRecordedLineIndexes: [] };
-      },
       matchScannerCapture: async () => ({
         scanID: 'scan-vendor',
         candidates: [{

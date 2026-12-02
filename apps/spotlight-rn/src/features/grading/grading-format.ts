@@ -132,7 +132,9 @@ export function planHeadline(plan: CollectionGradingPlan): string {
   return `Grade ${plural(count, 'card')}${profit != null ? ` → about ${signedUsd(profit)} after fees` : ''}`;
 }
 
-// Daily caps while everything is free (owner, 2026-12-01). No paywall here.
+// Daily caps while everything is free (owner, 2026-12-01). No paywall here. Caps reset at
+// the user's own midnight (the app sends its timezone), so "tomorrow" is exact. The
+// collection plan is one run a day across both grading modes.
 export const GRADING_CHECKS_LIMIT_COPY = "You've used today's 10 grading checks and questions. Try again tomorrow.";
 export const COLLECTION_PLAN_LIMIT_COPY = 'You can plan your collection once a day. Try again tomorrow.';
 

@@ -539,6 +539,12 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
                 {COLLECTION_PLAN_LIMIT_COPY}
               </Text>
             ) : null}
+            {/* One run a day across modes: switching mode shows the day's plan from the other mode. */}
+            {state.kind === 'ready' && state.limited && plan.prefer && plan.prefer !== prefer ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-limit-mode">
+                {`Showing today's ${PREFER_ITEMS.find((item) => item.value === plan.prefer)?.label ?? 'earlier'} plan.`}
+              </Text>
+            ) : null}
             <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
               {keepMoneyTogether(planHeadline(plan))}
             </Text>
