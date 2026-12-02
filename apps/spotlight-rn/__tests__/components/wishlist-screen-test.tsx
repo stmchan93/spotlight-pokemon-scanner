@@ -367,7 +367,7 @@ describe('WishlistScreen', () => {
     });
   });
 
-  it('draws the filter chips white with a black outline; the selected chip is solid black', async () => {
+  it('draws the filter chips exactly like the Collection chips (tone filter: white on gray200, selected solid black)', async () => {
     const repository = createTestSpotlightRepository({
       getCardFavorites: async () => [buildFavoriteEntry({ cardId: 'one', name: 'Pikachu' })],
     });
@@ -381,7 +381,7 @@ describe('WishlistScreen', () => {
     };
     const unselected = styleOf('wishlist-filter-az');
     expect(unselected.backgroundColor).toBe(colors.gray0);
-    expect(unselected.borderColor).toBe(colors.gray900);
+    expect(unselected.borderColor).toBe(colors.gray200);
     expect(unselected.borderWidth).toBe(1);
     const selected = styleOf('wishlist-filter-all');
     expect(selected.backgroundColor).toBe(colors.gray900);

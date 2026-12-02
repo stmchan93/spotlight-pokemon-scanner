@@ -994,12 +994,9 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           showsHorizontalScrollIndicator={false}
           testID="wishlist-filter-row"
         >
-          {/* Figma 6813:14278 (same chip as the Events / Search filters):
-              PillButton tone="filter" size="sm" outline="strong" — white chip
-              on a 1pt gray900 stroke (owner, 12/1), radius 8, 12/8 padding, Caption 13, solid gray900 pill
-              with a white label when selected. The Price chip carries its sort
-              arrow as a leading icon whose color follows the selected state
-              (mirrors the Insights chip row). */}
+          {/* Exactly the Collection chip (owner, 12/1): the same PillButton
+              props as FilterChipRow — tone="filter", caption, uppercase, and the
+              Price sort arrow trailing. */}
           {FILTERS.map((filter) => {
             const isSelected = filter.key === activeFilter;
             return (
@@ -1008,16 +1005,14 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
                 label={filter.label}
                 labelRole="caption"
                 uppercase
-                leading={filter.hasArrow ? (
+                trailing={filter.hasArrow ? (
                   // Down, because the sort is descending (highest price first).
                   <ArrowDown
                     color={isSelected ? theme.colors.gray0 : theme.colors.gray900}
                     height={12}
-                    strokeWidth={2}
                     width={12}
                   />
                 ) : undefined}
-                outline="strong"
                 onPress={() => {
                   if (filter.key !== activeFilter) {
                     capturePostHogEvent(AnalyticsEvent.watchlistFilterSelected, { filter: filter.key });
@@ -1025,7 +1020,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
                   setActiveFilter(filter.key);
                 }}
                 selected={isSelected}
-                size="sm"
                 testID={`wishlist-filter-${filter.key}`}
                 tone="filter"
               />

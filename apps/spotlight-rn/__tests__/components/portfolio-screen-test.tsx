@@ -2583,7 +2583,7 @@ describe('PortfolioScreen', () => {
     expect(leftCellStyle.borderTopLeftRadius).toBeUndefined();
 
     const likes = StyleSheet.flatten(screen.getByTestId('collection-filter-chip-row-favorites').props.style);
-    expect(likes).toMatchObject({ backgroundColor: colors.gray0, borderColor: colors.gray900 });
+    expect(likes).toMatchObject({ backgroundColor: colors.gray0, borderColor: colors.gray200 });
   });
 
   it('lists owned sets on MASTERSET, closest to complete first, and opens the set', async () => {
