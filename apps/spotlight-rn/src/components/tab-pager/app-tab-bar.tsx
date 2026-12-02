@@ -68,8 +68,8 @@ export const TAB_BAR_LABELS: Record<PagerTab, string> = {
 };
 
 // Figma 6711:2913: home and eye draw at 24, search / viewfinder / avatar at 20.
-const ICON_SIZE = 24;
-const SMALL_ICON_SIZE = 20;
+const ICON_SIZE = 25;
+const SMALL_ICON_SIZE = 21;
 const AVATAR_SIZE = SMALL_ICON_SIZE;
 // Figma tab cell: column, gap 1, padding 6/7 vertical — not on the spacing scale.
 const TAB_PADDING_TOP = 6;
@@ -80,12 +80,14 @@ const TAB_GAP = 1;
 const TAB_LABEL_MAX_FONT_SCALE = 1;
 const TAB_LABEL_MIN_FONT_SCALE = 0.8;
 
-// Figma cell widths (20pt side padding + the label's width).
+// Cell widths: 18pt side padding + the label's width. Labels and icons follow
+// the iOS tab bar defaults (10pt label, ~25pt icon; owner 2026-12-01) instead of
+// Figma's 9pt; the tighter padding keeps Figma's 349pt row.
 const TAB_CELL_WIDTHS: Record<PagerTab, number> = {
-  index: 68,
+  index: 67,
   search: 77,
-  scan: 66,
-  wishlist: 91,
+  scan: 65,
+  wishlist: 93,
   social: 75,
 };
 // Row padding either side of the cells (Figma "Tab Bar Buttons" px-2).

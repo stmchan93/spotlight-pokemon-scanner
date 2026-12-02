@@ -300,7 +300,7 @@ export const layout = {
   // the minimum bottom padding, replaced by the home-indicator inset if taller.
   tabBarRowHeight: 54,
   tabBarMinBottomPadding: 25,
-  tabBarIconSlotHeight: 28,
+  tabBarIconSlotHeight: 29,
   // Padding above the row: 16 on the light (glass) bar, 8 on Scan's dark bar.
   tabBarLightTopPadding: 16,
   tabBarScanTopPadding: 8,
@@ -731,8 +731,8 @@ export const textStyles = {
   // capitals in the string. Color per state.
   tabLabel: {
     fontFamily: fontFamilies.bodySemiBold,
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 10,
+    lineHeight: 13,
     letterSpacing: 0,
     textAlign: 'center',
   } satisfies TextStyle,

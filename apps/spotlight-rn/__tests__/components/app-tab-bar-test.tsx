@@ -183,11 +183,11 @@ describe('AppTabBar', () => {
   it('lays the row out with Figma cell widths, overlapping by 8, centered at 349', () => {
     expect(TAB_BAR_ROW_WIDTH).toBe(349);
     expect(getTabBarGeometry(393)).toEqual({
-      cellWidths: [68, 77, 66, 91, 75],
+      cellWidths: [67, 77, 65, 93, 75],
       overlap: 8,
       // Selection = the cell grown by 2 either side (Figma inset 0/-2).
-      pillLefts: [0, 60, 129, 187, 270],
-      pillWidths: [72, 81, 70, 95, 79],
+      pillLefts: [0, 59, 128, 185, 270],
+      pillWidths: [71, 81, 69, 97, 79],
       rowWidth: 349,
     });
 
@@ -198,10 +198,10 @@ describe('AppTabBar', () => {
       width: 349,
     });
     const cell = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-${tab}`).props.style);
-    expect(cell('index')).toMatchObject({ marginRight: -8, width: 68 });
+    expect(cell('index')).toMatchObject({ marginRight: -8, width: 67 });
     expect(cell('search')).toMatchObject({ marginRight: -8, width: 77 });
-    expect(cell('scan')).toMatchObject({ marginRight: -8, width: 66 });
-    expect(cell('wishlist')).toMatchObject({ marginRight: -8, width: 91 });
+    expect(cell('scan')).toMatchObject({ marginRight: -8, width: 65 });
+    expect(cell('wishlist')).toMatchObject({ marginRight: -8, width: 93 });
     expect(cell('social')).toMatchObject({ marginRight: 0, width: 75 });
   });
 
@@ -212,10 +212,10 @@ describe('AppTabBar', () => {
   });
 
   it.each([
-    [0, 0, 72],
-    [1, 60, 81],
-    [2, 129, 70],
-    [3, 187, 95],
+    [0, 0, 71],
+    [1, 59, 81],
+    [2, 128, 69],
+    [3, 185, 97],
     [4, 270, 79],
   ])('puts the selection pill over page %i at x %i, %ipt wide', (page, left, width) => {
     renderBar(page);
@@ -228,8 +228,8 @@ describe('AppTabBar', () => {
   it('slides the pill between uneven cells in step with the drag, clamped at the ends', () => {
     const { pillLefts, pillWidths } = getTabBarGeometry(393);
     // Halfway from SCAN to WATCHLIST.
-    expect(valueAtPosition(2.5, pillLefts)).toBe((129 + 187) / 2);
-    expect(valueAtPosition(2.5, pillWidths)).toBe((70 + 95) / 2);
+    expect(valueAtPosition(2.5, pillLefts)).toBe((128 + 185) / 2);
+    expect(valueAtPosition(2.5, pillWidths)).toBe((69 + 97) / 2);
     // Overscroll past either end holds the end cell.
     expect(valueAtPosition(-0.4, pillLefts)).toBe(0);
     expect(valueAtPosition(4.3, pillWidths)).toBe(79);
@@ -260,24 +260,24 @@ describe('AppTabBar', () => {
     expect(colors.tabBarSelection).toBe('#EDEDED');
   });
 
-  it('sizes icons per Figma: home and eye 24, search 20', () => {
+  it('sizes icons: home and eye 25, search 21', () => {
     renderBar();
     const box = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-icon-${tab}`).props.style);
-    expect(box('index')).toMatchObject({ height: 24, width: 24 });
-    expect(box('wishlist')).toMatchObject({ height: 24, width: 24 });
-    expect(box('search')).toMatchObject({ height: 20, width: 20 });
+    expect(box('index')).toMatchObject({ height: 25, width: 25 });
+    expect(box('wishlist')).toMatchObject({ height: 25, width: 25 });
+    expect(box('search')).toMatchObject({ height: 21, width: 21 });
     mockAvatarURL = 'https://example.com/me.jpg';
     screen.unmount();
     renderBar();
-    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-avatar').props.style)).toMatchObject({ height: 20, width: 20 });
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-avatar').props.style)).toMatchObject({ height: 21, width: 21 });
   });
 
-  it('sets labels SemiBold 9/12 with no tracking', () => {
+  it('sets labels SemiBold 10/13 with no tracking', () => {
     renderBar();
     expect(StyleSheet.flatten(screen.getByTestId('app-tab-label-index').props.style)).toMatchObject({
-      fontSize: 9,
+      fontSize: 10,
       letterSpacing: 0,
-      lineHeight: 12,
+      lineHeight: 13,
     });
   });
 
