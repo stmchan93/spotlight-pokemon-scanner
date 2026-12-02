@@ -15,7 +15,7 @@ export function makeEvent(overrides: Partial<SpotlightEvent> = {}): SpotlightEve
 
 export const LIVE_EVENT_TZ = 'America/Los_Angeles';
 
-/** A show running today (in its own timezone), for the LIVE show pill. */
+/** A show live right now (in its own timezone), for the LIVE show pill. */
 export function makeLiveEvent(overrides: Partial<SpotlightEvent> = {}): SpotlightEvent {
   const today = eventLocalDate(LIVE_EVENT_TZ, new Date());
   return makeEvent({
@@ -24,6 +24,9 @@ export function makeLiveEvent(overrides: Partial<SpotlightEvent> = {}): Spotligh
     startDate: today,
     endDate: today,
     timezone: LIVE_EVENT_TZ,
+    // Doors open all day, so the suite passes at any hour.
+    openTime: '00:00',
+    closeTime: '24:00',
     ...overrides,
   });
 }

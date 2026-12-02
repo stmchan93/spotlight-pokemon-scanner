@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PageTabs, layout, spacing, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
+import { PageTabs, glassNavBubbleSizes, layout, spacing, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
 
 import {
   CollapsibleTabPager,
@@ -17,7 +17,7 @@ import {
   useAssistantPageContext,
   type AssistantPageExtra,
 } from '@/features/assistant/page-context/assistant-page-context';
-import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LIVE_SHOW_CHIP_HEIGHT, LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
 import {
   LIVE_SHOW_PILL_GAP,
   liveShowPillOffset,
@@ -172,6 +172,15 @@ export function WatchlistTabScreen({
         testID={`${testID}-pager`}
         value={activeTab}
       />
+      {/* Collapsed: top-right, centred on the row where other tabs' buttons sit; above the rail. */}
+      <LiveShowChip
+        pill={liveShowPill}
+        style={[
+          styles.liveChip,
+          { top: insets.top + (glassNavBubbleSizes.medium - LIVE_SHOW_CHIP_HEIGHT) / 2 },
+        ]}
+        testID={`${testID}-live-show-chip`}
+      />
     </SafeAreaView>
   );
 }
@@ -184,5 +193,10 @@ const styles = StyleSheet.create({
     left: layout.pageGutter,
     position: 'absolute',
     right: layout.pageGutter,
+  },
+  liveChip: {
+    position: 'absolute',
+    right: layout.pageGutter,
+    zIndex: 5,
   },
 });

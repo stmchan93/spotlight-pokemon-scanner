@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { isShowDay, pickLiveShow } from '@/features/events/live-show';
+import { isShowDay, isShowLiveNow, pickLiveShow } from '@/features/events/live-show';
 import {
   dismissLiveShowDay,
   getLiveShowPillState,
@@ -9,6 +9,7 @@ import {
   loadLiveShowPillState,
   markLiveShowDayShown,
   resetLiveShowPillForTests,
+  undismissLiveShowDay,
 } from '@/features/events/live-show-pill-store';
 import { liveShowPillOffset } from '@/features/events/hooks/use-live-show-pill';
 
@@ -67,8 +68,52 @@ describe('isShowDay', () => {
   });
 });
 
+describe('isShowLiveNow', () => {
+  // Honolulu is UTC-10: local HH:MM on Oct 24 = UTC (HH+10):MM.
+  const at = (time: string) => new Date(`2026-10-24T${time}:00-10:00`);
+  const hours = makeEvent({ ...show, openTime: '10:00', closeTime: '17:00' });
+
+  it('is false before doors open', () => {
+    expect(isShowLiveNow(hours, at('09:59'))).toBe(false);
+  });
+
+  it('is true from the minute doors open until the minute before close', () => {
+    expect(isShowLiveNow(hours, at('10:00'))).toBe(true);
+    expect(isShowLiveNow(hours, at('16:59'))).toBe(true);
+  });
+
+  it('is false from close onwards', () => {
+    expect(isShowLiveNow(hours, at('17:00'))).toBe(false);
+    expect(isShowLiveNow(hours, at('22:00'))).toBe(false);
+  });
+
+  it('defaults to 10:00-18:00 when the hours are missing', () => {
+    const noHours = makeEvent({ ...show, openTime: null, closeTime: null });
+    expect(isShowLiveNow(noHours, at('09:59'))).toBe(false);
+    expect(isShowLiveNow(noHours, at('10:00'))).toBe(true);
+    expect(isShowLiveNow(noHours, at('17:59'))).toBe(true);
+    expect(isShowLiveNow(noHours, at('18:00'))).toBe(false);
+  });
+
+  it('falls back to the default hours for an inverted pair', () => {
+    const inverted = makeEvent({ ...show, openTime: '17:00', closeTime: '10:00' });
+    expect(isShowLiveNow(inverted, at('12:00'))).toBe(true);
+    expect(isShowLiveNow(inverted, at('18:30'))).toBe(false);
+  });
+
+  it('is false in open hours on a non-show day', () => {
+    expect(isShowLiveNow(hours, new Date('2026-10-23T12:00:00-10:00'))).toBe(false);
+  });
+});
+
 describe('pickLiveShow', () => {
   const now = new Date('2026-10-24T20:00:00Z');
+
+  it('skips a show-day show outside its door hours', () => {
+    const closed = makeEvent({ ...show, openTime: '13:00', closeTime: '17:00' });
+    // 10:00 in Honolulu.
+    expect(pickLiveShow([closed], now)).toBeNull();
+  });
 
   it('returns null when nothing runs today (no staging stand-in)', () => {
     const later = makeEvent({ id: 'later', startDate: '2026-11-01', endDate: '2026-11-02', floorMapUrl: 'https://x/map' });
@@ -76,8 +121,9 @@ describe('pickLiveShow', () => {
   });
 
   it('picks the earliest-starting show when several run today', () => {
-    const multiDay = makeEvent({ id: 'multi', startDate: '2026-10-23', endDate: '2026-10-25', timezone: 'UTC' });
-    const oneDay = makeEvent({ id: 'one', startDate: '2026-10-24', endDate: '2026-10-24', timezone: 'UTC' });
+    const allDay = { openTime: '00:00', closeTime: '24:00' };
+    const multiDay = makeEvent({ id: 'multi', startDate: '2026-10-23', endDate: '2026-10-25', timezone: 'UTC', ...allDay });
+    const oneDay = makeEvent({ id: 'one', startDate: '2026-10-24', endDate: '2026-10-24', timezone: 'UTC', ...allDay });
     expect(pickLiveShow([oneDay, show, multiDay], now)?.id).toBe('multi');
   });
 });
@@ -105,6 +151,16 @@ describe('live show pill store', () => {
     await loadLiveShowPillState();
     expect(getLiveShowPillState().loaded).toBe(true);
     expect(isLiveShowDismissed(getLiveShowPillState(), 'hawaii@2026-10-24')).toBe(true);
+  });
+
+  it('un-dismisses a show-day when the chip is tapped', async () => {
+    await loadLiveShowPillState();
+    dismissLiveShowDay('hawaii@2026-10-24');
+    undismissLiveShowDay('hawaii@2026-10-24');
+    expect(isLiveShowDismissed(getLiveShowPillState(), 'hawaii@2026-10-24')).toBe(false);
+    resetLiveShowPillForTests();
+    await loadLiveShowPillState();
+    expect(isLiveShowDismissed(getLiveShowPillState(), 'hawaii@2026-10-24')).toBe(false);
   });
 
   it('counts a show-day as shown once', async () => {

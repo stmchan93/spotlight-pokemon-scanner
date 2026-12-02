@@ -1130,9 +1130,21 @@ describe('FeedScreen', () => {
       fireEvent.press(screen.getByTestId('feed-live-show-pill-open'));
       expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
 
+      // ✕: the red chip beside the bell, content back at its normal offset.
       fireEvent.press(screen.getByTestId('feed-live-show-pill-dismiss'));
       expect(screen.queryByTestId('feed-live-show-pill')).toBeNull();
+      const trailing = within(screen.getByTestId('feed-header-trailing'));
+      expect(trailing.getByTestId('feed-live-show-chip')).toBeTruthy();
+      expect(trailing.getByTestId('feed-header-notifications')).toBeTruthy();
       expect(hubHeaderHeight()).toBe(baseHeight);
+
+      // Chip tap: opens the show and the full pill comes back.
+      push.mockClear();
+      fireEvent.press(screen.getByTestId('feed-live-show-chip'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+      expect(screen.getByTestId('feed-live-show-pill')).toBeTruthy();
+      expect(screen.queryByTestId('feed-live-show-chip')).toBeNull();
+      expect(hubHeaderHeight()).toBe(baseHeight + 52);
     });
   });
 });

@@ -124,7 +124,7 @@ import { MasterSetPage } from '@/features/portfolio/components/master-set-page';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAuth } from '@/providers/auth-provider';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
-import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
 import {
   LIVE_SHOW_PILL_GAP,
   liveShowPillOffset,
@@ -1482,6 +1482,7 @@ export function PortfolioScreen({
     <HomeHeader
       belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID="portfolio-live-show-pill" /> : null}
       belowRowGap={LIVE_SHOW_PILL_GAP}
+      trailingAccessory={<LiveShowChip pill={liveShowPill} testID="portfolio-live-show-chip" />}
       onOverCoverChange={setIsBarOverCover}
       trailing={{
         kind: 'profile',

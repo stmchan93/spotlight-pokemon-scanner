@@ -33,11 +33,52 @@ export function isShowDay(
   return today >= event.startDate && today <= event.endDate;
 }
 
-/** The show running today (earliest-starting if several); never a staging stand-in. */
+/** Door hours used when a show has none on file. */
+export const DEFAULT_SHOW_OPEN_TIME = '10:00';
+export const DEFAULT_SHOW_CLOSE_TIME = '18:00';
+
+/** `HH:MM` (24h) for `now` in the show's own timezone; the device's clock if the zone is unusable. */
+export function eventLocalTime(timezone: string, now: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      hourCycle: 'h23',
+      minute: '2-digit',
+      timeZone: timezone || undefined,
+    }).formatToParts(now);
+    const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? NaN) % 24;
+    const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? NaN);
+    if (Number.isFinite(hour) && Number.isFinite(minute)) {
+      return `${pad(hour)}:${pad(minute)}`;
+    }
+  } catch {
+    // Unusable zone: fall through to the device clock.
+  }
+  return `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+/** Doors open now: a show day, between open (inclusive) and close (exclusive) in show-local time. */
+export function isShowLiveNow(
+  event: Pick<SpotlightEvent, 'startDate' | 'endDate' | 'timezone' | 'openTime' | 'closeTime'>,
+  now: Date,
+): boolean {
+  if (!isShowDay(event, now)) {
+    return false;
+  }
+  const open = event.openTime ?? DEFAULT_SHOW_OPEN_TIME;
+  const close = event.closeTime ?? DEFAULT_SHOW_CLOSE_TIME;
+  // An inverted pair is bad data; fall back to the default hours.
+  const [from, to] = open < close ? [open, close] : [DEFAULT_SHOW_OPEN_TIME, DEFAULT_SHOW_CLOSE_TIME];
+  const time = eventLocalTime(event.timezone, now);
+  return time >= from && time < to;
+}
+
+/** The show with doors open now (earliest-starting if several); never a staging stand-in. */
 export function pickLiveShow(events: readonly SpotlightEvent[], now: Date): SpotlightEvent | null {
   return (
     events
-      .filter((item) => isShowDay(item, now))
+      .filter((item) => isShowLiveNow(item, now))
       .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id))[0] ?? null
   );
 }

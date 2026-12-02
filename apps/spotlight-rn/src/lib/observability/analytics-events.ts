@@ -172,6 +172,8 @@ export const AnalyticsEvent = {
   liveShowPillShown: 'live_show_pill_shown',
   liveShowPillTapped: 'live_show_pill_tapped',
   liveShowPillDismissed: 'live_show_pill_dismissed',
+  // The red LIVE chip a ✕'d pill collapses to; a tap opens the show and restores the pill.
+  liveShowChipTapped: 'live_show_chip_tapped',
   // Collection chart window {range}.
   collectionChartRangeChanged: 'collection_chart_range_changed',
 } as const;

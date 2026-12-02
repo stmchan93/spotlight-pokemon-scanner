@@ -41,7 +41,7 @@ import {
 } from '@/components/page-tab-pager';
 
 import { HOME_HEADER_BAR_HEIGHT, HomeHeader, type HomeHeaderTrailing } from '@/components/home-header';
-import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
 import {
   LIVE_SHOW_PILL_GAP,
   liveShowPillOffset,
@@ -1057,6 +1057,7 @@ function SocialHubFrame({
       <HomeHeader
         belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID={`${testID}-live-show-pill`} /> : null}
         belowRowGap={LIVE_SHOW_PILL_GAP}
+        trailingAccessory={<LiveShowChip pill={liveShowPill} testID={`${testID}-live-show-chip`} />}
         floating
         scrollRestOffset={listTopOffset}
         scrollY={scrollY}

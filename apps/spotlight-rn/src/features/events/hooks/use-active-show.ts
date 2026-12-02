@@ -10,7 +10,7 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 const STAGING = resolveRuntimeAppEnv() === 'staging';
 
 // Re-exported: existing callers import it from here.
-export { eventLocalDate, isShowDay, pickLiveShow } from '@/features/events/live-show';
+export { eventLocalDate, isShowDay, isShowLiveNow, pickLiveShow } from '@/features/events/live-show';
 
 function dayBefore(date: string): string {
   const [year, month, day] = date.split('-').map(Number);

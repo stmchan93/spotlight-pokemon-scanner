@@ -978,8 +978,18 @@ describe('Search LIVE show pill', () => {
     fireEvent.press(await screen.findByTestId('search-live-show-pill-open'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
 
+    // ✕: the red chip at the right end of the search row; nothing reserved under it.
     fireEvent.press(screen.getByTestId('search-live-show-pill-dismiss'));
     expect(screen.queryByTestId('search-live-show-pill')).toBeNull();
+    const row = within(screen.getByTestId('search-search-row'));
+    const chip = row.getByTestId('search-live-show-chip');
+    expect(row.getByTestId('search-filter')).toBeTruthy();
+
+    mockPush.mockClear();
+    fireEvent.press(chip);
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+    expect(screen.getByTestId('search-live-show-pill')).toBeTruthy();
+    expect(screen.queryByTestId('search-live-show-chip')).toBeNull();
   });
 
   it('is not drawn on the search sheet', async () => {

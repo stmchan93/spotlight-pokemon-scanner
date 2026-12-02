@@ -89,7 +89,7 @@ import { PeopleSearchResults } from '@/features/profile/components/people-search
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
-import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
 import { LIVE_SHOW_PILL_GAP, useLiveShowPill } from '@/features/events/hooks/use-live-show-pill';
 
 /** Figma 6771:12533: the results tab rail, minus FOR YOU. COLLECTORS is the people search. */
@@ -465,10 +465,11 @@ export function SearchScreen({
   // Tab only, and not while typing: the header is in flow, so content follows it down.
   const liveShowPill = useLiveShowPill();
   const showLivePill = mode === 'tab' && !fieldActive && liveShowPill.visible;
+  const showLiveChip = mode === 'tab' && !fieldActive && liveShowPill.collapsed;
 
   const renderHeader = () => (
     <View style={{ paddingTop: insets.top }}>
-      <View style={styles.searchRow}>
+      <View style={styles.searchRow} testID={`${testID}-search-row`}>
         {fieldActive || (phase === 'results' && browse) ? (
           <Pressable
             accessibilityLabel="Back"
@@ -543,6 +544,7 @@ export function SearchScreen({
             <CountBadge count={filterCount} style={styles.filterBadge} testID={`${testID}-filter-badge`} />
           </View>
         )}
+        {showLiveChip ? <LiveShowChip pill={liveShowPill} testID={`${testID}-live-show-chip`} /> : null}
       </View>
       {showLivePill ? (
         <LiveShowPill pill={liveShowPill} style={styles.livePill} testID={`${testID}-live-show-pill`} />

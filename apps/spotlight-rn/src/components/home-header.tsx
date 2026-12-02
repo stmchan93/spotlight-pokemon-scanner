@@ -134,6 +134,8 @@ type HomeHeaderProps = {
   belowRow?: ReactNode;
   /** Gap between the bubbles and `belowRow`. */
   belowRowGap?: number;
+  /** Small control just left of the trailing bubble (the red LIVE chip). */
+  trailingAccessory?: ReactNode;
   testID?: string;
 };
 
@@ -229,6 +231,7 @@ export function HomeHeader({
   trailing,
   belowRow,
   belowRowGap = 0,
+  trailingAccessory,
   testID = 'portfolio-header',
 }: HomeHeaderProps) {
   const theme = useSpotlightTheme();
@@ -371,25 +374,28 @@ export function HomeHeader({
         ) : (
           <AssistantChatPill testID={`${testID}-chat`} />
         )}
-        {trailing.kind === 'social' ? (
-          trailingControl
-        ) : (
-          <GlassNavBubble
-            accessibilityLabel="Settings"
-            material="frost"
-            onPress={trailing.onOpenSettings}
-            size="medium"
-            surface="onLight"
-            testID={`${testID}-settings`}
-          >
-            <Menu
-              color={glyphColor}
-              height={BUTTON_ICON_SIZE}
-              strokeWidth={glassNavBubbleGlyphStrokeWidth}
-              width={BUTTON_ICON_SIZE}
-            />
-          </GlassNavBubble>
-        )}
+        <View style={styles.trailingGroup} testID={`${testID}-trailing`}>
+          {trailingAccessory}
+          {trailing.kind === 'social' ? (
+            trailingControl
+          ) : (
+            <GlassNavBubble
+              accessibilityLabel="Settings"
+              material="frost"
+              onPress={trailing.onOpenSettings}
+              size="medium"
+              surface="onLight"
+              testID={`${testID}-settings`}
+            >
+              <Menu
+                color={glyphColor}
+                height={BUTTON_ICON_SIZE}
+                strokeWidth={glassNavBubbleGlyphStrokeWidth}
+                width={BUTTON_ICON_SIZE}
+              />
+            </GlassNavBubble>
+          )}
+        </View>
       </View>
       {belowRow ? (
         <View
@@ -418,6 +424,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  trailingGroup: {
+    alignItems: 'center',
+    flexDirection: 'row',
     gap: 8,
   },
   // Centred on the whole bar, not between the two bubbles.

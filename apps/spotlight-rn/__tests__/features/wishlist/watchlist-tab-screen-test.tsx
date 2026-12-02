@@ -57,7 +57,8 @@ jest.mock('expo-router', () => ({
 }));
 
 // The LIVE show pill has its own suite; here it is off unless a test turns it on.
-const mockLiveShowPill = jest.fn(() => ({ show: null, visible: false, dismiss: jest.fn(), height: 44 }));
+const OFF_PILL = { show: null, visible: false, collapsed: false, dismiss: jest.fn(), expand: jest.fn(), height: 44 };
+const mockLiveShowPill = jest.fn((): unknown => OFF_PILL);
 jest.mock('@/features/events/hooks/use-live-show-pill', () => ({
   ...jest.requireActual('@/features/events/hooks/use-live-show-pill'),
   useLiveShowPill: () => mockLiveShowPill(),
@@ -80,7 +81,7 @@ function renderScreen(element: ReactElement) {
 describe('WatchlistTabScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockLiveShowPill.mockReturnValue({ show: null, visible: false, dismiss: jest.fn(), height: 44 });
+    mockLiveShowPill.mockImplementation(() => OFF_PILL);
   });
 
   it('shows the WATCHLIST · MARKET ANALYTICS rail, on WATCHLIST', () => {
@@ -176,7 +177,7 @@ describe('WatchlistTabScreen', () => {
 
     it('sits 8 under the safe area and pushes the rail down by its slot', () => {
       const dismiss = jest.fn();
-      mockLiveShowPill.mockReturnValue({ show: makeLiveEvent(), visible: true, dismiss, height: 44 } as never);
+      mockLiveShowPill.mockImplementation(() => ({ ...OFF_PILL, show: makeLiveEvent(), visible: true, dismiss }));
       renderScreen(<WatchlistTabScreen />);
       const pill = screen.getByTestId('watchlist-tab-live-show-pill');
       expect(StyleSheet.flatten(pill.props.style).top).toBe(59 + 8);
@@ -187,6 +188,42 @@ describe('WatchlistTabScreen', () => {
       expect(mockPush).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
       fireEvent.press(screen.getByTestId('watchlist-tab-live-show-pill-dismiss'));
       expect(dismiss).toHaveBeenCalledTimes(1);
+    });
+
+    it('✕ collapses to a top-right red chip with no offset; a chip tap opens the show and expands it', () => {
+      // Stateful stand-in for the hook: ✕ collapses, the chip expands.
+      mockLiveShowPill.mockImplementation(() => {
+        const { useState } = jest.requireActual<typeof import('react')>('react');
+        const [collapsed, setCollapsed] = useState(false);
+        return {
+          ...OFF_PILL,
+          show: makeLiveEvent(),
+          visible: !collapsed,
+          collapsed,
+          dismiss: () => setCollapsed(true),
+          expand: () => setCollapsed(false),
+        };
+      });
+      renderScreen(<WatchlistTabScreen />);
+      expect(screen.queryByTestId('watchlist-tab-live-show-chip')).toBeNull();
+      act(() => {
+        fireEvent.press(screen.getByTestId('watchlist-tab-live-show-pill-dismiss'));
+      });
+
+      expect(screen.queryByTestId('watchlist-tab-live-show-pill')).toBeNull();
+      const chip = screen.getByTestId('watchlist-tab-live-show-chip');
+      // Centred on the 44pt row other tabs' buttons sit on: 59 + (44 - 28) / 2.
+      expect(StyleSheet.flatten(chip.props.style)).toEqual(expect.objectContaining({ position: 'absolute', right: 16, top: 67 }));
+      expect(headerHeight()).toBe(71);
+      expect(mockPagerProps.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ pinnedTopInset: 71 }));
+
+      act(() => {
+        fireEvent.press(chip);
+      });
+      expect(mockPush).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+      expect(screen.getByTestId('watchlist-tab-live-show-pill')).toBeTruthy();
+      expect(screen.queryByTestId('watchlist-tab-live-show-chip')).toBeNull();
+      expect(headerHeight()).toBe(71 + 52);
     });
   });
 });

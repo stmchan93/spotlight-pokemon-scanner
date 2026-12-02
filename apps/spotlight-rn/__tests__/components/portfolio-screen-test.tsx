@@ -2767,9 +2767,20 @@ describe('PortfolioScreen', () => {
       fireEvent.press(screen.getByTestId('portfolio-live-show-pill-open'));
       expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
 
+      // ✕: the red chip just left of the gear, profile back at its normal offset.
       fireEvent.press(screen.getByTestId('portfolio-live-show-pill-dismiss'));
       expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
+      const trailing = within(screen.getByTestId('portfolio-header-trailing'));
+      expect(trailing.getByTestId('portfolio-live-show-chip')).toBeTruthy();
+      expect(trailing.getByTestId('portfolio-header-settings')).toBeTruthy();
       expect(avatarPaddingTop()).toBe(basePadding);
+
+      push.mockClear();
+      fireEvent.press(screen.getByTestId('portfolio-live-show-chip'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+      expect(screen.getByTestId('portfolio-live-show-pill')).toBeTruthy();
+      expect(screen.queryByTestId('portfolio-live-show-chip')).toBeNull();
+      expect(avatarPaddingTop()).toBe(basePadding + 52);
     });
   });
 });

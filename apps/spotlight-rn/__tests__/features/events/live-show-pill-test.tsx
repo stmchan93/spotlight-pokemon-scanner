@@ -2,9 +2,9 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
 
-import { LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
 import { useLiveShowPill } from '@/features/events/hooks/use-live-show-pill';
-import { eventLocalDate } from '@/features/events/live-show';
+import { eventLocalDate, eventLocalTime } from '@/features/events/live-show';
 import { resetLiveShowPillForTests } from '@/features/events/live-show-pill-store';
 import * as posthog from '@/lib/observability/posthog';
 
@@ -38,7 +38,12 @@ const TZ = LIVE_EVENT_TZ;
 
 function Host() {
   const pill = useLiveShowPill();
-  return <LiveShowPill pill={pill} />;
+  return (
+    <>
+      <LiveShowPill pill={pill} />
+      <LiveShowChip pill={pill} />
+    </>
+  );
 }
 
 function renderHost(events: SpotlightEvent[]) {
@@ -91,15 +96,41 @@ describe('LiveShowPill', () => {
     expect(capture).toHaveBeenCalledWith('live_show_pill_tapped', { event_id: 'live-show' });
   });
 
-  it('hides for the rest of the day on ✕, and stays hidden on remount', async () => {
+  it('is absent, chip included, on a show day outside door hours', async () => {
+    const closedHours = eventLocalTime(TZ, new Date()) < '12:00'
+      ? { openTime: '12:00', closeTime: '23:59' }
+      : { openTime: '00:00', closeTime: '11:59' };
+    renderHost([makeLiveEvent(closedHours)]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('live-show-pill')).toBeNull();
+    expect(screen.queryByTestId('live-show-chip')).toBeNull();
+  });
+
+  it('collapses to the red LIVE chip on ✕, and stays collapsed on remount', async () => {
     const view = renderHost([makeLiveEvent()]);
+    expect(screen.queryByTestId('live-show-chip')).toBeNull();
     fireEvent.press(await screen.findByTestId('live-show-pill-dismiss'));
     expect(screen.queryByTestId('live-show-pill')).toBeNull();
+    const chip = screen.getByTestId('live-show-chip');
+    expect(chip.props.accessibilityLabel).toBe('Spotlight Ontario is live. Open show');
     expect(capture).toHaveBeenCalledWith('live_show_pill_dismissed', { event_id: 'live-show' });
     view.unmount();
 
     renderHost([makeLiveEvent()]);
-    await waitFor(() => expect(screen.queryByTestId('live-show-pill')).not.toBeOnTheScreen());
+    expect(await screen.findByTestId('live-show-chip')).toBeTruthy();
+    expect(screen.queryByTestId('live-show-pill')).toBeNull();
+  });
+
+  it('opens the show from the chip and brings the full pill back', async () => {
+    renderHost([makeLiveEvent()]);
+    fireEvent.press(await screen.findByTestId('live-show-pill-dismiss'));
+    fireEvent.press(screen.getByTestId('live-show-chip'));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+    expect(capture).toHaveBeenCalledWith('live_show_chip_tapped', { event_id: 'live-show' });
+    expect(screen.getByTestId('live-show-pill')).toBeTruthy();
+    expect(screen.queryByTestId('live-show-chip')).toBeNull();
   });
 
   it('counts shown once per show-day across several mounted tabs', async () => {

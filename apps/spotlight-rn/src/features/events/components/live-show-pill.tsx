@@ -33,10 +33,14 @@ const DIVIDER_HEIGHT = 20;
 // Approved mockup metrics with no matching token.
 const ROW_GAP = 10;
 const PAD_LEFT = 14;
+export const LIVE_SHOW_CHIP_HEIGHT = 28;
+const CHIP_DOT = 6;
+const CHIP_PAD_X = 10;
+const CHIP_GAP = 6;
 const PULSE_MS = 900;
 const PULSE_LOW = 0.35;
 
-function PulseDot({ color }: { color: string }) {
+function PulseDot({ color, size = DOT_SIZE }: { color: string; size?: number }) {
   const reduceMotion = useReduceMotion();
   const opacity = useSharedValue(1);
   useEffect(() => {
@@ -52,7 +56,11 @@ function PulseDot({ color }: { color: string }) {
     return () => cancelAnimation(opacity);
   }, [opacity, reduceMotion]);
   const animated = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return <Animated.View style={[styles.dot, { backgroundColor: color }, animated]} />;
+  return (
+    <Animated.View
+      style={[styles.dot, { backgroundColor: color, borderRadius: size / 2, height: size, width: size }, animated]}
+    />
+  );
 }
 
 type LiveShowPillProps = {
@@ -61,7 +69,7 @@ type LiveShowPillProps = {
   testID?: string;
 };
 
-/** Full-width frosted "LIVE · <show> · Map & feed" pill; tap opens the show, ✕ hides it for today. */
+/** Full-width frosted "LIVE · <show> · Map & feed" pill; tap opens the show, ✕ collapses it to the chip for today. */
 export function LiveShowPill({ pill, style, testID = 'live-show-pill' }: LiveShowPillProps) {
   const theme = useSpotlightTheme();
   const router = useRouter();
@@ -159,5 +167,54 @@ const styles = StyleSheet.create({
     height: CLOSE_TAP,
     justifyContent: 'center',
     width: CLOSE_TAP,
+  },
+});
+
+/**
+ * The red "● LIVE" chip a ✕'d pill collapses to, beside a tab's top buttons.
+ * A tap opens the show and brings the full pill back for today.
+ */
+export function LiveShowChip({ pill, style, testID = 'live-show-chip' }: LiveShowPillProps) {
+  const theme = useSpotlightTheme();
+  const router = useRouter();
+  const { show } = pill;
+  if (!pill.collapsed || !show) {
+    return null;
+  }
+
+  const open = () => {
+    capturePostHogEvent(AnalyticsEvent.liveShowChipTapped, { event_id: show.id });
+    pill.expand();
+    router.push({ pathname: '/events/[eventId]', params: { eventId: show.id } } as never);
+  };
+
+  return (
+    <Pressable
+      accessibilityLabel={`${show.shortTitle} is live. Open show`}
+      accessibilityRole="button"
+      hitSlop={spacing.xxs}
+      onPress={open}
+      style={({ pressed }) => [
+        chipStyles.chip,
+        { backgroundColor: theme.colors.red500, opacity: pressed ? 0.8 : 1 },
+        style,
+      ]}
+      testID={testID}
+    >
+      <PulseDot color={theme.colors.gray0} size={CHIP_DOT} />
+      <Text style={[theme.typography.captionMedium, { color: theme.colors.gray0 }]}>LIVE</Text>
+    </Pressable>
+  );
+}
+
+const chipStyles = StyleSheet.create({
+  chip: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: LIVE_SHOW_CHIP_HEIGHT / 2,
+    flexDirection: 'row',
+    gap: CHIP_GAP,
+    height: LIVE_SHOW_CHIP_HEIGHT,
+    paddingHorizontal: CHIP_PAD_X,
   },
 });

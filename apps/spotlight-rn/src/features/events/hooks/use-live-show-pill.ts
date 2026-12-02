@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
@@ -13,6 +13,7 @@ import {
   loadLiveShowPillState,
   markLiveShowDayShown,
   subscribeLiveShowPill,
+  undismissLiveShowDay,
 } from '@/features/events/live-show-pill-store';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
@@ -22,26 +23,49 @@ import { capturePostHogEvent } from '@/lib/observability/posthog';
 export const LIVE_SHOW_PILL_HEIGHT = 44;
 /** Gap between a tab's top buttons and the pill. */
 export const LIVE_SHOW_PILL_GAP = 8;
-/** Re-check cadence, so the pill comes and goes across midnight. */
-export const LIVE_SHOW_RECHECK_MS = 5 * 60_000;
+/** Re-check cadence, so the pill comes and goes at doors open / close. */
+export const LIVE_SHOW_RECHECK_MS = 60_000;
 
 export type LiveShowPill = {
   show: SpotlightEvent | null;
+  /** The full pill is up (screens reserve space for it). */
   visible: boolean;
+  /** ✕'d for today: only the red LIVE chip shows, and nothing is reserved. */
+  collapsed: boolean;
+  /** ✕: collapse to the chip for the rest of the show-local day. */
   dismiss: () => void;
+  /** Chip tap: bring the full pill back for today. */
+  expand: () => void;
   /** Pill height; screens reserve `height + LIVE_SHOW_PILL_GAP` only while `visible`. */
   height: number;
 };
 
-/** `now`, refreshed on app foreground and every few minutes. */
-function useRecheckedNow(): Date {
+/** What the pill depends on at `now`; a new value means re-render. */
+function liveClockKey(events: readonly SpotlightEvent[], now: Date): string {
+  return `${pickLiveShow(events, now)?.id ?? ''}|${now.toDateString()}`;
+}
+
+/**
+ * `now`, re-checked every minute and on foreground, but only re-set when the
+ * live show (or the day) changes, so the host screens don't re-render each tick.
+ */
+function useRecheckedNow(events: readonly SpotlightEvent[]): Date {
   const [now, setNow] = useState(() => new Date());
+  const nowRef = useRef(now);
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
   useEffect(() => {
-    const tick = () => setNow(new Date());
-    const timer = setInterval(tick, LIVE_SHOW_RECHECK_MS);
+    const check = () => {
+      const fresh = new Date();
+      if (liveClockKey(eventsRef.current, fresh) !== liveClockKey(eventsRef.current, nowRef.current)) {
+        nowRef.current = fresh;
+        setNow(fresh);
+      }
+    };
+    const timer = setInterval(check, LIVE_SHOW_RECHECK_MS);
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
-        tick();
+        check();
       }
     });
     return () => {
@@ -52,10 +76,10 @@ function useRecheckedNow(): Date {
   return now;
 }
 
-/** The LIVE show pill's state for a main tab: the show running today, unless hidden for today. */
+/** The LIVE show pill's state for a main tab: the show with doors open now, full or collapsed to the chip. */
 export function useLiveShowPill(): LiveShowPill {
   const { events } = useSpotlightEvents();
-  const now = useRecheckedNow();
+  const now = useRecheckedNow(events);
   const store = useSyncExternalStore(subscribeLiveShowPill, getLiveShowPillState);
   // TEMP preview (owner, 2026-12-02): staging shows the next upcoming show as live. Delete when told.
   const show = useMemo(() => {
@@ -67,8 +91,11 @@ export function useLiveShowPill(): LiveShowPill {
     return [...events].filter((item) => item.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate))[0] ?? null;
   }, [events, now]);
   const dayKey = show ? liveShowDayKey(show.id, eventLocalDate(show.timezone, now)) : null;
-  // Hidden until storage is read, so a dismissed pill never flashes.
-  const visible = dayKey != null && store.loaded && !isLiveShowDismissed(store, dayKey);
+  // Neither shows until storage is read, so a dismissed pill never flashes.
+  const ready = dayKey != null && store.loaded;
+  const dismissed = ready && isLiveShowDismissed(store, dayKey);
+  const visible = ready && !dismissed;
+  const collapsed = ready && dismissed;
 
   useEffect(() => {
     void loadLiveShowPillState();
@@ -89,7 +116,13 @@ export function useLiveShowPill(): LiveShowPill {
     dismissLiveShowDay(dayKey);
   }, [dayKey, showId]);
 
-  return { show, visible, dismiss, height: LIVE_SHOW_PILL_HEIGHT };
+  const expand = useCallback(() => {
+    if (dayKey) {
+      undismissLiveShowDay(dayKey);
+    }
+  }, [dayKey]);
+
+  return { show, visible, collapsed, dismiss, expand, height: LIVE_SHOW_PILL_HEIGHT };
 }
 
 /** Extra top space a screen reserves for the pill (0 when hidden). */

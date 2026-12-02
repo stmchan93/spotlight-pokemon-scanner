@@ -1,9 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /*
-  The LIVE show pill's per-day memory: which show-days were hidden with ✕ and
-  which were already counted as shown. Device-wide (not per account): a show is
-  public. A module-level store so every tab's pill hides at once.
+  The LIVE show pill's per-day memory: which show-days were collapsed to the
+  red chip with ✕ and which were already counted as shown. Device-wide (not per
+  account): a show is public. Module-level so every tab collapses at once.
 */
 const STORAGE_KEY = '@spotlight/events/live-show-pill';
 // A few shows a year; keep the newest entries only.
@@ -86,12 +86,23 @@ export function loadLiveShowPillState(): Promise<void> {
   return loading;
 }
 
-/** Hides the pill for this show-day; it comes back on the show's next day. */
+/** Collapses the pill to the chip for this show-day; the full pill returns on the show's next day. */
 export function dismissLiveShowDay(dayKey: string): void {
   if (state.dismissed.has(dayKey)) {
     return;
   }
   emit({ ...state, dismissed: new Set(state.dismissed).add(dayKey) });
+  persist();
+}
+
+/** Brings the full pill back for this show-day (the red chip was tapped). */
+export function undismissLiveShowDay(dayKey: string): void {
+  if (!state.dismissed.has(dayKey)) {
+    return;
+  }
+  const dismissed = new Set(state.dismissed);
+  dismissed.delete(dayKey);
+  emit({ ...state, dismissed });
   persist();
 }
 
