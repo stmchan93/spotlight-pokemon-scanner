@@ -284,8 +284,9 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-10-19: production 1.3.1 -> 1.3.2 picks up react-native-maps (store version 1.3.2).
 // 2026-11-21: @react-native-google-signin (native Google sign-in) moved staging 0.1.5 -> 0.1.6.
 // 2026-11-29: react-native-purchases (RevenueCat, Ekalight Pro) moved staging 0.1.6 -> 0.1.7.
+// 2026-11-30: production 1.3.3 -> 1.3.5 (store version 1.3.5) picks up react-native-purchases + native Google sign-in.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
-  production: '1.3.3',
+  production: '1.3.5',
 };
 
 function resolveSpotlightRuntimeVersionForEnv(resolvedAppEnv, baseConfig = baseExpoConfig) {

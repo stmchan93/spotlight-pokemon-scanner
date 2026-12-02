@@ -279,7 +279,14 @@ export function toPaywallPackage(pkg: PurchasesPackageLike, trialEligible = true
   };
 }
 
-/** The current offering's packages, annual first; null when unavailable or the read failed. */
+// RevenueCat ConfigurationError: the store returned none of the offering's products
+// (agreement not active, products not approved yet). Not a connection problem.
+const STORE_PRODUCTS_UNAVAILABLE_CODE = '23';
+
+/**
+ * The current offering's packages, annual first; [] when the store has no products
+ * for it; null when unavailable or the read failed.
+ */
 export async function loadPaywallPackages(): Promise<PaywallPackage[] | null> {
   const purchases = ready();
   if (!purchases) {
@@ -308,8 +315,8 @@ export async function loadPaywallPackages(): Promise<PaywallPackage[] | null> {
         return display;
       })
       .sort((a, b) => ORDER[a.kind] - ORDER[b.kind]);
-  } catch {
-    return null;
+  } catch (error) {
+    return (error as { code?: unknown } | null)?.code === STORE_PRODUCTS_UNAVAILABLE_CODE ? [] : null;
   }
 }
 

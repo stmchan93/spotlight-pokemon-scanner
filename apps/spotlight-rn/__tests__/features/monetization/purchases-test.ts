@@ -139,6 +139,16 @@ describe('purchases with the module and a key', () => {
     ]);
   });
 
+  it('reports no plans (not a failure) when the store returns none of the products', async () => {
+    const sdk = fakeSdk();
+    sdk.getOfferings.mockRejectedValueOnce(Object.assign(new Error('configuration'), { code: '23' }));
+    __setPurchasesModuleForTests(sdk as never);
+    await identifyPurchasesUser('user-1');
+    await expect(loadPaywallPackages()).resolves.toEqual([]);
+    sdk.getOfferings.mockRejectedValueOnce(Object.assign(new Error('offline'), { code: '10' }));
+    await expect(loadPaywallPackages()).resolves.toBeNull();
+  });
+
   it('drops the trial text for users the store says already used it', async () => {
     const sdk = {
       ...fakeSdk(),

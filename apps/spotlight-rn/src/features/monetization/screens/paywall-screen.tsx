@@ -565,7 +565,19 @@ export function PaywallScreen({
     );
   } else if (packages.kind === 'loading') {
     offer = <InlineLoader label="Loading plans…" testID={`${testID}-loading`} />;
-  } else if (packages.kind === 'error' || packages.packages.length === 0) {
+  } else if (packages.kind === 'ready' && packages.packages.length === 0) {
+    offer = (
+      <StateCard
+        actionLabel="Try again"
+        actionTestID={`${testID}-retry`}
+        message="Subscriptions are being set up. Please check back soon."
+        onActionPress={loadPackages}
+        testID={`${testID}-no-plans`}
+        title="Plans aren't available yet"
+        variant="muted"
+      />
+    );
+  } else if (packages.kind === 'error') {
     offer = (
       <StateCard
         actionLabel="Try again"

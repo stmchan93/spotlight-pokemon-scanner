@@ -206,6 +206,13 @@ describe('PaywallScreen', () => {
     await screen.findByTestId('paywall-ready');
   });
 
+  it('says plans are not available yet (not a connection error) when the store has none', async () => {
+    renderPaywall(services({ loadPackages: jest.fn<Promise<PaywallPackage[] | null>, []>(async () => []) }));
+    await screen.findByTestId('paywall-no-plans');
+    expect(screen.queryByTestId('paywall-error')).toBeNull();
+    expect(screen.getByText("Plans aren't available yet")).toBeTruthy();
+  });
+
   it('asks guests to sign in instead of selling', async () => {
     mockAuth(true);
     const paywallServices = services();

@@ -80,7 +80,7 @@
         "SPOTLIGHT_IOS_BUNDLE_IDENTIFIER": "com.ekalight.app",
         "GOOGLE_IOS_CLIENT_ID": "47744758128-6ccrokc2rq4pkvqrjh3e2d3sa2hmhenv.apps.googleusercontent.com",
         "GOOGLE_WEB_CLIENT_ID": "47744758128-53o0dvs5d1g7a2gkccm84pgtdvadgc3n.apps.googleusercontent.com",
-        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "REVENUECAT_IOS_KEY_TBD",
+        "EXPO_PUBLIC_REVENUECAT_IOS_KEY": "appl_TKztASgOuWuLBVAQrvJPxEngLcZ",
         "EXPO_PUBLIC_REVENUECAT_ANDROID_KEY": "REVENUECAT_ANDROID_KEY_TBD"
       },
       "channel": "production",
