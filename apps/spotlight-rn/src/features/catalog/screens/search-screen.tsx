@@ -8,6 +8,8 @@ import {
   View,
   type TextInput,
 } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Reanimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -43,6 +45,8 @@ import {
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { PageSwipeGuard } from '@/components/page-tab-pager';
+import { useInPageBack } from '@/components/tab-pager/in-page-back';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { AskEkalightRow } from '@/features/catalog/components/ask-ekalight-row';
@@ -404,6 +408,10 @@ export function SearchScreen({
     setText(submitted);
   };
 
+  // Off the landing, Search is a drill-down: a right swipe (or Android back)
+  // returns to what was before it instead of paging to the Home tab.
+  const inPageBack = useInPageBack(phase !== 'landing', phase === 'focused' || phase === 'typing' ? leaveField : clearSearch);
+
   const selectTab = (next: SearchResultsTab) => {
     if (next !== tab) {
       capturePostHogEvent(AnalyticsEvent.searchTabSelected, { tab: next, has_query: submitted.trim().length > 0 });
@@ -537,14 +545,15 @@ export function SearchScreen({
         filter applied from the landing must show its chip there too.
       */}
       {showAppliedFilters ? (
-        <View style={styles.appliedFilters}>
+        // Guarded: a sideways drag on the chip row scrolls it, never pages or goes back.
+        <PageSwipeGuard style={styles.appliedFilters}>
           <AppliedFilterChips
             chips={filterChips}
             inset={layout.pageGutter}
             onRemove={(chipId) => setFilters(removeAppliedFilter(filters, chipId))}
             testID={`${testID}-applied-filters`}
           />
-        </View>
+        </PageSwipeGuard>
       ) : null}
       {/* 8 under the field so scrolled content never butts against it (owner, 2026-11-30). */}
       {phase === 'results' ? null : <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} />}
@@ -959,14 +968,14 @@ export function SearchScreen({
       ) : null}
       {visited.has('events') ? (
         <View style={[styles.body, tab === 'events' ? null : styles.hidden]} testID={`${testID}-events`}>
-          <View>
+          <PageSwipeGuard>
             <EventFilterChips
               contentContainerStyle={styles.bleedContent}
               filters={eventFilters}
               testID={`${testID}-events`}
               toggles={eventToggles}
             />
-          </View>
+          </PageSwipeGuard>
           {eventFilters.rows.length > 0 ? (
             <ScrollView contentContainerStyle={{ paddingBottom: eventsBottomPadding }}>
               {/* Figma 6813:14257: white rows on a full-bleed gray-50 band, 4 apart. */}
@@ -984,8 +993,8 @@ export function SearchScreen({
     </>
   );
 
-  return (
-    <View style={[styles.screen, { backgroundColor: theme.colors.gray0 }]} testID={testID}>
+  const screen = (
+    <Reanimated.View style={[styles.screen, { backgroundColor: theme.colors.gray0 }, inPageBack.style]} testID={testID}>
       {renderHeader()}
       {fieldActive ? renderFieldActive() : phase === 'results' ? renderResults() : renderLanding()}
       <CatalogSearchFilterSheet
@@ -1006,6 +1015,15 @@ export function SearchScreen({
         onClose={() => setFilterOpen(false)}
         visible={filterOpen}
       />
+    </Reanimated.View>
+  );
+  if (!inPageBack.gesture) {
+    return screen;
+  }
+  // The gray-0 backing is what a back swipe reveals as the page slides off.
+  return (
+    <View style={[styles.screen, styles.backSwipeClip, { backgroundColor: theme.colors.gray0 }]}>
+      <GestureDetector gesture={inPageBack.gesture}>{screen}</GestureDetector>
     </View>
   );
 }
@@ -1195,6 +1213,9 @@ const styles = StyleSheet.create({
   },
   screen: {
     flex: 1,
+  },
+  backSwipeClip: {
+    overflow: 'hidden',
   },
   searchRow: {
     alignItems: 'center',

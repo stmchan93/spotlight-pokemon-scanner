@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useState, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Xmark } from 'iconoir-react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Reanimated from 'react-native-reanimated';
 
 import {
   CARD_GAMES,
@@ -21,6 +23,7 @@ import {
   type CollapsiblePageProps,
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
+import { useInPageBack } from '@/components/tab-pager/in-page-back';
 import type { AssistantPageExtra } from '@/features/assistant/page-context/assistant-page-context';
 import { InsightsGameSheet } from '@/features/insights/components/insights-game-sheet';
 import {
@@ -60,6 +63,8 @@ type MarketAnalyticsPageProps = {
   /** Dev screens: open on a query or a zoomed set. */
   initialQuery?: string;
   initialZoomedSet?: ZoomedSet | null;
+  /** Told while a set is zoomed, so the host's inner pager stands down (the zoom owns right swipes). */
+  onZoomedChange?: (zoomed: boolean) => void;
   testID?: string;
 };
 
@@ -76,6 +81,7 @@ export function MarketAnalyticsPage({
   initialGame = DEFAULT_CARD_GAME,
   initialQuery = '',
   initialZoomedSet = null,
+  onZoomedChange,
   testID = 'market-analytics-page',
 }: MarketAnalyticsPageProps) {
   const theme = useSpotlightTheme();
@@ -93,6 +99,15 @@ export function MarketAnalyticsPage({
   // The set chart's scrub holds the page still, as on Collection.
   const [isChartScrubbing, setIsChartScrubbing] = useState(false);
   const search = useMarketSearch(query, game, window);
+
+  // A zoomed set is a drill-down: a right swipe (or Android back) returns to
+  // the overview / results instead of paging to WATCHLIST.
+  const isZoomed = zoomed != null;
+  const zoomBack = useInPageBack(isZoomed, () => setZoomed(null));
+  useEffect(() => {
+    onZoomedChange?.(isZoomed);
+  }, [isZoomed, onZoomedChange]);
+  useEffect(() => () => onZoomedChange?.(false), [onZoomedChange]);
 
   // Double-tap guard for the card push; cleared when the tab regains focus.
   useFocusEffect(
@@ -250,16 +265,18 @@ export function MarketAnalyticsPage({
       ) : null}
 
       {zoomed ? (
-        <SetPerformanceView
-          key={`${zoomed.game}|${zoomed.setId}`}
-          onBack={() => setZoomed(null)}
-          onChangeWindow={changeZoomWindow}
-          onPressCard={openCard}
-          onScrubLockChange={setIsChartScrubbing}
-          set={zoomed}
-          testID={`${testID}-set`}
-          window={zoomWindow}
-        />
+        <ZoomSwipeArea back={zoomBack}>
+          <SetPerformanceView
+            key={`${zoomed.game}|${zoomed.setId}`}
+            onBack={() => setZoomed(null)}
+            onChangeWindow={changeZoomWindow}
+            onPressCard={openCard}
+            onScrubLockChange={setIsChartScrubbing}
+            set={zoomed}
+            testID={`${testID}-set`}
+            window={zoomWindow}
+          />
+        </ZoomSwipeArea>
       ) : search.active ? (
         <MarketSearchResults
           onOpenCard={openCard}
@@ -349,6 +366,12 @@ export function MarketAnalyticsPage({
       />
     </AnimatedScrollView>
   );
+}
+
+/** The zoomed set, slid by its back swipe (a plain view outside the tab pager). */
+function ZoomSwipeArea({ back, children }: { back: ReturnType<typeof useInPageBack>; children: ReactNode }) {
+  const view = <Reanimated.View style={back.style}>{children}</Reanimated.View>;
+  return back.gesture ? <GestureDetector gesture={back.gesture}>{view}</GestureDetector> : view;
 }
 
 const styles = StyleSheet.create({

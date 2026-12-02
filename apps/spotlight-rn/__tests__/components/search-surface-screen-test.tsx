@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 
-import { StyleSheet } from 'react-native';
+import { BackHandler, StyleSheet } from 'react-native';
 import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from '@spotlight/api-client';
 
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
@@ -805,6 +805,33 @@ describe('Search landing VIEW ALL', () => {
     expect(screen.queryByTestId('search-applied-filters')).toBeNull();
     expect(screen.queryByTestId('search-filter-badge')).toBeNull();
     expect(screen.getByLabelText('Filters')).toBeTruthy();
+  });
+
+  // Owner, 2026-12-01: a VIEW ALL is a drill-down — back (Android hardware back,
+  // like the right swipe) returns to the landing, never to another tab.
+  it('VIEW ALL: Android hardware back returns to the landing; the landing leaves back alone', async () => {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(HOT as never);
+    const handlers: (() => boolean | null | undefined)[] = [];
+    const add = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+      handlers.push(handler);
+      return { remove: () => handlers.splice(handlers.indexOf(handler), 1) };
+    });
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    const viewAll = await screen.findByTestId('search-cards-header-view-all', {}, WAIT);
+    expect(handlers).toHaveLength(0);
+    fireEvent.press(viewAll);
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(handlers).toHaveLength(1);
+    let handled: boolean | null | undefined;
+    act(() => {
+      handled = handlers[handlers.length - 1]();
+    });
+    expect(handled).toBe(true);
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(handlers).toHaveLength(0);
+    add.mockRestore();
   });
 
   // The staging bug: the repository's empty-query guard answered [] without a

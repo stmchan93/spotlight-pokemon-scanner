@@ -55,6 +55,8 @@ export function WatchlistTabScreen({
   const activeTabRef = useRef<WatchlistPageTab>('watchlist');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<WatchlistPageTab>>(() => new Set(['watchlist']));
   const [isWatchlistEditing, setIsWatchlistEditing] = useState(false);
+  // MARKET ANALYTICS' zoomed set owns right swipes (back to the overview), not this pager.
+  const [isMarketZoomed, setIsMarketZoomed] = useState(false);
 
   const selectTab = useCallback((next: WatchlistPageTab) => {
     if (next !== activeTabRef.current) {
@@ -109,6 +111,7 @@ export function WatchlistTabScreen({
       return (
         <MarketAnalyticsPage
           assistantContextRef={marketAssistantContextRef}
+          onZoomedChange={setIsMarketZoomed}
           page={page}
           scrollRef={marketScrollRef}
           testID={`${testID}-market-page`}
@@ -135,7 +138,7 @@ export function WatchlistTabScreen({
         // Pages run `contentInsetAdjustmentBehavior="automatic"`, so UIKit already
         // insets them by the top safe area; the chrome must not reserve it twice.
         contentInsetTop={Platform.OS === 'ios' ? insets.top : 0}
-        disabled={isWatchlistEditing}
+        disabled={isWatchlistEditing || (activeTab === 'market' && isMarketZoomed)}
         header={(
           // No toolbar (the SCAN pill was removed, owner 2026-11-30): just the
           // safe area plus a little air above the WATCHLIST | MARKET ANALYTICS rail.
