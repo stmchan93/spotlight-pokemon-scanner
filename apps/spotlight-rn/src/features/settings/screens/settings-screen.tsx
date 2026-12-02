@@ -76,9 +76,9 @@ export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
   const { gate, isGuest, openLogin } = useGuestGate();
   const unreadMessageCount = useUnreadMessageCount();
   const { spotlightRepository } = useAppServices();
-  // Ekalight Pro row: only once the paywall flag is on (or for an existing Pro).
+  // Ekalight Pro row: only while the server's paywall flag is on (payments on hold 2026-12-01).
   const pro = useProEntitlement();
-  const showProRow = pro.paywallEnabled || pro.isPro;
+  const showProRow = pro.paywallEnabled;
   const [exportBusy, setExportBusy] = useState(false);
   // Non-null while the "All / one collection" sheet is up.
   const [exportChoices, setExportChoices] = useState<Collection[] | null>(null);

@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 
 import {
   mockInventoryEntries,
@@ -8,6 +8,7 @@ import {
   type AssistantProposedAction,
 } from '@spotlight/api-client';
 
+import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import { runAssistantAction, type AssistantActionDeps } from '@/features/assistant/assistant-action-runner';
 import { AssistantActionCard } from '@/features/assistant/components/assistant-action-card';
 import { AssistantMessageBubble } from '@/features/assistant/components/assistant-message-bubble';
@@ -86,7 +87,7 @@ function reply(verdicts: unknown[]): AssistantMessage {
   return parsed;
 }
 
-function renderBubble(message: AssistantMessage) {
+function renderBubble(message: AssistantMessage, options: { paywallEnabled?: boolean } = {}) {
   const onOpenCard = jest.fn();
   renderWithProviders(
     <AssistantMessageBubble
@@ -96,6 +97,18 @@ function renderBubble(message: AssistantMessage) {
       onDismissAction={jest.fn()}
       onOpenCard={onOpenCard}
     />,
+    options.paywallEnabled == null ? undefined : {
+      spotlightRepository: createTestSpotlightRepository({
+        getEntitlements: async () => ({
+          pro: false,
+          source: null,
+          expiresAt: null,
+          paywallEnabled: options.paywallEnabled === true,
+          limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+          usage: { chatToday: 0, priceAlertCards: 0 },
+        }),
+      }),
+    },
   );
   return onOpenCard;
 }
@@ -136,18 +149,30 @@ describe('grading list card', () => {
     expect(screen.queryByTestId(`${id}-see-all`)).toBeNull();
   });
 
-  it('a free user sees the free rows and an Unlock row that opens Ekalight Pro', () => {
-    renderBubble(reply([{
-      kind: 'grading_list',
-      count: 7,
-      cards: [1937, 1779, 800].map((gain, index) => listCard(`c${index}`, gain)),
-      locked: { count: 4, gain_vs_raw_usd: 2429 },
-    }]));
+  const lockedList = {
+    kind: 'grading_list',
+    count: 7,
+    cards: [1937, 1779, 800].map((gain, index) => listCard(`c${index}`, gain)),
+    locked: { count: 4, gain_vs_raw_usd: 2429 },
+  };
+
+  it('a free user sees the free rows and an Unlock row that opens Ekalight Pro (paywall flag on)', async () => {
+    __resetProEntitlementsForTests();
+    renderBubble(reply([lockedList]), { paywallEnabled: true });
     expect(screen.getByTestId(`${id}-title`)).toHaveTextContent('✦ 7 of your cards are worth grading');
     expect(screen.queryByTestId(`${id}-see-all`)).toBeNull();
-    fireEvent.press(screen.getByTestId(`${id}-unlock`));
+    fireEvent.press(await screen.findByTestId(`${id}-unlock`));
     expect(screen.getByTestId(`${id}-unlock`)).toHaveTextContent('✦ Unlock 4 more cards · about +$2,429 ›');
     expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'grading_plan' } });
+  });
+
+  it('paywall flag off: no Unlock row even when the server sent a lock', async () => {
+    __resetProEntitlementsForTests();
+    renderBubble(reply([lockedList]), { paywallEnabled: false });
+    await act(async () => {});
+    expect(screen.getByTestId(`${id}-title`)).toBeTruthy();
+    expect(screen.queryByTestId(`${id}-unlock`)).toBeNull();
+    expect(screen.queryByText(/Unlock/)).toBeNull();
   });
 
   it('shows no Unlock row without a lock', () => {

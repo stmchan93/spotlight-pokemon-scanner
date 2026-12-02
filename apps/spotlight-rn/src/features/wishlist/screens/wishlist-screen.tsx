@@ -228,7 +228,14 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const router = useRouter();
   const { isGuest } = useGuestGate();
   // Ekalight Pro: price alerts past the free cards (inert while the flag is off).
-  const { gateActive: proGateActive, isPro, limits: proLimits, noteWouldHit, openGate: openProGate } = useProGate();
+  const {
+    gateActive: proGateActive,
+    isPro,
+    limits: proLimits,
+    noteWouldHit,
+    openGate: openProGate,
+    paywallEnabled,
+  } = useProGate();
   const isRouteFocused = useIsFocused();
   // Embedded, "in view" means Home is focused AND this is its active tab.
   const isFocused = isRouteFocused && (embedding?.isActive ?? true);
@@ -879,10 +886,10 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
   const targetActions = useMemo<TargetActions>(() => ({
     onEditTarget: openTargetSheet,
-    // Server-locked alerts show a Pro way in, until this user is Pro.
-    onUnlockAlerts: isPro ? null : () => openProGate('price_alert'),
+    // Server-locked alerts show a Pro way in, until this user is Pro; never while the paywall flag is off.
+    onUnlockAlerts: isPro || !paywallEnabled ? null : () => openProGate('price_alert'),
     targetsByKey,
-  }), [isPro, openProGate, openTargetSheet, targetsByKey]);
+  }), [isPro, openProGate, openTargetSheet, paywallEnabled, targetsByKey]);
 
   // Every watch renders through here. Long-press opens the row menu; edit mode
   // turns the row into a selection target instead (no menu then).
@@ -988,8 +995,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           testID="wishlist-filter-row"
         >
           {/* Figma 6813:14278 (same chip as the Events / Search filters):
-              PillButton tone="filter" size="sm" — white chip on a gray-200
-              stroke, radius 8, 12/8 padding, Caption 13, solid gray900 pill
+              PillButton tone="filter" size="sm" outline="strong" — white chip
+              on a 1pt gray900 stroke (owner, 12/1), radius 8, 12/8 padding, Caption 13, solid gray900 pill
               with a white label when selected. The Price chip carries its sort
               arrow as a leading icon whose color follows the selected state
               (mirrors the Insights chip row). */}
@@ -1010,6 +1017,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
                     width={12}
                   />
                 ) : undefined}
+                outline="strong"
                 onPress={() => {
                   if (filter.key !== activeFilter) {
                     capturePostHogEvent(AnalyticsEvent.watchlistFilterSelected, { filter: filter.key });

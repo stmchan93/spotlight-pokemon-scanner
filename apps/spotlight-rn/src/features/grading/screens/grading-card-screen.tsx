@@ -8,7 +8,7 @@ import { CardThumbnail, StateCard, Text, spacing, useSpotlightTheme } from '@spo
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
-import { usd } from '@/features/grading/grading-format';
+import { gradingCheckLimitMessage, usd } from '@/features/grading/grading-format';
 import { planGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
 import { useProGate } from '@/features/monetization/use-pro-entitlement';
@@ -36,6 +36,8 @@ type GradingCardScreenProps = {
 type State =
   | { kind: 'loading' }
   | { kind: 'error' }
+  /** Today's grading checks + questions are used up (daily cap, not the paywall). */
+  | { kind: 'limit'; message: string }
   | { kind: 'unavailable' }
   | { kind: 'ready'; plan: CardGradingPlan };
 
@@ -116,9 +118,10 @@ export function GradingCardScreen({
           setState(plan ? { kind: 'ready', plan } : { kind: 'unavailable' });
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (request === requestRef.current) {
-          setState({ kind: 'error' });
+          const limit = gradingCheckLimitMessage(error);
+          setState(limit ? { kind: 'limit', message: limit } : { kind: 'error' });
         }
       });
   }, [cardId, prefer, spotlightRepository, variant]);
@@ -133,7 +136,7 @@ export function GradingCardScreen({
   }, []);
 
   // Ekalight Pro: Compare graders. Bought on the paywall → reload the full list.
-  const { isPro, noteWouldHit, openGate } = useProGate();
+  const { isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
   const wasProRef = useRef(isPro);
   useEffect(() => {
     if (isPro && !wasProRef.current) {
@@ -174,6 +177,14 @@ export function GradingCardScreen({
           title="Couldn’t load the plan"
         />
       ) : null}
+      {state.kind === 'limit' ? (
+        <StateCard
+          message={state.message}
+          testID="grading-card-limit"
+          title="That's all for today"
+          variant="muted"
+        />
+      ) : null}
       {state.kind === 'unavailable' ? (
         <View style={styles.unavailable} testID="grading-card-unavailable">
           <Text style={[theme.typography.body, { color: theme.colors.gray900 }]}>
@@ -194,7 +205,7 @@ export function GradingCardScreen({
       {plan ? (
         <GradingPlanCardView
           analyticsSource={fromPlan ? 'plan' : 'card'}
-          compareLocked={plan.gradersLocked === true && !isPro}
+          compareLocked={plan.gradersLocked === true && !isPro && paywallEnabled}
           onAskWhy={actions.askWhy}
           onCompareOpened={() => noteWouldHit('compare_graders')}
           onUnlockCompare={() => openGate('compare_graders')}

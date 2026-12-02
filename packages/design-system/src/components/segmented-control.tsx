@@ -87,8 +87,14 @@ export function SegmentedControl<T extends string>({
       };
 
   // Scanner segments are Caption-medium 13 (the frames draw them Medium 13);
+  // muted labels are 13, SemiBold selected / Regular not (Figma 6876:4274);
   // md/lg are Body-medium 14 like every other control label.
-  const labelStyle = size === 'scanner' ? theme.typography.captionMedium : theme.typography.bodyMedium;
+  const labelStyleFor = (selected: boolean) =>
+    tone === 'muted'
+      ? (selected ? theme.typography.labelStrong : theme.typography.caption)
+      : size === 'scanner'
+        ? theme.typography.captionMedium
+        : theme.typography.bodyMedium;
 
   return (
     <View
@@ -132,7 +138,7 @@ export function SegmentedControl<T extends string>({
           >
             <Text
               style={[
-                labelStyle,
+                labelStyleFor(selected),
                 {
                   color: selected ? shell.selectedTextColor : shell.textColor,
                 },

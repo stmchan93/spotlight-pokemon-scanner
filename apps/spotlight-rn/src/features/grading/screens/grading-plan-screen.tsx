@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import {
   GRADING_ACTIONS,
+  spotlightDailyLimitKind,
   type CollectionGradingPlan,
   type CollectionGradingPlanJob,
   type CollectionGradingPlanLocked,
@@ -31,6 +32,7 @@ import {
   planGradeCount,
   keepMoneyTogether,
   planHeadline,
+  COLLECTION_PLAN_LIMIT_COPY,
   signedUsd,
   usd,
 } from '@/features/grading/grading-format';
@@ -62,7 +64,10 @@ type State =
   /** A background job: the partial plan grows as chunks finish. */
   /** `queuePosition` set = waiting for the server's one grading runner. */
   | { kind: 'running'; checked: number; total: number; plan: CollectionGradingPlan | null; queuePosition: number | null }
-  | { kind: 'ready'; plan: CollectionGradingPlan };
+  /** Today's plan run is used up and there's no plan from earlier today to show. */
+  | { kind: 'limit' }
+  /** `limited`: a plan from earlier today, shown because today's run is used up. */
+  | { kind: 'ready'; plan: CollectionGradingPlan; limited?: boolean };
 
 const PLAN_CARD_CAP = 1000;
 export const JOB_POLL_MS = 2000;
@@ -269,7 +274,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every open starts on PSA; Best Value Grader is a per-visit choice.
   const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
-  const { isPro, limits: proLimits, noteWouldHit, openGate, requirePro } = useProGate();
+  const { isPro, limits: proLimits, noteWouldHit, openGate, paywallEnabled, requirePro } = useProGate();
   useEffect(() => {
     setPlanGradingPrefer(prefer);
   }, [prefer]);
@@ -295,13 +300,13 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     const wait = (ms: number) => new Promise<void>((resolve) => {
       pollTimerRef.current = setTimeout(resolve, ms);
     });
-    const showPlan = (plan: CollectionGradingPlan) => {
+    const showPlan = (plan: CollectionGradingPlan, limited = false) => {
       capturePostHogEvent(AnalyticsEvent.gradingPlanGenerated, {
         checked_count: plan.checkedCount,
         grade_count: planGradeCount(plan),
         prefer,
       });
-      setState({ kind: 'ready', plan });
+      setState(limited ? { kind: 'ready', plan, limited } : { kind: 'ready', plan });
     };
     // Older backend without the job routes: the one-shot read; only its 404 hides the feature.
     const legacy = async () => {
@@ -346,7 +351,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
         if (job.status === 'done') {
           forgetGradingPlanJob(sessionOwnerKey, prefer);
           if (job.plan) {
-            showPlan(job.plan);
+            showPlan(job.plan, job.dailyLimit != null);
           } else {
             setState({ kind: 'unavailable' });
           }
@@ -382,6 +387,10 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           job = next;
           failures = 0;
         } catch (error) {
+          // The daily cap won't clear by retrying.
+          if (spotlightDailyLimitKind(error)) {
+            throw error;
+          }
           failures += 1;
           if (failures >= JOB_POLL_MAX_FAILURES) {
             throw error;
@@ -391,9 +400,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     };
 
     setState({ kind: 'loading' });
-    run().catch(() => {
+    run().catch((error: unknown) => {
       if (live()) {
-        setState({ kind: 'error' });
+        setState(spotlightDailyLimitKind(error) === 'collection_plan_daily_limit' ? { kind: 'limit' } : { kind: 'error' });
       }
     });
   }, [markUnsupported, prefer, sessionOwnerKey, spotlightRepository]);
@@ -468,7 +477,8 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     }
     wasProRef.current = isPro;
   }, [isPro, load]);
-  const locked = plan?.locked && !isPro ? plan.locked : null;
+  // No Pro UI unless the server's paywall flag is on.
+  const locked = plan?.locked && !isPro && paywallEnabled ? plan.locked : null;
 
   return (
     <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title="Plan my grading">
@@ -496,6 +506,14 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           ) : null}
         </View>
       ) : null}
+      {state.kind === 'limit' ? (
+        <StateCard
+          message={COLLECTION_PLAN_LIMIT_COPY}
+          testID="grading-plan-limit"
+          title="That's all for today"
+          variant="muted"
+        />
+      ) : null}
       {state.kind === 'error' ? (
         <StateCard
           actionLabel="Try again"
@@ -516,6 +534,11 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       {plan ? (
         <>
           <View style={styles.headline} testID="grading-plan-ready">
+            {state.kind === 'ready' && state.limited ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-limit-notice">
+                {COLLECTION_PLAN_LIMIT_COPY}
+              </Text>
+            ) : null}
             <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
               {keepMoneyTogether(planHeadline(plan))}
             </Text>

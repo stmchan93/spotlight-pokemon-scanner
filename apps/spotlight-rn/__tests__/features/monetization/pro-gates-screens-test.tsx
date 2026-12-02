@@ -53,6 +53,16 @@ function repository(flag: 'on' | 'off' | 'pro') {
   return mock;
 }
 
+/**
+ * The server still applies its Pro gates (locked rows, one grader, preferLocked)
+ * but tells the app the paywall flag is off: the app shows no Pro UI at all.
+ */
+function serverGatedFlagOff() {
+  const mock = repository('on');
+  mock.getEntitlements = async () => ({ ...FLAG_ON, paywallEnabled: false });
+  return mock;
+}
+
 beforeEach(() => {
   __resetProEntitlementsForTests();
   (useRouter as jest.Mock).mockReturnValue({ push, replace: jest.fn(), back: jest.fn() });
@@ -110,6 +120,26 @@ describe('Grade my collection gate', () => {
     expect(mockCapture).toHaveBeenCalledWith('pro_limit_would_hit', { gate: 'best_value_grader', is_guest: false });
   });
 
+  it('flag off: no unlock row, no Pro copy and no paywall even when the server sent a lock', async () => {
+    renderWithProviders(
+      <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} rawCardCount={87} source="collection" />,
+      { spotlightRepository: serverGatedFlagOff() },
+    );
+    await screen.findByTestId('grading-plan-group-grade');
+    await act(async () => {});
+    // The server did cut the list (Celebi held back); the app just offers no way in.
+    expect(screen.queryByTestId('grading-plan-row-xyp-111')).toBeNull();
+    expect(screen.queryByTestId('grading-plan-unlock')).toBeNull();
+    expect(screen.queryByText(/\bPro\b/)).toBeNull();
+    // The server answers Best Value Grader as PSA (preferLocked): back to PSA, no paywall.
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
+    });
+    await act(async () => {});
+    expect(push).not.toHaveBeenCalled();
+    expect(mockCapture).not.toHaveBeenCalledWith('pro_gate_hit', expect.anything());
+  });
+
   it('Pro: the full plan', async () => {
     renderPlan('pro');
     await screen.findByTestId('grading-plan-row-xyp-111');
@@ -163,6 +193,32 @@ describe('Compare graders gate', () => {
   });
 });
 
+describe('Compare graders, flag off with a server lock', () => {
+  it('shows a plain Compare graders row and never the paywall', async () => {
+    renderWithProviders(
+      <GradingCardScreen
+        cardId="swsh7-215"
+        cardNumber="215/203"
+        imageUrl={null}
+        name="Umbreon VMAX"
+        onClose={jest.fn()}
+        setName="Evolving Skies"
+        source="card"
+        variant="Holofoil"
+      />,
+      { spotlightRepository: serverGatedFlagOff() },
+    );
+    const toggle = await screen.findByTestId('grading-plan-card-graders-toggle');
+    await act(async () => {});
+    expect(toggle).not.toHaveTextContent(/Pro/);
+    expect(screen.queryByTestId('grading-plan-card-graders-locked')).toBeNull();
+    expect(screen.queryByText(/Ekalight Pro/)).toBeNull();
+    fireEvent.press(toggle);
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByTestId('grading-plan-card-graders-header')).toBeTruthy();
+  });
+});
+
 describe('eBay listing alerts gate', () => {
   it('flag on, free: the switch reads off and turning it on opens the paywall', async () => {
     renderWithProviders(<AlertSettingsSection />, { spotlightRepository: repository('on') });
@@ -180,6 +236,7 @@ describe('eBay listing alerts gate', () => {
     renderWithProviders(<AlertSettingsSection />, { spotlightRepository: repository('off') });
     const toggle = await screen.findByTestId('alert-settings-deals');
     await waitFor(() => expect(toggle.props.value).toBe(true));
+    expect(screen.queryByText(/· Pro/)).toBeNull();
     await act(async () => {
       fireEvent(toggle, 'valueChange', false);
     });

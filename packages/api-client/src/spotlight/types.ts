@@ -4108,6 +4108,11 @@ export type CollectionGradingPlanJob = {
   queuePosition?: number | null;
   /** Pro gate (job start only): Best Value Grader was asked for but the job runs as PSA. */
   preferLocked?: boolean;
+  /**
+   * Daily cap (job start only): today's plan run was already used, so this is the
+   * last plan from earlier today. `message` is the server's copy.
+   */
+  dailyLimit?: { message: string | null; resetsAt: string | null } | null;
 };
 
 /*

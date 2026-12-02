@@ -1,7 +1,8 @@
-import type {
-  CardGradingPlanAlternative,
-  CollectionGradingPlan,
-  GradingAction,
+import {
+  spotlightDailyLimitKind,
+  type CardGradingPlanAlternative,
+  type CollectionGradingPlan,
+  type GradingAction,
 } from '@spotlight/api-client';
 
 /* Pure helpers for the grading agent screens. USD only. */
@@ -129,4 +130,18 @@ export function planHeadline(plan: CollectionGradingPlan): string {
   // Older servers: the suggested package's profit.
   const profit = plan.suggestedSubmission?.expectedProfitUsd;
   return `Grade ${plural(count, 'card')}${profit != null ? ` → about ${signedUsd(profit)} after fees` : ''}`;
+}
+
+// Daily caps while everything is free (owner, 2026-12-01). No paywall here.
+export const GRADING_CHECKS_LIMIT_COPY = "You've used today's 10 grading checks and questions. Try again tomorrow.";
+export const COLLECTION_PLAN_LIMIT_COPY = 'You can plan your collection once a day. Try again tomorrow.';
+
+/** The copy for a daily-cap 429 on a card grading check; null for any other error. */
+export function gradingCheckLimitMessage(error: unknown): string | null {
+  if (spotlightDailyLimitKind(error) !== 'daily_limit') {
+    return null;
+  }
+  // The server's copy carries the real limit ("today's 10 …").
+  const message = error instanceof Error ? error.message.trim() : '';
+  return message.startsWith("You've used today's") ? message : GRADING_CHECKS_LIMIT_COPY;
 }

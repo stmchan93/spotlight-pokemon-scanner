@@ -218,6 +218,7 @@ import watch_printings
 import grading_analysis
 import grading_plan
 import grading_plan_jobs
+import grading_daily_caps
 import grading_submissions
 import pro_entitlements
 import collection_grading
@@ -2702,6 +2703,8 @@ class SpotlightScanService:
             grading_submissions.ensure_schema(bootstrap_connection)
             # Ekalight Pro: entitlements + RevenueCat webhook ledger; two tiny tables.
             pro_entitlements.ensure_schema(bootstrap_connection)
+            # Free-release daily caps: card checks served today + collection plan runs.
+            grading_daily_caps.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
             bootstrap_connection.commit()
@@ -8892,7 +8895,19 @@ class SpotlightScanService:
             context["cacheKey"], copy.deepcopy(payload),
             ttl_seconds=None if ai_ok else grading_analysis.FALLBACK_CACHE_TTL_SECONDS,
         )
+        # Kept for the day: a start past the daily cap serves it back.
+        grading_daily_caps.store_collection_plan(
+            self.connection, str(context["cacheKey"][0]), str(context["prefer"]), str(context["today"]), payload
+        )
         return payload
+
+    def admit_collection_grading_run(self, owner_user_id: str, prefer: str) -> Callable[[], None]:
+        """Count a NEW collection plan computation against the owner's daily cap; returns
+        the refund for a run that fails. Raises ``grading_daily_caps.CollectionPlanDailyLimit``."""
+        day = grading_daily_caps.utc_day()
+        limit = grading_daily_caps.collection_limit(self.connection, owner_user_id)
+        grading_daily_caps.admit_collection_run(self.connection, owner_user_id, prefer, limit=limit, day=day)
+        return lambda: grading_daily_caps.refund_collection_run(self.connection, owner_user_id, prefer, day)
 
     def collection_grading_plan(
         self, owner_user_id: str, *, with_ai: bool = True, prefer: str = grading_plan.DEFAULT_PREFER
@@ -8929,13 +8944,22 @@ class SpotlightScanService:
                 )
                 source = payload["reasonSource"]
                 return payload
-            entries = self.collection_grading_entries(context["singles"], context["fees"], prefer)
-            checked = len(entries)
-            payload = self.finish_collection_grading_plan(context, entries)
+            # A new computation: counts against the owner's daily cap (refunded on failure).
+            refund = self.admit_collection_grading_run(owner_user_id, prefer)
+            try:
+                entries = self.collection_grading_entries(context["singles"], context["fees"], prefer)
+                checked = len(entries)
+                payload = self.finish_collection_grading_plan(context, entries)
+            except Exception:
+                refund()
+                raise
             source = payload["reasonSource"]
             return payload
         except grading_analysis.NoGradingData:
             outcome = "no_content"
+            raise
+        except grading_daily_caps.CollectionPlanDailyLimit:
+            outcome = "daily_limit"
             raise
         except Exception:
             outcome = "error"
@@ -11938,6 +11962,7 @@ class SpotlightScanService:
         *vendor_offers.OWNER_SCOPED_TABLES,
         *grading_submissions.OWNER_SCOPED_TABLES,
         *pro_entitlements.OWNER_SCOPED_TABLES,
+        *grading_daily_caps.OWNER_SCOPED_TABLES,
         ("card_views", "owner_user_id = :owner"),
         ("card_transactions", "owner_user_id = :owner"),
         ("collections", "owner_user_id = :owner"),
@@ -27799,16 +27824,64 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             record["reason"] = str(getattr(self, "_json_body_error_message", "") or "")[:120]
         print(json.dumps(record, separators=(",", ":")), flush=True)
 
-    def _optional_grading_owner(self) -> str | None:
-        """The caller's user id for the card grading plan's `owned` flag only; a
-        missing or bad token is just a guest here (the plan itself is public)."""
+    def _optional_grading_identity(self) -> RequestIdentity | None:
         header = self.headers.get("Authorization") if getattr(self, "headers", None) is not None else None
         if not str(header or "").strip():
             return None
         try:
-            return self.service.authenticator.resolve_identity(header).user_id
+            return self.service.authenticator.resolve_identity(header)
         except RequestAuthError:
             return None
+
+    def _optional_grading_owner(self) -> str | None:
+        """The caller's user id for the card grading plan's `owned` flag only; a
+        missing or bad token is just a guest here (the plan itself is public)."""
+        identity = self._optional_grading_identity()
+        return identity.user_id if identity is not None else None
+
+    @staticmethod
+    def _grading_cap_owner(identity: RequestIdentity | None) -> str | None:
+        """Who the free-release daily cap meters on the card grading reads: a definite
+        signed-in (non-guest) caller. Guests and token-less reads aren't metered."""
+        if identity is None or identity.is_anonymous is not False or not identity.user_id:
+            return None
+        return str(identity.user_id)
+
+    def _grading_card_cap_begin(
+        self, owner: str | None, card_id: str, variant: str | None, kind: str
+    ) -> tuple[str, dict[str, Any] | None]:
+        """("go", None) | ("stored", today's result for this card) | ("limit", 429 body).
+        A card + printing already checked today is served from what was stored: no
+        recompute, no model call, no second count."""
+        if owner is None:
+            return "go", None
+        connection = self.service.connection
+        day = grading_daily_caps.utc_day()
+        key = grading_daily_caps.card_key(card_id, variant)
+        stored = grading_daily_caps.stored_card_result(connection, owner, key, kind, day)
+        if stored is not None:
+            return "stored", stored
+        limit = grading_daily_caps.question_limit(connection, owner)
+        if grading_daily_caps.card_check_allowed(connection, owner, key, limit=limit, day=day):
+            return "go", None
+        return "limit", {
+            "error": grading_daily_caps.CARD_LIMIT_MESSAGE.format(limit=limit),
+            "errorType": grading_daily_caps.DAILY_LIMIT_ERROR,
+            "code": grading_daily_caps.DAILY_LIMIT_ERROR,
+            "usage": grading_daily_caps.usage_payload(connection, owner, limit, day),
+        }
+
+    def _grading_card_cap_finish(
+        self, owner: str | None, card_id: str, variant: str | None, kind: str, payload: dict[str, Any] | None
+    ) -> None:
+        """A check was served: remember it for the day and count it once."""
+        if owner is None or not isinstance(payload, dict):
+            return
+        connection = self.service.connection
+        day = grading_daily_caps.utc_day()
+        key = grading_daily_caps.card_key(card_id, variant)
+        grading_daily_caps.store_card_result(connection, owner, key, kind, day, payload)
+        grading_daily_caps.charge_card_check(connection, owner, key, day)
 
     def _optional_market_owner(self) -> tuple[str | None, bool]:
         """(owner user id or None for a guest, ok). Public market reads: no
@@ -30810,16 +30883,28 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             if prefer is None:
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": "prefer must be psa or best"})
                 return
-            grading_owner = self._optional_grading_owner()
+            grading_identity = self._optional_grading_identity()
+            grading_owner = grading_identity.user_id if grading_identity is not None else None
             # Ekalight Pro: Compare graders / Best Value Grader are Pro while the paywall is on.
             pro_gated = pro_entitlements.gated(self.service.connection, grading_owner)
             prefer_locked = pro_gated and prefer == "best"
             if prefer_locked:
                 prefer = "psa"
+            cap_owner = self._grading_cap_owner(grading_identity)
+            cap_kind = f"plan:{prefer}"
             try:
-                payload = self.service.card_grading_plan(
-                    card_id, variant=variant, owner_user_id=grading_owner, prefer=prefer
-                )
+                cap_state, cap_payload = self._grading_card_cap_begin(cap_owner, card_id, variant, cap_kind)
+                if cap_state == "limit":
+                    self._write_json(HTTPStatus.TOO_MANY_REQUESTS, cap_payload or {})
+                    return
+                if cap_state == "stored" and cap_payload is not None:
+                    payload = cap_payload
+                    payload["owned"] = self.service._owner_holds_card(cap_owner, card_id)
+                else:
+                    payload = self.service.card_grading_plan(
+                        card_id, variant=variant, owner_user_id=grading_owner, prefer=prefer
+                    )
+                    self._grading_card_cap_finish(cap_owner, card_id, variant, cap_kind, payload)
                 if pro_gated and payload is not None:
                     payload = pro_entitlements.gate_card_plan(payload, prefer_locked=prefer_locked)
             except grading_analysis.NoGradingData:
@@ -30848,8 +30933,17 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": "grader must be 'PSA'"})
                 return
             variant = query.get("variant", [""])[0].strip() or None
+            cap_owner = self._grading_cap_owner(self._optional_grading_identity())
             try:
-                payload = self.service.card_grading_analysis(card_id, variant=variant)
+                cap_state, cap_payload = self._grading_card_cap_begin(cap_owner, card_id, variant, "analysis")
+                if cap_state == "limit":
+                    self._write_json(HTTPStatus.TOO_MANY_REQUESTS, cap_payload or {})
+                    return
+                if cap_state == "stored":
+                    payload = cap_payload
+                else:
+                    payload = self.service.card_grading_analysis(card_id, variant=variant)
+                    self._grading_card_cap_finish(cap_owner, card_id, variant, "analysis", payload)
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -31114,7 +31208,16 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     prefer_locked = pro_gated and prefer == "best"
                     if prefer_locked:
                         prefer = "psa"
-                    job = self.service.start_collection_grading_plan_job(job_owner, prefer)
+                    try:
+                        job = self.service.start_collection_grading_plan_job(job_owner, prefer)
+                    except grading_daily_caps.CollectionPlanDailyLimit as limit_error:
+                        # Past the daily cap: today's last plan with the notice, else a 429.
+                        job = grading_daily_caps.collection_limit_job(limit_error)
+                        if job is None:
+                            self._write_json(
+                                HTTPStatus.TOO_MANY_REQUESTS, grading_daily_caps.collection_limit_error(limit_error)
+                            )
+                            return
                 if pro_gated:
                     # Ekalight Pro: free users see the top N GRADE rows + a locked count.
                     job = pro_entitlements.gate_collection_job(
@@ -31160,7 +31263,16 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     prefer_locked = pro_gated and prefer == "best"
                     if prefer_locked:
                         prefer = "psa"
-                    payload = self.service.collection_grading_plan(plan_owner, prefer=prefer)
+                    try:
+                        payload = self.service.collection_grading_plan(plan_owner, prefer=prefer)
+                    except grading_daily_caps.CollectionPlanDailyLimit as limit_error:
+                        limited = grading_daily_caps.collection_limit_job(limit_error)
+                        if limited is None:
+                            self._write_json(
+                                HTTPStatus.TOO_MANY_REQUESTS, grading_daily_caps.collection_limit_error(limit_error)
+                            )
+                            return
+                        payload = {**limited["plan"], "dailyLimit": limited["dailyLimit"]}
                 if pro_gated:
                     payload = pro_entitlements.truncate_collection_plan(
                         payload, pro_entitlements.free_limits()["gradingPlanFreeRows"]

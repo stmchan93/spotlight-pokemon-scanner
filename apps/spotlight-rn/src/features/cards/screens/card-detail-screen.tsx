@@ -141,6 +141,19 @@ function displayNumber(value?: string | null): string | null {
 // Catalog release dates arrive as "YYYY/MM/DD" / "YYYY-MM-DD" (or a bare year).
 // Render like the Figma identity line ("Jun 10, 2000"); fall back to the year,
 // then the raw string. Built from local Y/M/D parts to avoid a UTC off-by-one.
+// Caption for a loaded card with no price anywhere (no trend rows, no market
+// price): says so plainly, and why when the set has not released yet.
+function noPriceDataCaption(releaseDate?: string | null, nowMs: number = Date.now()): string {
+  const ymd = (releaseDate ?? '').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymd) {
+    const release = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    if (!Number.isNaN(release.getTime()) && release.getTime() > nowMs) {
+      return `No price data yet. Releases ${formatReleaseDate(releaseDate)}.`;
+    }
+  }
+  return 'No price data yet.';
+}
+
 function formatReleaseDate(value?: string | null): string | null {
   const raw = (value ?? '').trim();
   if (!raw) {
@@ -1583,6 +1596,15 @@ export function CardDetailScreen({
   );
 
   const hasDisplayContent = detail != null || detailPreview != null;
+  const showNoPriceData = detail != null
+    && detail.cardId === activeCardId
+    && !isSealed
+    && isRawLane
+    && !priceTrendsLoading
+    && priceTrends != null
+    && priceTrends.rows.length === 0
+    && detail.marketPrice == null
+    && !detail.priceStatus;
 
   const displayName = detail?.name ?? detailPreview?.name ?? '';
   const displayImageUrl = detail?.largeImageUrl
@@ -2883,6 +2905,7 @@ export function CardDetailScreen({
         testID="detail-scroll"
       >
         <CardDetailHero
+          imageUnavailable={detail != null && detail.cardId === activeCardId && !heroImageUrl}
           imageUrl={heroImageUrl}
           isFavorite={isFavorite}
           name={displayName}
@@ -3021,6 +3044,16 @@ export function CardDetailScreen({
           >
             {PRICE_UNAVAILABLE_CAPTION}
           </Text>
+        ) : null}
+
+        {/* Loaded, raw lane, and nothing priced at all (e.g. a pre-release
+            TCGplayer listing): say so instead of leaving a blank page. */}
+        {showNoPriceData ? (
+          <View style={[styles.chartCard, styles.noPriceDataCard]} testID="detail-no-price-data">
+            <Text style={[theme.typography.body, { color: theme.colors.gray600 }]}>
+              {noPriceDataCaption(detail?.releaseDate)}
+            </Text>
+          </View>
         ) : null}
 
         {/* Sealed: no chart yet. Graded on a TCGplayer-only card has no data. */}
@@ -3447,6 +3480,10 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   // Inset white chart card, 8 off the page edges and 8 from its neighbors.
+  noPriceDataCard: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.lg,
+  },
   priceUnavailableCaption: {
     marginHorizontal: spacing.md,
     marginTop: spacing.xs,

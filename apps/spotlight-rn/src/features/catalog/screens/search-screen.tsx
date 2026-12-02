@@ -95,7 +95,7 @@ const RESULTS_TABS: { label: string; value: SearchResultsTab }[] = [
   { label: 'Events', value: 'events' },
 ];
 
-const PLACEHOLDER = 'Search cards, collectors, and events';
+const PLACEHOLDER = 'Search cards, people, shows';
 const LANDING_TILE_COUNT = 4;
 const SUGGESTION_LIMIT = 8;
 const MATCHING_SETS_PREVIEW = 3;

@@ -45,6 +45,8 @@ export function paywallHref(source: ProPaywallSource): Href {
 }
 
 export type ProEntitlementHook = ProEntitlementState & {
+  /** The server has answered at least once for this owner (paywallEnabled is real, not the default). */
+  answered: boolean;
   /**
    * Re-read the server entitlement. `recheck`: RevenueCat just said Pro, so the
    * server re-checks RevenueCat instead of waiting for the webhook.
@@ -81,21 +83,28 @@ export function useProEntitlement(): ProEntitlementHook {
     await loadProEntitlements(spotlightRepository, sessionOwnerKey, { force: true });
   }, [sessionOwnerKey, spotlightRepository]);
 
-  return { ...resolveProEntitlementState(entry, isGuest), refresh };
+  return { ...resolveProEntitlementState(entry, isGuest), answered: entry.loadedAt != null, refresh };
 }
 
 /**
  * The paywall moments' one entry point. `requirePro(gate)` returns true (and
  * opens the paywall, logging `pro_gate_hit`) when the gate is active; false
  * means go ahead. Inert while the server flag is off.
+ *
+ * The one rule: no Pro UI and no way to the paywall unless `paywallEnabled`
+ * (owner, 2026-12-01: payments on hold). Callers gate what they render on it;
+ * `openPaywall` / `openGate` are no-ops while it is off.
  */
 export function useProGate() {
   const entitlement = useProEntitlement();
   const router = useRouter();
-  const openPaywall = useCallback((source: ProPaywallSource) => {
-    router.push(paywallHref(source));
-  }, [router]);
   const { gateActive, isPro, limits, paywallEnabled } = entitlement;
+  const openPaywall = useCallback((source: ProPaywallSource) => {
+    if (!paywallEnabled) {
+      return;
+    }
+    router.push(paywallHref(source));
+  }, [paywallEnabled, router]);
   // Only once the server has answered (limits arrive with it): before that the flag reads off.
   const serverAnswered = limits != null;
   const auth = useAuth();
@@ -122,8 +131,11 @@ export function useProGate() {
   }, [gateActive, noteWouldHit, openPaywall]);
   /** Open the paywall for a gate the SERVER already applied (locked rows, limit hit). */
   const openGate = useCallback((gate: ProPaywallSource) => {
+    if (!paywallEnabled) {
+      return;
+    }
     capturePostHogEvent(AnalyticsEvent.proGateHit, { gate });
     openPaywall(gate);
-  }, [openPaywall]);
+  }, [openPaywall, paywallEnabled]);
   return { ...entitlement, noteWouldHit, requirePro, openGate, openPaywall };
 }

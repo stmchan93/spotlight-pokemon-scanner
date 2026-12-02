@@ -60,6 +60,11 @@ type PillButtonProps = {
    * side; 'sm' pads 12, the filter sheet's option chips (Figma 6808:13342).
    */
   size?: 'md' | 'sm';
+  /**
+   * 'filter' chips only: the inactive stroke. 'subtle' (default) is gray-200;
+   * 'strong' is gray-900, a black outline on white (the Watchlist chip row).
+   */
+  outline?: 'subtle' | 'strong';
 };
 
 export function PillButton({
@@ -69,6 +74,7 @@ export function PillButton({
   leading,
   minWidth,
   onPress,
+  outline = 'subtle',
   selected = false,
   size = 'md',
   style,
@@ -117,7 +123,7 @@ export function PillButton({
         : (selected ? theme.colors.brand : theme.colors.field);
 
   const borderColor = tone === 'filter'
-    ? (selected ? theme.colors.gray900 : theme.colors.gray200)
+    ? (selected || outline === 'strong' ? theme.colors.gray900 : theme.colors.gray200)
     : tone === 'filled'
       ? (selected ? theme.colors.gray900 : theme.colors.gray100)
     : tone === 'secondary'

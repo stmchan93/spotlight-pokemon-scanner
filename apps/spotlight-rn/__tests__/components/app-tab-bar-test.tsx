@@ -235,6 +235,27 @@ describe('AppTabBar', () => {
     expect(valueAtPosition(4.3, pillWidths)).toBe(79);
   });
 
+  it('on a tap slide, puts the pill on its own path and never darkens over Scan', () => {
+    const { pillLefts } = getTabBarGeometry(393);
+    // The strip is crossing Scan, but the bar is halfway through HOME -> SOCIAL.
+    const tapSlide = { progress: { value: 0.5 }, route: { value: { from: 0, to: 4 } } } as never;
+    render(
+      <AppTabBar bottomInset={34} focusedPage={4} onSelectPage={jest.fn()} position={{ value: 2 } as never} tapSlide={tapSlide} />,
+    );
+    const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);
+    expect(pill.transform).toEqual([{ translateX: valueAtPosition(2, pillLefts) }]);
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-dark').props.style).opacity).toBe(0);
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style)).toMatchObject({ height: 104 });
+    screen.unmount();
+
+    // Tapping INTO Scan fades the dark bar in with the pill.
+    const intoScan = { progress: { value: 0.5 }, route: { value: { from: 0, to: 2 } } } as never;
+    render(
+      <AppTabBar bottomInset={34} focusedPage={2} onSelectPage={jest.fn()} position={{ value: 2 } as never} tapSlide={intoScan} />,
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-dark').props.style).opacity).toBe(0.5);
+  });
+
   it('fills the light selection pill with #EDEDED', () => {
     expect(colors.tabBarSelection).toBe('#EDEDED');
   });

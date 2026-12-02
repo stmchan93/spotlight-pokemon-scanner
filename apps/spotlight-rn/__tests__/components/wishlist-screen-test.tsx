@@ -9,6 +9,8 @@ import {
   WISHLIST_HEADER_BAR_HEIGHT,
   WISHLIST_TITLE_HIDE_DISTANCE,
 } from '@/features/wishlist/components/wishlist-header';
+import { colors } from '@spotlight/design-system';
+
 import { WishlistScreen } from '@/features/wishlist/screens/wishlist-screen';
 import type { WatchlistStore } from '@/features/wishlist/watchlist-store';
 import { useAppServices } from '@/providers/app-providers';
@@ -363,6 +365,26 @@ describe('WishlistScreen', () => {
         .map((node) => node.props.testID);
       expect(ids).toEqual(['wishlist-row-dear', 'wishlist-row-mid', 'wishlist-row-cheap']);
     });
+  });
+
+  it('draws the filter chips white with a black outline; the selected chip is solid black', async () => {
+    const repository = createTestSpotlightRepository({
+      getCardFavorites: async () => [buildFavoriteEntry({ cardId: 'one', name: 'Pikachu' })],
+    });
+
+    renderWishlistScreen(repository);
+    await screen.findByTestId('wishlist-row-one');
+
+    const styleOf = (testID: string) => {
+      const style = screen.getByTestId(testID).props.style;
+      return StyleSheet.flatten(typeof style === 'function' ? style({ pressed: false }) : style);
+    };
+    const unselected = styleOf('wishlist-filter-az');
+    expect(unselected.backgroundColor).toBe(colors.gray0);
+    expect(unselected.borderColor).toBe(colors.gray900);
+    expect(unselected.borderWidth).toBe(1);
+    const selected = styleOf('wishlist-filter-all');
+    expect(selected.backgroundColor).toBe(colors.gray900);
   });
 
   it('sorts A-Z case-insensitively, matching the Collection collation', async () => {

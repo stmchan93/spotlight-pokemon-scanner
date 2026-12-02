@@ -348,6 +348,8 @@ export function parseCollectionGradingPlanJobPayload(value: unknown): Collection
   const total = Math.max(0, Math.round(numOrNull(raw.total) ?? 0));
   const checked = Math.min(total, Math.max(0, Math.round(numOrNull(raw.checked) ?? 0)));
   const position = status === 'queued' ? numOrNull(raw.queuePosition) : null;
+  const dailyLimit = raw.dailyLimit != null && typeof raw.dailyLimit === 'object' ? asRecord(raw.dailyLimit) : null;
+  const dailyLimitMessage = dailyLimit ? str(dailyLimit.message) : null;
   return {
     jobId,
     status,
@@ -357,5 +359,8 @@ export function parseCollectionGradingPlanJobPayload(value: unknown): Collection
     error: str(raw.error),
     queuePosition: position != null && position >= 1 ? Math.round(position) : null,
     ...(raw.preferLocked === true ? { preferLocked: true } : {}),
+    ...(dailyLimit
+      ? { dailyLimit: { message: dailyLimitMessage, resetsAt: str(dailyLimit.resetsAt) } }
+      : {}),
   };
 }

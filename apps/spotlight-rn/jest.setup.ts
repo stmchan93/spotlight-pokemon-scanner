@@ -21,6 +21,13 @@ jest.mock('react-native-worklets', () => require('react-native-worklets/lib/modu
 // Reanimated ships an official jest mock that no-ops the worklet runtime so
 // components render synchronously in tests.
 jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
+// The mock lacks `useFrameCallback` ("ADD ME IF NEEDED"); add an inert one to
+// the mock MODULE, since expo-router's testing-library re-mocks reanimated
+// with that same module object.
+{
+  const reanimatedMock = require('react-native-reanimated/mock');
+  reanimatedMock.useFrameCallback ??= () => ({ callbackId: -1, isActive: false, setActive: () => undefined });
+}
 
 // FlashList v2 refuses to load off the New Architecture, which jest isn't.
 // Its own setup file stubs the synchronous native measurements (400x900

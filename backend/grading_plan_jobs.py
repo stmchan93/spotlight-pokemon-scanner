@@ -62,6 +62,8 @@ class _Job:
     started_at: float = 0.0
     finished_at: float | None = None
     context: dict[str, Any] | None = None
+    # Gives the owner's daily collection-plan run back when this job fails.
+    refund: Callable[[], None] | None = None
 
     def view(self, queue_position: int | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -135,9 +137,14 @@ class GradingPlanJobs:
             self._prune()
             if len(self._jobs) >= self._max_jobs:
                 raise JobsBusy("too many grading plan jobs")
+            # A NEW computation: the daily cap counts it here (or raises
+            # grading_daily_caps.CollectionPlanDailyLimit). Rejoins and cached plans never get here.
+            admit = getattr(self._service, "admit_collection_grading_run", None) if cached is None else None
+            refund = admit(owner_user_id, prefer) if callable(admit) else None
             job = _Job(
                 id=secrets.token_urlsafe(18), owner=owner_user_id, key=key,
                 status=QUEUED, total=total, started_at=self._clock(),
+                refund=refund if callable(refund) else None,
             )
             if cached is not None:
                 job.status, job.checked, job.plan, job.finished_at = DONE, total, cached, self._clock()
@@ -201,6 +208,12 @@ class GradingPlanJobs:
     def _fail(self, job: _Job) -> None:
         job.status, job.error, job.context = FAILED, FAILED_MESSAGE, None
         job.finished_at = self._clock()
+        refund, job.refund = job.refund, None
+        if refund is not None:
+            try:
+                refund()
+            except Exception:  # noqa: BLE001 - a refund must never wedge the queue
+                traceback.print_exc()
 
     def _job_for_key(self, key: tuple[Any, ...]) -> _Job | None:
         job_id = self._by_key.get(key)

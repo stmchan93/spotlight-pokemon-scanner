@@ -1171,6 +1171,7 @@ Current label role:
 - `leading?: ReactNode` — optional icon before the label (e.g. the Insights Likes heart / Price arrows); caller owns the icon color so it can follow `selected`
 - `trailing?: ReactNode` — optional icon after the label (the Collection PRICE / DATE sort-direction arrows, Figma 6502:7752); same color contract as `leading`
 - `size` (`filter` / `filled` / `secondary` only): `md` (default, 16 a side) or `sm` (12 a side — the Search filter sheet's option chips, Figma 6808:13342)
+- `outline` (`filter` only): `subtle` (default, `gray200` inactive stroke) or `strong` (`gray900` 1pt inactive stroke — white chip with a black outline; the Watchlist chip row)
 
 ### CountBadge
 
@@ -1200,7 +1201,7 @@ Use for mutually exclusive short option groups.
 
 Current label role:
 
-- `typography.bodyMedium` (`sm` / `md` / `lg`); `typography.captionMedium` for `size="scanner"`
+- `typography.bodyMedium` (`sm` / `md` / `lg`); `typography.captionMedium` for `size="scanner"`; `tone="muted"` is 13pt — `typography.labelStrong` (SemiBold) selected, `typography.caption` (Regular) unselected (Figma 6876:4274)
 - tones: `default` (brand pill), `inverted` (gray100 track, white selected segment, radius 12/10), `muted` (the same at radius 8/6 — Search filter CONDITION, Figma 6797:11920)
 - sizes: `sm` (4 track padding, 8/6 segment padding) / `md` / `lg` / `scanner`
 

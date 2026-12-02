@@ -26,6 +26,7 @@ import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { assistantHref } from '@/features/assistant/assistant-route';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
+import { gradingCheckLimitMessage } from '@/features/grading/grading-format';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
 import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
@@ -105,6 +106,8 @@ function shortDate(iso: string | null): string | null {
 type SheetState =
   | { kind: 'loading' }
   | { kind: 'error' }
+  /** Today's grading checks + questions are used up (daily cap, not the paywall). */
+  | { kind: 'limit'; message: string }
   | { kind: 'empty' }
   | { kind: 'result'; analysis: CardGradingAnalysis }
   | { kind: 'plan'; plan: CardGradingPlan };
@@ -252,8 +255,14 @@ export function GradingAnalysisSheet({
         planCache.set(key, plan);
         return plan;
       })
-      // A failing plan route degrades to the analysis (not cached: retried next open).
-      .catch(() => null)
+      // A failing plan route degrades to the analysis (not cached: retried next open);
+      // the daily cap does not (the analysis would hit it too).
+      .catch((error: unknown) => {
+        if (gradingCheckLimitMessage(error)) {
+          throw error;
+        }
+        return null;
+      })
       .then(async (plan) => {
         if (plan) {
           if (request === requestRef.current) {
@@ -267,9 +276,10 @@ export function GradingAnalysisSheet({
           setState(analysis ? { kind: 'result', analysis } : { kind: 'empty' });
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (request === requestRef.current) {
-          setState({ kind: 'error' });
+          const limit = gradingCheckLimitMessage(error);
+          setState(limit ? { kind: 'limit', message: limit } : { kind: 'error' });
         }
       });
   }, [cardId, spotlightRepository, variant]);
@@ -295,7 +305,7 @@ export function GradingAnalysisSheet({
   const plan = state.kind === 'plan' ? state.plan : null;
   const planActions = useGradingCardActions(plan, { cardName, setName, cardNumber, game }, onClose);
   // Ekalight Pro: Compare graders. The paywall can't open over this Modal, so close first.
-  const { isPro, noteWouldHit, openGate } = useProGate();
+  const { isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
   const unlockCompare = useCallback(() => {
     onClose();
     openGate('compare_graders');
@@ -357,13 +367,19 @@ export function GradingAnalysisSheet({
       case 'plan':
         return (
           <GradingPlanCardView
-            compareLocked={state.plan.gradersLocked === true && !isPro}
+            compareLocked={state.plan.gradersLocked === true && !isPro && paywallEnabled}
             onAskWhy={planActions.askWhy}
             onCompareOpened={() => noteWouldHit('compare_graders')}
             onUnlockCompare={unlockCompare}
             plan={state.plan}
             testID={`${testID}-plan`}
           />
+        );
+      case 'limit':
+        return (
+          <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-limit`}>
+            {state.message}
+          </Text>
         );
       case 'empty':
         return (

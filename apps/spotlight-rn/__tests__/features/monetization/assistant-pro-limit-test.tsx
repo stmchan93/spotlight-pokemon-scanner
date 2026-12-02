@@ -84,6 +84,16 @@ describe('Ask Ekalight daily limit (Ekalight Pro)', () => {
     expect(screen.queryByText(/free questions/)).toBeNull();
   });
 
+  it('flag off: no Pro offer even when the server marked the limit paywall:true', async () => {
+    renderAssistant({ paywall: true, flag: false });
+    await ask();
+    const limit = await screen.findByTestId('assistant-limit');
+    expect(screen.queryByTestId('assistant-limit-pro')).toBeNull();
+    expect(limit).not.toHaveTextContent(/Pro/);
+    expect(limit).not.toHaveTextContent(/free questions/);
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
   it("a Pro user's fair-use ceiling (no paywall flag) is a plain limit", async () => {
     renderAssistant({ paywall: false, flag: true, pro: true });
     await ask();

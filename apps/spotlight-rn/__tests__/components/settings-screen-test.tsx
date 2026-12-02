@@ -250,9 +250,16 @@ describe('SettingsScreen', () => {
       expect(mockCapturePostHogEvent).toHaveBeenCalledWith('settings_item_tapped', { item: 'ekalight_pro' });
     });
 
-    it('reads Active for a Pro user (a grant shows even with the flag off)', async () => {
-      await renderSettings(flag(false, true));
+    it('reads Active for a Pro user while the flag is on', async () => {
+      await renderSettings(flag(true, true));
       expect(await screen.findByText('EKALIGHT PRO · ACTIVE')).toBeTruthy();
+    });
+
+    it('is hidden even for a Pro user while the flag is off (payments on hold)', async () => {
+      await renderSettings(flag(false, true));
+      await act(async () => {});
+      expect(screen.queryByTestId('settings-row-ekalight-pro')).toBeNull();
+      expect(screen.queryByText(/ekalight pro/i)).toBeNull();
     });
   });
 });

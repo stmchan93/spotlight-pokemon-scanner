@@ -5,6 +5,7 @@ import { Image, Platform, Pressable, StyleSheet, View, useWindowDimensions, type
 import Reanimated, {
   interpolateColor,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -231,18 +232,18 @@ function ViewfinderGlyph({ color }: { color: string }) {
 
 /** Two copies of a glyph that cannot take an animated colour, cross-faded light -> dark. */
 function CrossfadeGlyph({
-  position,
+  scan,
   render,
   lightColor,
   darkColor,
 }: {
   darkColor: string;
   lightColor: string;
-  position: SharedValue<number>;
   render: (color: string) => ReactNode;
+  scan: SharedValue<number>;
 }) {
-  const darkStyle = useAnimatedStyle(() => ({ opacity: scanProximity(position.value) }));
-  const lightStyle = useAnimatedStyle(() => ({ opacity: 1 - scanProximity(position.value) }));
+  const darkStyle = useAnimatedStyle(() => ({ opacity: scan.value }));
+  const lightStyle = useAnimatedStyle(() => ({ opacity: 1 - scan.value }));
   return (
     <View style={styles.smallGlyphBox}>
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, lightStyle]}>{render(lightColor)}</Reanimated.View>
@@ -255,13 +256,15 @@ function TintedIcon({
   icons,
   page,
   position,
+  scan,
 }: {
   icons: TabIcons;
   page: number;
   position: SharedValue<number>;
+  scan: SharedValue<number>;
 }) {
   const tint = useAnimatedStyle(() => ({
-    tintColor: blendColor(pageSelectedness(position.value, page), scanProximity(position.value)),
+    tintColor: blendColor(pageSelectedness(position.value, page), scan.value),
   }));
   // The filled variant (Figma 4299:95029) fades in as the page arrives.
   const filled = useAnimatedStyle(() => ({ opacity: pageSelectedness(position.value, page) }));
@@ -282,7 +285,7 @@ function TintedIcon({
  * the circular raster only existed because a NATIVE tab item could not), then
  * the raster, then the outline glyph.
  */
-function SocialAvatar({ focused, position }: { focused: boolean; position: SharedValue<number> }) {
+function SocialAvatar({ focused, scan }: { focused: boolean; scan: SharedValue<number> }) {
   const { currentUser } = useAuth();
   const avatarURL = currentUser?.avatarURL ?? null;
   const raster = useCircularTabAvatar();
@@ -295,7 +298,7 @@ function SocialAvatar({ focused, position }: { focused: boolean; position: Share
       <CrossfadeGlyph
         darkColor={DARK_UNSELECTED}
         lightColor={focused ? LIGHT_SELECTED : LIGHT_UNSELECTED}
-        position={position}
+        scan={scan}
         render={(color) => (
           <ProfileCircle
             color={color}
@@ -324,15 +327,17 @@ function TabLabel({
   label,
   page,
   position,
+  scan,
   tab,
 }: {
   label: string;
   page: number;
   position: SharedValue<number>;
+  scan: SharedValue<number>;
   tab: PagerTab;
 }) {
   const color = useAnimatedStyle(() => ({
-    color: blendColor(pageSelectedness(position.value, page), scanProximity(position.value)),
+    color: blendColor(pageSelectedness(position.value, page), scan.value),
   }));
   return (
     <Reanimated.Text
@@ -358,22 +363,22 @@ const GLASS_LIFT_SHADOW_OPACITY = shadows.tabBarCapsule.shadowOpacity;
 function LightMaterial({
   bottomPadding,
   glassEpoch,
-  position,
   rowWidth,
+  scan,
 }: {
   bottomPadding: number;
   glassEpoch: number;
-  position: SharedValue<number>;
   rowWidth: number;
+  scan: SharedValue<number>;
 }) {
   // Android's solid View is not an effect view, so it may fade.
-  const fade = useAnimatedStyle(() => ({ opacity: 1 - scanProximity(position.value) }));
+  const fade = useAnimatedStyle(() => ({ opacity: 1 - scan.value }));
   // Fades the lift's shadow only. Never put opacity < 1 on the glass or its
   // parents: UIKit's effect view stops rendering after it has sat at alpha 0
   // (Scan) across a full-screen presentation, leaving a see-through bar. The
   // opaque dark slab drawn above covers the glass on Scan instead.
   const lift = useAnimatedStyle(() => ({
-    shadowOpacity: GLASS_LIFT_SHADOW_OPACITY * (1 - scanProximity(position.value)),
+    shadowOpacity: GLASS_LIFT_SHADOW_OPACITY * (1 - scan.value),
   }));
   if (Platform.OS === 'ios' && isLiquidGlassAvailable()) {
     return (
@@ -440,9 +445,58 @@ export type AppTabBarProps = {
   onSelectPage: (page: number) => void;
   /** Strip position in pages (0 = Home), shared with the pager. */
   position: SharedValue<number>;
+  /**
+   * A bar-tap slide, driven by the pager independently of the strip. While
+   * `route` is set the bar ignores `position` and shows `from -> to` at
+   * `progress` (0..1). Omitted, the bar always follows `position`.
+   */
+  tapSlide?: TabBarTapSlide;
 };
 
-export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPage, position }: AppTabBarProps) {
+export type TabBarTapRoute = { from: number; to: number };
+
+export type TabBarTapSlide = {
+  progress: SharedValue<number>;
+  route: SharedValue<TabBarTapRoute | null>;
+};
+
+/**
+ * The bar's own position and Scan darkness. A swipe: both follow the strip, so
+ * the pill tracks the finger. A tap: the pill slides from the old tab to the new
+ * one on its own clock (the strip crossing several pages, the camera included,
+ * dropped frames and made it look like a jump), and the darkness fades between
+ * the two ENDS, so passing over Scan never flashes the bar dark.
+ */
+function useBarMotion(position: SharedValue<number>, tapSlide: TabBarTapSlide | undefined) {
+  const route = tapSlide?.route;
+  const progress = tapSlide?.progress;
+  const barPosition = useDerivedValue(() => {
+    const tap = route?.value;
+    if (!tap || !progress) {
+      return position.value;
+    }
+    return tap.from + (tap.to - tap.from) * progress.value;
+  });
+  const scan = useDerivedValue(() => {
+    const tap = route?.value;
+    if (!tap || !progress) {
+      return scanProximity(position.value);
+    }
+    const from = scanProximity(tap.from);
+    return from + (scanProximity(tap.to) - from) * progress.value;
+  });
+  return { barPosition, scan };
+}
+
+export function AppTabBar({
+  bottomInset,
+  focusedPage,
+  glassEpoch = 0,
+  onSelectPage,
+  position: stripPosition,
+  tapSlide,
+}: AppTabBarProps) {
+  const { barPosition: position, scan } = useBarMotion(stripPosition, tapSlide);
   const { width: windowWidth } = useWindowDimensions();
   const geometry = getTabBarGeometry(windowWidth);
   const { cellWidths, overlap, pillLefts, pillWidths, rowWidth } = geometry;
@@ -450,14 +504,15 @@ export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPa
   const lightHeight = getAppTabBarHeight(bottomInset, 'light');
   const scanHeight = getAppTabBarHeight(bottomInset, 'scan');
 
-  const dark = useAnimatedStyle(() => ({ opacity: scanProximity(position.value) }));
+  const dark = useAnimatedStyle(() => ({ opacity: scan.value }));
   // Only the top edge moves: 16 above the row on light pages, 8 on Scan.
   const height = useAnimatedStyle(() => ({
-    height: lightHeight + (scanHeight - lightHeight) * scanProximity(position.value),
+    height: lightHeight + (scanHeight - lightHeight) * scan.value,
   }));
   const pill = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(scanProximity(position.value), [0, 1], [LIGHT_PILL, DARK_PILL]),
-    // The pill slides with the strip and takes each cell's own width on the way.
+    backgroundColor: interpolateColor(scan.value, [0, 1], [LIGHT_PILL, DARK_PILL]),
+    // The pill slides with the strip (or a tap's own slide) and takes each
+    // cell's own width on the way.
     transform: [{ translateX: valueAtPosition(position.value, pillLefts) }],
     width: valueAtPosition(position.value, pillWidths),
   }));
@@ -468,7 +523,7 @@ export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPa
       style={[styles.bar, { paddingBottom: bottomPadding }, height]}
       testID="app-tab-bar"
     >
-      <LightMaterial bottomPadding={bottomPadding} glassEpoch={glassEpoch} position={position} rowWidth={rowWidth} />
+      <LightMaterial bottomPadding={bottomPadding} glassEpoch={glassEpoch} rowWidth={rowWidth} scan={scan} />
       <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.darkSlab, dark]} testID="app-tab-bar-dark" />
       <View style={[styles.row, { width: rowWidth, paddingHorizontal: ROW_PADDING_X * (rowWidth / TAB_BAR_ROW_WIDTH) }]} testID="app-tab-bar-row">
         <Reanimated.View pointerEvents="none" style={[styles.selection, pill]} testID="app-tab-bar-selection" />
@@ -478,18 +533,18 @@ export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPa
           const icons = TAB_ICONS[tab];
           let icon: ReactNode;
           if (icons) {
-            icon = <TintedIcon icons={icons} page={page} position={position} />;
+            icon = <TintedIcon icons={icons} page={page} position={position} scan={scan} />;
           } else if (page === SCAN_PAGE_INDEX) {
             icon = (
               <CrossfadeGlyph
                 darkColor={DARK_SELECTED}
                 lightColor={LIGHT_UNSELECTED}
-                position={position}
                 render={(color) => <ViewfinderGlyph color={color} />}
+                scan={scan}
               />
             );
           } else {
-            icon = <SocialAvatar focused={isSelected} position={position} />;
+            icon = <SocialAvatar focused={isSelected} scan={scan} />;
           }
           return (
             <Pressable
@@ -505,7 +560,7 @@ export function AppTabBar({ bottomInset, focusedPage, glassEpoch = 0, onSelectPa
               testID={`app-tab-${tab}`}
             >
               <View style={styles.iconSlot}>{icon}</View>
-              <TabLabel label={label} page={page} position={position} tab={tab} />
+              <TabLabel label={label} page={page} position={position} scan={scan} tab={tab} />
             </Pressable>
           );
         })}

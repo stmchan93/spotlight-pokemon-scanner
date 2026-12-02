@@ -153,6 +153,11 @@ type ComposerPhoto =
 /** What the next content-size change should do with the scroll position. */
 type ScrollIntent = 'none' | 'end' | 'jump' | 'reply';
 
+/** The daily cap's message (no paywall): "You've used today's 10 questions. Try again at 4:00 PM." */
+export function assistantLimitCopy(limit: number, resetsAt: string | null): string {
+  return `You've used today's ${limit} ${limit === 1 ? 'question' : 'questions'}. Try again ${resetTimeLabel(resetsAt)}.`;
+}
+
 function resetTimeLabel(resetsAt: string | null): string {
   const date = resetsAt ? new Date(resetsAt) : null;
   if (!date || Number.isNaN(date.getTime())) {
@@ -265,11 +270,23 @@ export function AssistantScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, [source]);
 
-  const isGuestLimited = chat.isLimitReached && (chat.usage?.isGuest ?? isGuest);
+  // Chat is sign-in only (owner, 2026-12-01: guests get 0 questions a day). A guest sees
+  // the sign-in card on open, before any guest identity is minted; a server that still
+  // gives guests questions (usage.limit > 0) keeps the composer.
+  const guestBlocked = isGuest && (chat.usage == null || chat.usage.limit === 0);
+  const limitReached = chat.isLimitReached || guestBlocked;
+  const isGuestLimited = (chat.isLimitReached && (chat.usage?.isGuest ?? isGuest)) || guestBlocked;
   // Ekalight Pro: a signed-in user's limit is the free tier's (server says so,
   // or the paywall flag is on and they aren't Pro) → the paywall is the way on.
-  const { gateActive: proGateActive, limits: proLimits, noteWouldHit, openGate: openProGate } = useProGate();
-  const proLimited = chat.isLimitReached && !isGuestLimited && (chat.limitPaywall || proGateActive);
+  // Never while the server's paywall flag is off: no Pro UI at all then.
+  const {
+    gateActive: proGateActive,
+    limits: proLimits,
+    noteWouldHit,
+    openGate: openProGate,
+    paywallEnabled,
+  } = useProGate();
+  const proLimited = chat.isLimitReached && !isGuestLimited && paywallEnabled && (chat.limitPaywall || proGateActive);
   // Paywall off: the first question past the free daily count, once per screen.
   const wouldHitReportedRef = useRef(false);
   const freeChatPerDay = proLimits?.chatPerDay ?? null;
@@ -443,7 +460,7 @@ export function AssistantScreen({
 
   const handleSend = useCallback(async (text: string) => {
     const question = text.trim();
-    if (!question || chat.pending?.status === 'sending' || chat.isLimitReached || photo?.status === 'identifying') {
+    if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
       return;
     }
     const sentPhoto = photo?.status === 'ready' ? photo : null;
@@ -474,12 +491,12 @@ export function AssistantScreen({
         setPhoto(sentPhoto);
       }
     }
-  }, [activePage, chat, handleRemovePhoto, photo, source]);
+  }, [activePage, chat, handleRemovePhoto, limitReached, photo, source]);
 
   // A tapped candidate printing: ask for the add/update of exactly that card, or (intent "pick")
   // name it so the pending question carries on for it.
   const handlePickCard = useCallback(async (card: AssistantCardRef, message: AssistantMessage) => {
-    if (!message.choice || chat.pending?.status === 'sending' || chat.isLimitReached) {
+    if (!message.choice || chat.pending?.status === 'sending' || limitReached) {
       return;
     }
     void Haptics.selectionAsync().catch(() => undefined);
@@ -487,7 +504,7 @@ export function AssistantScreen({
     await chat.send(assistantPrintingChoiceMessage(message.choice, card).slice(0, MAX_QUESTION_LENGTH), {
       cardIds: [card.cardId],
     });
-  }, [chat, source]);
+  }, [chat, limitReached, source]);
 
   const handleCopy = useCallback((text: string) => {
     void Clipboard.setStringAsync(text)
@@ -574,12 +591,12 @@ export function AssistantScreen({
       return;
     }
     promptSentRef.current = true;
-    if (chat.isLimitReached) {
+    if (limitReached) {
       setDraft(question);
       return;
     }
     void handleSend(question);
-  }, [chat.isLimitReached, chat.isLoadingThread, handleSend, initialPrompt]);
+  }, [limitReached, chat.isLoadingThread, handleSend, initialPrompt]);
 
   const openHistory = useCallback(() => {
     setView('history');
@@ -726,7 +743,7 @@ export function AssistantScreen({
   // Follow-ups belong to the conversation's newest reply only, and only while
   // the user can still ask.
   const latestMessage = chat.messages[chat.messages.length - 1];
-  const followUps = !chat.pending && !chat.isLimitReached && latestMessage?.role === 'assistant'
+  const followUps = !chat.pending && !limitReached && latestMessage?.role === 'assistant'
     ? latestMessage.suggestions ?? []
     : [];
 
@@ -874,7 +891,7 @@ export function AssistantScreen({
           </Text>
         ) : null}
       </View>
-      {chat.isLimitReached || isComposing ? null : (
+      {limitReached || isComposing ? null : (
         <AssistantPromptChips
           layout="stack"
           onSelect={(prompt) => void handleSend(prompt)}
@@ -890,10 +907,12 @@ export function AssistantScreen({
     <StateCard
       actionLabel="Sign in"
       actionTestID="assistant-sign-in"
-      message="You've used today's free question. Sign in to keep asking."
+      message={guestBlocked
+        ? 'Sign in to ask Ekalight about your cards.'
+        : "You've used today's free question. Sign in to keep asking."}
       onActionPress={openLogin}
       testID="assistant-limit-guest"
-      title="Sign in to keep asking"
+      title={guestBlocked ? 'Sign in to ask Ekalight' : 'Sign in to keep asking'}
       variant="muted"
     />
   ) : (
@@ -905,7 +924,9 @@ export function AssistantScreen({
           onActionPress: () => openProGate('chat_limit'),
         }
         : {})}
-      message={`You've used today's ${chat.usage?.limit ?? 0} ${proLimited ? 'free ' : ''}${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}${proLimited ? ', or ask without limits with Pro' : ''}.`}
+      message={proLimited
+        ? `You've used today's ${chat.usage?.limit ?? 0} free ${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}, or ask without limits with Pro.`
+        : assistantLimitCopy(chat.usage?.limit ?? 0, chat.usage?.resetsAt ?? null)}
       testID="assistant-limit"
       title="That's all for today"
       variant="muted"
@@ -1052,7 +1073,7 @@ export function AssistantScreen({
               { paddingBottom: keyboardVisible ? spacing.xxs : Math.max(insets.bottom, spacing.xxs) },
             ]}
           >
-            {chat.isLimitReached ? (
+            {limitReached ? (
               limitBlock
             ) : (
               <>

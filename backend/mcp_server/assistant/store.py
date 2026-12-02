@@ -13,6 +13,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import grading_daily_caps
 import user_ai_settings
 
 from mcp_server.assistant.shared_answers import SCHEMA_SQL as SHARED_ANSWERS_SCHEMA_SQL
@@ -102,6 +103,8 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
     user_ai_settings.ensure_schema(connection)
     connection.executescript(FEEDBACK_SCHEMA_SQL)
     connection.executescript(SHARED_ANSWERS_SCHEMA_SQL)
+    # Card grading checks the chat marks as done for the day (grading_daily_caps.py).
+    grading_daily_caps.ensure_schema(connection)
     for table, column, sql_type in COLUMN_PATCHES:
         columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in columns:

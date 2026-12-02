@@ -150,6 +150,25 @@ describe('tab pager <-> expo-router', () => {
     withTiming.mockRestore();
   });
 
+  it('slides the strip on a tap, but jumps it rather than sweep the camera page past', async () => {
+    const app = renderAppRouter('/', STUBS);
+    await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
+    const withTiming = jest.spyOn(Reanimated, 'withTiming');
+
+    // Adjacent: slides.
+    fireEvent.press(screen.getByTestId('app-tab-search'));
+    await waitFor(() => expect(app.getPathname()).toBe('/search'));
+    expect(withTiming).toHaveBeenCalledWith(1, expect.anything(), expect.any(Function));
+    withTiming.mockClear();
+
+    // Search -> Social would cross Scan: the strip jumps, live at once.
+    fireEvent.press(screen.getByTestId('app-tab-social'));
+    await waitFor(() => expect(app.getPathname()).toBe('/social'));
+    expect(withTiming).not.toHaveBeenCalled();
+    expect(stubText('social')).toBe('focused:portfolio');
+    withTiming.mockRestore();
+  });
+
   it('turns the bar dark on Scan by blending, not by swapping bars', async () => {
     renderAppRouter('/scan', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-scan')).toBeTruthy());

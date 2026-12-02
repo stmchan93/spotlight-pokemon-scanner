@@ -6,13 +6,19 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { useSpotlightTheme } from '@spotlight/design-system';
+import { Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
 import { WatchToggle } from '@/components/heart-toggle';
 
 type CardDetailHeroProps = {
   imageUrl: string | null;
+  /**
+   * The loaded card has no art upstream (e.g. a pre-release TCGplayer
+   * listing): draw a "No image yet" card outline instead of an empty band.
+   * Leave false while loading so the outline never flashes.
+   */
+  imageUnavailable?: boolean;
   name: string;
   isFavorite: boolean;
   /** Omit to hide the watch toggle. */
@@ -39,6 +45,7 @@ const MAX_ZOOM = 4;
 
 export function CardDetailHero({
   imageUrl,
+  imageUnavailable = false,
   name,
   isFavorite,
   onToggleFavorite,
@@ -108,14 +115,33 @@ export function CardDetailHero({
           ]}
           testID={testID ? `${testID}-frame` : undefined}
         >
-          <CachedImage
-            accessibilityLabel={name}
-            cachePolicy={imageCachePolicy.hero}
-            contentFit="contain"
-            style={[styles.image, isProduct ? null : { borderRadius: theme.layout.heroArtRadius }]}
-            testID={testID ? `${testID}-image` : undefined}
-            uri={imageUrl}
-          />
+          {imageUrl || !imageUnavailable ? (
+            <CachedImage
+              accessibilityLabel={name}
+              cachePolicy={imageCachePolicy.hero}
+              contentFit="contain"
+              style={[styles.image, isProduct ? null : { borderRadius: theme.layout.heroArtRadius }]}
+              testID={testID ? `${testID}-image` : undefined}
+              uri={imageUrl}
+            />
+          ) : (
+            <View
+              accessibilityLabel={`${name}, no image yet`}
+              style={[
+                styles.image,
+                styles.placeholder,
+                {
+                  backgroundColor: theme.colors.gray100,
+                  borderColor: theme.colors.gray300,
+                  borderCurve: 'continuous',
+                  borderRadius: theme.layout.heroArtRadius,
+                },
+              ]}
+              testID={testID ? `${testID}-placeholder` : undefined}
+            >
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>No image yet</Text>
+            </View>
+          )}
         </Animated.View>
       </GestureDetector>
 
@@ -176,6 +202,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 20,
     width: `${CARD_WIDTH_RATIO * 100}%`,
+  },
+  placeholder: {
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    justifyContent: 'center',
   },
   productWrapper: {
     aspectRatio: 1,

@@ -376,8 +376,9 @@ function GradingListCard({
   const theme = useSpotlightTheme();
   const [showAll, setShowAll] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const { openGate } = useProGate();
-  const locked = verdict.locked ?? null;
+  const { isPro, openGate, paywallEnabled } = useProGate();
+  // No Pro UI unless the server's paywall flag is on.
+  const locked = paywallEnabled && !isPro ? verdict.locked ?? null : null;
   const shown = showAll ? verdict.cards : verdict.cards.slice(0, GRADING_LIST_TOP);
   const hidden = verdict.cards.length - shown.length;
   return (

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
-import { PillButton, SpotlightThemeProvider } from '@spotlight/design-system';
+import { PillButton, SpotlightThemeProvider, colors } from '@spotlight/design-system';
 
 function renderPill(node: React.ReactElement) {
   return render(<SpotlightThemeProvider>{node}</SpotlightThemeProvider>);
@@ -37,6 +37,30 @@ describe('PillButton', () => {
       expect(typeof flattened.backgroundColor).toBe('string');
       // gray0 is white in the design system.
       expect(flattened.backgroundColor).toMatch(/^#?[Ff][Ff][Ff]/);
+    });
+
+    it("outline='strong' draws a gray900 stroke on the white inactive chip; selected stays solid black", () => {
+      const { rerender } = renderPill(
+        <PillButton label="All" outline="strong" testID="filter-chip" tone="filter" />,
+      );
+      let flattened = flattenPressableStyle(screen.getByTestId('filter-chip').props.style);
+      expect(flattened.backgroundColor).toBe(colors.gray0);
+      expect(flattened.borderColor).toBe(colors.gray900);
+      expect(flattened.borderWidth).toBe(1);
+
+      rerender(
+        <SpotlightThemeProvider>
+          <PillButton label="All" outline="strong" selected testID="filter-chip" tone="filter" />
+        </SpotlightThemeProvider>,
+      );
+      flattened = flattenPressableStyle(screen.getByTestId('filter-chip').props.style);
+      expect(flattened.backgroundColor).toBe(colors.gray900);
+      expect(flattened.borderColor).toBe(colors.gray900);
+    });
+
+    it('keeps the subtle gray200 stroke by default', () => {
+      renderPill(<PillButton label="All" testID="filter-chip" tone="filter" />);
+      expect(flattenPressableStyle(screen.getByTestId('filter-chip').props.style).borderColor).toBe(colors.gray200);
     });
 
     it('marks accessibilityState.selected when selected', () => {

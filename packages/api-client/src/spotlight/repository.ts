@@ -981,6 +981,21 @@ export function isSpotlightRepositoryRequestError(
   return error instanceof SpotlightRepositoryRequestError;
 }
 
+export type SpotlightDailyLimitKind = 'daily_limit' | 'collection_plan_daily_limit';
+
+/**
+ * A daily cap's 429 (backend grading_daily_caps.py): card grading checks share the
+ * chat's `daily_limit`; "Grade my collection" has its own. Null for anything else.
+ */
+export function spotlightDailyLimitKind(error: unknown): SpotlightDailyLimitKind | null {
+  if (!isSpotlightRepositoryRequestError(error) || error.status !== 429) {
+    return null;
+  }
+  return error.errorType === 'daily_limit' || error.errorType === 'collection_plan_daily_limit'
+    ? error.errorType
+    : null;
+}
+
 type JsonRequestResult<T> =
   | { kind: 'success'; data: T | null; meta: JsonRequestMeta }
   | { kind: 'not_found'; error: SpotlightRepositoryRequestError; meta: JsonRequestMeta }

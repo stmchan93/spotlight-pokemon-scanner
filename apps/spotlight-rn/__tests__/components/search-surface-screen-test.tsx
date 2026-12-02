@@ -118,7 +118,7 @@ describe('Search', () => {
     // Figma 6769:10710: SCAN top-left, the filter button beside it on the toolbar.
     expect(screen.queryByTestId('search-scan')).toBeNull();
     expect(StyleSheet.flatten(screen.getByTestId('search-field-gap').props.style).height).toBe(8);
-    expect(screen.getByTestId('search-field').props.placeholder).toBe('SEARCH CARDS, COLLECTORS, AND EVENTS');
+    expect(screen.getByTestId('search-field').props.placeholder).toBe('SEARCH CARDS, PEOPLE, SHOWS');
     expect(screen.getByTestId('search-filter')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('event-card-future-show'));

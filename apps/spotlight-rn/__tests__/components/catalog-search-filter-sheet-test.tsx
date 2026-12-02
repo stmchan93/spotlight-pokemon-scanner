@@ -1,7 +1,8 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
 import type { CardGame } from '@spotlight/api-client';
+import { textStyles as typography } from '@spotlight/design-system';
 
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { DEFAULT_SEARCH_FILTERS, type SearchFilters } from '@/features/catalog/search-filters';
@@ -53,6 +54,19 @@ describe('CatalogSearchFilterSheet', () => {
     expect(isSelected(`${ID}-language-all`)).toBe(true);
     // Nothing changed yet: CONFIRM is off.
     expect(isDisabled(`${ID}-confirm`)).toBe(true);
+  });
+
+  it('draws the muted CONDITION toggle labels at 13: SemiBold selected, Regular unselected (Figma 6876:4274)', () => {
+    renderSheet();
+    const all = StyleSheet.flatten(within(screen.getByTestId(`${ID}-condition`)).getByText('ALL').props.style);
+    expect(all.fontSize).toBe(13);
+    expect(all.fontFamily).toBe(typography.labelStrong.fontFamily);
+    press('condition-graded');
+    const ungraded = StyleSheet.flatten(
+      within(screen.getByTestId(`${ID}-condition`)).getByText('UNGRADED').props.style,
+    );
+    expect(ungraded.fontSize).toBe(13);
+    expect(ungraded.fontFamily).toBe(typography.caption.fontFamily);
   });
 
   it('CONFIRM applies the draft: single-select sort, multi-select games, rarity and a price range', () => {

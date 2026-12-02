@@ -17,7 +17,7 @@ import {
   assistantGreeting,
   assistantRemainingCaption,
 } from '@/features/assistant/assistant-prompts';
-import { AssistantScreen } from '@/features/assistant/screens/assistant-screen';
+import { AssistantScreen, assistantLimitCopy } from '@/features/assistant/screens/assistant-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
@@ -375,19 +375,31 @@ describe('AssistantScreen', () => {
     expect(mockCapture).toHaveBeenCalledWith('assistant_limit_hit', { is_guest: false });
   });
 
-  it('a guest who hits the limit gets the sign-in prompt', async () => {
+  it('a guest opening chat gets the sign-in prompt (chat is sign-in only), not an error', async () => {
     mockIsGuest = true;
+    const sendAssistantMessage = jest.fn();
+    renderScreen({ sendAssistantMessage });
+    expect(await screen.findByText('Sign in to ask Ekalight')).toBeTruthy();
+    expect(screen.getByText('Sign in to ask Ekalight about your cards.')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-input')).not.toBeOnTheScreen();
+    fireEvent.press(screen.getByTestId('assistant-sign-in'));
+    expect(mockOpenLogin).toHaveBeenCalled();
+    expect(sendAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('a signed-in user past the daily cap gets "try again", not the paywall', async () => {
     const sendAssistantMessage = jest.fn(async () => {
-      throw new AssistantRequestError('daily_limit', 'daily_limit', 429, { ...mockAssistantUsage(1, 1), isGuest: true });
+      throw new AssistantRequestError('daily_limit', 'daily_limit', 429, mockAssistantUsage(10, 10));
     });
     renderScreen({ sendAssistantMessage });
     await ask('one more?');
-    fireEvent.press(await screen.findByTestId('assistant-sign-in'));
-    expect(mockOpenLogin).toHaveBeenCalled();
-    expect(mockCapture).toHaveBeenCalledWith('assistant_limit_hit', { is_guest: true });
+    const limit = await screen.findByTestId('assistant-limit');
+    expect(limit).toHaveTextContent(/You've used today's 10 questions\. Try again (at .+|tomorrow)\./);
+    expect(screen.queryByTestId('assistant-limit-pro')).toBeNull();
+    expect(assistantLimitCopy(10, null)).toBe("You've used today's 10 questions. Try again tomorrow.");
   });
 
-  it('a guest tapping Confirm is sent to sign in instead of writing', async () => {
+  it('a guest tapping Confirm on a saved chat is sent to sign in instead of writing', async () => {
     mockIsGuest = true;
     const action: AssistantProposedAction = {
       id: 'act_g',
@@ -397,8 +409,14 @@ describe('AssistantScreen', () => {
       params: { cardId: 'xyp-111', quantity: 1, condition: 'NM', variantName: null, grader: null, grade: null, collectionId: null },
     };
     const createInventoryEntry = jest.fn();
-    renderScreen({ sendAssistantMessage: jest.fn(async () => reply(action)), createInventoryEntry });
-    await ask('add it');
+    const saved = reply(action);
+    renderScreen(
+      {
+        getAssistantThreadMessages: jest.fn(async () => [saved.userMessage, saved.message]),
+        createInventoryEntry,
+      },
+      { initialThreadId: 'thr_1' },
+    );
     fireEvent.press(await screen.findByTestId('assistant-action-act_g-confirm'));
     expect(mockOpenLogin).toHaveBeenCalled();
     expect(createInventoryEntry).not.toHaveBeenCalled();
