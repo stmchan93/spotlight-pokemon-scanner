@@ -147,6 +147,9 @@ export function ProfileHeader({
   const insets = useSafeAreaInsets();
 
   const [settledCoverUrl, setSettledCoverUrl] = useState<string | null>(null);
+  // The scrim SVG keeps its first size when the block grows later (the LIVE pill
+  // arrives after mount), leaving bare photo; size it from the block's own layout.
+  const [blockHeight, setBlockHeight] = useState(0);
 
   const handleCoverSettled = useCallback(() => {
     setSettledCoverUrl(coverUrl ?? null);
@@ -167,6 +170,7 @@ export function ProfileHeader({
           backgroundColor: theme.colors.gray500,
         },
       ]}
+      onLayout={({ nativeEvent }) => setBlockHeight(Math.round(nativeEvent.layout.height))}
       testID={testID}
     >
       {coverUrl ? (
@@ -192,7 +196,14 @@ export function ProfileHeader({
         <View style={StyleSheet.absoluteFill} testID={`${testID}-cover-placeholder`} />
       )}
 
-      <Svg pointerEvents="none" style={StyleSheet.absoluteFill} testID={`${testID}-scrim`}>
+      <Svg
+        key={blockHeight}
+        height={blockHeight > 0 ? blockHeight : '100%'}
+        pointerEvents="none"
+        style={StyleSheet.absoluteFill}
+        testID={`${testID}-scrim`}
+        width="100%"
+      >
         <Defs>
           <LinearGradient id="profileScrim" x1="0" x2="0" y1="0" y2="1">
             {/* Figma 6502:7661 "Header Overlay": clear at the top, solid black
