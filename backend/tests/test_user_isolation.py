@@ -391,6 +391,20 @@ class UserIsolationTests(unittest.TestCase):
         self.assertGreater(self._owner_row_count("deck_entries", "user-b"), 0)
         self.assertGreater(self._owner_row_count("card_favorites", "user-b"), 0)
 
+    def test_delete_account_purges_leftover_vendor_tables_when_present(self) -> None:
+        # The vendor pricing feature is gone, but existing boxes still have its tables.
+        conn = self.service.connection
+        rows = self.service._delete_account_rows("user-a")
+        self.assertNotIn("vendor_settings", rows)  # absent tables are skipped, no error
+        conn.execute("CREATE TABLE vendor_settings (owner_user_id TEXT, settings_json TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE vendor_purchases (owner_user_id TEXT, payload TEXT)")
+        conn.execute("INSERT INTO vendor_settings VALUES ('user-a', '{}', 'x'), ('user-b', '{}', 'x')")
+        conn.execute("INSERT INTO vendor_purchases VALUES ('user-a', '{}')")
+        conn.commit()
+        rows = self.service._delete_account_rows("user-a")
+        self.assertEqual((rows["vendor_settings"], rows["vendor_purchases"]), (1, 1))
+        self.assertEqual(conn.execute("SELECT owner_user_id FROM vendor_settings").fetchall()[0][0], "user-b")
+
     def test_delete_deck_entries_bulk_deletes_only_owned_rows(self) -> None:
         self._insert_card(card_id="base-pikachu-58", name="Pikachu", set_name="Base Set", number="58/102", set_code="BS")
         self._insert_card(card_id="base-charizard-4", name="Charizard", set_name="Base Set", number="4/102", set_code="BS")

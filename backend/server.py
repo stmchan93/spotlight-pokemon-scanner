@@ -213,7 +213,6 @@ import hot_cards
 import market_alerts
 import search_trends
 import user_ai_settings
-import vendor_offers
 import watch_printings
 import grading_analysis
 import grading_plan
@@ -2699,8 +2698,6 @@ class SpotlightScanService:
             market_alerts.ensure_schema(bootstrap_connection)
             # "Let AI assistants edit my collection" + MCP write idempotency.
             user_ai_settings.ensure_schema(bootstrap_connection)
-            # Vendor price tags: buy/sell settings + the Bought log.
-            vendor_offers.ensure_schema(bootstrap_connection)
             # Grading submissions (draft/sent), owner-scoped; one small table + index.
             grading_submissions.ensure_schema(bootstrap_connection)
             # Ekalight Pro: entitlements + RevenueCat webhook ledger; two tiny tables.
@@ -11935,6 +11932,13 @@ class SpotlightScanService:
     #     run before user_emails is deleted.
     #   - user_emails / access_grants / access_waitlist hold the user's EMAIL —
     #     the single most important value for an erasure claim.
+    # Tables of removed features that may still hold a user's rows on an existing
+    # box (never created on a fresh one). Purged only when present.
+    _ACCOUNT_DELETION_LEGACY_TABLE_PREDICATES: tuple[tuple[str, str], ...] = (
+        # Vendor pricing + Bought log (removed 2026-12-01; tables left in place).
+        ("vendor_purchases", "owner_user_id = :owner"),
+        ("vendor_settings", "owner_user_id = :owner"),
+    )
     _ACCOUNT_DELETION_TABLE_PREDICATES: tuple[tuple[str, str], ...] = (
         (
             "scan_prediction_candidates",
@@ -11965,7 +11969,6 @@ class SpotlightScanService:
         ("card_likes", "owner_user_id = :owner"),
         ("user_ai_settings", "owner_user_id = :owner"),
         ("mcp_write_requests", "owner_user_id = :owner"),
-        *vendor_offers.OWNER_SCOPED_TABLES,
         *grading_submissions.OWNER_SCOPED_TABLES,
         *pro_entitlements.OWNER_SCOPED_TABLES,
         *grading_daily_caps.OWNER_SCOPED_TABLES,
@@ -12210,6 +12213,14 @@ class SpotlightScanService:
         counts: dict[str, int] = {}
         try:
             for table_name, predicate in self._ACCOUNT_DELETION_TABLE_PREDICATES:
+                cursor = self.connection.execute(
+                    f"DELETE FROM {table_name} WHERE {predicate}",  # noqa: S608 - static table/predicate pairs
+                    {"owner": owner_user_id},
+                )
+                counts[table_name] = max(0, int(cursor.rowcount or 0))
+            for table_name, predicate in self._ACCOUNT_DELETION_LEGACY_TABLE_PREDICATES:
+                if not _sqlite_table_exists(self.connection, table_name):
+                    continue
                 cursor = self.connection.execute(
                     f"DELETE FROM {table_name} WHERE {predicate}",  # noqa: S608 - static table/predicate pairs
                     {"owner": owner_user_id},
@@ -29010,9 +29021,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
 
-        # Vendor price tags: buy/sell settings + the Bought log (vendor_offers.py).
-        if vendor_offers.handle_http(self, "GET", parsed):
-            return
         # Grading submissions (grading_submissions.py).
         if grading_submissions.handle_http(self, "GET", parsed):
             return
@@ -31252,9 +31260,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
     @_instrument_http_request
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-
-        if vendor_offers.handle_http(self, "POST", parsed):
-            return
 
         if grading_submissions.handle_http(self, "POST", parsed):
             return
