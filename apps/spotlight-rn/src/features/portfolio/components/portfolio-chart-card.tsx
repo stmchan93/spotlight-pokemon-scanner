@@ -570,8 +570,8 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
   const [tooltipWidth, setTooltipWidth] = useState(0);
   const [tooltipHeight, setTooltipHeight] = useState(0);
   const [activePointIndex, setActivePointIndex] = useState<number | null>(null);
-  // Figma 6502:7716: the plot is 134 tall, 16 under the range pills.
-  const chartHeight = 134;
+  // Taller than Figma 6502:7716's 134 so the value chart leads Home (owner, 12/1); 16 under the range pills.
+  const chartHeight = 200;
   // The chart graphic runs full-bleed to the screen edges horizontally (Figma
   // 1252-1763), so no horizontal inset; keep a small vertical inset so the line
   // peak and the resting end dot don't clip at the top/bottom.
