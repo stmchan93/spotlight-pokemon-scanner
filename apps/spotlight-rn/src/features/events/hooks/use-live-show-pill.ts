@@ -16,7 +16,6 @@ import {
   undismissLiveShowDay,
 } from '@/features/events/live-show-pill-store';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
-import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 /** Pill height (pt). */
@@ -81,15 +80,7 @@ export function useLiveShowPill(): LiveShowPill {
   const { events } = useSpotlightEvents();
   const now = useRecheckedNow(events);
   const store = useSyncExternalStore(subscribeLiveShowPill, getLiveShowPillState);
-  // TEMP preview (owner, 2026-12-02): staging shows the next upcoming show as live. Delete when told.
-  const show = useMemo(() => {
-    const live = pickLiveShow(events, now);
-    if (live || resolveRuntimeAppEnv() !== 'staging') {
-      return live;
-    }
-    const today = now.toISOString().slice(0, 10);
-    return [...events].filter((item) => item.endDate >= today).sort((a, b) => a.startDate.localeCompare(b.startDate))[0] ?? null;
-  }, [events, now]);
+  const show = useMemo(() => pickLiveShow(events, now), [events, now]);
   const dayKey = show ? liveShowDayKey(show.id, eventLocalDate(show.timezone, now)) : null;
   // Neither shows until storage is read, so a dismissed pill never flashes.
   const ready = dayKey != null && store.loaded;
