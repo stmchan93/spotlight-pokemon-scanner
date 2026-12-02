@@ -118,7 +118,7 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
   const bottomPadding = usePageBottomPadding();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
   const { event, failed, refresh } = useSpotlightEvent(eventId);
   const { isSaved, toggle } = useSavedEvents();
   // Guests only look at the event and its map (owner, 2026-11-21): no Feed, save or share; the address asks for an account.
@@ -208,9 +208,23 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
       setFeedMounted(true);
     }
   }, [feedVisible]);
+  // Scrolled past Map | Feed? Switching parks the toggle at the top, so a shorter
+  // pane never yanks the page (that's what the old screen-tall floor prevented).
+  const scrollYRef = useRef(0);
+  const bodyYRef = useRef(0);
+  const showAreaYRef = useRef(0);
+  const switchShowArea = useCallback((next: ShowArea) => {
+    const anchor = bodyYRef.current + showAreaYRef.current;
+    if (scrollYRef.current > anchor) {
+      scrollRef.current?.scrollTo({ animated: false, y: anchor });
+    }
+    setShowArea(next);
+  }, []);
+
   const handleScroll = useCallback(
     ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+      scrollYRef.current = contentOffset.y;
       if (feedVisible && contentOffset.y + layoutMeasurement.height >= contentSize.height - FEED_LOAD_MORE_DISTANCE) {
         feedRef.current?.loadMore();
       }
@@ -324,12 +338,17 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
         {event.pricing ? renderPricing(event.pricing) : null}
 
         {/* Map | Feed: the floor (vendors, booth photos) or every post tagged to the show. */}
-        <View style={styles.showArea}>
+        <View
+          onLayout={({ nativeEvent }) => {
+            showAreaYRef.current = nativeEvent.layout.y;
+          }}
+          style={styles.showArea}
+        >
           <BoothLiveTicker items={tickerItems} onSelectVendor={selectOnMap} />
           {isGuest ? null : event.floorMapUrl ? (
             <SegmentedControl
               items={SHOW_AREA_ITEMS}
-              onChange={setShowArea}
+              onChange={switchShowArea}
               // Same shell as the filter sheet's CONDITION toggle (Figma 6876:4274).
               size="sm"
               testID="event-detail-show-area"
@@ -340,12 +359,11 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
             <SectionTitle title="Feed" />
           )}
           {/*
-            Both panes stay mounted and the hidden one is display:none. Swapping
-            them shrank the page under the reader's scroll offset (the feed opens
-            as a short loading card) and iOS snapped it up to the top. The
-            screen-tall floor keeps the switch from ever shortening the page.
+            Both panes stay mounted and the hidden one is display:none. No
+            screen-tall floor (it left a screen of blank scroll under short
+            content); switching instead parks the toggle at the top (switchShowArea).
           */}
-          <View style={{ minHeight: windowHeight }}>
+          <View>
             {feedMounted ? (
               <View style={feedVisible ? null : styles.hiddenPane} testID="event-detail-feed-pane">
                 <EventFeed
@@ -430,7 +448,14 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
             width={FLYER_WIDTH}
           />
         </View>
-        <View style={styles.body}>{renderBody()}</View>
+        <View
+          onLayout={({ nativeEvent }) => {
+            bodyYRef.current = nativeEvent.layout.y;
+          }}
+          style={styles.body}
+        >
+          {renderBody()}
+        </View>
       </ScrollView>
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
