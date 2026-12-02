@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Heart } from 'iconoir-react-native';
+import { ArrowDown, ArrowUp, Eye } from 'iconoir-react-native';
 
 import {
   type CardGame,
@@ -72,7 +72,7 @@ const FILTER_LABELS: Record<Exclude<CollectionFilterKey, GameFilterKey>, string>
   az: 'A-Z',
   price: 'Price',
   date: 'Date',
-  favorites: 'Likes',
+  favorites: 'Watched',
   ungraded: 'Ungraded',
   graded: 'Graded',
   // Rarity chip labels live in the api-client (single client home).
@@ -131,21 +131,23 @@ export function CollectionFilterChipRow({
       key,
       label: chipLabel(key),
       leading: key === 'favorites'
-        ? (selected) => <Heart color={glyphColor(selected)} height={16} width={16} />
-        : undefined,
-      trailing: isDirectionalSortKey(key)
+        ? (selected) => <Eye color={glyphColor(selected)} height={12} strokeWidth={2} width={12} />
+        : isDirectionalSortKey(key)
         ? (selected) => {
           const SortArrow = selected && sortDirection === 'asc' ? ArrowUp : ArrowDown;
           return (
             <SortArrow
               color={glyphColor(selected)}
               height={SORT_ARROW_SIZE}
+              strokeWidth={2}
               testID={`sort-arrow-${key}-${selected ? sortDirection : 'desc'}`}
               width={SORT_ARROW_SIZE}
             />
           );
         }
         : undefined,
+      // Arrows lead, like the Watchlist's Price chip.
+      trailing: undefined,
     };
   });
 

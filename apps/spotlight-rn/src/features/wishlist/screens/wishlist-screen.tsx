@@ -1359,9 +1359,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   controls: {
-    // 8 between the search row and the filter chips, same as Collection (Figma 5938:21808).
-    gap: 8,
-    marginTop: 24,
+    // 12 above and below the search input (owner, 2026-12-01).
+    gap: spacing.xs,
+    marginTop: spacing.xs,
   },
   // Same 24 rhythm the controls block uses, so the band reads as the first
   // block under the floating bar and the search row keeps its own gap.
@@ -1380,9 +1380,9 @@ const styles = StyleSheet.create({
   filterRow: {
     gap: spacing.xxs,
   },
-  // 12 under the filter row (controls' 8 gap + 4), as Search (Figma 6813:15734).
+  // 12 under the filter row (the controls' gap), as Search (Figma 6813:15734).
   appliedFilters: {
-    marginTop: spacing.xxxs,
+    marginTop: 0,
   },
   // 16px gap below the filter row before the first ruled row (Figma 1874-21756
   // rhythm: search → 16 → chips → 16 → list). The old 32px doubled up the

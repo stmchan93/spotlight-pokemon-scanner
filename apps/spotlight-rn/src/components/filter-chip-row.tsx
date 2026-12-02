@@ -51,7 +51,10 @@ export function FilterChipRow<Key extends string>({
               labelRole="caption"
               leading={item.leading?.(isActive)}
               onPress={() => onChange(item.key)}
+              // Same chip as the Watchlist / Events / Search filters (Figma 6813:14278).
+              outline="strong"
               selected={isActive}
+              size="sm"
               testID={`${testID}-${item.key}`}
               tone="filter"
               trailing={item.trailing?.(isActive)}
