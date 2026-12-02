@@ -897,7 +897,6 @@ export function FeedScreen({
                     onFollowAuthor={handleFollowAuthor}
                     onUnfollowAuthor={handleUnfollowAuthor}
                     onPressCard={handleOpenCard}
-                    eventBadgeMode="show"
                     onRequestDelete={requestDelete}
                     post={row.item.post}
                     testID={`${testID}-post`}

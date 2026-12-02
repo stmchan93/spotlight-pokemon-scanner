@@ -5,7 +5,7 @@ import { Text } from './scaled-text';
 import { useSpotlightTheme } from '../theme';
 import { borderWidths, radii, spacing } from '../tokens';
 
-export type PillButtonTone = 'default' | 'filter' | 'filled' | 'secondary' | 'soft' | 'option';
+export type PillButtonTone = 'default' | 'filter' | 'filled' | 'secondary' | 'soft' | 'option' | 'brand';
 
 type PillButtonProps = {
   label: string;
@@ -41,6 +41,9 @@ type PillButtonProps = {
    * list (Figma 5085:10859/10861): gray-50 when unselected, purple-500 with a
    * white label when selected. Sized for a dense horizontal rail, not a
    * standalone control.
+   * 'brand' is the small purple-500 tag chip with a white 11/600 `chipLabel`
+   * (a show post's SELLING / BUYING type). Always filled, so it ignores
+   * `selected`; pressable only when `onPress` is set.
    */
   tone?: PillButtonTone;
   /**
@@ -97,7 +100,9 @@ export function PillButton({
       ? styles.softContainer
       : tone === 'option'
         ? styles.optionContainer
-        : styles.container;
+        : tone === 'brand'
+          ? styles.brandContainer
+          : styles.container;
   const sizeStyle = isFilterChip && size === 'sm'
     ? (tone === 'filter' ? styles.filterSmall : styles.borderlessSmall)
     : null;
@@ -108,7 +113,9 @@ export function PillButton({
     ? (labelRole === 'caption' ? theme.typography.caption : theme.typography.label)
     : tone === 'option'
       ? theme.typography.captionMedium
-      : theme.typography.bodyMedium;
+      : tone === 'brand'
+        ? theme.typography.chipLabel
+        : theme.typography.bodyMedium;
 
   const backgroundColor = tone === 'filter'
     ? (selected ? theme.colors.gray900 : theme.colors.gray0)
@@ -120,7 +127,9 @@ export function PillButton({
       ? theme.colors.gray50
       : tone === 'option'
         ? (selected ? theme.colors.purple500 : theme.colors.gray50)
-        : (selected ? theme.colors.brand : theme.colors.field);
+        : tone === 'brand'
+          ? theme.colors.purple500
+          : (selected ? theme.colors.brand : theme.colors.field);
 
   const borderColor = tone === 'filter'
     ? (selected || outline === 'strong' ? theme.colors.gray900 : theme.colors.gray200)
@@ -132,7 +141,9 @@ export function PillButton({
       ? 'transparent'
       : tone === 'option'
         ? (selected ? theme.colors.purple500 : theme.colors.gray50)
-        : (selected ? theme.colors.brand : theme.colors.outlineSubtle);
+        : tone === 'brand'
+          ? theme.colors.purple500
+          : (selected ? theme.colors.brand : theme.colors.outlineSubtle);
 
   const labelColor = isFilterChip
     ? (selected ? theme.colors.gray0 : theme.colors.gray900)
@@ -140,13 +151,16 @@ export function PillButton({
       ? theme.colors.gray900
       : tone === 'option'
         ? (selected ? theme.colors.gray0 : theme.colors.gray900)
-        : theme.colors.textPrimary;
+        : tone === 'brand'
+          ? theme.colors.gray0
+          : theme.colors.textPrimary;
 
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      disabled={tone === 'brand' && !onPress ? true : undefined}
       onPress={onPress}
       testID={testID}
       style={({ pressed }) => [
@@ -249,5 +263,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xxs,
     paddingVertical: spacing.xxxs,
+  },
+  // Small purple tag chip: 6/2 padding, capsule radius, sized to its label.
+  brandContainer: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    borderWidth: 0,
+    flexDirection: 'row',
+    gap: spacing.xxxs,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
 });

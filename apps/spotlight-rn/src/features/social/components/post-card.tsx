@@ -3,7 +3,7 @@ import { Alert, Modal, PixelRatio, Pressable, StyleSheet, View } from 'react-nat
 import type { ImageStyle, StyleProp } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { CheckCircle, MapPin, MediaImage, MoreHoriz } from 'iconoir-react-native';
+import { CheckCircle, MediaImage, MoreHoriz } from 'iconoir-react-native';
 
 import {
   Avatar,
@@ -19,7 +19,7 @@ import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-s
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { CommentsSheet } from '@/features/social/components/comments-sheet';
 import { OptionsSheet } from '@/features/social/components/options-sheet';
-import { PostEventBadge, type PostEventBadgeMode } from '@/features/social/components/post-event-badge';
+import { PostEventBadge } from '@/features/social/components/post-event-badge';
 import {
   PostMediaViewer,
   POST_VIEWER_IMAGE_ASPECT_RATIO,
@@ -28,7 +28,7 @@ import type { UserProfile } from '@/features/auth/auth-models';
 import { LikesSheet } from '@/features/social/components/likes-sheet';
 import { PostMetricsRow } from '@/features/social/components/post-metrics-row';
 import { SharePostSheet } from '@/features/social/components/share-post-sheet';
-import { isBoothIntent, postIntentLabel, type PostIntent } from '@/features/social/post-intent';
+import { postIntentLabel, type PostIntent } from '@/features/social/post-intent';
 import {
   blockUser,
   type FeedPost,
@@ -106,15 +106,10 @@ type PostCardProps = {
   autoOpenComments?: boolean;
   /** Comment to open the thread on — see `CommentsSheet.focusCommentId`. */
   focusCommentId?: string | null;
-  /** How a show-tagged post names its show; `booth` on the show's own feed. */
-  eventBadgeMode?: PostEventBadgeMode;
-  /** Tap a show post's type label (the show feed uses it to filter by that type). */
+  /** "📍 <show>" under a show-tagged post's date; off on the show's own feed, where the show is implied. */
+  showEventBadge?: boolean;
+  /** Tap a show post's type chip (the show feed uses it to filter by that type). */
   onPressIntent?: (intent: PostIntent) => void;
-  /**
-   * Select a Selling/Buying booth post's booth on the show map. Passed only by
-   * the show page, which owns the map; omitted, there is no "Find on map".
-   */
-  onFindOnMap?: (vendorId: string) => void;
   testID?: string;
 };
 
@@ -356,17 +351,16 @@ export function PostCard({
   onUnfollowAuthor,
   autoOpenComments = false,
   focusCommentId = null,
-  eventBadgeMode = 'show',
+  showEventBadge = true,
   onPressIntent,
-  onFindOnMap,
   testID = 'post-card',
 }: PostCardProps) {
   const theme = useSpotlightTheme();
   const { currentUser } = useAuth();
   const router = useRouter();
   // Every interaction on a post (profile, like, comment, repost, share, follow,
-  // ⋯, card, photos, link) asks a guest to sign in. Filtering by type and
-  // "Find on map" stay open — they only steer the show page.
+  // ⋯, card, photos, link) asks a guest to sign in. Filtering by type stays
+  // open — it only steers the show page.
   const { gate, isGuest } = useGuestGate();
 
   const author = post.author;
@@ -722,6 +716,9 @@ export function PostCard({
     />
   );
 
+  // Show post type. Types only exist on show-tagged posts.
+  const intent = post.eventId ? (post.intent ?? null) : null;
+
   // The card and the viewer draw the same header and metrics, so a control can
   // never exist on one and not the other; `onDark` only changes their colors.
   const renderHeader = (prefix: string, onDark: boolean) => {
@@ -793,12 +790,16 @@ export function PostCard({
               {postDate.toUpperCase()}
             </Text>
           ) : null}
-          {post.eventId && !onDark ? (
-            <PostEventBadge
-              boothVendorId={post.boothVendorId ?? null}
-              eventId={post.eventId}
-              mode={eventBadgeMode}
-              testID={`${prefix}-event-badge`}
+          {post.eventId && showEventBadge && !onDark ? (
+            <PostEventBadge eventId={post.eventId} testID={`${prefix}-event-badge`} />
+          ) : null}
+          {intent && !onDark ? (
+            <PillButton
+              label={postIntentLabel(intent)}
+              onPress={onPressIntent ? () => onPressIntent(intent) : undefined}
+              testID={`${prefix}-intent`}
+              tone="brand"
+              uppercase
             />
           ) : null}
         </View>
@@ -845,35 +846,6 @@ export function PostCard({
       </View>
     );
   };
-
-  // Show post type + "Find on map". Types only exist on show-tagged posts.
-  const intent = post.eventId ? (post.intent ?? null) : null;
-  const findOnMapVendorId = onFindOnMap && isBoothIntent(intent) ? (post.boothVendorId ?? null) : null;
-  const renderIntentRow = () =>
-    intent ? (
-      <View style={styles.intentRow} testID={`${testID}-intent-row`}>
-        <PillButton
-          label={postIntentLabel(intent)}
-          labelRole="caption"
-          onPress={onPressIntent ? () => onPressIntent(intent) : undefined}
-          testID={`${testID}-intent`}
-          tone="filled"
-          uppercase
-        />
-        {findOnMapVendorId ? (
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={() => onFindOnMap?.(findOnMapVendorId)}
-            style={styles.findOnMap}
-            testID={`${testID}-find-on-map`}
-          >
-            <MapPin color={theme.colors.purple500} height={14} strokeWidth={1.5} width={14} />
-            <Text style={[theme.typography.captionMedium, { color: theme.colors.purple500 }]}>Find on map</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    ) : null;
 
   const renderMetrics = (prefix: string, onDark: boolean) => (
     <PostMetricsRow
@@ -1001,8 +973,6 @@ export function PostCard({
     >
       <View style={styles.cardContent} testID={`${testID}-content`}>
         {renderHeader(testID, false)}
-
-        {renderIntentRow()}
 
         {post.body && post.news ? (
           <Pressable
@@ -1167,11 +1137,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  findOnMap: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxxs,
-  },
   headerRow: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -1189,12 +1154,6 @@ const styles = StyleSheet.create({
   },
   image: {
     width: '100%',
-  },
-  intentRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
   },
   mediaColumn: {
     gap: 8,

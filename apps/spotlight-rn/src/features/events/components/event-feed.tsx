@@ -24,8 +24,6 @@ export type EventFeedHandle = {
 
 type EventFeedProps = {
   eventId: string;
-  /** Selects a booth on the show map (Selling/Buying booth posts' "Find on map"). */
-  onFindOnMap?: (vendorId: string) => void;
   testID?: string;
 };
 
@@ -35,7 +33,7 @@ type EventFeedProps = {
  * page drives paging through the handle.
  */
 export const EventFeed = forwardRef<EventFeedHandle, EventFeedProps>(function EventFeed(
-  { eventId, onFindOnMap, testID = 'event-feed' },
+  { eventId, testID = 'event-feed' },
   ref,
 ) {
   const theme = useSpotlightTheme();
@@ -84,7 +82,7 @@ export const EventFeed = forwardRef<EventFeedHandle, EventFeedProps>(function Ev
     <View style={styles.root} testID={testID}>
       {canPost ? (
         <Button
-          label="Post"
+          label="POST"
           leadingAccessory={<Plus color={theme.colors.gray0} height={16} strokeWidth={2} width={16} />}
           onPress={openComposer}
           shape="rounded"
@@ -139,14 +137,13 @@ export const EventFeed = forwardRef<EventFeedHandle, EventFeedProps>(function Ev
             <PostCard
               accessToken={accessToken}
               apiBaseUrl={apiBaseUrl}
-              eventBadgeMode="booth"
               key={post.id}
               onAuthorBlocked={dropAuthor}
-              onFindOnMap={onFindOnMap}
               onPressCard={openCard}
               onPressIntent={setIntent}
               onRequestDelete={requestDelete}
               post={post}
+              showEventBadge={false}
               testID={`${testID}-post`}
             />
           ))}

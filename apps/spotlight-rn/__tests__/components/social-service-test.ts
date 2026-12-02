@@ -379,13 +379,12 @@ describe('social-service', () => {
       const supabase = makeSupabase({ posts: { data: { id: 'new-post' }, error: null } });
       const { createPost } = loadService(supabase);
 
-      await createPost({ body: 'Paying 70% on vintage holos', booth: { eventId: 'hawaii-2026-10', vendorId: 'island-slabs' }, intent: 'buying' });
+      await createPost({ body: 'Paying 70% on vintage holos', eventId: 'hawaii-2026-10', intent: 'buying' });
       expect(supabase.builders.posts.insert).toHaveBeenCalledWith({
         author_id: 'me',
         body: 'Paying 70% on vintage holos',
         card_id: null,
         event_id: 'hawaii-2026-10',
-        booth_vendor_id: 'island-slabs',
         post_intent: 'buying',
       });
 

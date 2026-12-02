@@ -6,25 +6,14 @@ import type { SpotlightEventMapVendor } from '@spotlight/api-client';
 import { Button, radii, spacing, Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { fetchBrowsingNow, recordBoothEvent, type BoothClaim, type BoothPost } from '@/features/events/booth-service';
+import { recordBoothEvent, type BoothClaim, type BoothPost } from '@/features/events/booth-service';
 import { followUser, isFollowing, unfollowUser } from '@/features/profile/profile-service';
 import { PostImage, postMediaUrl } from '@/features/social/components/post-card';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { profileRouteSlug } from '@/features/social/profile-link';
-import { AnalyticsEvent } from '@/lib/observability/analytics-events';
-import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRepositoryBaseUrl } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 
-export const BOOTH_STATS_REFRESH_MS = 60_000;
-
-/** "12 people at the show right now"; null while unknown. */
-export function formatShowCrowd(count: number | null): string | null {
-  if (count == null || count < 1) {
-    return null;
-  }
-  return `${count} ${count === 1 ? 'person' : 'people'} at the show right now`;
-}
 const THUMB_WIDTH = 48;
 const MAX_THUMBS = 10;
 
@@ -37,18 +26,16 @@ type BoothVendorPanelProps = {
 };
 
 /**
- * The booth half of the vendor card: an existing holder, the owner's live crowd
- * count, and the photo strip. Claiming was removed from the app (owner, 2026-12-01).
+ * The booth half of the vendor card: an existing holder (so attendees can
+ * message or follow them) and the photo strip. Claiming, and every
+ * claimer-only control, was removed from the app (owner, 2026-12-01); your own
+ * old claim shows nothing.
  */
 export function BoothVendorPanel({ eventId, vendor, claim, myUserId, posts }: BoothVendorPanelProps) {
   const mine = claim != null && myUserId != null && claim.userId === myUserId;
   return (
     <View style={styles.panel} testID="booth-panel">
-      {claim == null ? null : mine ? (
-        <MyBoothRows eventId={eventId} vendor={vendor} />
-      ) : (
-        <ClaimedRows claim={claim} eventId={eventId} vendor={vendor} />
-      )}
+      {claim == null || mine ? null : <ClaimedRows claim={claim} eventId={eventId} vendor={vendor} />}
       <BoothPhotoStrip eventId={eventId} posts={posts} vendorId={vendor.id} />
     </View>
   );
@@ -166,64 +153,6 @@ function ClaimedRows({ claim, eventId, vendor }: { claim: BoothClaim; eventId: s
         variant="secondary"
       />
     </View>
-  );
-}
-
-function MyBoothRows({ eventId, vendor }: { eventId: string; vendor: SpotlightEventMapVendor }) {
-  const theme = useSpotlightTheme();
-  const router = useRouter();
-  const [browsingNow, setBrowsingNow] = useState<number | null>(null);
-
-  // Who's on the show right now (the page's own heartbeat feeds it), refreshed every minute while the card is open.
-  useEffect(() => {
-    let active = true;
-    const load = () =>
-      void fetchBrowsingNow(eventId).then((next) => {
-        if (active) {
-          setBrowsingNow(next);
-        }
-      });
-    load();
-    capturePostHogEvent(AnalyticsEvent.boothStatsViewed, { event_id: eventId, vendor_id: vendor.id });
-    const timer = setInterval(load, BOOTH_STATS_REFRESH_MS);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [eventId, vendor.id]);
-
-  const post = useCallback(() => {
-    router.push(
-      `/new-post?eventId=${encodeURIComponent(eventId)}&vendorId=${encodeURIComponent(vendor.id)}` as never,
-    );
-  }, [eventId, router, vendor.id]);
-
-  return (
-    <>
-      <View style={styles.row}>
-        <Text style={[theme.typography.label, styles.grow, { color: theme.colors.gray900 }]} testID="booth-mine">
-          Your booth
-        </Text>
-        <Button
-          label="Post to your booth"
-          labelStyleVariant="label"
-          onPress={post}
-          shape="rounded"
-          size="xs"
-          testID="booth-post"
-          variant="primary"
-        />
-      </View>
-      <View style={styles.row}>
-        <Text
-          numberOfLines={1}
-          style={[theme.typography.caption, styles.grow, { color: theme.colors.gray600 }]}
-          testID="booth-stats"
-        >
-          {formatShowCrowd(browsingNow) ?? ' '}
-        </Text>
-      </View>
-    </>
   );
 }
 

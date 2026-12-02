@@ -1168,6 +1168,7 @@ Current label role:
   - `filled` — the same chip without a border: `gray100` when inactive (Collection / Insights / Wishlist, Figma 5722:21551)
   - `soft` — borderless gray-50 chip at radius 8 used inside `EmptyStatePrompt` ("Scan to add"); a suggestion, not a toggle, so it ignores `selected`
   - `option` — compact 24pt printing/variant chip at radius 8 (8/4 padding) for the scanner change-card rail: gray-50 when unselected, purple500 with a white label when selected
+  - `brand` — small purple500 tag chip with a `gray0` `typography.chipLabel` (11/600) label, 6/2 padding, capsule radius (`radii.pill`), sized to its content. Always filled (ignores `selected`); pressable only when `onPress` is set. Pair with `uppercase`. Used for a show post's type (SELLING / BUYING / LOOKING FOR) on post cards
 - `leading?: ReactNode` — optional icon before the label (e.g. the Insights Likes heart / Price arrows); caller owns the icon color so it can follow `selected`
 - `trailing?: ReactNode` — optional icon after the label (the Collection PRICE / DATE sort-direction arrows, Figma 6502:7752); same color contract as `leading`
 - `size` (`filter` / `filled` / `secondary` only): `md` (default, 16 a side) or `sm` (12 a side — the Search filter sheet's option chips, Figma 6808:13342)

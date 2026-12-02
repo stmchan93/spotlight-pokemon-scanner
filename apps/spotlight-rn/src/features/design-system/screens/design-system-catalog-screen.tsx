@@ -304,6 +304,7 @@ export function DesignSystemCatalogScreen({
                 testID="catalog-pill-button-soft"
                 tone="soft"
               />
+              <PillButton label="Selling" testID="catalog-pill-button-brand" tone="brand" uppercase />
             </View>
 
             {/* Grader wordmarks: each mark is keyed by its own grader; unknown

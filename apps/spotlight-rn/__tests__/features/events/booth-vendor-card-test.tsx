@@ -39,14 +39,6 @@ jest.mock('@/features/events/booth-service', () => ({
   recordBoothEvent: jest.fn(),
   fetchBoothClaims: jest.fn(async () => new Map()),
   fetchBoothPosts: jest.fn(async () => []),
-  fetchBoothStats: jest.fn(async () => ({
-    views: 0,
-    instagramTaps: 0,
-    messages: 0,
-    postViews: 0,
-    viewers: 0,
-    viewsToday: 0,
-  })),
   touchEventPresence: jest.fn(),
   fetchBrowsingNow: jest.fn(async () => null),
   fetchHotBooths: jest.fn(async () => []),
@@ -261,20 +253,21 @@ describe('booth vendor card', () => {
     expect(recordBoothEvent).toHaveBeenCalledWith(EVENT.id, VENDOR, 'instagram_tap');
   });
 
-  it('mine: live show count and Post to your booth, no Unclaim; my own opens are not counted', async () => {
+  it('mine (an old claim): no booth or claim UI on the card; my own opens are not counted', async () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(claim(ME));
     jest.mocked(fetchBrowsingNow).mockResolvedValue(12);
     await renderShow();
     await openVendor();
-    expect(await screen.findByTestId('booth-mine')).toBeTruthy();
-    expect(await screen.findByText('12 people at the show right now')).toBeTruthy();
-    expect(capturePostHogEvent).toHaveBeenCalledWith('booth_stats_viewed', { event_id: EVENT.id, vendor_id: VENDOR });
+    expect(await screen.findByTestId('booth-panel')).toBeTruthy();
+    expect(screen.queryByTestId('booth-mine')).toBeNull();
+    expect(screen.queryByText('Your booth')).toBeNull();
+    expect(screen.queryByTestId('booth-post')).toBeNull();
+    expect(screen.queryByText(/Post to your booth/)).toBeNull();
+    expect(screen.queryByText(/at the show right now/)).toBeNull();
+    expect(screen.queryByTestId('booth-holder')).toBeNull();
+    expect(screen.queryByTestId('booth-message')).toBeNull();
+    expect(capturePostHogEvent).not.toHaveBeenCalledWith('booth_stats_viewed', expect.anything());
     expect(recordBoothEvent).not.toHaveBeenCalledWith(EVENT.id, VENDOR, 'card_open');
-
-    fireEvent.press(screen.getByTestId('booth-post'));
-    expect(mockPush).toHaveBeenCalledWith(`/new-post?eventId=${EVENT.id}&vendorId=${VENDOR}`);
-
-    expect(screen.queryByTestId('booth-unclaim')).toBeNull();
   });
 
   it('shows booth photos on the card, a pin dot, and a stories strip', async () => {
@@ -389,13 +382,13 @@ describe('vendors-only show (no tables yet)', () => {
     expect(screen.getByTestId(`event-vendor-${VENDOR}`)).toBeTruthy();
   });
 
-  it('mine: Post to your booth works without tables', async () => {
+  it('mine (an old claim): no booth UI without tables either', async () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(claim(ME));
     await renderShow(null, VENDORS_ONLY_MAP);
     await openVendor();
-    expect(await screen.findByTestId('booth-mine')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('booth-post'));
-    expect(mockPush).toHaveBeenCalledWith(`/new-post?eventId=${EVENT.id}&vendorId=${VENDOR}`);
+    expect(await screen.findByTestId('booth-panel')).toBeTruthy();
+    expect(screen.queryByTestId('booth-mine')).toBeNull();
+    expect(screen.queryByTestId('booth-post')).toBeNull();
   });
 
   it('stories, ringed rows, deep links and browsing count still work', async () => {
@@ -442,13 +435,15 @@ describe('booth state on the vendor list', () => {
     alert.mockRestore();
   });
 
-  it('your booth row: "Your booth" + Post opens the composer for that booth', async () => {
+  it('an old claim of mine adds no "Your booth" label or Post button to the row', async () => {
     jest.mocked(fetchBoothClaims).mockResolvedValue(claim(ME));
     await renderShow(null, VENDORS_ONLY_MAP);
-    expect(await screen.findByTestId(`event-vendor-mine-${VENDOR}`)).toBeTruthy();
-    fireEvent.press(screen.getByTestId(`event-vendor-post-${VENDOR}`));
-    expect(mockPush).toHaveBeenCalledWith(`/new-post?eventId=${EVENT.id}&vendorId=${VENDOR}`);
-    expect(screen.queryByTestId('event-vendor-card')).toBeNull();
+    await waitFor(() => expect(fetchBoothClaims).toHaveBeenCalled());
+    expect(await screen.findByTestId(`event-vendor-${VENDOR}`)).toBeTruthy();
+    expect(screen.queryByTestId(`event-vendor-mine-${VENDOR}`)).toBeNull();
+    expect(screen.queryByTestId(`event-vendor-post-${VENDOR}`)).toBeNull();
+    expect(screen.queryByText('Your booth')).toBeNull();
+    expect(mockPush).not.toHaveBeenCalledWith(expect.stringContaining('vendorId='));
   });
 
   it('hot booths get a flame on the row and a glow on their tables', async () => {

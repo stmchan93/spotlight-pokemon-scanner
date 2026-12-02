@@ -23,8 +23,3 @@ export function parsePostIntent(value: unknown): PostIntent | null {
     ? (value as PostIntent)
     : null;
 }
-
-/** Vendor-side types: the post points at stock or a buylist at a booth. */
-export function isBoothIntent(intent: PostIntent | null | undefined): boolean {
-  return intent === 'selling' || intent === 'buying';
-}

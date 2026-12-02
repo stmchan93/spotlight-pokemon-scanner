@@ -79,8 +79,6 @@ export const AnalyticsEvent = {
 
   // Booth posts (docs/booth-posts-vendor-spec-2026-10-29.md). Carry `event_id` + `vendor_id`.
   boothCardOpened: 'booth_card_opened',
-  boothStatsViewed: 'booth_stats_viewed',
-  boothPostCreated: 'booth_post_created',
   boothBannerTapped: 'booth_banner_tapped',
   // Booth stories: `source` = strip | row | card on open; completed = a vendor's last frame played.
   boothStoryOpened: 'booth_story_opened',

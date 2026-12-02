@@ -2,13 +2,10 @@ import { Alert, Keyboard, StyleSheet } from 'react-native';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
-import { useActiveBooth } from '@/features/events/hooks/use-active-booth';
 import { useActiveShow } from '@/features/events/hooks/use-active-show';
-import { fetchBrowsingNow } from '@/features/events/booth-service';
 import { createPost } from '@/features/social/social-service';
 import {
   NewPostScreen,
-  boothPostedMessage,
   keyboardLift,
   resolveComposerInsets,
 } from '@/features/social/screens/new-post-screen';
@@ -46,14 +43,6 @@ jest.mock('@/features/social/social-service', () => ({
   createPost: jest.fn(),
 }));
 
-jest.mock('@/features/events/booth-service', () => ({
-  fetchBrowsingNow: jest.fn(async () => null),
-}));
-
-jest.mock('@/features/events/hooks/use-active-booth', () => ({
-  useActiveBooth: jest.fn(() => null),
-}));
-
 jest.mock('@/features/events/hooks/use-active-show', () => ({
   useActiveShow: jest.fn(() => null),
 }));
@@ -66,7 +55,6 @@ describe('NewPostScreen', () => {
     jest.clearAllMocks();
     (useRouter as jest.Mock).mockReturnValue({ back, push });
     (createPost as jest.Mock).mockResolvedValue('post-1');
-    (useActiveBooth as jest.Mock).mockReturnValue(null);
     (useActiveShow as jest.Mock).mockReturnValue(null);
     (useLocalSearchParams as jest.Mock).mockReturnValue({});
   });
@@ -120,21 +108,6 @@ describe('NewPostScreen', () => {
       await waitFor(() => expect(createPost).toHaveBeenCalledWith({ body: 'gm', cardId: null }));
     });
 
-    it('a booth owner gets ONE show switch, on by default, that also tags the booth', () => {
-      (useActiveShow as jest.Mock).mockReturnValue(show);
-      (useActiveBooth as jest.Mock).mockReturnValue({
-        eventId: 'hawaii-2026-10',
-        eventName: 'Spotlight Hawaii',
-        vendorId: 'island-slabs',
-        vendorName: 'Island Slabs',
-      });
-      renderWithProviders(<NewPostScreen />);
-
-      expect(screen.queryByTestId('new-post-booth-row')).toBeNull();
-      expect(screen.queryByText(/Show on my booth/)).toBeNull();
-      expect(screen.getByTestId('new-post-show-toggle').props.value).toBe(true);
-    });
-
     it('offers post types only while the post is tagged to a show', () => {
       (useActiveShow as jest.Mock).mockReturnValue(show);
       renderWithProviders(<NewPostScreen />);
@@ -182,30 +155,6 @@ describe('NewPostScreen', () => {
       await waitFor(() => expect(createPost).toHaveBeenCalledWith({ body: 'gm', cardId: null }));
     });
 
-    it('lets a booth post carry a type', async () => {
-      (useActiveBooth as jest.Mock).mockReturnValue({
-        eventId: 'hawaii-2026-10',
-        eventName: 'Spotlight Hawaii',
-        vendorId: 'island-slabs',
-        vendorName: 'Island Slabs',
-      });
-      jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-      renderWithProviders(<NewPostScreen />);
-
-      fireEvent.press(screen.getByTestId('new-post-intent-buying'));
-      fireEvent.changeText(screen.getByTestId('new-post-body-input'), 'Paying 70% on vintage holos');
-      fireEvent.press(screen.getByTestId('new-post-submit'));
-      await waitFor(() =>
-        expect(createPost).toHaveBeenCalledWith({
-          body: 'Paying 70% on vintage holos',
-          booth: { eventId: 'hawaii-2026-10', vendorId: 'island-slabs' },
-          cardId: null,
-          intent: 'buying',
-        }),
-      );
-      (Alert.alert as jest.Mock).mockRestore();
-    });
-
     it('steps the toggle aside while the keyboard is up, and drags the keyboard away', () => {
       (useActiveShow as jest.Mock).mockReturnValue(show);
       const listeners = new Map<string, (event?: unknown) => void>();
@@ -224,104 +173,22 @@ describe('NewPostScreen', () => {
     });
   });
 
-  describe('booth posts', () => {
-    const booth = { eventId: 'ontario-2026', eventName: 'Spotlight Ontario', vendorId: 'island-slabs', vendorName: 'Island Slabs' };
-
-    it('has no switch when no show or booth applies', () => {
-      renderWithProviders(<NewPostScreen />);
-      expect(screen.queryByTestId('new-post-show-row')).toBeNull();
-    });
-
-    it('passes the route ids to the hook and tags the post by default', async () => {
+  describe('booth posts (removed with booth claiming)', () => {
+    it('ignores a vendorId param: the post is a plain show post and the composer just closes', async () => {
       (useLocalSearchParams as jest.Mock).mockReturnValue({ eventId: 'ontario-2026', vendorId: 'island-slabs' });
-      (useActiveBooth as jest.Mock).mockReturnValue(booth);
+      (useActiveShow as jest.Mock).mockReturnValue({ id: 'ontario-2026', shortTitle: 'Spotlight Ontario' });
       const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
       renderWithProviders(<NewPostScreen />);
 
-      expect(useActiveBooth).toHaveBeenCalledWith({ eventId: 'ontario-2026', vendorId: 'island-slabs' });
       expect(screen.getByText('Post to Spotlight Ontario')).toBeTruthy();
-      expect(screen.getByTestId('new-post-show-toggle').props.value).toBe(true);
-
       fireEvent.changeText(screen.getByTestId('new-post-body-input'), 'Case is up at C4');
       fireEvent.press(screen.getByTestId('new-post-submit'));
 
       await waitFor(() =>
-        expect(createPost).toHaveBeenCalledWith({
-          body: 'Case is up at C4',
-          booth: { eventId: 'ontario-2026', vendorId: 'island-slabs' },
-          cardId: null,
-        }),
+        expect(createPost).toHaveBeenCalledWith({ body: 'Case is up at C4', cardId: null, eventId: 'ontario-2026' }),
       );
-      // The composer closes from the confirmation, not before it.
-      await waitFor(() =>
-        expect(alertSpy).toHaveBeenCalledWith(
-          'Posted to your booth',
-          'Your post will appear on your booth in a couple of minutes.',
-          expect.any(Array),
-          expect.anything(),
-        ),
-      );
-      expect(back).not.toHaveBeenCalled();
-      const buttons = alertSpy.mock.calls[0]?.[2] as { onPress: () => void }[];
-      buttons[0]?.onPress();
-      expect(back).toHaveBeenCalledTimes(1);
-      alertSpy.mockRestore();
-    });
-
-    it('tells the vendor how many people are at the show', async () => {
-      jest.mocked(fetchBrowsingNow).mockResolvedValueOnce(12);
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-      (useLocalSearchParams as jest.Mock).mockReturnValue({ eventId: 'ontario-2026', vendorId: 'island-slabs' });
-      (useActiveBooth as jest.Mock).mockReturnValue(booth);
-      renderWithProviders(<NewPostScreen />);
-
-      fireEvent.changeText(screen.getByTestId('new-post-body-input'), 'Case is out');
-      fireEvent.press(screen.getByTestId('new-post-submit'));
-
-      await waitFor(() =>
-        expect(alertSpy).toHaveBeenCalledWith(
-          'Posted to your booth',
-          '12 people are at the show right now. Your post will appear on your booth in a couple of minutes.',
-          expect.any(Array),
-          expect.anything(),
-        ),
-      );
-      expect(fetchBrowsingNow).toHaveBeenCalledWith('ontario-2026');
-      alertSpy.mockRestore();
-    });
-
-    it('leaves the count out when it is unknown or only the vendor', () => {
-      expect(boothPostedMessage(null)).toBe('Your post will appear on your booth in a couple of minutes.');
-      expect(boothPostedMessage(1)).toBe('Your post will appear on your booth in a couple of minutes.');
-    });
-
-    it('posts untagged when the toggle is turned off', async () => {
-      (useActiveBooth as jest.Mock).mockReturnValue(booth);
-      renderWithProviders(<NewPostScreen />);
-
-      fireEvent(screen.getByTestId('new-post-show-toggle'), 'valueChange', false);
-      fireEvent.changeText(screen.getByTestId('new-post-body-input'), 'gm');
-      fireEvent.press(screen.getByTestId('new-post-submit'));
-
-      await waitFor(() => expect(createPost).toHaveBeenCalledWith({ body: 'gm', cardId: null }));
       await waitFor(() => expect(back).toHaveBeenCalledTimes(1));
-    });
-
-    it('alerts instead of silently dropping a rejected booth tag', async () => {
-      (useActiveBooth as jest.Mock).mockReturnValue(booth);
-      (createPost as jest.Mock).mockResolvedValue(null);
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-      renderWithProviders(<NewPostScreen />);
-
-      fireEvent.changeText(screen.getByTestId('new-post-body-input'), 'gm');
-      fireEvent.press(screen.getByTestId('new-post-submit'));
-
-      await waitFor(() =>
-        expect(alertSpy).toHaveBeenCalledWith("Couldn't post", expect.stringContaining('booth at Spotlight Ontario')),
-      );
-      expect(createPost).toHaveBeenCalledTimes(1);
-      expect(back).not.toHaveBeenCalled();
-      expect(screen.getByTestId('new-post-submit')).toBeEnabled();
+      expect(alertSpy).not.toHaveBeenCalled();
       alertSpy.mockRestore();
     });
   });

@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import type { GestureType, ScrollView as GestureScrollView } from 'react-native-gesture-handler';
-import { useRouter } from 'expo-router';
 import { FireFlame, Instagram, Search, Xmark } from 'iconoir-react-native';
 
 import { isVendorsOnlyMap, type SpotlightEventMap, type SpotlightEventMapVendor } from '@spotlight/api-client';
@@ -19,7 +18,7 @@ import {
 } from '@spotlight/design-system';
 
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { recordBoothEvent, type BoothClaim } from '@/features/events/booth-service';
+import { recordBoothEvent } from '@/features/events/booth-service';
 import { BoothVendorPanel } from '@/features/events/components/booth-vendor-panel';
 import { EventFloorMap } from '@/features/events/components/event-floor-map';
 import { VendorLogo } from '@/features/events/components/vendor-logo';
@@ -157,9 +156,8 @@ function EventVendorsBody({
   const controlsRef = useRef<View>(null);
   // A deep link, ticker or story pick scrolls the map (not the row) into view.
   const [scrollToMap, setScrollToMap] = useState(false);
-  const router = useRouter();
   // Guests look only (owner, 2026-11-21): rows don't open, the map card is just the name.
-  const { gate, isGuest } = useGuestGate();
+  const { isGuest } = useGuestGate();
 
   // No tables assigned yet: no floor to draw, so the list carries everything and
   // a tapped vendor's card opens in place of its row.
@@ -425,13 +423,7 @@ function EventVendorsBody({
                 </View>
               ) : (
                 <VendorRow
-                  booth={booth ? rowBoothState(booth.claims.get(vendor.id), booth.myUserId) : null}
                   hot={booth?.hotVendorIds.has(vendor.id) ?? false}
-                  onPost={gate(() =>
-                    router.push(
-                      `/new-post?eventId=${encodeURIComponent(eventId)}&vendorId=${encodeURIComponent(vendor.id)}` as never,
-                    ),
-                  )}
                   onPress={isGuest ? undefined : select}
                   ref={isSelected ? selectedRowRef : null}
                   selected={isSelected}
@@ -465,13 +457,6 @@ function EventVendorsBody({
   );
 }
 
-/** What a list row shows for its booth: nothing extra, or the owner's actions on a booth they already hold. */
-type RowBoothState = 'mine' | null;
-
-function rowBoothState(claim: BoothClaim | undefined, myUserId: string | null): RowBoothState {
-  return claim && myUserId && claim.userId === myUserId ? 'mine' : null;
-}
-
 type VendorRowProps = {
   vendor: SpotlightEventMapVendor;
   selected: boolean;
@@ -479,8 +464,6 @@ type VendorRowProps = {
   onPress?: (vendor: SpotlightEventMapVendor) => void;
   ref?: React.Ref<View>;
   hot?: boolean;
-  booth?: RowBoothState;
-  onPost?: () => void;
   storyRing?: StoryRing;
   onOpenStory?: () => void;
 };
@@ -492,8 +475,6 @@ function VendorRow({
   onPress,
   ref,
   hot = false,
-  booth = null,
-  onPost,
   storyRing = null,
   onOpenStory,
 }: VendorRowProps) {
@@ -522,25 +503,6 @@ function VendorRow({
         <View accessibilityLabel="Busy right now" accessible testID={`event-vendor-hot-${vendor.id}`}>
           <FireFlame color={theme.colors.eventAccent} height={HOT_ICON_SIZE} width={HOT_ICON_SIZE} />
         </View>
-      ) : null}
-      {booth === 'mine' ? (
-        <>
-          <Text
-            style={[theme.typography.captionStrong, { color: selected ? theme.colors.gray0 : theme.colors.purple500 }]}
-            testID={`event-vendor-mine-${vendor.id}`}
-          >
-            Your booth
-          </Text>
-          <Button
-            label="Post"
-            labelStyleVariant="label"
-            onPress={onPost}
-            shape="rounded"
-            size="xs"
-            testID={`event-vendor-post-${vendor.id}`}
-            variant="primary"
-          />
-        </>
       ) : null}
       {vendor.location ? (
         <Text style={[theme.typography.captionStrong, { color: selected ? theme.colors.gray0 : theme.colors.gray900 }]}>

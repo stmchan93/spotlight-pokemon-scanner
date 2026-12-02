@@ -112,9 +112,11 @@ describe('show page Map | Feed', () => {
     expect(await screen.findByTestId('event-feed-post-attendee')).toBeTruthy();
     expect(screen.queryByTestId('event-vendors')).toBeNull();
     expect(fetchEventPosts).toHaveBeenCalledWith('hawaii-2026-10', 20);
-    // Booth posts name the vendor and table; attendee posts carry no badge here.
-    expect(await screen.findByText('📍 Main Street Cards · Table C14')).toBeTruthy();
-    expect(within(screen.getByTestId('event-feed-post-attendee')).queryByTestId('event-feed-post-event-badge')).toBeNull();
+    // No location line on the show's own feed: no vendor, no table, booth post or not.
+    expect(await screen.findByTestId('event-feed-post-booth')).toBeTruthy();
+    expect(screen.queryByTestId('event-feed-post-event-badge')).toBeNull();
+    expect(screen.queryByText(/Table/)).toBeNull();
+    expect(screen.queryByText(/Main Street Cards/)).toBeNull();
   });
 
   it('pages in more posts when the page scrolls to the end', async () => {
@@ -182,33 +184,33 @@ describe('show page Map | Feed', () => {
     expect(await screen.findByText('No buying posts yet')).toBeTruthy();
   });
 
-  it('"Find on map" on a Selling booth post selects that booth on the map', async () => {
+  it('a Selling booth post has a tappable intent chip and no "Find on map"', async () => {
     jest.mocked(fetchEventPosts).mockImplementation(async (_id, _limit, options) =>
       options?.boothOnly
         ? []
-        : [
-          post('sale', { intent: 'selling', boothVendorId: 'main-street-cards' }),
-          post('wtb', { intent: 'looking_for' }),
-        ],
+        : options?.intent === 'selling'
+          ? [post('sale', { intent: 'selling', boothVendorId: 'main-street-cards' })]
+          : [post('sale', { intent: 'selling', boothVendorId: 'main-street-cards' }), post('wtb', { intent: 'looking_for' })],
     );
     renderShow();
     fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
     const sale = await screen.findByTestId('event-feed-post-sale');
-    // Attendee "Looking for" posts have no booth to find.
-    expect(within(screen.getByTestId('event-feed-post-wtb')).queryByTestId('event-feed-post-find-on-map')).toBeNull();
+    expect(within(sale).queryByTestId('event-feed-post-find-on-map')).toBeNull();
+    expect(screen.queryByText('Find on map')).toBeNull();
 
-    fireEvent.press(within(sale).getByTestId('event-feed-post-find-on-map'));
-
-    expect(await screen.findByTestId('event-vendor-card')).toBeTruthy();
-    expect(screen.getByTestId('event-vendor-card-name')).toBeTruthy();
-    expect(within(screen.getByTestId('event-vendor-card')).getByText(/Main Street Cards/i)).toBeTruthy();
+    fireEvent.press(within(sale).getByTestId('event-feed-post-intent'));
+    await waitFor(() => expect(fetchEventPosts).toHaveBeenCalledWith('hawaii-2026-10', 20, { intent: 'selling' }));
+    expect(screen.getByTestId('event-feed-intent-selling').props.accessibilityState).toEqual({ selected: true });
   });
 
-  it('offers + Post while the show is on, opening the composer tagged to it', async () => {
+  it('offers + POST while the show is on, opening the composer tagged to it', async () => {
     renderShow(liveShow);
     fireEvent.press(within(await screen.findByTestId('event-detail-show-area')).getByText('FEED'));
 
-    fireEvent.press(await screen.findByTestId('event-feed-compose'));
+    const compose = await screen.findByTestId('event-feed-compose');
+    expect(within(compose).getByText('POST')).toBeTruthy();
+    expect(within(compose).queryByText('Post')).toBeNull();
+    fireEvent.press(compose);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/new-post', params: { eventId: liveShow.id } });
   });
 

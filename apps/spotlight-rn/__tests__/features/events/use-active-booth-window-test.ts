@@ -1,4 +1,4 @@
-import { eventLocalDate, isInBoothWindow } from '@/features/events/hooks/use-active-booth';
+import { eventLocalDate, isInBoothWindow } from '@/features/events/hooks/use-active-show';
 
 const show = { startDate: '2026-12-13', endDate: '2026-12-14', timezone: 'Pacific/Honolulu' };
 
