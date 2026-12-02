@@ -90,6 +90,8 @@ export function MarketAnalyticsPage({
   const [zoomed, setZoomed] = useState<ZoomedSet | null>(initialZoomedSet);
   const [zoomWindow, setZoomWindow] = useState<MarketWindow>('30d');
   const [openingCardId, setOpeningCardId] = useState<string | null>(null);
+  // The set chart's scrub holds the page still, as on Collection.
+  const [isChartScrubbing, setIsChartScrubbing] = useState(false);
   const search = useMarketSearch(query, game, window);
 
   // Double-tap guard for the card push; cleared when the tab regains focus.
@@ -207,6 +209,7 @@ export function MarketAnalyticsPage({
           tintColor={theme.colors.gray400}
         />
       }
+      scrollEnabled={!isChartScrubbing}
       scrollEventThrottle={page.scrollEventThrottle}
       scrollToOverflowEnabled={page.scrollToOverflowEnabled}
       testID={testID}
@@ -252,6 +255,7 @@ export function MarketAnalyticsPage({
           onBack={() => setZoomed(null)}
           onChangeWindow={changeZoomWindow}
           onPressCard={openCard}
+          onScrubLockChange={setIsChartScrubbing}
           set={zoomed}
           testID={`${testID}-set`}
           window={zoomWindow}

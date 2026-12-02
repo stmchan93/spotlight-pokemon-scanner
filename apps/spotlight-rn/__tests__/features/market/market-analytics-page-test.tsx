@@ -1,5 +1,6 @@
 import { createRef, type MutableRefObject } from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
 import type {
   CatalogSearchResult,
@@ -16,6 +17,7 @@ import {
   buildDevMarketSetPerformance,
 } from '@/dev/dev-market-analytics';
 import type { AssistantPageExtra } from '@/features/assistant/page-context/assistant-page-context';
+import { formatSignedPct } from '@/features/market/components/set-performance-view';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
 import { clearMarketAnalyticsCache } from '@/features/market/use-market-analytics';
 import { clearMarketSetPerformanceCache } from '@/features/market/use-market-set-performance';
@@ -47,6 +49,8 @@ const page: CollapsiblePageProps = {
 };
 
 const ID = 'market-analytics-page';
+
+type ReactTestInstance = ReturnType<typeof screen.getByTestId>;
 
 const RELEASES = {
   items: [
@@ -292,6 +296,102 @@ describe('MarketAnalyticsPage top sets', () => {
     expect(await screen.findByTestId(`${ID}-sets-rising`)).toBeTruthy();
     expect(screen.queryByTestId(`${ID}-set`)).toBeNull();
     await waitFor(() => expect(assistantContextRef.current?.params).toMatchObject({ set_id: null }));
+  });
+
+  it('scrubbing the set chart updates the headline like Collection, holds the page still, and snaps back on release', async () => {
+    renderPage();
+    const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+    fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+    const perf = buildDevMarketSetPerformance('pokemon', set.setId, '30d')!;
+    const money = (value: number) =>
+      `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const restingValue = money(perf.fullSetValueUsd!);
+    expect(await screen.findByTestId(`${ID}-set-value`)).toHaveTextContent(restingValue);
+    expect(screen.getByTestId(`${ID}-set-date`)).toHaveTextContent('Full-set value');
+    const restingChange = screen.getByTestId(`${ID}-set-change`).props.children as string;
+    expect(restingChange.endsWith(perf.windowLabel)).toBe(true);
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+
+    fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+    });
+    const drag = getByGestureTestId(`${ID}-set-chart-drag`);
+    const first = perf.series[0];
+    const last = perf.series[perf.series.length - 1];
+
+    // Finger at the left edge: the first point, flat against itself.
+    act(() => {
+      drag.handlers.onStart?.({ x: 0 } as never);
+    });
+    expect(screen.getByTestId(`${ID}-set-value`)).toHaveTextContent(money(first.value));
+    expect(screen.getByTestId(`${ID}-set-date`)).toHaveTextContent(
+      new Date(`${first.date}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+      }),
+    );
+    expect(screen.getByTestId(`${ID}-set-change`).props.children).toMatch(/^0.0% since /);
+    // The page stops scrolling while the finger is down (no vertical bounce).
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(false);
+
+    // Drag to the right edge: the last point, its move from the window start.
+    act(() => {
+      drag.handlers.onUpdate?.({ x: 300 } as never);
+    });
+    expect(screen.getByTestId(`${ID}-set-value`)).toHaveTextContent(money(last.value));
+    const pct = ((last.value - first.value) / first.value) * 100;
+    expect(screen.getByTestId(`${ID}-set-change`).props.children).toBe(
+      `${formatSignedPct(pct)} since ${new Date(`${first.date}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'short', day: 'numeric', timeZone: 'UTC',
+      })}`,
+    );
+
+    act(() => {
+      drag.handlers.onEnd?.({} as never, true);
+    });
+    expect(screen.getByTestId(`${ID}-set-value`)).toHaveTextContent(restingValue);
+    expect(screen.getByTestId(`${ID}-set-date`)).toHaveTextContent('Full-set value');
+    expect(screen.getByTestId(`${ID}-set-change`).props.children).toBe(restingChange);
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+  });
+
+  it('keeps the summary rows mounted while scrubbing so the chart does not jump', async () => {
+    renderPage();
+    const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+    fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+    await screen.findByTestId(`${ID}-set-value`);
+    fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+    });
+    const summaryIds = () => screen.getByTestId(`${ID}-set-summary`)
+      .findAll((node: ReactTestInstance) => typeof node.type === 'string' && typeof node.props.testID === 'string')
+      .map((node: ReactTestInstance) => node.props.testID as string);
+    const before = summaryIds();
+    expect(before).toContain(`${ID}-set-change`);
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-drag`).handlers.onStart?.({ x: 150 } as never);
+    });
+    expect(summaryIds()).toEqual(before);
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-drag`).handlers.onEnd?.({} as never, true);
+    });
+    expect(summaryIds()).toEqual(before);
+  });
+
+  it('unlocks the page scroll when the set closes mid-scrub', async () => {
+    renderPage();
+    const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+    fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+    await screen.findByTestId(`${ID}-set-value`);
+    fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+    });
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-drag`).handlers.onStart?.({ x: 150 } as never);
+    });
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(false);
+    fireEvent.press(screen.getByTestId(`${ID}-set-back`));
+    expect(await screen.findByTestId(`${ID}-sets-rising`)).toBeTruthy();
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
   });
 
   it('re-reads the set on a window change and tracks it', async () => {

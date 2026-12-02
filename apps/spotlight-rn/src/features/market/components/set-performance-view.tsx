@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { CardGame, MarketCardTile, MarketWindow } from '@spotlight/api-client';
@@ -6,6 +6,7 @@ import { spacing, StateCard, Text, useSpotlightTheme } from '@spotlight/design-s
 
 import { PageSwipeGuard } from '@/components/page-tab-pager';
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { useTabsPage } from '@/contexts/tabs-page-context';
 import { PriceScrubChart, type PriceChartPoint } from '@/features/cards/components/price-scrub-chart';
 import {
   capitalize,
@@ -36,6 +37,15 @@ export function formatSignedPct(value: number) {
   return `${value > 0 ? '+' : value < 0 ? '−' : ''}${magnitude}%`;
 }
 
+/** "November 3, 2026" — the Collection chart's scrub date. */
+function formatScrubDate(t: number) {
+  return new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+function formatShortDate(t: number) {
+  return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 function toChartPoints(series: { date: string; value: number }[]): PriceChartPoint[] {
   return series
     .map((point) => ({ t: Date.parse(`${point.date}T00:00:00Z`), v: point.value }))
@@ -52,6 +62,7 @@ export function SetPerformanceView({
   onChangeWindow,
   onBack,
   onPressCard,
+  onScrubLockChange,
   testID,
 }: {
   set: ZoomedSet;
@@ -59,6 +70,8 @@ export function SetPerformanceView({
   onChangeWindow: (window: MarketWindow) => void;
   onBack: () => void;
   onPressCard: (card: MarketCardTile) => void;
+  /** True while the chart is scrubbing: the page should stop scrolling (as Collection does). */
+  onScrubLockChange?: (locked: boolean) => void;
   testID: string;
 }) {
   const theme = useSpotlightTheme();
@@ -71,6 +84,39 @@ export function SetPerformanceView({
   const logoUrl = data?.logoUrl ?? set.logoUrl;
 
   const valueUsd = scrubbed ? scrubbed.v : data?.fullSetValueUsd ?? null;
+  // Scrubbed: the point's move from the window's first point, as Collection's header does.
+  const scrubChangePct = scrubbed && points.length > 0 && points[0].v > 0
+    ? ((scrubbed.v - points[0].v) / points[0].v) * 100
+    : null;
+  const changePct = scrubbed ? scrubChangePct : data?.fullSetChangePct ?? null;
+  const changeLabel = changePct == null || data == null
+    ? null
+    : scrubbed
+      ? `${formatSignedPct(changePct)} since ${formatShortDate(points[0].t)}`
+      : `${formatSignedPct(changePct)} ${data.windowLabel}`;
+
+  // Collection's scrub lock: stands the tab pager down and lets the page stop scrolling.
+  const { chartScrubLockRef } = useTabsPage();
+  const lockedRef = useRef(false);
+  const onScrubLockChangeRef = useRef(onScrubLockChange);
+  onScrubLockChangeRef.current = onScrubLockChange;
+  const handleScrub = useCallback((index: number | null) => {
+    const locked = index != null;
+    if (locked !== lockedRef.current) {
+      lockedRef.current = locked;
+      chartScrubLockRef.current = locked;
+      onScrubLockChangeRef.current?.(locked);
+    }
+    setScrubIndex(index);
+  }, [chartScrubLockRef]);
+  // Unmounting mid-scrub (back, window swap) must not leave the page or pager locked.
+  useEffect(() => () => {
+    if (lockedRef.current) {
+      lockedRef.current = false;
+      chartScrubLockRef.current = false;
+      onScrubLockChangeRef.current?.(false);
+    }
+  }, [chartScrubLockRef]);
 
   return (
     <View testID={testID}>
@@ -114,18 +160,27 @@ export function SetPerformanceView({
       ) : (
         <View style={performance.loading ? styles.stale : null}>
           <View style={styles.summary} testID={`${testID}-summary`}>
-            <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>
-              {scrubbed ? new Date(scrubbed.t).toISOString().slice(0, 10) : 'Full-set value'}
+            <Text
+              numberOfLines={1}
+              style={[theme.typography.caption, { color: theme.colors.gray600 }]}
+              testID={`${testID}-date`}
+            >
+              {scrubbed ? formatScrubDate(scrubbed.t) : 'Full-set value'}
             </Text>
             <Text style={[theme.typography.headline, { color: theme.colors.gray900 }]} testID={`${testID}-value`}>
               {valueUsd != null ? formatCurrency(valueUsd) : '—'}
             </Text>
-            {data.fullSetChangePct != null && !scrubbed ? (
+            {/* The change line keeps its slot while scrubbing: dropping it moved the chart under the finger. */}
+            {changeLabel != null || points.length >= 2 ? (
               <Text
-                style={[theme.typography.labelStrong, { color: changeColor(theme, data.fullSetChangePct) }]}
+                numberOfLines={1}
+                style={[
+                  theme.typography.labelStrong,
+                  { color: changePct != null ? changeColor(theme, changePct) : theme.colors.gray500 },
+                ]}
                 testID={`${testID}-change`}
               >
-                {`${formatSignedPct(data.fullSetChangePct)} ${data.windowLabel}`}
+                {changeLabel ?? ' '}
               </Text>
             ) : null}
           </View>
@@ -138,7 +193,7 @@ export function SetPerformanceView({
                 color={theme.colors.purple500}
                 fillGrid={false}
                 height={CHART_HEIGHT}
-                onScrub={setScrubIndex}
+                onScrub={handleScrub}
                 points={points}
                 testID={`${testID}-chart`}
                 variant="line"
