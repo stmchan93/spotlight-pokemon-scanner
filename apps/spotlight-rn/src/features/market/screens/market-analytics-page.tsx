@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Xmark } from 'iconoir-react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Reanimated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   CARD_GAMES,
@@ -43,6 +44,7 @@ import { useMarketAnalytics } from '@/features/market/use-market-analytics';
 import { useCalendar } from '@/features/meta-feed/hooks/use-meta-feed';
 import { useMetaFeedNavigation } from '@/features/meta-feed/hooks/use-meta-feed-navigation';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { keyboardClearance } from '@/lib/keyboard-insets';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
@@ -103,6 +105,7 @@ export function MarketAnalyticsPage({
   // under a held finger. Android has no such side effect and keeps the explicit lock.
   const lockPageScroll = Platform.OS !== 'ios' && isChartScrubbing;
   const search = useMarketSearch(query, game, window);
+  const keyboardReserve = useAndroidKeyboardReserve();
 
   // A zoomed set is a drill-down: a right swipe (or Android back) returns to
   // the overview / results instead of paging to WATCHLIST.
@@ -215,6 +218,9 @@ export function MarketAnalyticsPage({
 
   return (
     <AnimatedScrollView
+      // iOS: UIKit insets the scroller by the keyboard and scrolls the focused
+      // field above it. Android has no equivalent; see `useAndroidKeyboardReserve`.
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
       contentInsetAdjustmentBehavior="automatic"
       onScroll={page.onScroll}
@@ -231,6 +237,7 @@ export function MarketAnalyticsPage({
       scrollEnabled={!lockPageScroll}
       scrollEventThrottle={page.scrollEventThrottle}
       scrollToOverflowEnabled={page.scrollToOverflowEnabled}
+      style={keyboardReserve > 0 ? { marginBottom: keyboardReserve } : null}
       testID={testID}
     >
       {/* Search: results replace the overview while a query is typed. */}
@@ -370,6 +377,34 @@ export function MarketAnalyticsPage({
       />
     </AnimatedScrollView>
   );
+}
+
+/**
+ * Android: how far the page's viewport must end above the screen bottom to
+ * clear the keyboard (0 while it is down; always 0 on iOS).
+ *
+ * Edge-to-edge means the window never resizes for the IME, so the keyboard
+ * covered the set's "Search this set" field. Shrinking the scroll VIEWPORT
+ * (as `edit-profile-screen` does) lets Android's own `ScrollView.onSizeChanged`
+ * scroll the focused field into what is left, and adds the scroll room to do it.
+ */
+function useAndroidKeyboardReserve() {
+  const insets = useSafeAreaInsets();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      setKeyboardHeight(Math.max(0, event?.endCoordinates?.height ?? 0));
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return Platform.OS === 'android' ? keyboardClearance(keyboardHeight, insets.bottom) : 0;
 }
 
 /** The zoomed set, slid by its back swipe (a plain view outside the tab pager). */

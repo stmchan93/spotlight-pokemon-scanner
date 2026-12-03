@@ -1,6 +1,6 @@
 import { createRef, type MutableRefObject } from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
-import { Platform } from 'react-native';
+import { Keyboard, Platform, StyleSheet } from 'react-native';
 import { getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
 import type {
@@ -10,6 +10,8 @@ import type {
   SmartSearchRequest,
   SmartSearchResult,
 } from '@spotlight/api-client';
+
+import { GlassNavBubble } from '@spotlight/design-system';
 
 import type { CollapsiblePageProps } from '@/components/page-tab-pager';
 import {
@@ -433,6 +435,69 @@ describe('MarketAnalyticsPage top sets', () => {
       expect(await screen.findByTestId(`${ID}-sets-rising`)).toBeTruthy();
       expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
     });
+
+    it("draws the set's back button in frost, like the header's + and bell (not the gray puck)", async () => {
+      renderPage();
+      const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+      fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+      const back = screen.UNSAFE_getAllByType(GlassNavBubble).find((node) => node.props.testID === `${ID}-set-back`);
+      expect(back?.props.material).toBe('frost');
+    });
+
+    /*
+      Edge-to-edge: the window never resizes for the IME, so the keyboard sat
+      over "Search this set". The page's viewport now ends at the keyboard's
+      top (reported height + the nav bar it excludes), and Android scrolls the
+      focused field into what is left.
+    */
+    it('ends the page viewport at the keyboard top while it is up', async () => {
+      const listeners: Record<string, ((event: unknown) => void)[]> = {};
+      const addListener = jest.spyOn(Keyboard, 'addListener').mockImplementation(((
+        event: string,
+        cb: (e: unknown) => void,
+      ) => {
+        (listeners[event] ??= []).push(cb);
+        return { remove: jest.fn() };
+      }) as never);
+      const emit = (event: string, payload: unknown) => {
+        act(() => {
+          (listeners[event] ?? []).forEach((cb) => cb(payload));
+        });
+      };
+      const marginBottom = () => StyleSheet.flatten(screen.getByTestId(ID).props.style)?.marginBottom;
+
+      try {
+        renderPage();
+        const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+        fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+        await screen.findByTestId(`${ID}-set-cards-search-input`);
+        expect(marginBottom()).toBeUndefined();
+
+        emit('keyboardDidShow', { endCoordinates: { height: 300 } });
+        // 300 reported + the 34pt bottom inset (the nav bar the report leaves out).
+        expect(marginBottom()).toBe(334);
+
+        emit('keyboardDidHide', {});
+        expect(marginBottom()).toBeUndefined();
+      } finally {
+        addListener.mockRestore();
+      }
+    });
+  });
+
+  it('leaves keyboard avoidance to UIKit on iOS (no viewport reserve)', async () => {
+    const addListener = jest.spyOn(Keyboard, 'addListener');
+    try {
+      renderPage();
+      const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+      fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+      await screen.findByTestId(`${ID}-set-cards-search-input`);
+      expect(screen.getByTestId(ID).props.automaticallyAdjustKeyboardInsets).toBe(true);
+      expect(StyleSheet.flatten(screen.getByTestId(ID).props.style)?.marginBottom).toBeUndefined();
+      expect(addListener).not.toHaveBeenCalledWith('keyboardDidShow', expect.any(Function));
+    } finally {
+      addListener.mockRestore();
+    }
   });
 
   it('never flips the page scroll on iOS across a hold scrub, a release, or closing the set mid-scrub', async () => {
