@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as Haptics from 'expo-haptics';
+import { Platform } from 'react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
@@ -279,6 +280,28 @@ describe('PriceScrubChart', () => {
     // fireGestureHandler auto-completes the gesture, hence the trailing release.
     expect(onScrub.mock.calls.map((call) => call[0])).toEqual([0, 1, 2, null]);
     expect(Haptics.selectionAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('on Android buzzes once on touch-down, never per point while sliding', () => {
+    const originalOS = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      (Haptics.selectionAsync as jest.Mock).mockClear();
+      (Haptics.impactAsync as jest.Mock).mockClear();
+      renderChart({ variant: 'sales', points: linePoints([10, 11, 12, 13]) });
+      act(() => {
+        fireGestureHandler(getByGestureTestId('price-scrub-chart-drag'), [
+          { state: State.BEGAN, x: 0 },
+          { state: State.ACTIVE, x: 0 },
+          { x: 100 },
+          { x: 200 },
+        ]);
+      });
+      expect(Haptics.impactAsync).toHaveBeenCalledTimes(1);
+      expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalOS;
+    }
   });
 
   it.each(priceChartRanges)(

@@ -1,5 +1,5 @@
 import { type JSX, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type LayoutChangeEvent, StyleSheet, View } from 'react-native';
+import { type LayoutChangeEvent, Platform, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -239,7 +239,8 @@ function PriceScrubChartImpl({
     if (side !== 0) {
       lastSideRef.current = side;
     }
-    if ((variantRef.current === 'sales' && hadIndex) || crossed) {
+    // Android has no light tick: selection feedback is a full buzz per point.
+    if (Platform.OS !== 'android' && ((variantRef.current === 'sales' && hadIndex) || crossed)) {
       void Haptics.selectionAsync().catch(() => {});
     }
     setActiveIndex(index);

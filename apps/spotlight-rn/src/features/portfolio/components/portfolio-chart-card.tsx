@@ -11,6 +11,7 @@ import {
   Animated,
   Easing,
   LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -847,7 +848,8 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
     }
     const hadIndex = lastIndexRef.current != null;
     lastIndexRef.current = index;
-    if (hadIndex) {
+    // Android has no light tick: selection feedback is a full buzz per point.
+    if (hadIndex && Platform.OS !== 'android') {
       void Haptics.selectionAsync().catch(() => {});
     }
     setActivePointIndex(index);
