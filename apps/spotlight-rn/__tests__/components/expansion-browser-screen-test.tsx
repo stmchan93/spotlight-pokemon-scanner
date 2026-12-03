@@ -528,10 +528,10 @@ describe('GameSetsScreen Search landing (Figma 6597:5654)', () => {
     // 252 + 0 + 183 cards across the game's sets.
     expect(screen.getByTestId('game-sets-singles-header-count')).toHaveTextContent('(435 RESULTS)');
     const tiles = screen.getByTestId('game-sets-singles');
+    // Unpriced cards are skipped (a64b2d98: the client fallback drops them too).
     expect(within(tiles).getAllByText(/Pichu|Pikachu ex|Unpriced/).map((node) => node.props.children)).toEqual([
       'Pikachu ex',
       'Pichu',
-      'Unpriced',
     ]);
     expect(screen.getByText('238/252 · Surging Sparks')).toBeTruthy();
     expect(screen.getByTestId('game-sets-singles-238-price')).toHaveTextContent('$120.00');
