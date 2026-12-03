@@ -87,7 +87,7 @@ class HotCardsTests(unittest.TestCase):
         return compute_hot_cards(self.connection, now=NOW, **kwargs)
 
     def _items(self, game=None):
-        return build_hot_cards_payload(self.connection, game=game)["items"]
+        return build_hot_cards_payload(self.connection, game=game, min_items=1)["items"]
 
     # --- tests --------------------------------------------------------------
 
@@ -219,7 +219,7 @@ class HotCardsTests(unittest.TestCase):
             self._view(user, "pika", hours_ago=1)
             self._view(user, "luffy", hours_ago=1)
         self._compute()
-        payload = build_hot_cards_payload(self.connection)
+        payload = build_hot_cards_payload(self.connection, min_items=1)
         self.assertEqual(set(payload), HOT_CARDS_KEYS)
         self.assertTrue(payload["eligible"])
         self.assertEqual(payload["windowHours"], 24)
@@ -229,6 +229,20 @@ class HotCardsTests(unittest.TestCase):
             self.assertEqual(item["currencyCode"], "USD")
         self.assertIsNone(next(i for i in payload["items"] if i["cardId"] == "pika")["priceNow"])
         self.assertEqual([i["cardId"] for i in self._items("onepiece")], ["luffy"])
+
+    def test_too_few_hot_cards_send_none_so_the_rail_falls_back(self) -> None:
+        self._background_users(5)
+        for card in ("a", "b", "c", "d"):
+            self._card(card)
+        for user in ("u1", "u2", "u3"):
+            self._view(user, "a", hours_ago=1)
+        self._compute()
+        self.assertEqual(build_hot_cards_payload(self.connection)["items"], [])
+        for card in ("b", "c", "d"):
+            for user in ("u1", "u2", "u3"):
+                self._view(user, card, hours_ago=1)
+        self._compute()
+        self.assertGreaterEqual(len(build_hot_cards_payload(self.connection)["items"]), 4)
 
     def test_empty_database_payload(self) -> None:
         payload = build_hot_cards_payload(self.connection)

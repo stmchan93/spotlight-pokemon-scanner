@@ -53,6 +53,9 @@ DEFAULT_MIN_CARD_USERS = 3
 DEFAULT_PER_USER_CAP = 25
 DEFAULT_BASELINE_FLOOR = 1.0
 PAYLOAD_LIMIT = 10
+# Fewer hot cards than this reads as broken (one tile + a blank); send none so
+# clients fall back to their default rail.
+DEFAULT_MIN_PAYLOAD_ITEMS = 4
 STORE_LIMIT = 100  # enough for a per-game top 10 from the stored global list
 KEEP_RUNS = 72
 
@@ -313,7 +316,9 @@ def _prune_runs(connection: sqlite3.Connection) -> None:
         connection.execute("DELETE FROM hot_cards_runs WHERE computed_at = ?", (row[0],))
 
 
-def build_hot_cards_payload(connection: sqlite3.Connection, *, game: str | None = None) -> dict[str, Any]:
+def build_hot_cards_payload(
+    connection: sqlite3.Connection, *, game: str | None = None, min_items: int | None = None
+) -> dict[str, Any]:
     """``HotCards`` from the newest stored run; ``game`` None = all games."""
     empty = {
         "computedAt": utc_now(),
@@ -370,6 +375,9 @@ def build_hot_cards_payload(connection: sqlite3.Connection, *, game: str | None 
                 "currencyCode": "USD",
             }
         )
+    floor = min_items if min_items is not None else _env_int("HOT_CARDS_MIN_PAYLOAD_ITEMS", DEFAULT_MIN_PAYLOAD_ITEMS)
+    if len(payload["items"]) < floor:
+        payload["items"] = []
     return payload
 
 

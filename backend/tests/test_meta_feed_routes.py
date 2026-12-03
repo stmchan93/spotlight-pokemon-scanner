@@ -314,7 +314,8 @@ class MetaFeedRoutesTests(unittest.TestCase):
 
     def test_hot_serves_newest_run_and_filters_by_game(self) -> None:
         self._seed_hot()
-        status, payload = self._get("/api/v1/market/hot?game=pokemon")
+        with mock.patch.dict(os.environ, {"HOT_CARDS_MIN_PAYLOAD_ITEMS": "1"}):
+            status, payload = self._get("/api/v1/market/hot?game=pokemon")
         self.assertEqual(status, HTTPStatus.OK)
         self.assertTrue(payload["eligible"])
         self.assertEqual([i["cardId"] for i in payload["items"]], ["sv8-1"])

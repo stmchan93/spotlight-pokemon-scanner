@@ -154,6 +154,26 @@ describe('Search', () => {
     expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(40);
   });
 
+  // Prod, 2026-12-02: one hot card (Darkness Energy) drew one tile and a blank.
+  it('a hot list too short to fill the row loses to the newest set\'s cards', async () => {
+    mockCatalog({ sealed: [] });
+    jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue({
+      computedAt: '2026-12-02T00:00:00Z', windowHours: 24, minDistinctUsers: 3, eligible: true,
+      items: [{ cardId: 'sm1-170', game: 'pokemon', name: 'Darkness Energy', number: '170', setName: 'Sun & Moon',
+        imageUrl: '', distinctUsers: 3, baselineRatio: 2, priceNow: 0.23, changePercent7d: null, currencyCode: 'USD' }],
+    } as never);
+    jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
+      { id: 'sv8', name: 'Surging Sparks', series: null, code: null, language: 'English', releaseDate: '2024-11-08', imageUrl: null, cardCount: 2 } as never,
+    ]);
+    jest.spyOn(MockSpotlightRepository.prototype, 'listCardsInExpansion').mockResolvedValue([
+      { ...sealedProduct('pika', 'Pikachu ex'), productKind: 'card', cardId: 'sv8-238', marketPrice: 300 },
+    ] as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    expect(await screen.findByTestId('search-card-sv8-238')).toBeTruthy();
+    expect(screen.queryByTestId('search-hot-sm1-170')).toBeNull();
+  });
+
   it('a submit shows CARDS | SEALED | COLLECTORS | EVENTS, searches ALL games, logs it and saves it to RECENT', async () => {
     const { logSearchEvent, searchPage } = mockCatalog();
     renderWithProviders(<SearchSurface mode="tab" />);

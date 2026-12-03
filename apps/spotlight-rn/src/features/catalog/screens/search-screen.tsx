@@ -333,10 +333,12 @@ export function SearchScreen({
   }, [byGame, games, scope]);
   const singles = useSinglesRail(
     gameOrNull ?? games[0] ?? DEFAULT_CARD_GAME,
-    phase === 'landing' && hotCards.length === 0 ? singlesSourceSets(landingSets) : [],
+    phase === 'landing' && hotCards.length < LANDING_TILE_COUNT ? singlesSourceSets(landingSets) : [],
     gameBySet,
   );
   const fallbackCards = singles.results.slice(0, LANDING_TILE_COUNT);
+  // A short hot list (one tile and a blank) loses to the full fallback row.
+  const showHotCards = hotCards.length >= LANDING_TILE_COUNT || (hotCards.length > 0 && fallbackCards.length === 0);
 
   // RESULTS: sets whose name matches, above the cards.
   const matchingSets = useMemo(() => {
@@ -710,7 +712,7 @@ export function SearchScreen({
           </ScrollView>
         </View>
       ) : null}
-      {hotCards.length > 0 ? (
+      {showHotCards ? (
         // Titled CARDS either way; VIEW ALL is the plain CARDS browse (no sort chip).
         <View style={styles.railSection} testID={`${testID}-cards`}>
           <SearchSectionHeader
