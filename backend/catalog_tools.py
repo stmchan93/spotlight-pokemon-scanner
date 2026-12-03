@@ -2553,6 +2553,16 @@ def _graded_contexts_payload(value: Any) -> dict[str, Any]:
     return payload
 
 
+HEADLINE_GRADED_REFERENCE_MIN_GRADE = 9.0
+
+
+def _is_headline_grade(grade: Any) -> bool:
+    try:
+        return float(str(grade).strip()) >= HEADLINE_GRADED_REFERENCE_MIN_GRADE
+    except ValueError:
+        return False
+
+
 def build_headline_graded_reference(
     card_id: str,
     raw_contexts: dict[str, Any] | None,
@@ -2564,7 +2574,8 @@ def build_headline_graded_reference(
     price at all; this surfaces the headline graded value instead, clearly
     flagged so the client can tag it (e.g. "PSA 10").
 
-    Picks PSA 10 when present, else the highest-market graded entry. Skips
+    Picks PSA 10 when present, else the highest-market graded entry of grade 9+
+    (a lone PSA 1 sale is not the card's value: JP promos showed "PSA 1 $3.51"). Skips
     signed/perfect/error sub-records (their prices are autograph/one-off
     outliers, not the card's value). Returns None when the card has ANY raw
     price (not a reference case) or no usable graded entry.
@@ -2591,7 +2602,7 @@ def build_headline_graded_reference(
         if not isinstance(grades, dict):
             continue
         for grade, entries in grades.items():
-            if not isinstance(entries, list):
+            if not isinstance(entries, list) or not _is_headline_grade(grade):
                 continue
             for entry in entries:
                 if not usable(entry):

@@ -86,3 +86,12 @@ def test_skips_signed_perfect_error_outliers():
 def test_returns_none_when_every_graded_entry_is_flagged():
     graded = _graded({"PSA": {"10": [{"market": 99999.0, "isSigned": True}]}})
     assert build_headline_graded_reference("c1", {"variants": {}}, graded) is None
+
+
+def test_a_low_grade_never_stands_in_for_the_raw_price():
+    # Prod 12/2: JP promo Oshawott (mp_ja-115) had no raw price and one PSA 1 sale,
+    # so the scan showed "PSA 1 $3.51". Below grade 9 the candidate shows no price.
+    assert build_headline_graded_reference("mp_ja-115", {"variants": {}}, _graded({"PSA": {"1": [{"market": 3.51}]}})) is None
+    graded = _graded({"PSA": {"8": [{"market": 40.0}], "9": [{"market": 30.0}]}, "CGC": {"Authentic": [{"market": 99.0}]}})
+    ref = build_headline_graded_reference("c1", {"variants": {}}, graded)
+    assert ref is not None and ref["grade"] == "9" and ref["market"] == 30.0
