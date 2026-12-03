@@ -47,9 +47,10 @@ class SyncVendorEmailHashesTests(unittest.TestCase):
         self.backend.mkdir()
         (self.backend / ".env.staging").write_text(f"SUPABASE_URL={STAGING_URL}/\n")
         (self.backend / ".env.staging.secrets").write_text("# secrets\nSUPABASE_SERVICE_ROLE_KEY='svc-key'\n")
-        patcher = mock.patch.object(sync, "BACKEND", self.backend)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("BACKEND", self.backend), ("live_vendor_ids", lambda env, event_id: None)):
+            patcher = mock.patch.object(sync, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _sidecar(self, vendors: dict, event_id: str = "show") -> None:
         (self.maps / "show.vendor-emails.json").write_text(json.dumps({"eventId": event_id, "vendors": vendors}))
@@ -73,6 +74,17 @@ class SyncVendorEmailHashesTests(unittest.TestCase):
                 self._sidecar(vendors, event_id)
                 with self.assertRaises(sync.SyncError):
                     sync.load_sidecar("show", self.maps)
+
+    def test_live_vendor_list_wins_over_the_local_file(self) -> None:
+        self._sidecar({"main-street": [H1], "new-vendor": [H2]})
+        with self.assertRaises(sync.SyncError):
+            sync.load_sidecar("show", self.maps)
+        live = {"main-street", "new-vendor"}
+        self.assertEqual(sync.load_sidecar("show", self.maps, live), {"main-street": [H1], "new-vendor": [H2]})
+        with mock.patch.object(sync, "live_vendor_ids", lambda env, event_id: live):
+            code, out, _ = self._run("--env", "staging", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("2 vendors", out)
 
     def test_credentials_from_env_then_secrets_with_project_guard(self) -> None:
         self.assertEqual(sync.supabase_credentials("staging", self.backend), (STAGING_URL, "svc-key"))

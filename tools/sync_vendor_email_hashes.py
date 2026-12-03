@@ -37,6 +37,9 @@ HTTP_TIMEOUT = 30
 # One Supabase project per env (docs/production-promotion-plan-2026-08-12.md);
 # a staging run aimed at prod's URL is refused.
 PROJECT_REFS = {"staging": "mphjenaaorntwkyivqtm", "production": "lvnjshymwvagwadqeofm"}
+# The live vendor list (admin API overrides included) is what the app shows,
+# so the sidecar is checked against it, not the shipped JSON.
+API_URLS = {"staging": "https://staging-api.ekalight.com", "production": "https://api.ekalight.com"}
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -71,7 +74,20 @@ def supabase_credentials(env: str, backend_dir: Path | None = None) -> tuple[str
     return url, key
 
 
-def load_sidecar(event_id: str, maps_dir: Path = MAPS_DIR) -> dict[str, list[str]]:
+def live_vendor_ids(env: str, event_id: str) -> set[str] | None:
+    """Vendor ids on the server's public map, or None when the server can't be read."""
+    request = Request(f"{API_URLS[env]}/api/v1/events/{event_id}/map", headers={"Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=HTTP_TIMEOUT) as response:
+            document = json.loads(response.read())
+        return {v["id"] for v in document["vendors"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def load_sidecar(
+    event_id: str, maps_dir: Path = MAPS_DIR, on_map: set[str] | None = None
+) -> dict[str, list[str]]:
     """{vendor id: [hash]} from the sidecar, validated, limited to vendors on the show's map."""
     path = maps_dir / f"{event_id}{SIDECAR_SUFFIX}"
     try:
@@ -82,10 +98,13 @@ def load_sidecar(event_id: str, maps_dir: Path = MAPS_DIR) -> dict[str, list[str
         document.get("vendors"), dict
     ):
         raise SyncError(f"{path} is not this show's sidecar")
-    try:
-        on_map = {v["id"] for v in json.loads((maps_dir / f"{event_id}.json").read_text(encoding="utf-8"))["vendors"]}
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise SyncError(f"no readable map for {event_id}: {error}") from error
+    if on_map is None:
+        try:
+            on_map = {
+                v["id"] for v in json.loads((maps_dir / f"{event_id}.json").read_text(encoding="utf-8"))["vendors"]
+            }
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise SyncError(f"no readable map for {event_id}: {error}") from error
     hashes: dict[str, list[str]] = {}
     for vendor_id, values in document["vendors"].items():
         if vendor_id not in on_map:
@@ -127,7 +146,10 @@ def main(argv: list[str] | None = None) -> int:
     if not _ID_RE.match(args.event_id):
         raise SystemExit("--event-id must be a [a-z0-9-] slug")
     try:
-        hashes = load_sidecar(args.event_id, args.maps_dir)
+        live = live_vendor_ids(args.env, args.event_id)
+        if live is None:
+            print(f"note: couldn't read the {args.env} map; checking against the local file", file=sys.stderr)
+        hashes = load_sidecar(args.event_id, args.maps_dir, live)
         rows = sum(len(v) for v in hashes.values())
         print(f"{args.event_id}: {len(hashes)} vendors, {rows} email hashes")
         if args.dry_run:

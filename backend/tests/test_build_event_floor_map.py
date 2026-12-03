@@ -146,6 +146,16 @@ class BuildMapTests(unittest.TestCase):
         self.assertEqual(sorted(label["text"] for label in vector["labels"]), ["C", "Food/ Drink", "H", "HA"])
         self.assertNotIn("1", [label["text"] for label in vector["labels"]])
 
+    def test_the_ticket_type_adds_no_tag_and_overrides_do(self) -> None:
+        def chips(business: str, purchase: str) -> list[str]:
+            row = {"business_name": business, "name": "x", "instagram": "", "inventory": "one touches",
+                   "purchase": purchase, "status": "PAID", "email": ""}
+            doc, _ = build_vendors_only_map([row], event_id="show")
+            return doc["vendors"][0]["tags"]
+
+        self.assertEqual(chips("Pokemon Shop", "STANDARD Sports*  x1"), [])
+        self.assertEqual(chips("GTi Card Supply", "STANDARD Sports*  x1"), ["Sports"])
+
     def test_no_contact_details_leave_the_csv(self) -> None:
         for vendor in self.doc["vendors"]:
             self.assertEqual(set(vendor), {"id", "name", "location", "tableIds", "tags", "instagram"})
