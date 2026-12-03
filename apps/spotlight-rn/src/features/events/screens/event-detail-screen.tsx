@@ -16,12 +16,11 @@ import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Clock, Heart, HeartSolid, MapsArrowDiagonal, NavArrowLeft, PeopleTag, ShareIos } from 'iconoir-react-native';
+import { Clock, Heart, HeartSolid, MapsArrowDiagonal, PeopleTag, ShareIos } from 'iconoir-react-native';
 
 import type { SpotlightEvent, SpotlightEventPricing } from '@spotlight/api-client';
 import {
   Button,
-  GlassNavBubble,
   GlassNavBubbleGroup,
   SegmentedControl,
   SkeletonBlock,
@@ -36,6 +35,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { buildBoothStories, orderBoothStories, storyRing } from '@/features/events/booth-stories';
 import {
@@ -459,14 +459,7 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
       </ScrollView>
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
-        <GlassNavBubble accessibilityLabel="Go back" material="frost" onPress={onBack} size="medium" testID="event-detail-back">
-          <NavArrowLeft
-            color={theme.colors.gray900}
-            height={glassNavBubbleGlyphSize}
-            strokeWidth={glassNavBubbleGlyphStrokeWidth}
-            width={glassNavBubbleGlyphSize}
-          />
-        </GlassNavBubble>
+        <ChromeBackButton accessibilityLabel="Go back" material="frost" onPress={onBack} testID="event-detail-back" />
         {isGuest ? null : (
           <GlassNavBubbleGroup
             items={[

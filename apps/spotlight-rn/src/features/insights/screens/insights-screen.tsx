@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Filter, NavArrowDown, NavArrowLeft, ShareIos } from 'iconoir-react-native';
+import { Filter, NavArrowDown, ShareIos } from 'iconoir-react-native';
 
 import {
   CARD_GAMES,
@@ -33,6 +33,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { useAppServices } from '@/providers/app-providers';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
@@ -344,20 +345,12 @@ export function InsightsScreen() {
           24pt glyphs at stroke 2 — not the flat 36pt gray circles this header
           drew before (user, 2026-09-10).
         */}
-        <GlassNavBubble
+        <ChromeBackButton
           accessibilityLabel="Go back"
           material="frost"
           onPress={handleBack}
-          size="medium"
           testID="insights-header-back"
-        >
-          <NavArrowLeft
-            color={colors.gray900}
-            height={glassNavBubbleGlyphSize}
-            strokeWidth={glassNavBubbleGlyphStrokeWidth}
-            width={glassNavBubbleGlyphSize}
-          />
-        </GlassNavBubble>
+        />
         <Text style={styles.headerTitle} testID="insights-header-title">
           INSIGHTS
         </Text>

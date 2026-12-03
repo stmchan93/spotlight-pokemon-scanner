@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, View, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ShareIos } from 'iconoir-react-native';
 
@@ -108,7 +108,14 @@ export function SetSpotlightScreen({ onBack, onOpenCard, setId }: SetSpotlightSc
         onBack={onBack}
         rightAccessory={
           spotlight ? (
-            <GlassNavBubble accessibilityLabel="Share set" onPress={handleShare} size="medium" testID="set-spotlight-share">
+            <GlassNavBubble
+              accessibilityLabel="Share set"
+              // Same white frosted puck as the back button beside it on Android.
+              material={Platform.OS === 'android' ? 'frost' : undefined}
+              onPress={handleShare}
+              size="medium"
+              testID="set-spotlight-share"
+            >
               <ShareIos
                 color={theme.colors.gray900}
                 height={glassNavBubbleGlyphSize}

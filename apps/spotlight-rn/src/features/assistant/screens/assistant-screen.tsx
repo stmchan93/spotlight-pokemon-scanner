@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { ClockRotateRight, NavArrowLeft, Xmark } from 'iconoir-react-native';
+import { ClockRotateRight } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -41,6 +41,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { EkalightMark } from '@/components/ekalight-mark';
 import {
   refreshAfterExecutedAdd,
@@ -956,15 +957,12 @@ export function AssistantScreen({
       {view === 'history' ? (
         // Figma 6530:16826: back, centred HISTORY, CLEAR ALL.
         <View style={styles.header} testID="assistant-history-header">
-          <GlassNavBubble
+          <ChromeBackButton
             accessibilityLabel="Back to chat"
             material="frost"
             onPress={() => setView('chat')}
-            size="medium"
             testID="assistant-back"
-          >
-            <NavArrowLeft {...headerGlyph} />
-          </GlassNavBubble>
+          />
           <View pointerEvents="none" style={styles.headerTitle}>
             <Text accessibilityRole="header" style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>
               HISTORY
@@ -981,15 +979,7 @@ export function AssistantScreen({
       ) : (
         // Figma 6502:16506: close left; history + NEW CHAT right. No title, no usage badge.
         <View style={styles.header} testID="assistant-chat-header">
-          <GlassNavBubble
-            accessibilityLabel="Close"
-            material="frost"
-            onPress={onBack}
-            size="medium"
-            testID="assistant-back"
-          >
-            <Xmark {...headerGlyph} />
-          </GlassNavBubble>
+          <ChromeBackButton glyph="close" material="frost" onPress={onBack} testID="assistant-back" />
           <View style={styles.headerActions}>
             <GlassNavBubble
               accessibilityLabel="Chat history"

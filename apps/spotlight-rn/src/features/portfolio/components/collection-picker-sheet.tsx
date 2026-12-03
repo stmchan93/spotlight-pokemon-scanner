@@ -20,7 +20,6 @@ import {
   EditPencil,
   Eye,
   EyeClosed,
-  NavArrowLeft,
   NavArrowRight,
   Trash,
   ViewGrid,
@@ -28,6 +27,7 @@ import {
 
 import { ALL_COLLECTIONS_ID, type Collection } from '@spotlight/api-client';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { HIDDEN_VALUE_MASK } from '@/features/portfolio/components/portfolio-formatting';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -447,15 +447,12 @@ export function CollectionPickerSheet({
           <View {...dragResponder.panHandlers}>
             <View style={styles.handle} />
             <View style={styles.headerRow}>
-              <Pressable
+              <ChromeBackButton
                 accessibilityLabel={step === 'create' ? 'Back to collections' : 'Close'}
-                accessibilityRole="button"
-                hitSlop={12}
+                glyph={step === 'create' ? 'back' : 'close'}
                 onPress={handleBack}
                 testID={`${testID}-back`}
-              >
-                <NavArrowLeft color={colors.gray900} height={ROW_ICON_SIZE} width={ROW_ICON_SIZE} />
-              </Pressable>
+              />
 
               <View pointerEvents="none" style={styles.headerTitleSlot}>
                 <Text style={styles.title}>
@@ -687,7 +684,7 @@ const styles = StyleSheet.create({
   headerRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    // Figma 3368:2567 — the chevron and the action sit at the 16pt gutter, the
+    // Figma 3368:2567 — the back/close puck and the action sit at the 16pt gutter, the
     // same one the collection rows use, with the title centred between them.
     justifyContent: 'space-between',
     marginBottom: HEADER_GAP,

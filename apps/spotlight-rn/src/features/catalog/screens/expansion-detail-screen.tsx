@@ -1,4 +1,4 @@
-import { NavArrowLeft, ShareIos } from 'iconoir-react-native';
+import { ShareIos } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -30,6 +30,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { consumeCardAddedNotice } from '@/features/cards/card-added-notice';
 import { invalidateCardDetailCache } from '@/features/cards/card-detail-prefetch';
@@ -662,14 +663,7 @@ export function ExpansionDetailScreen({
       />
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
-        <GlassNavBubble accessibilityLabel="Back" material="frost" onPress={onClose} size="medium" testID="set-page-back">
-          <NavArrowLeft
-            color={theme.colors.gray900}
-            height={glassNavBubbleGlyphSize}
-            strokeWidth={glassNavBubbleGlyphStrokeWidth}
-            width={glassNavBubbleGlyphSize}
-          />
-        </GlassNavBubble>
+        <ChromeBackButton material="frost" onPress={onClose} testID="set-page-back" />
         <GlassNavBubble
           accessibilityLabel="Share set"
           material="frost"

@@ -1,17 +1,15 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { NavArrowLeft } from 'iconoir-react-native';
 
 import {
-  GlassNavBubble,
   Text,
-  glassNavBubbleGlyphSize,
-  glassNavBubbleGlyphStrokeWidth,
   layout,
   spacing,
   useSpotlightTheme,
   borderWidths,
 } from '@spotlight/design-system';
+
+import { ChromeBackButton } from '@/components/chrome-back-button';
 
 type MetaPageHeaderProps = {
   onBack: () => void;
@@ -31,14 +29,7 @@ export function MetaPageHeader({ onBack, rightAccessory, subtitle, testID, title
 
   return (
     <View style={styles.header} testID={testID}>
-      <GlassNavBubble accessibilityLabel="Go back" onPress={onBack} size="medium" testID={`${testID}-back`}>
-        <NavArrowLeft
-          color={theme.colors.gray900}
-          height={glassNavBubbleGlyphSize}
-          strokeWidth={glassNavBubbleGlyphStrokeWidth}
-          width={glassNavBubbleGlyphSize}
-        />
-      </GlassNavBubble>
+      <ChromeBackButton accessibilityLabel="Go back" onPress={onBack} testID={`${testID}-back`} />
       <View style={styles.copy}>
         {title ? (
           <Text accessibilityRole="header" numberOfLines={1} style={theme.typography.titleLarge} testID={`${testID}-title`}>

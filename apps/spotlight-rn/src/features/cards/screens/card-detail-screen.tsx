@@ -52,8 +52,9 @@ import {
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
-import { NavArrowLeft, ShareIos, Trash } from 'iconoir-react-native';
+import { ShareIos, Trash } from 'iconoir-react-native';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { AddToCollectionSheet } from '@/features/cards/components/add-to-collection-sheet';
 import {
@@ -3316,15 +3317,7 @@ export function CardDetailScreen({
               This bar used to draw its own 40pt "regular" glass pills, which
               read as a different app next to Home (user, 2026-09-10).
             */}
-            <GlassNavBubble
-              accessibilityLabel="Go back"
-              material="frost"
-              onPress={onBack}
-              size="medium"
-              testID="detail-back"
-            >
-              <NavArrowLeft color={theme.colors.gray900} height={glassNavBubbleGlyphSize} strokeWidth={glassNavBubbleGlyphStrokeWidth} width={glassNavBubbleGlyphSize} />
-            </GlassNavBubble>
+            <ChromeBackButton accessibilityLabel="Go back" material="frost" onPress={onBack} testID="detail-back" />
           </View>
           <Text
             ellipsizeMode="tail"

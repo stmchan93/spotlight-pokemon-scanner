@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bell, NavArrowLeft, Xmark } from 'iconoir-react-native';
+import { Bell } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -14,6 +14,7 @@ import {
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { PullDownToDismiss, usePullDownToDismiss } from '@/components/pull-down-to-dismiss';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -25,7 +26,6 @@ import {
   type InventoryCardEntry,
 } from '@spotlight/api-client';
 import {
-  GlassNavBubble,
   InlineLoader,
   PageTabs,
   PillButton,
@@ -832,29 +832,12 @@ export function GameSetsScreen({
   };
 
   const closeBubble = (
-    <GlassNavBubble
-      accessibilityLabel={dismissStyle === 'close' ? 'Close' : 'Back'}
+    <ChromeBackButton
+      glyph={dismissStyle === 'close' ? 'close' : 'back'}
       material="frost"
       onPress={onClose}
-      size="medium"
       testID="game-sets-back"
-    >
-      {dismissStyle === 'close' ? (
-        <Xmark
-          color={theme.colors.gray900}
-          height={glassNavBubbleGlyphSize}
-          strokeWidth={glassNavBubbleGlyphStrokeWidth}
-          width={glassNavBubbleGlyphSize}
-        />
-      ) : (
-        <NavArrowLeft
-          color={theme.colors.gray900}
-          height={glassNavBubbleGlyphSize}
-          strokeWidth={glassNavBubbleGlyphStrokeWidth}
-          width={glassNavBubbleGlyphSize}
-        />
-      )}
-    </GlassNavBubble>
+    />
   );
 
   const renderPeopleRelations = () => (

@@ -1,11 +1,10 @@
-import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
+import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   Button,
-  IconButton,
   InlineLoader,
   RadioDot,
   StateCard,
@@ -18,6 +17,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL, openLegalUrl } from '@/features/auth/legal-links';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
@@ -615,9 +615,7 @@ export function PaywallScreen({
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.gray0, paddingTop: insets.top }]} testID={testID}>
       <View style={[styles.header, { paddingHorizontal: theme.layout.pageGutter }]}>
-        <IconButton accessibilityLabel="Close" onPress={onClose} testID={`${testID}-close`} variant="outlined">
-          <Xmark color={theme.colors.gray900} height={iconButtonDefaultGlyphSize} width={iconButtonDefaultGlyphSize} />
-        </IconButton>
+        <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
       </View>
       <ScrollView
         contentContainerStyle={[styles.body, { paddingHorizontal: theme.layout.pageGutter }]}

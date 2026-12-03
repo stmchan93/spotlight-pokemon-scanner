@@ -11,17 +11,15 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Xmark } from 'iconoir-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   CarouselPagination,
-  GlassNavBubble,
-  glassNavBubbleGlyphSize,
-  glassNavBubbleGlyphStrokeWidth,
   Text,
   useSpotlightTheme,
 } from '@spotlight/design-system';
+
+import { ChromeBackButton } from '@/components/chrome-back-button';
 
 /** Figma 6322:8419 draws the edge-to-edge photo at 361:491. */
 export const POST_VIEWER_IMAGE_ASPECT_RATIO = 361 / 491;
@@ -131,19 +129,7 @@ export function PostMediaViewer({
           style={[styles.toolbar, { paddingTop: insets.top }]}
           testID={`${testID}-drag-zone`}
         >
-          <GlassNavBubble
-            accessibilityLabel="Close"
-            onPress={onClose}
-            surface="onDark"
-            testID={`${testID}-close`}
-          >
-            <Xmark
-              color={theme.colors.gray0}
-              height={glassNavBubbleGlyphSize}
-              strokeWidth={glassNavBubbleGlyphStrokeWidth}
-              width={glassNavBubbleGlyphSize}
-            />
-          </GlassNavBubble>
+          <ChromeBackButton glyph="close" onPress={onClose} surface="onDark" testID={`${testID}-close`} />
           <View
             pointerEvents="none"
             style={[styles.titleSlot, { top: insets.top }]}

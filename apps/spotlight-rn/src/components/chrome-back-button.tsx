@@ -1,4 +1,4 @@
-import { IconChevronLeft, IconX } from '@tabler/icons-react-native';
+import { NavArrowLeft, Xmark } from 'iconoir-react-native';
 import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import {
@@ -26,6 +26,12 @@ type ChromeBackButtonProps = {
   accessibilityLabel?: string;
   /** `back` = chevron (pushed screens), `close` = ✕ (modals and sheets). */
   glyph?: 'back' | 'close';
+  /**
+   * `frost` on every platform, for bars whose sibling bubbles are frost on iOS
+   * too (Home's top bar, card detail, insights). Default: frost on Android
+   * (onLight), plain glass on iOS.
+   */
+  material?: 'frost';
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
   /** `onDark` over camera / dark washes: white glyph, dark glass. */
@@ -36,20 +42,23 @@ type ChromeBackButtonProps = {
 export function ChromeBackButton({
   accessibilityLabel,
   glyph = 'back',
+  material,
   onPress,
   style,
   surface = 'onLight',
   testID,
 }: ChromeBackButtonProps) {
   const theme = useSpotlightTheme();
-  const Glyph = glyph === 'close' ? IconX : IconChevronLeft;
+  // Same family, size, stroke and ink as Home's Settings (Menu) bubble, so the
+  // back puck and the hamburger read as one control set.
+  const Glyph = glyph === 'close' ? Xmark : NavArrowLeft;
 
   return (
     <GlassNavBubble
       accessibilityLabel={accessibilityLabel ?? (glyph === 'close' ? 'Close' : 'Back')}
       // Android has no glass: the default falls back to a gray puck, while the
       // header's "+" and bell (frost) fall back to white. Match them there.
-      material={Platform.OS === 'android' && surface === 'onLight' ? 'frost' : undefined}
+      material={material ?? (Platform.OS === 'android' && surface === 'onLight' ? 'frost' : undefined)}
       onPress={onPress}
       size="medium"
       style={style}
@@ -57,9 +66,10 @@ export function ChromeBackButton({
       testID={testID}
     >
       <Glyph
-        color={surface === 'onDark' ? theme.colors.gray0 : theme.colors.textPrimary}
-        size={glassNavBubbleGlyphSize}
+        color={surface === 'onDark' ? theme.colors.gray0 : theme.colors.gray900}
+        height={glassNavBubbleGlyphSize}
         strokeWidth={glassNavBubbleGlyphStrokeWidth}
+        width={glassNavBubbleGlyphSize}
       />
     </GlassNavBubble>
   );
