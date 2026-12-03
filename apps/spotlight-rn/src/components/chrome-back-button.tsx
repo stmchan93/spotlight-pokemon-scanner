@@ -1,5 +1,5 @@
 import { IconChevronLeft, IconX } from '@tabler/icons-react-native';
-import { type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import {
   GlassNavBubble,
@@ -47,6 +47,9 @@ export function ChromeBackButton({
   return (
     <GlassNavBubble
       accessibilityLabel={accessibilityLabel ?? (glyph === 'close' ? 'Close' : 'Back')}
+      // Android has no glass: the default falls back to a gray puck, while the
+      // header's "+" and bell (frost) fall back to white. Match them there.
+      material={Platform.OS === 'android' && surface === 'onLight' ? 'frost' : undefined}
       onPress={onPress}
       size="medium"
       style={style}

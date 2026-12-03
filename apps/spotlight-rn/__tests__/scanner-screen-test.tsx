@@ -267,6 +267,24 @@ describe('ScannerScreen', () => {
     expect(screen.queryByText('Camera access needed')).toBeNull();
   });
 
+  it('shows the camera-denied card only after the system prompt says no, never behind it', async () => {
+    let answer: (granted: boolean) => void = () => {};
+    const visionCamera = jest.requireMock('react-native-vision-camera');
+    const spy = jest.spyOn(visionCamera, 'useCameraPermission').mockReturnValue({
+      hasPermission: false,
+      requestPermission: jest.fn(() => new Promise<boolean>((resolve) => { answer = resolve; })),
+    });
+    try {
+      renderScannerScreen();
+      // The system prompt is up: no second "turn it on in Settings" card behind it.
+      expect(screen.queryByTestId('scanner-camera-denied')).toBeNull();
+      await act(async () => answer(false));
+      expect(screen.getByTestId('scanner-camera-denied')).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('pauses the capture session while backgrounded and restores it on foreground', async () => {
     // Regression guard for the "app is stuck after it sits idle" bug: when the OS
     // backgrounds/locks the app, the camera session must pause (so it cleanly

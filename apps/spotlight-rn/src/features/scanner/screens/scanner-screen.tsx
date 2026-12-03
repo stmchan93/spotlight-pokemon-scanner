@@ -1318,6 +1318,10 @@ export function ScannerScreen({
   const [activeChangeCaptureId, setActiveChangeCaptureId] = useState<string | null>(null);
   const hasFocusedScannerRef = useRef(false);
   const hasPromptedForPermissionRef = useRef(false);
+  // Set only once the system prompt comes back "no". Android has no "not asked
+  // yet" state, so `!hasPermission` alone put the denied card up behind the
+  // system prompt itself.
+  const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const cameraRef = useRef<RawScannerCameraHandle | null>(null);
   const trayListRef = useRef<FlashListRef<ScanTrayListItem>>(null);
   const reticleSnapshotRef = useRef({ height: 0, previewHeight: 0, previewWidth: 0, width: 0, x: 0, y: 0 });
@@ -1728,8 +1732,10 @@ export function ScannerScreen({
       // choice. Without this, a user who denies is indistinguishable from one
       // who opened the scanner and didn't press the shutter.
       capturePostHogEvent('scan_camera_permission_result', { granted: granted === true });
+      setCameraPermissionDenied(granted !== true);
     }).catch(() => {
       capturePostHogEvent('scan_camera_permission_result', { granted: false, errored: true });
+      setCameraPermissionDenied(true);
     });
   }, [hasPermission, isDevPreview, requestPermission]);
 
@@ -3015,9 +3021,7 @@ export function ScannerScreen({
       // vision-camera exposes only a boolean — re-request once and bail if the
       // user still denies (no `canAskAgain` to branch on).
       const granted = await requestPermission();
-      if (!granted) {
-        return;
-      }
+      setCameraPermissionDenied(!granted);
       return;
     }
 
@@ -4835,7 +4839,7 @@ export function ScannerScreen({
           the only route back was the OS settings app — which nothing told the
           user about. This is the way out.
         */}
-        {!hasCameraPermission ? (
+        {!hasCameraPermission && cameraPermissionDenied ? (
           // Centred in the empty reticle: flowing from the top of the surface
           // put the card under the header row, which covered OPEN SETTINGS.
           <View
