@@ -362,9 +362,9 @@ class LocalDayCapTests(CapsBase):
     def test_entitlements_chat_today_is_the_local_day(self) -> None:
         self.day = "2026-12-01"
         self.set_used(4)
-        with self.at(PT_5PM):
-            self.assertEqual(pro_entitlements.chat_used_today(self.conn, "alice", time_zone=LA), 4)
-            self.assertEqual(pro_entitlements.chat_used_today(self.conn, "alice"), 0)
+        # `now` is passed: chat_used_today reads its own clock, not client_day's.
+        self.assertEqual(pro_entitlements.chat_used_today(self.conn, "alice", now=PT_5PM, time_zone=LA), 4)
+        self.assertEqual(pro_entitlements.chat_used_today(self.conn, "alice", now=PT_5PM), 0)
 
 
 if __name__ == "__main__":
