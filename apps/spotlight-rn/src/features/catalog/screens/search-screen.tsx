@@ -894,7 +894,10 @@ export function SearchScreen({
   };
 
   const renderCardsTab = () => {
-    if (smart.isLoading || (cards.isLoading && cards.results.length === 0)) {
+    // Until the submitted query lands, `cards.results` are the PREVIOUS query's:
+    // showing them then swapping read as the search running twice.
+    const cardsPending = cards.query !== submitted || cards.isStale || (cards.isLoading && cards.results.length === 0);
+    if (smart.isLoading || (!smart.isActive && cardsPending)) {
       return <InlineLoader style={styles.inlineLoader} testID={`${testID}-cards-loading`} />;
     }
     if (!smart.isActive && cards.errorMessage) {
@@ -924,7 +927,9 @@ export function SearchScreen({
       );
     }
     const tooShort = submitted.trim().length < MIN_QUERY_LENGTH && !filters.rarity && !cards.hasActiveQuery;
-    if (cardResults.length === 0 && matchingSets.length === 0 && (cards.hasSearched || smart.isActive || tooShort)) {
+    // A question with no card matches still offers the Ask row (the grid's header).
+    const showsAskRow = smart.isQuestion && onAskAssistant != null;
+    if (cardResults.length === 0 && matchingSets.length === 0 && !showsAskRow && (cards.hasSearched || smart.isActive || tooShort)) {
       return (
         <StateCard
           centered

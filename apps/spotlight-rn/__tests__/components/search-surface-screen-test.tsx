@@ -208,6 +208,39 @@ describe('Search', () => {
     await waitFor(() => expect(screen.queryByTestId('search-recent')).not.toBeOnTheScreen());
   });
 
+  // Owner, 2026-12-02 ("the search occurs twice"): a second submit kept the
+  // previous query's cards up until the new page landed, then swapped them.
+  it('a new submit never shows the previous query\'s cards while its own load', async () => {
+    const { searchPage } = mockCatalog();
+    let releasePikachu: () => void = () => undefined;
+    const pikachuLanded = new Promise<void>((resolve) => {
+      releasePikachu = resolve;
+    });
+    searchPage.mockImplementation(async (query) => {
+      if (query === 'pikachu') {
+        await pikachuLanded;
+      }
+      const name = query === 'gengar' ? 'Gengar' : 'Pikachu';
+      return { cards: [{ ...sealedProduct(`${query}-1`, name), productKind: undefined }], hasMore: false };
+    });
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    await submit('gengar');
+    expect(await screen.findByTestId('catalog-result-gengar-1', {}, WAIT)).toBeTruthy();
+
+    await submit('pikachu');
+    expect(screen.queryByTestId('catalog-result-gengar-1')).toBeNull();
+    expect(screen.getByTestId('search-cards-loading')).toBeTruthy();
+    await waitFor(() => expect(searchPage).toHaveBeenCalledWith('pikachu', expect.any(Number), 0, expect.objectContaining({ game: 'all' })));
+    expect(screen.queryByTestId('catalog-result-gengar-1')).toBeNull();
+
+    await act(async () => {
+      releasePikachu();
+    });
+    expect(await screen.findByTestId('catalog-result-pikachu-1', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId('catalog-result-gengar-1')).toBeNull();
+  });
+
   it('a trending chip submits its query', async () => {
     const { searchPage } = mockCatalog();
     renderWithProviders(<SearchSurface mode="tab" />);

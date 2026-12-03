@@ -39,6 +39,12 @@ export type CatalogCardSearch = {
   isLoadingMore: boolean;
   /** A search has settled — the difference between "no results yet" and "none". */
   hasSearched: boolean;
+  /**
+   * The current query (text, chip, scope or filters) has not landed yet, so
+   * `results` still belong to the previous one (or are empty). True from the
+   * first render after the query changes, not just once the debounce fires.
+   */
+  isStale: boolean;
   errorMessage: string;
   hasMore: boolean;
   /** The server is still building its price index: filtered results come later, not "none". */
@@ -107,6 +113,8 @@ export function useCatalogCardSearch({
   const [hasMore, setHasMore] = useState(false);
   const [priceIndexPending, setPriceIndexPending] = useState(false);
   const [revision, setRevision] = useState(0);
+  // The search key the shown results (or error) belong to.
+  const [settledKey, setSettledKey] = useState('');
   // The query the loaded results belong to — guards against a late page from a
   // previous query being appended after the query changed.
   const activeQueryRef = useRef('');
@@ -148,6 +156,7 @@ export function useCatalogCardSearch({
       setErrorMessage('');
       setHasMore(false);
       setPriceIndexPending(false);
+      setSettledKey('');
       activeQueryRef.current = '';
       return;
     }
@@ -195,6 +204,7 @@ export function useCatalogCardSearch({
           setPriceIndexPending(page.priceIndexPending === true);
           setIsLoadingMore(false);
           setHasSearched(true);
+          setSettledKey(searchKey);
           setIsLoading(false);
         })
         .catch(() => {
@@ -206,6 +216,7 @@ export function useCatalogCardSearch({
           setPriceIndexPending(false);
           setIsLoadingMore(false);
           setHasSearched(true);
+          setSettledKey(searchKey);
           setIsLoading(false);
           setErrorMessage('Search unavailable right now. Try again in a moment.');
         });
@@ -284,6 +295,7 @@ export function useCatalogCardSearch({
     hasSearched,
     isLoading,
     isLoadingMore,
+    isStale: hasActiveQuery && settledKey !== searchKey,
     loadMore,
     priceIndexPending,
     query,
