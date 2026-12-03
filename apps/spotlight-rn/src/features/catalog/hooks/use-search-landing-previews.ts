@@ -53,8 +53,9 @@ export function useSinglesRail(
           if (cancelled) {
             return;
           }
-          if (cards.length > 0) {
-            const priciest = [...cards]
+          const priced = cards.filter((card) => card.marketPrice != null);
+          if (priced.length > 0) {
+            const priciest = [...priced]
               .sort((a, b) => (b.marketPrice ?? -1) - (a.marketPrice ?? -1))
               .slice(0, RAIL_LIMIT);
             setState({ key: scopeKey, results: priciest, set, isLoading: false });

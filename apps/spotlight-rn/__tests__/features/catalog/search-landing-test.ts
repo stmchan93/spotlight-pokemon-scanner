@@ -67,6 +67,14 @@ describe('singlesSourceSets', () => {
     expect(sources.map((source) => source.id)).toEqual(['en-1', 'en-2', 'en-3']);
   });
 
+  it('skips a set that has not released yet (placeholder cards, no art or prices)', () => {
+    const sources = singlesSourceSets([
+      set({ id: 'eb06', releaseDate: '2099/01/29', cardCount: 3 }),
+      set({ id: 'op18', releaseDate: '2026/11/20', cardCount: 126 }),
+    ]);
+    expect(sources.map((source) => source.id)).toEqual(['op18']);
+  });
+
   it('falls back to other languages when there is no English set', () => {
     expect(singlesSourceSets([set({ id: 'jp', language: 'Japanese', cardCount: 5 })]).map((s) => s.id)).toEqual(['jp']);
   });

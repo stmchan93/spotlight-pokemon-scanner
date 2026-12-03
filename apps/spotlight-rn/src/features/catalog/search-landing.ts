@@ -50,7 +50,10 @@ export function singlesSourceSets(
   orderedSets: readonly ExpansionRecord[],
   limit = 3,
 ): ExpansionRecord[] {
-  const candidates = orderedSets.filter((set) => !set.isPromo && (set.cardCount ?? 1) > 0);
+  // Not yet released: placeholder cards with no art or prices (One Piece EB06 on prod, 12/2).
+  const today = new Date().toISOString().slice(0, 10);
+  const released = (set: ExpansionRecord) => !set.releaseDate || set.releaseDate.replace(/\//g, '-').slice(0, 10) <= today;
+  const candidates = orderedSets.filter((set) => !set.isPromo && (set.cardCount ?? 1) > 0 && released(set));
   const isEnglish = (set: ExpansionRecord) => !set.language || set.language === 'English';
   return [...candidates.filter(isEnglish), ...candidates.filter((set) => !isEnglish(set))].slice(0, limit);
 }
