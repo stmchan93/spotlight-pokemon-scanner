@@ -2,6 +2,8 @@
 
 Status: AGREED (user picked option A), NOT BUILT. Ships with the next native build.
 
+**Incident 2026-12-02:** production 1.3.5 (5d9d0acf) shipped native Google sign-in while the PRODUCTION Supabase project (`lvnjshymwvagwadqeofm`) still had Google "Skip nonce check" OFF (staging had it ON), so every production Google sign-in failed with "Passed nonce and nonce in id_token should either both exist or not". The owner turned it on. The manual step below is now enforced: `tools/audit_supabase_auth_parity.py` runs before every production build/release/OTA (`run_release_gate.py` production step + `run_mobile_eas.sh`) and fails unless skip-nonce is ON in BOTH projects and the sign-in settings/client ids match. Post-release device smoke: `docs/app-store-submission-2026-08-12.md` §6.
+
 ## Why
 Google sign-in opens a browser to Supabase (`signInWithOAuth` + `openAuthSessionAsync`, `apps/spotlight-rn/src/features/auth/auth-service.ts:697-714`), so iOS shows "Ekalight wants to use lvjshymwvagwadeqofm.supabase.co to Sign In" and Google's page says "continue to …supabase.co". Apple doesn't, because it already uses the native sheet + `signInWithIdToken` (`auth-service.ts:755`) and `linkIdentity({ token })` for guests (`:1344`). Do the same for Google. Rejected alternative: Supabase custom domain (paid plan, still opens a browser).
 

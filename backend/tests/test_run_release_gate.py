@@ -8,6 +8,7 @@ from pathlib import Path
 from tools.run_release_gate import (
     build_deploy_command,
     build_mobile_command,
+    build_auth_parity_command,
     build_smoke_reset_command,
     build_default_smoke_query,
     candidate_matches_truth,
@@ -48,6 +49,13 @@ class RunReleaseGateTests(unittest.TestCase):
             ["python3", "tools/reset_staging_smoke_fixture.py"],
         )
         self.assertIsNone(build_smoke_reset_command("production"))
+
+    def test_build_auth_parity_command_is_production_only(self) -> None:
+        self.assertEqual(
+            build_auth_parity_command("production"),
+            ["python3", "tools/audit_supabase_auth_parity.py"],
+        )
+        self.assertIsNone(build_auth_parity_command("staging"))
 
     def test_candidate_matches_truth_normalizes_case_and_hash_prefix(self) -> None:
         candidate = {

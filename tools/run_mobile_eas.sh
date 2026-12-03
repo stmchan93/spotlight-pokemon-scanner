@@ -54,6 +54,21 @@ case "$ACTION" in
     ;;
 esac
 
+# Every production build/release/submit/OTA first checks that the production
+# Supabase project's sign-in settings match staging's (read-only GETs). This is
+# the one choke point for production OTAs (frontend:update:production) and
+# Android builds, which don't go through run_production_mobile_release_gate.sh.
+# 2026-12-02: prod Google "Skip nonce check" was off while staging's was on, so
+# every Google sign-in on production 1.3.5 failed. No bypass flag on purpose.
+if [ "$ENVIRONMENT" = "production" ]; then
+  if ! python3 "$REPO_ROOT/tools/audit_supabase_auth_parity.py"; then
+    echo "" >&2
+    echo "🛑 Supabase auth parity check failed — production $ACTION aborted." >&2
+    echo "   Fix the drift in the Supabase dashboard (or provide SUPABASE_ACCESS_TOKEN), then re-run." >&2
+    exit 1
+  fi
+fi
+
 require_non_placeholder_env() {
   local key="$1"
   local value="${!key:-}"

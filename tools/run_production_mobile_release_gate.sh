@@ -29,4 +29,9 @@ fi
 # The SPOTLIGHT_PROD_CONFIRM=yes per-invocation confirmation is NOT handled
 # here; it is enforced downstream by tools/run_mobile_eas.sh before any EAS
 # action runs, so this gate cannot be used to bypass it.
+#
+# Supabase auth parity (tools/audit_supabase_auth_parity.py) runs FIRST, as the
+# release:audit:supabase-auth-parity step of run_release_gate.py for every
+# production run; --skip-audit does not skip it. run_mobile_eas.sh checks it
+# again right before EAS, which also covers production OTAs and Android builds.
 exec python3 "$SCRIPT_DIR/run_release_gate.py" --environment production --mobile-action "$ACTION" --skip-check --skip-audit --skip-smoke --skip-deploy "$@"

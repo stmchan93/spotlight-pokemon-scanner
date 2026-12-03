@@ -110,6 +110,15 @@ def build_mobile_command(environment: str, mobile_action: str) -> list[str]:
     return ["bash", "tools/run_mobile_eas.sh", environment, mobile_action, "ios", environment]
 
 
+def build_auth_parity_command(environment: str) -> list[str] | None:
+    # Production only: staging/prod Supabase sign-in settings must match before
+    # anything ships to production (2026-12-02: prod Google "Skip nonce check"
+    # was off while staging's was on, and every prod Google sign-in failed).
+    if environment != "production":
+        return None
+    return ["python3", "tools/audit_supabase_auth_parity.py"]
+
+
 def build_smoke_reset_command(environment: str) -> list[str] | None:
     if environment != "staging":
         return None
@@ -675,6 +684,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     target_summary_dir = summary_dir_path(args.summary_dir)
 
     try:
+        auth_parity_command = build_auth_parity_command(args.environment)
+        if auth_parity_command is not None:
+            run_subprocess_step(
+                summary,
+                name="release:audit:supabase-auth-parity",
+                command=auth_parity_command,
+                cwd=root,
+            )
+
         if not args.skip_check:
             check_scope = args.check_scope
             if check_scope == "auto":
