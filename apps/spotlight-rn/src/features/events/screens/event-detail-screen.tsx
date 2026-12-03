@@ -459,7 +459,7 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
       </ScrollView>
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
-        <ChromeBackButton accessibilityLabel="Go back" material="frost" onPress={onBack} testID="event-detail-back" />
+        <ChromeBackButton iosGlyphs="iconoir" accessibilityLabel="Go back" material="frost" onPress={onBack} testID="event-detail-back" />
         {isGuest ? null : (
           <GlassNavBubbleGroup
             items={[

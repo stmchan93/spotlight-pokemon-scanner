@@ -38,7 +38,8 @@ describe('ChromeBackButton', () => {
     expect(screen.UNSAFE_getByType(GlassNavBubble).props.material).toBe('frost');
   });
 
-  it("draws the same iconoir glyph weight as Home's Settings (Menu) bubble", () => {
+  it("draws the same iconoir glyph weight as Home's Settings (Menu) bubble on Android", () => {
+    Platform.OS = 'android';
     renderWithProviders(<ChromeBackButton onPress={jest.fn()} />);
     const back = screen.getByTestId('iconoir-nav-arrow-left');
     expect(back.props).toMatchObject({
@@ -52,5 +53,14 @@ describe('ChromeBackButton', () => {
     renderWithProviders(<ChromeBackButton glyph="close" onPress={jest.fn()} />);
     expect(screen.getByTestId('iconoir-xmark').props.height).toBe(glassNavBubbleGlyphSize);
     expect(screen.getByLabelText('Close')).toBeTruthy();
+  });
+
+  it('keeps the tabler glyphs on iOS unless the screen asks for iconoir', () => {
+    Platform.OS = 'ios';
+    renderWithProviders(<ChromeBackButton onPress={jest.fn()} />);
+    expect(screen.queryByTestId('iconoir-nav-arrow-left')).toBeNull();
+    screen.unmount();
+    renderWithProviders(<ChromeBackButton iosGlyphs="iconoir" onPress={jest.fn()} />);
+    expect(screen.getByTestId('iconoir-nav-arrow-left')).toBeTruthy();
   });
 });

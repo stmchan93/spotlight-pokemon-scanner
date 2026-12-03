@@ -958,6 +958,7 @@ export function AssistantScreen({
         // Figma 6530:16826: back, centred HISTORY, CLEAR ALL.
         <View style={styles.header} testID="assistant-history-header">
           <ChromeBackButton
+iosGlyphs="iconoir"
             accessibilityLabel="Back to chat"
             material="frost"
             onPress={() => setView('chat')}
@@ -979,7 +980,7 @@ export function AssistantScreen({
       ) : (
         // Figma 6502:16506: close left; history + NEW CHAT right. No title, no usage badge.
         <View style={styles.header} testID="assistant-chat-header">
-          <ChromeBackButton glyph="close" material="frost" onPress={onBack} testID="assistant-back" />
+          <ChromeBackButton iosGlyphs="iconoir" glyph="close" material="frost" onPress={onBack} testID="assistant-back" />
           <View style={styles.headerActions}>
             <GlassNavBubble
               accessibilityLabel="Chat history"

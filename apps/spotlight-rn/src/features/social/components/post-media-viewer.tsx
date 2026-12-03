@@ -129,7 +129,7 @@ export function PostMediaViewer({
           style={[styles.toolbar, { paddingTop: insets.top }]}
           testID={`${testID}-drag-zone`}
         >
-          <ChromeBackButton glyph="close" onPress={onClose} surface="onDark" testID={`${testID}-close`} />
+          <ChromeBackButton iosGlyphs="iconoir" glyph="close" onPress={onClose} surface="onDark" testID={`${testID}-close`} />
           <View
             pointerEvents="none"
             style={[styles.titleSlot, { top: insets.top }]}

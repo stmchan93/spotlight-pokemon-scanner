@@ -663,7 +663,7 @@ export function ExpansionDetailScreen({
       />
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
-        <ChromeBackButton material="frost" onPress={onClose} testID="set-page-back" />
+        <ChromeBackButton iosGlyphs="iconoir" material="frost" onPress={onClose} testID="set-page-back" />
         <GlassNavBubble
           accessibilityLabel="Share set"
           material="frost"

@@ -29,7 +29,7 @@ export function MetaPageHeader({ onBack, rightAccessory, subtitle, testID, title
 
   return (
     <View style={styles.header} testID={testID}>
-      <ChromeBackButton accessibilityLabel="Go back" onPress={onBack} testID={`${testID}-back`} />
+      <ChromeBackButton iosGlyphs="iconoir" accessibilityLabel="Go back" onPress={onBack} testID={`${testID}-back`} />
       <View style={styles.copy}>
         {title ? (
           <Text accessibilityRole="header" numberOfLines={1} style={theme.typography.titleLarge} testID={`${testID}-title`}>

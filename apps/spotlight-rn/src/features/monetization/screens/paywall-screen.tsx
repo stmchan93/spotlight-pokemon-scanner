@@ -1,10 +1,11 @@
-import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy } from 'iconoir-react-native';
+import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   Button,
+  IconButton,
   InlineLoader,
   RadioDot,
   StateCard,
@@ -615,7 +616,14 @@ export function PaywallScreen({
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.gray0, paddingTop: insets.top }]} testID={testID}>
       <View style={[styles.header, { paddingHorizontal: theme.layout.pageGutter }]}>
-        <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
+        {Platform.OS === 'android' ? (
+          // Android: the shared puck (matches Home's menu bubble); iOS keeps the outlined circle.
+          <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
+        ) : (
+          <IconButton accessibilityLabel="Close" onPress={onClose} testID={`${testID}-close`} variant="outlined">
+            <Xmark color={theme.colors.gray900} height={iconButtonDefaultGlyphSize} width={iconButtonDefaultGlyphSize} />
+          </IconButton>
+        )}
       </View>
       <ScrollView
         contentContainerStyle={[styles.body, { paddingHorizontal: theme.layout.pageGutter }]}

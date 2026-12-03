@@ -3317,7 +3317,7 @@ export function CardDetailScreen({
               This bar used to draw its own 40pt "regular" glass pills, which
               read as a different app next to Home (user, 2026-09-10).
             */}
-            <ChromeBackButton accessibilityLabel="Go back" material="frost" onPress={onBack} testID="detail-back" />
+            <ChromeBackButton iosGlyphs="iconoir" accessibilityLabel="Go back" material="frost" onPress={onBack} testID="detail-back" />
           </View>
           <Text
             ellipsizeMode="tail"

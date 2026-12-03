@@ -346,6 +346,7 @@ export function InsightsScreen() {
           drew before (user, 2026-09-10).
         */}
         <ChromeBackButton
+iosGlyphs="iconoir"
           accessibilityLabel="Go back"
           material="frost"
           onPress={handleBack}

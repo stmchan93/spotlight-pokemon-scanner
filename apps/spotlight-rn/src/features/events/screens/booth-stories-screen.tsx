@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions, Platform } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -13,6 +13,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image as ExpoImage } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
+import { Xmark } from 'iconoir-react-native';
 
 import { Button, layout, radii, spacing, Text, useSpotlightTheme } from '@spotlight/design-system';
 
@@ -46,6 +47,7 @@ import { useAuth } from '@/providers/auth-provider';
 
 export const STORY_FRAME_MS = 5_000;
 const LOGO_SIZE = 32;
+const CLOSE_ICON_SIZE = 24;
 const PROGRESS_HEIGHT = 3;
 const LONG_PRESS_MS = 250;
 /** A swipe down this far, or this fast, closes the viewer. */
@@ -378,13 +380,26 @@ export function BoothStoriesScreen({ eventId, vendorId, onClose }: BoothStoriesS
                       .join(' · ')}
                   </Text>
                 </View>
-                <ChromeBackButton
-                  accessibilityLabel="Close stories"
-                  glyph="close"
-                  onPress={close}
-                  surface="onDark"
-                  testID="booth-story-close"
-                />
+                {Platform.OS === 'android' ? (
+                  // Android: the shared puck (matches Home's menu bubble); iOS keeps the bare ✕.
+                  <ChromeBackButton
+                    accessibilityLabel="Close stories"
+                    glyph="close"
+                    onPress={close}
+                    surface="onDark"
+                    testID="booth-story-close"
+                  />
+                ) : (
+                  <Pressable
+                    accessibilityLabel="Close stories"
+                    accessibilityRole="button"
+                    hitSlop={spacing.xs}
+                    onPress={close}
+                    testID="booth-story-close"
+                  >
+                    <Xmark color={chromeColor} height={CLOSE_ICON_SIZE} width={CLOSE_ICON_SIZE} />
+                  </Pressable>
+                )}
               </View>
             </View>
 

@@ -1,3 +1,4 @@
+import { IconChevronLeft, IconX } from '@tabler/icons-react-native';
 import { NavArrowLeft, Xmark } from 'iconoir-react-native';
 import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -32,6 +33,12 @@ type ChromeBackButtonProps = {
    * (onLight), plain glass on iOS.
    */
   material?: 'frost';
+  /**
+   * iOS glyph set. Android always draws the iconoir glyph (matching Home's Menu
+   * bubble, owner 2026-12-02); iOS keeps what each screen had: tabler by default,
+   * iconoir where the screen drew its own iconoir bubble before it adopted this.
+   */
+  iosGlyphs?: 'tabler' | 'iconoir';
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
   /** `onDark` over camera / dark washes: white glyph, dark glass. */
@@ -42,6 +49,7 @@ type ChromeBackButtonProps = {
 export function ChromeBackButton({
   accessibilityLabel,
   glyph = 'back',
+  iosGlyphs = 'tabler',
   material,
   onPress,
   style,
@@ -49,10 +57,7 @@ export function ChromeBackButton({
   testID,
 }: ChromeBackButtonProps) {
   const theme = useSpotlightTheme();
-  // Same family, size, stroke and ink as Home's Settings (Menu) bubble, so the
-  // back puck and the hamburger read as one control set.
-  const Glyph = glyph === 'close' ? Xmark : NavArrowLeft;
-
+  const iconoir = Platform.OS !== 'ios' || iosGlyphs === 'iconoir';
   return (
     <GlassNavBubble
       accessibilityLabel={accessibilityLabel ?? (glyph === 'close' ? 'Close' : 'Back')}
@@ -65,12 +70,22 @@ export function ChromeBackButton({
       surface={surface}
       testID={testID}
     >
-      <Glyph
-        color={surface === 'onDark' ? theme.colors.gray0 : theme.colors.gray900}
-        height={glassNavBubbleGlyphSize}
-        strokeWidth={glassNavBubbleGlyphStrokeWidth}
-        width={glassNavBubbleGlyphSize}
-      />
+      {iconoir ? (
+        // Android: same family, size, stroke and ink as Home's Settings (Menu) bubble.
+        glyph === 'close' ? (
+          <Xmark color={iconColor(surface, theme)} height={glassNavBubbleGlyphSize} strokeWidth={glassNavBubbleGlyphStrokeWidth} width={glassNavBubbleGlyphSize} />
+        ) : (
+          <NavArrowLeft color={iconColor(surface, theme)} height={glassNavBubbleGlyphSize} strokeWidth={glassNavBubbleGlyphStrokeWidth} width={glassNavBubbleGlyphSize} />
+        )
+      ) : glyph === 'close' ? (
+        <IconX color={surface === 'onDark' ? theme.colors.gray0 : theme.colors.textPrimary} size={glassNavBubbleGlyphSize} strokeWidth={glassNavBubbleGlyphStrokeWidth} />
+      ) : (
+        <IconChevronLeft color={surface === 'onDark' ? theme.colors.gray0 : theme.colors.textPrimary} size={glassNavBubbleGlyphSize} strokeWidth={glassNavBubbleGlyphStrokeWidth} />
+      )}
     </GlassNavBubble>
   );
+}
+
+function iconColor(surface: GlassNavBubbleSurface, theme: ReturnType<typeof useSpotlightTheme>) {
+  return surface === 'onDark' ? theme.colors.gray0 : theme.colors.gray900;
 }

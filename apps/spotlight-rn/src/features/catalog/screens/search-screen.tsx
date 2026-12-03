@@ -1,7 +1,8 @@
-import { FilterList, GraphUp, NavArrowRight } from 'iconoir-react-native';
+import { FilterList, GraphUp, NavArrowLeft, NavArrowRight } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -106,8 +107,9 @@ const LANDING_TILE_COUNT = 4;
 const SUGGESTION_LIMIT = 8;
 const MATCHING_SETS_PREVIEW = 3;
 const EVENT_CARD_WIDTH = 316;
-/** Field-row glyphs: the 20pt filter / search icons (Figma 6813:16118). */
+/** Field-row glyphs: the 20pt filter / search icons, the 24pt back chevron (Figma 6813:16118). */
 const FIELD_GLYPH = 20;
+const BACK_GLYPH = 24;
 /** Figma 6876:2869: the filter-list strokes are 1.25. */
 const FILTER_GLYPH_STROKE = 1.25;
 const CHIP_GLYPH = 16;
@@ -472,11 +474,21 @@ export function SearchScreen({
     <View style={{ paddingTop: insets.top }}>
       <View style={styles.searchRow} testID={`${testID}-search-row`}>
         {fieldActive || (phase === 'results' && browse) ? (
-          <ChromeBackButton
-            // In a browse's RESULTS, back is the way out to the landing.
-            onPress={fieldActive ? leaveField : clearSearch}
-            testID={`${testID}-back`}
-          />
+          // Android: the shared back puck (matches Home's menu bubble); iOS keeps the bare chevron.
+          Platform.OS === 'android' ? (
+            <ChromeBackButton onPress={fieldActive ? leaveField : clearSearch} testID={`${testID}-back`} />
+          ) : (
+            <Pressable
+              accessibilityLabel="Back"
+              accessibilityRole="button"
+              hitSlop={spacing.xxs}
+              // In a browse's RESULTS, back is the way out to the landing.
+              onPress={fieldActive ? leaveField : clearSearch}
+              testID={`${testID}-back`}
+            >
+              <NavArrowLeft color={theme.colors.gray900} height={BACK_GLYPH} strokeWidth={1.5} width={BACK_GLYPH} />
+            </Pressable>
+          )
         ) : mode === 'sheet' ? (
           <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
         ) : null}

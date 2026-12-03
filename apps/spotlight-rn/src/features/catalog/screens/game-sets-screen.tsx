@@ -833,6 +833,7 @@ export function GameSetsScreen({
 
   const closeBubble = (
     <ChromeBackButton
+iosGlyphs="iconoir"
       glyph={dismissStyle === 'close' ? 'close' : 'back'}
       material="frost"
       onPress={onClose}
