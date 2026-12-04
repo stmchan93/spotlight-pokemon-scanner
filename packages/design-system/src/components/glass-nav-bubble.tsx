@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle, Platform } from 'react-native';
 
 import { useSpotlightTheme } from '../theme';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
@@ -146,9 +146,15 @@ export function GlassNavBubble({
 
   // Only applied when the real material is absent — on glass, a hairline ring or
   // an opaque fill would fight the material's own edge and refraction.
+  // Android draws `elevation` as a heavy shadow that spills onto neighbours and is
+  // clipped by the header (a white seam under the bell, owner 2026-12-04): flat
+  // puck with a hairline ring there instead.
+  const flatAndroid = Platform.OS === 'android';
   const fallbackShell = onDark
     ? { borderColor: theme.colors.gray0, borderWidth: 1 }
-    : [theme.shadows.glassPill, { backgroundColor: theme.colors.glassFallback }];
+    : flatAndroid
+      ? { backgroundColor: theme.colors.glassFallback, borderColor: theme.colors.gray200, borderWidth: StyleSheet.hairlineWidth }
+      : [theme.shadows.glassPill, { backgroundColor: theme.colors.glassFallback }];
 
   return (
     <Pressable
@@ -180,7 +186,7 @@ export function GlassNavBubble({
         <View
           style={[
             styles.glass,
-            theme.shadows.glassPill,
+            flatAndroid ? null : theme.shadows.glassPill,
             {
               alignItems: 'center',
               backgroundColor: theme.colors.gray0,
@@ -203,7 +209,7 @@ export function GlassNavBubble({
           interactive
           style={[
             styles.glass,
-            hasGlass ? null : frost.shadow,
+            hasGlass || flatAndroid ? null : frost.shadow,
             { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter },
           ]}
         >
