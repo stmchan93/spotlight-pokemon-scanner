@@ -413,9 +413,12 @@ export function SearchScreen({
     setText(submitted);
   };
 
-  // Off the landing, Search is a drill-down: a right swipe (or Android back)
-  // returns to what was before it instead of paging to the Home tab.
-  const inPageBack = useInPageBack(phase !== 'landing', phase === 'focused' || phase === 'typing' ? leaveField : clearSearch);
+  // Only the states with a back chevron are drill-downs (the field, a VIEW ALL
+  // browse): a right swipe (or Android back) leaves them instead of paging to
+  // Home. A typed query's RESULTS are Search's own content and page like any
+  // tab — locking them too left Search stuck on its results (owner, 12/4).
+  const drillDown = phase === 'focused' || phase === 'typing' || (phase === 'results' && browse != null);
+  const inPageBack = useInPageBack(drillDown, phase === 'focused' || phase === 'typing' ? leaveField : clearSearch);
 
   const selectTab = (next: SearchResultsTab) => {
     if (next !== tab) {
@@ -628,36 +631,38 @@ export function SearchScreen({
               <Text style={[theme.typography.captionMedium, { color: theme.colors.gray500 }]}>CLEAR</Text>
             </Pressable>
           </View>
-          {/* Recent: one scrolling row. Trending: two rows that scroll together. */}
-          <ScrollView
-            contentContainerStyle={[styles.chipRow, styles.bleedContent]}
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            style={styles.bleed}
-          >
-            {renderChips(recent.items, 'recent')}
-          </ScrollView>
+          {/* Recent: one scrolling row. Trending: two rows that scroll together. Rails are guarded: they scroll, never page. */}
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-recent-rail`}>
+            <ScrollView
+              contentContainerStyle={[styles.chipRow, styles.bleedContent]}
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+            >
+              {renderChips(recent.items, 'recent')}
+            </ScrollView>
+          </PageSwipeGuard>
         </View>
       ) : null}
       {trending.length > 0 ? (
         <View style={styles.section} testID={`${testID}-trending`}>
           <Text style={[theme.typography.bodyStrong, { color: theme.colors.gray900 }]}>TRENDING SEARCHES</Text>
-          <ScrollView
-            contentContainerStyle={styles.bleedContent}
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            style={styles.bleed}
-          >
-            <View style={styles.chipRows}>
-              {splitInTwo(trending.map((item) => item.query)).map((row, index) => (
-                <View key={index} style={styles.chipRow}>
-                  {renderChips(row, 'trending')}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-trending-rail`}>
+            <ScrollView
+              contentContainerStyle={styles.bleedContent}
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+            >
+              <View style={styles.chipRows}>
+                {splitInTwo(trending.map((item) => item.query)).map((row, index) => (
+                  <View key={index} style={styles.chipRow}>
+                    {renderChips(row, 'trending')}
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </PageSwipeGuard>
         </View>
       ) : null}
     </>
@@ -704,18 +709,15 @@ export function SearchScreen({
             title="UPCOMING SHOWS"
             variant="section"
           />
-          <ScrollView
-            contentContainerStyle={styles.eventRail}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.bleed}
-          >
-            {upcoming.map((event) => (
-              <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
-                {renderEventCard(event, 'rail')}
-              </View>
-            ))}
-          </ScrollView>
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-shows-rail`}>
+            <ScrollView contentContainerStyle={styles.eventRail} horizontal showsHorizontalScrollIndicator={false}>
+              {upcoming.map((event) => (
+                <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
+                  {renderEventCard(event, 'rail')}
+                </View>
+              ))}
+            </ScrollView>
+          </PageSwipeGuard>
         </View>
       ) : null}
       {showHotCards ? (

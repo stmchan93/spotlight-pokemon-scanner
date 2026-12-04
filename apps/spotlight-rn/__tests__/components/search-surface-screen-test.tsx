@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-
 import { BackHandler, StyleSheet } from 'react-native';
 import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from '@spotlight/api-client';
 
+import { TabPagerPageContext, type TabPagerPageApi } from '@/components/tab-pager/tab-pager-page-context';
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
 import { DEFAULT_SEARCH_FILTERS, resetSessionSearchFilters, setSessionSearchFilters } from '@/features/catalog/search-filters';
 import { SearchSurface } from '@/features/catalog/search-surface';
@@ -1054,5 +1055,87 @@ describe('Search LIVE show pill', () => {
       await Promise.resolve();
     });
     expect(screen.queryByTestId('search-live-show-pill')).toBeNull();
+  });
+});
+
+/**
+ * Search as a page of the bottom-tab pager (owner, 2026-12-04: "every tab
+ * swipes except Search"). Only the drill-downs with a back chevron — the
+ * field, a VIEW ALL browse — stand the strip down; the landing and a typed
+ * query's RESULTS page like any tab. Horizontal rails carry a swipe guard, so
+ * they scroll instead of paging.
+ */
+describe('Search in the tab pager', () => {
+  const locks = new Map<string, boolean>();
+  const pagerApi: TabPagerPageApi = {
+    guardedAt: { value: 0 } as TabPagerPageApi['guardedAt'],
+    guardedStep: { value: 0 } as TabPagerPageApi['guardedStep'],
+    page: 1,
+    setBackdropHidden: () => {},
+    setBarHidden: () => {},
+    setInner: () => {},
+    setLock: (key, locked) => {
+      locks.set(key, locked);
+    },
+  };
+  const stripLocked = () => [...locks.values()].some(Boolean);
+  const renderInPager = () =>
+    renderWithProviders(
+      <TabPagerPageContext.Provider value={pagerApi}>
+        <SearchSurface mode="tab" />
+      </TabPagerPageContext.Provider>,
+    );
+
+  beforeEach(() => {
+    locks.clear();
+    (searchUsers as jest.Mock).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    act(() => clearRecentSearches('anonymous'));
+    act(() => resetSessionSearchFilters());
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  it('the landing and a typed query\'s results leave the strip free', async () => {
+    mockCatalog();
+    renderInPager();
+    expect(await screen.findByTestId('search-landing', {}, WAIT)).toBeTruthy();
+    expect(stripLocked()).toBe(false);
+
+    await submit('umbreon');
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(stripLocked()).toBe(false);
+  });
+
+  it('the field and a VIEW ALL browse stand the strip down; back frees it again', async () => {
+    mockCatalog();
+    renderInPager();
+    const field = await screen.findByTestId('search-field', {}, WAIT);
+
+    fireEvent(field, 'focus');
+    expect(stripLocked()).toBe(true);
+    fireEvent.press(screen.getByTestId('search-back'));
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(stripLocked()).toBe(false);
+
+    fireEvent.press(await screen.findByTestId('search-shows-header-view-all', {}, WAIT));
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(stripLocked()).toBe(true);
+    fireEvent.press(screen.getByTestId('search-back'));
+    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(stripLocked()).toBe(false);
+  });
+
+  it('the landing\'s horizontal rails are swipe-guarded', async () => {
+    mockCatalog();
+    act(() => addRecentSearch('anonymous', 'pikachu'));
+    renderInPager();
+    const trending = await screen.findByTestId('search-trending-rail', {}, WAIT);
+    expect(within(trending).getByTestId('search-trending-mega charizard')).toBeTruthy();
+    expect(within(screen.getByTestId('search-recent-rail')).getByTestId('search-recent-pikachu')).toBeTruthy();
+    const shows = await screen.findByTestId('search-shows-rail', {}, WAIT);
+    expect(within(shows).getByTestId('event-card-future-show')).toBeTruthy();
   });
 });

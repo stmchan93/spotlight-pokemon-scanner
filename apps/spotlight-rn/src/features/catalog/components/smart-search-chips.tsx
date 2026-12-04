@@ -4,6 +4,8 @@ import { ScrollView, StyleSheet } from 'react-native';
 import type { SmartSearchChip } from '@spotlight/api-client';
 import { PillButton, layout, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
+import { PageSwipeGuard } from '@/components/page-tab-pager';
+
 const X_SIZE = 14;
 
 type SmartSearchChipsProps = {
@@ -18,29 +20,32 @@ export function SmartSearchChips({ chips, onRemove, testID }: SmartSearchChipsPr
   if (chips.length === 0) {
     return null;
   }
+  // Guarded (and the bleed on the guard, so its edges stay touchable): a sideways
+  // drag scrolls the chips, never pages the tabs.
   return (
-    <ScrollView
-      contentContainerStyle={styles.chips}
-      horizontal
-      keyboardShouldPersistTaps="handled"
-      showsHorizontalScrollIndicator={false}
-      style={styles.scroller}
-      testID={testID}
-    >
-      {chips.map((chip) => (
-        <PillButton
-          accessibilityLabel={`Remove ${chip.label}`}
-          key={chip.id}
-          label={chip.label}
-          labelRole="caption"
-          onPress={() => onRemove(chip)}
-          selected
-          testID={`${testID}-${chip.id}`}
-          tone="filter"
-          trailing={<Xmark color={theme.colors.gray0} height={X_SIZE} width={X_SIZE} />}
-        />
-      ))}
-    </ScrollView>
+    <PageSwipeGuard style={styles.scroller} testID={`${testID}-guard`}>
+      <ScrollView
+        contentContainerStyle={styles.chips}
+        horizontal
+        keyboardShouldPersistTaps="handled"
+        showsHorizontalScrollIndicator={false}
+        testID={testID}
+      >
+        {chips.map((chip) => (
+          <PillButton
+            accessibilityLabel={`Remove ${chip.label}`}
+            key={chip.id}
+            label={chip.label}
+            labelRole="caption"
+            onPress={() => onRemove(chip)}
+            selected
+            testID={`${testID}-${chip.id}`}
+            tone="filter"
+            trailing={<Xmark color={theme.colors.gray0} height={X_SIZE} width={X_SIZE} />}
+          />
+        ))}
+      </ScrollView>
+    </PageSwipeGuard>
   );
 }
 
