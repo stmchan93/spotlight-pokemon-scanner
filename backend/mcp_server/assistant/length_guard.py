@@ -117,7 +117,9 @@ _DISCLAIMER = re.compile(
     re.IGNORECASE,
 )
 _KEEP_LINE = re.compile(r"(?:not|n'?t) (?:a )?(?:prediction|forecast)", re.IGNORECASE)
-ART_FILTER_KEYS = frozenset({"pokemon", "scene", "weather_time", "activity", "mood", "art_style", "palette", "theme"})
+ART_FILTER_KEYS = frozenset(
+    {"pokemon", "art_text", "generation", "scene", "weather_time", "activity", "objects", "mood", "art_style", "palette", "theme"}
+)
 
 
 def word_count(text: str) -> int:

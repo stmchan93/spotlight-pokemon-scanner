@@ -2242,11 +2242,13 @@ _ART_SCALAR_PARAMS = {
     "text": "text", "q": "text", "pokemonRole": "pokemon_role", "artist": "artist",
     "theme": "theme", "set": "set", "language": "language",
     "priceMinUsd": "price_min_usd", "priceMaxUsd": "price_max_usd",
+    "game": "game", "characterRole": "character_role", "artText": "art_text",
 }
 _ART_LIST_PARAMS = {
     "pokemon": "pokemon", "scene": "scene", "weatherTime": "weather_time",
     "activity": "activity", "mood": "mood", "artStyle": "art_style",
-    "palette": "palette", "rarityBucket": "rarity_bucket",
+    "palette": "palette", "rarityBucket": "rarity_bucket", "pose": "pose",
+    "character": "character", "objects": "objects",
 }
 
 

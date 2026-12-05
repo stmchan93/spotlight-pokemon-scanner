@@ -90,6 +90,11 @@ class CardFilter(BaseModel):
     scene: list[str] | None = Field(None, description="Art facet; values from list_facets.")
     weather_time: list[str] | None = Field(None, description="Art facet; values from list_facets.")
     activity: list[str] | None = Field(None, description="Art facet; values from list_facets.")
+    objects: list[str] | None = Field(None, description="Art facet; values from list_facets.")
+    generation: list[int] | None = Field(None, description="Generation of the main Pokémon in the art (Kanto = 1 ... Paldea = 9).")
+    art_text: str | None = Field(
+        None, description="Short visual phrase matched against each artwork's description (all words), e.g. 'green leaf'."
+    )
     mood: list[str] | None = Field(None, description="Art facet; values from list_facets.")
     art_style: list[str] | None = Field(None, description="Art facet; values from list_facets.")
     palette: list[str] | None = Field(None, description="Art facet; values from list_facets.")
@@ -290,8 +295,8 @@ def build_server(
             "Search Ekalight's card catalog with a filter. Filter fields (all optional, ANDed): "
             "text (card name, case-insensitive; aliases: name, query), set, artist, rarity_bucket, "
             "language, game, product, price_min_usd, price_max_usd, and the art filters pokemon, "
-            "pokemon_role, scene, weather_time, activity, mood, art_style, palette, theme (values from "
-            "list_facets; Pokémon singles only). "
+            "pokemon_role, scene, weather_time, activity, objects, mood, art_style, palette, theme (values from "
+            "list_facets; Pokémon singles only), generation (main Pokémon's generation, Kanto = 1) and art_text (words matched against each artwork's description). "
             + GAME_FILTER_NOTE + " " + PRODUCT_FILTER_NOTE + " " + PRICE_RANK_NOTE + " "
             "owned='owned'/'not_owned' limits to cards the user does or does not own. Prices are USD "
             "from Ekalight's stored market data; price_source names who supplied each number "

@@ -21,6 +21,7 @@ if HAVE_DEPS:
         TOOL_NAME, build_chips, effective_intent, sanitize_interpretation,
     )
     from mcp_server.assistant.store import utc_day
+    from catalog_tools import utc_now
 
 
 def interpret(intent: str = "search", **fields):
@@ -128,6 +129,95 @@ class SmartSearchTests(AssistantCase):
         ).json()
         self.assertEqual(body["interpretation"]["owned"], "any")
         self.assertNotIn("owned", [chip["field"] for chip in body["chips"]])
+
+    def _tag_art(self) -> None:
+        # The name -> dex index reads the catalog's dex numbers.
+        self.conn.execute("UPDATE cards SET national_pokedex_numbers_json = '[133]' WHERE id = 'ssp-3'")
+        self.conn.execute("UPDATE cards SET national_pokedex_numbers_json = '[25]' WHERE id = 'ssp-1'")
+        self.conn.execute(
+            "INSERT INTO card_art_groups (art_group_id, representative_card_id, tags_json, alt_text, tagger_model, "
+            "prompt_version, vocab_version, tagged_at) VALUES "
+            "('ssp-3', 'ssp-3', '{}', 'Eevee munches a green leaf beside a picnic basket of berries.', 'm', 'p1', 'v1.1', ?), "
+            "('ssp-1', 'ssp-1', '{}', 'Pikachu nibbles a green leaf on a picnic blanket.', 'm', 'p1', 'v1.1', ?)",
+            (utc_now(), utc_now()),
+        )
+        self.conn.executemany(
+            "INSERT INTO card_art_group_members (card_id, art_group_id, link_source) VALUES (?, ?, 'self')",
+            [("ssp-3", "ssp-3"), ("ssp-1", "ssp-1")],
+        )
+        self.conn.executemany(
+            "INSERT INTO card_art_tags (art_group_id, facet, value, role, confidence) VALUES (?, ?, ?, ?, ?)",
+            [("ssp-3", "objects", "food", None, 0.9), ("ssp-3", "activity", "eating", None, 0.9),
+             ("ssp-3", "pokemon", "133", "main", 0.95), ("ssp-1", "activity", "eating", None, 0.8),
+             ("ssp-1", "pokemon", "25", "main", 0.95)],
+        )
+        self.conn.commit()
+
+    def test_objects_and_art_text_search_with_price(self) -> None:
+        import art_search
+
+        self._tag_art()
+        for indexed in (False, True):
+            if indexed:
+                art_search.build_art_text_index(self.conn)
+            body = self.search({"interpretation": {"filter": {"objects": ["food"], "activity": ["eating"]}}}).json()
+            self.assertEqual([row["id"] for row in body["results"]], ["ssp-3"])
+            self.assertEqual([chip["label"] for chip in body["chips"]], ["Eating", "Food"])
+            body = self.search({"interpretation": {"filter": {"art_text": "green leaf"}}}).json()
+            self.assertEqual(sorted(row["id"] for row in body["results"]), ["ssp-1", "ssp-3"])
+            self.assertEqual(body["chips"], [{"id": "art_text", "label": "“green leaf”", "field": "art_text"}])
+            # Unpriced Eevee drops out; Pikachu ($120) is under $200.
+            body = self.search({"interpretation": {"filter": {"art_text": "leaf", "price_max_usd": 200}}}).json()
+            self.assertEqual([row["id"] for row in body["results"]], ["ssp-1"])
+            body = self.search({"interpretation": {"filter": {"art_text": "leaf", "generation": [1]}}}).json()
+            self.assertEqual(sorted(row["id"] for row in body["results"]), ["ssp-1", "ssp-3"])
+            self.assertEqual([chip["label"] for chip in body["chips"]], ["Kanto", "“leaf”"])
+            body = self.search({"interpretation": {"filter": {"art_text": "leaf", "generation": [2]}}}).json()
+            self.assertEqual(body["results"], [])
+            body = self.search({"interpretation": {"filter": {"art_text": "leaf", "pokemon": ["Eevee"]}}}).json()
+            self.assertEqual([row["id"] for row in body["results"]], ["ssp-3"])
+
+    def test_model_art_text_runs_through_interpreter(self) -> None:
+        self._tag_art()
+        self.client.queue(interpret(filter={"pokemon": ["Eevee"], "art_text": "green leaf", "objects": ["food", "laser"]}))
+        body = self.search({"query": "eevee with a green leaf"}).json()
+        self.assertEqual(body["intent"], "search")
+        self.assertEqual(body["interpretation"]["filter"], {"art_text": "green leaf", "pokemon": ["Eevee"], "objects": ["food"]})
+        self.assertEqual([row["id"] for row in body["results"]], ["ssp-3"])
+
+    def test_description_flags_search_with_and_without_p2_rows(self) -> None:
+        self._tag_art()
+        body = self.search({"interpretation": {"filter": {"multiple_forms": True}}}).json()
+        self.assertEqual((body["intent"], body["results"]), ("search", []))
+        self.conn.execute(
+            "INSERT INTO card_art_descriptions (art_group_id, description, same_species_multiple_forms, multiple_forms, "
+            "shiny_in_art, subjects_json, tagger_model, prompt_version, described_at) "
+            "VALUES ('ssp-1', 'Pikachu and Alolan Pikachu, with a shiny Raichu behind.', 1, 1, 1, '[]', 'm', "
+            "'p2-describe', ?)", (utc_now(),))
+        self.conn.execute(
+            "INSERT INTO card_art_subjects (art_group_id, position, name, kind, dex, role, shiny) "
+            "VALUES ('ssp-1', 0, 'Raichu', 'pokemon', 26, 'background', 'true')")
+        self.conn.commit()
+        body = self.search({"interpretation": {"filter": {"multiple_forms": True}}}).json()
+        self.assertEqual([row["id"] for row in body["results"]], ["ssp-1"])
+        self.assertEqual(body["chips"], [{"id": "multiple_forms", "label": "Multiple forms", "field": "multiple_forms"}])
+        self.client.queue(interpret(filter={"shiny_in_art": True}))
+        body = self.search({"query": "cards with a shiny pokemon hidden in the background"}).json()
+        self.assertEqual([row["id"] for row in body["results"]], ["ssp-1"])
+        for table in ("card_art_subjects", "card_art_descriptions"):
+            self.conn.execute(f"DROP TABLE {table}")
+        self.conn.commit()
+        body = self.search({"interpretation": {"filter": {"shiny_in_art": True}}}).json()
+        self.assertEqual((body["intent"], body["results"]), ("search", []))  # alt_text fallback, no error
+
+    def test_missing_art_tables_fall_back_to_plain(self) -> None:
+        for table in ("card_art_tags", "card_art_group_members", "card_art_groups"):
+            self.conn.execute(f"DROP TABLE {table}")
+        self.conn.commit()
+        body = self.search({"interpretation": {"filter": {"art_text": "green leaf"}}}).json()
+        self.assertEqual((body["intent"], body["results"]), ("plain", []))
+        self.client.queue(interpret(filter={"objects": ["food"]}))
+        self.assertEqual(self.search({"query": "pokemon with food"}).json()["intent"], "plain")
 
     def test_bad_requests(self) -> None:
         self.assertEqual(self.search({"limit": 10}).status_code, 400)
@@ -293,9 +383,89 @@ class SmartSearchUnitTests(unittest.TestCase):
         # The scoped game is not a chip; the app's game chips already show it.
         self.assertNotIn("game", [c["field"] for c in build_chips(interpretation, request_game="onepiece")])
 
-    def test_art_fields_dropped_outside_pokemon_singles(self) -> None:
-        interpretation = sanitize_interpretation({"filter": {"text": "Luffy", "game": "onepiece", "mood": ["cozy"]}})
-        self.assertEqual(interpretation["filter"], {"text": "Luffy", "game": "onepiece"})
+    def test_new_art_fields_are_validated_and_chipped(self) -> None:
+        interpretation = sanitize_interpretation({"filter": {
+            "objects": ["food", "spaceship"], "art_text": "  green leaf ", "generation": ["Kanto", 9, "gen 42"],
+        }})
+        # A bad generation value drops the whole field, never the search.
+        self.assertEqual(interpretation["filter"], {"art_text": "green leaf", "objects": ["food"]})
+        self.assertEqual(effective_intent("search", interpretation), "search")
+        interpretation = sanitize_interpretation({"filter": {"generation": ["Kanto", 9], "art_text": "the a an"}})
+        self.assertEqual(interpretation["filter"], {"generation": [1, 9]})
+        self.assertEqual([c["label"] for c in build_chips(interpretation, request_game="pokemon")], ["Kanto, Paldea"])
+        too_long = sanitize_interpretation({"filter": {"art_text": "leaf " * 20}})
+        self.assertEqual(too_long["filter"], {})
+        chips = build_chips(sanitize_interpretation({"filter": {"objects": ["water_splash"], "art_text": "leaf"}}),
+                            request_game=None)
+        self.assertEqual([(c["field"], c["label"]) for c in chips], [("objects", "Water splash"), ("art_text", "“leaf”")])
+        other_game = sanitize_interpretation({"filter": {"text": "Luffy", "game": "onepiece", "art_text": "sword"}})
+        self.assertEqual(other_game["filter"], {"text": "Luffy", "game": "onepiece", "art_text": "sword"})
+
+    def test_description_flags_are_validated_and_chipped(self) -> None:
+        from mcp_server.assistant.smart_search import INTERPRET_TOOL, SYSTEM_PROMPT
+        from mcp_server.filters import ToolInputError, normalize_card_filter
+
+        props = INTERPRET_TOOL["input_schema"]["properties"]["filter"]["properties"]
+        self.assertEqual(props["shiny_in_art"]["type"], "boolean")
+        self.assertEqual(props["multiple_forms"]["type"], "boolean")
+        self.assertIn("shiny_in_art true", SYSTEM_PROMPT)
+        self.assertIn("multiple_forms true", SYSTEM_PROMPT)
+        interpretation = sanitize_interpretation({"filter": {"shiny_in_art": True, "multiple_forms": "true"}})
+        self.assertEqual(interpretation["filter"], {"shiny_in_art": True, "multiple_forms": True})
+        self.assertEqual(effective_intent("search", interpretation), "search")
+        self.assertEqual([c["label"] for c in build_chips(interpretation, request_game="pokemon")],
+                         ["Shiny in art", "Multiple forms"])
+        # false = no filter; junk drops the field, never the search.
+        self.assertEqual(sanitize_interpretation({"filter": {"shiny_in_art": False, "text": "Mew"}})["filter"], {"text": "Mew"})
+        self.assertEqual(sanitize_interpretation({"filter": {"multiple_forms": "lots", "text": "Mew"}})["filter"], {"text": "Mew"})
+        self.assertEqual(sanitize_interpretation({"filter": {"shiny_in_art": True, "game": "lorcana"}})["filter"], {"game": "lorcana"})
+        with self.assertRaises(ToolInputError):
+            normalize_card_filter({"shiny_in_art": 1})
+        self.assertEqual(normalize_card_filter({"multiple_forms": False}), {})
+
+    def test_art_fields_are_game_aware(self) -> None:
+        # Shared art facets run for every game; Pokémon-only fields drop elsewhere.
+        interpretation = sanitize_interpretation({"filter": {
+            "game": "onepiece", "mood": ["cozy"], "pokemon": ["Pikachu"], "generation": [1], "multiple_forms": True,
+            "character": ["Luffy"], "character_role": "main",
+        }})
+        self.assertEqual(interpretation["filter"], {
+            "game": "onepiece", "mood": ["cozy"], "character": ["Luffy"], "character_role": "main",
+        })
+        self.assertEqual([c["label"] for c in build_chips(interpretation, request_game=None)],
+                         ["Luffy", "Main subject", "Cozy", "One Piece"])
+        self.assertEqual(effective_intent("search", interpretation), "search")
+        # character means nothing for Pokémon; sealed drops every art field.
+        self.assertEqual(sanitize_interpretation({"filter": {"game": "pokemon", "character": ["Luffy"], "mood": ["cute"]}})["filter"],
+                         {"game": "pokemon", "mood": ["cute"]})
+        self.assertEqual(sanitize_interpretation({"filter": {"product": "sealed", "mood": ["cute"]}})["filter"],
+                         {"product": "sealed"})
+        # Only Pokémon-only fields on another game -> nothing art-wise left -> plain search.
+        only = sanitize_interpretation({"filter": {"game": "lorcana", "pokemon": ["Pikachu"]}})
+        self.assertEqual(effective_intent("search", only), "plain")
+
+    def test_parser_schema_and_prompt_cover_other_games(self) -> None:
+        from mcp_server.assistant.smart_search import INTERPRET_TOOL, SYSTEM_PROMPT
+
+        props = INTERPRET_TOOL["input_schema"]["properties"]["filter"]["properties"]
+        self.assertEqual(props["character"]["type"], "array")
+        self.assertEqual(props["character_role"]["enum"], ["any", "main", "background_or_cameo"])
+        self.assertNotIn("Pokémon single cards only", props["mood"]["description"])
+        for example in (
+            '"luffy eating" -> search, game onepiece, character [Luffy], activity [eating].',
+            '"cute lorcana cards" -> search, game lorcana, mood [cute].',
+            '"mickey with a sword" -> search, game lorcana, character [Mickey], art_text "sword".',
+        ):
+            self.assertIn(example, SYSTEM_PROMPT)
+        # The examples' filters survive sanitizing intact.
+        for raw in (
+            {"game": "onepiece", "character": ["Luffy"], "activity": ["eating"]},
+            {"game": "lorcana", "mood": ["cute"]},
+            {"game": "lorcana", "character": ["Mickey"], "art_text": "sword"},
+        ):
+            interpretation = sanitize_interpretation({"intent": "search", "filter": raw})
+            self.assertEqual(interpretation["filter"], raw)
+            self.assertEqual(effective_intent("search", interpretation), "search")
 
     def test_min_over_max_drops_the_range(self) -> None:
         interpretation = sanitize_interpretation({"filter": {"text": "Mew", "price_min_usd": 90, "price_max_usd": 10}})

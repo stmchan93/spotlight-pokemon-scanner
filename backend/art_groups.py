@@ -84,14 +84,14 @@ def _artist_key(artist: str | None) -> str:
     return " ".join(str(artist or "").split()).casefold()
 
 
-def is_reprint_pair(a: CardRow, b: CardRow, score: float) -> bool:
+def is_reprint_pair(a: CardRow, b: CardRow, score: float, *, game: str = GAME_POKEMON) -> bool:
     if score < REPRINT_MIN_SCORE:
         return False
     artist = _artist_key(a.artist)
     if not artist or artist != _artist_key(b.artist):
         return False
-    name_a = base_name_key(a.name, game=GAME_POKEMON, supertype=a.supertype)
-    return bool(name_a) and name_a == base_name_key(b.name, game=GAME_POKEMON, supertype=b.supertype)
+    name_a = base_name_key(a.name, game=game, supertype=a.supertype)
+    return bool(name_a) and name_a == base_name_key(b.name, game=game, supertype=b.supertype)
 
 
 def _canonical_sort_key(card: CardRow) -> tuple:
@@ -106,6 +106,8 @@ def build_art_groups(
     cards: Iterable[CardRow],
     language_links: Iterable[tuple[str, str]],
     similar_pairs: Iterable[tuple[str, str, float]],
+    *,
+    game: str = GAME_POKEMON,
 ) -> list[ArtGroup]:
     """Pure grouping step. Links/pairs naming unknown cards are ignored."""
     by_id = {card.card_id: card for card in cards}
@@ -119,7 +121,7 @@ def build_art_groups(
         a, b = by_id.get(card_id), by_id.get(neighbour)
         if a is None or b is None or card_id == neighbour:
             continue
-        if is_reprint_pair(a, b, float(score)):
+        if is_reprint_pair(a, b, float(score), game=game):
             uf.union(card_id, neighbour)
 
     clusters: dict[str, list[CardRow]] = {}
@@ -174,7 +176,9 @@ def load_similar_pairs(conn: sqlite3.Connection, *, game: str = GAME_POKEMON) ->
 
 
 def compute_art_groups(conn: sqlite3.Connection, *, game: str = GAME_POKEMON) -> list[ArtGroup]:
-    return build_art_groups(load_cards(conn, game=game), load_language_links(conn), load_similar_pairs(conn, game=game))
+    return build_art_groups(
+        load_cards(conn, game=game), load_language_links(conn), load_similar_pairs(conn, game=game), game=game
+    )
 
 
 def summarize(groups: list[ArtGroup]) -> dict[str, Any]:
@@ -192,10 +196,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compute card art groups (offline, read-only).")
     parser.add_argument("--database", required=True, help="Path to spotlight_scanner.sqlite")
     parser.add_argument("--out", help="Write groups as JSON to this path")
+    parser.add_argument("--game", default=GAME_POKEMON)
     args = parser.parse_args(argv)
     conn = sqlite3.connect(f"file:{Path(args.database).resolve()}?mode=ro", uri=True)
     try:
-        groups = compute_art_groups(conn)
+        groups = compute_art_groups(conn, game=args.game)
     finally:
         conn.close()
     print(json.dumps(summarize(groups), indent=2))

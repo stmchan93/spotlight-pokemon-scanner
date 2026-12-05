@@ -6,6 +6,7 @@ import base64
 import json
 from typing import Any
 
+from art_search import ART_POSES, GENERATION_REGIONS, POKEMON_ONLY_FILTERS, parse_generation
 from catalog_tools import GAMES, RARITY_BUCKET_KEYS, SUPPORTED_GAMES, _normalized_game_key
 
 
@@ -15,28 +16,44 @@ class ToolInputError(ValueError):
 
 # Fields only art_search can answer. `pokemon` is here because it means "who is
 # in the artwork" (incl. cameos), not the card name — use `text` for names.
+# `art_text` is free text matched against each artwork's one-sentence description.
+# shiny_in_art / multiple_forms: p2-describe flags; pose: a named pose (see
+# art_search). `character`: who is in the artwork for non-Pokémon games.
 ART_FILTER_FIELDS = (
     "pokemon",
     "pokemon_role",
+    "character",
+    "character_role",
+    "art_text",
+    "pose",
+    "generation",
     "scene",
     "weather_time",
     "activity",
+    "objects",
     "mood",
     "art_style",
     "palette",
     "theme",
+    "shiny_in_art",
+    "multiple_forms",
 )
+# True filters; false means "no filter" and is dropped.
+BOOL_FIELDS = ("shiny_in_art", "multiple_forms")
 LIST_FIELDS = (
     "pokemon",
+    "character",
     "scene",
     "weather_time",
     "activity",
+    "objects",
     "mood",
     "art_style",
     "palette",
     "rarity_bucket",
+    "pose",
 )
-STRING_FIELDS = ("text", "artist", "theme", "set")
+STRING_FIELDS = ("text", "art_text", "artist", "theme", "set")
 # Assistants guess these for the card-name search; they mean `text`.
 TEXT_ALIASES = ("name", "query")
 POKEMON_ROLES = ("any", "main", "background_or_cameo")
@@ -53,6 +70,9 @@ ALL_FIELDS = (
     *TEXT_ALIASES,
     *LIST_FIELDS,
     "pokemon_role",
+    "character_role",
+    "generation",
+    *BOOL_FIELDS,
     "language",
     "game",
     "product",
@@ -123,16 +143,47 @@ def normalize_card_filter(raw: dict[str, Any] | None) -> dict[str, Any]:
                 raise ToolInputError(
                     f"Unknown rarity_bucket {', '.join(bad)}; use one of {', '.join(RARITY_BUCKET_KEYS)}."
                 )
+        if field == "pose":
+            items = [item.lower() for item in items]
+            bad = [item for item in items if item not in ART_POSES]
+            if bad:
+                raise ToolInputError(f"Unknown pose {', '.join(bad)}; use one of {', '.join(ART_POSES)}.")
         if items:
             clean[field] = list(dict.fromkeys(items))
 
-    role = raw.get("pokemon_role")
-    if role is not None and str(role).strip():
-        role = str(role).strip()
-        if role not in POKEMON_ROLES:
-            raise ToolInputError(f"pokemon_role must be one of {', '.join(POKEMON_ROLES)}.")
-        if role != "any":
-            clean["pokemon_role"] = role
+    generation = raw.get("generation")
+    if generation is not None:
+        values = generation if isinstance(generation, (list, tuple)) else [generation]
+        gens: list[int] = []
+        for value in values:
+            if value is None or str(value).strip() == "":
+                continue
+            gen = parse_generation(value)
+            if gen is None:
+                raise ToolInputError(f"filter.generation must be 1-9 or a region ({', '.join(GENERATION_REGIONS)}).")
+            gens.append(gen)
+        if gens:
+            clean["generation"] = sorted(set(gens))
+
+    for field in BOOL_FIELDS:
+        value = raw.get(field)
+        if value is None:
+            continue
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            value = value.strip().lower() == "true"
+        if not isinstance(value, bool):
+            raise ToolInputError(f"filter.{field} must be true or false.")
+        if value:
+            clean[field] = True
+
+    for field in ("pokemon_role", "character_role"):
+        role = raw.get(field)
+        if role is not None and str(role).strip():
+            role = str(role).strip()
+            if role not in POKEMON_ROLES:
+                raise ToolInputError(f"{field} must be one of {', '.join(POKEMON_ROLES)}.")
+            if role != "any":
+                clean[field] = role
 
     language = raw.get("language")
     if language is not None and str(language).strip():
@@ -148,6 +199,11 @@ def normalize_card_filter(raw: dict[str, Any] | None) -> dict[str, Any]:
         if key is None:
             raise ToolInputError(f"game must be one of {', '.join(SUPPORTED_GAMES)} (or any).")
         clean["game"] = key
+        # Pokémon-only art filters mean nothing for another game (and character
+        # tags nothing for Pokémon): dropped, so the rest of the search still runs.
+        dropped = POKEMON_ONLY_FILTERS if key != "pokemon" else ("character", "character_role")
+        for field in dropped:
+            clean.pop(field, None)
 
     product = raw.get("product")
     if product is not None and str(product).strip():
