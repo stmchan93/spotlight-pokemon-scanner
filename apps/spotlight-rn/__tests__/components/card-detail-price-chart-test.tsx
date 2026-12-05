@@ -124,6 +124,11 @@ describe('CardDetailScreen price chart', () => {
     await waitFor(() => {
       expect(getCardPriceTrends).toHaveBeenCalledWith(expect.objectContaining({ mode: 'graded', grader: 'PSA' }));
     });
+    // The tab switch is tracked (how often people look at graded prices).
+    expect(jest.requireMock('@/lib/observability/posthog').capturePostHogEvent).toHaveBeenCalledWith(
+      'pdp_price_tab_selected',
+      expect.objectContaining({ tab: 'PSA', previous: 'Raw' }),
+    );
     // The grader chip names the company, so the row chip drops it: "PSA 10" → "10".
     await waitFor(() => {
       expect(within(screen.getByTestId('detail-price-chart-grader-chip')).getByText('PSA')).toBeTruthy();

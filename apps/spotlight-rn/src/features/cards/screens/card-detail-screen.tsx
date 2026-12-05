@@ -868,13 +868,19 @@ export function CardDetailScreen({
   // Reset the per-lane selection whenever the grader switches so the grade
   // label always reflects the active lane.
   const handleSelectGrader = useCallback((grader: string) => {
+    // User taps only (seeding calls setSelectedGrader directly): how often people
+    // look at graded prices, and which grader.
+    const previous = selectedGrader ?? 'Raw';
+    if (grader !== previous) {
+      capturePostHogEvent('pdp_price_tab_selected', { tab: grader, previous, game: cardGame ?? 'pokemon' });
+    }
     setSelectedGrader(grader);
     if (grader === 'Raw') {
       setSelectedCondition((current) => current ?? deckConditionOptions[0]?.code ?? null);
     } else {
       setSelectedGrade((current) => current ?? ownedSlabContext?.grade ?? '10');
     }
-  }, [ownedSlabContext]);
+  }, [cardGame, ownedSlabContext, selectedGrader]);
 
   // User-driven variant pick (configurator chip). Marks the variant dirty so an
   // owned-entry SAVE knows the variant reflects USER intent, not just the seed
