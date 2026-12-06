@@ -25,7 +25,7 @@ from server import SpotlightRequestHandler, SpotlightScanService  # noqa: E402
 ITEM_KEYS = {
     "id", "title", "shortTitle", "venue", "city", "address", "latitude", "longitude",
     "startDate", "endDate", "timezone", "openTime", "closeTime", "tableCount", "categories",
-    "about", "pricing", "flyerUrl", "ticketUrl", "shareUrl", "featured", "accentColor", "status", "floorMapUrl",
+    "about", "pricing", "flyerUrl", "ticketUrl", "shareUrl", "ticketsOnSaleAt", "featured", "accentColor", "status", "floorMapUrl",
 }
 PNG_BYTES = b"\x89PNG\r\n\x1a\nfake"
 
@@ -127,6 +127,8 @@ class SpotlightEventsTests(unittest.TestCase):
             "pricing not object": _event(id="n", pricing="$10"),
             "pricing no general": _event(id="o", pricing={"doorPrice": "$15"}),
             "pricing bad notes": _event(id="p", pricing={"general": "$10", "notes": ["VIP", 20]}),
+            "on-sale not a date": _event(id="q", ticketsOnSaleAt="soon"),
+            "on-sale not a string": _event(id="r", ticketsOnSaleAt=20261201),
             "not object": "nope",
         }
         good = _event(id="ok")
@@ -149,6 +151,17 @@ class SpotlightEventsTests(unittest.TestCase):
         self.assertEqual(item["categories"], [])
         self.assertIs(item["featured"], False)
         self.assertIsNone(item["pricing"])
+
+    def test_tickets_on_sale_at_is_serialized(self) -> None:
+        self._write([
+            _event(id="dated", ticketsOnSaleAt="2026-12-01"),
+            _event(id="blank", ticketsOnSaleAt=""),
+            _event(id="absent"),
+        ])
+        items = {i["id"]: i for i in self._build(_utc(2026, 1, 1))["items"]}
+        self.assertEqual(items["dated"]["ticketsOnSaleAt"], "2026-12-01")
+        self.assertIsNone(items["blank"]["ticketsOnSaleAt"])
+        self.assertIsNone(items["absent"]["ticketsOnSaleAt"])
 
     def test_pricing_is_normalized(self) -> None:
         self._write([_event(id="p", pricing={"general": " $10 general ", "notes": [" VIP - $20 "]})])

@@ -260,6 +260,14 @@ class SealedCatalogTests(unittest.TestCase):
         self.assertEqual(len(sealed["results"]), 1)
         self.assertTrue(sealed["hasMore"])
         self.assertTrue(sealed["results"][0]["id"].startswith("tcgp-sealed-"))
+        # `total` counts every match, not the page.
+        self.assertEqual(sealed["total"], 2)
+        self.assertEqual(service.search("tin", game=None, limit=5, kind="sealed")["total"], 1)
+        # A browse (no text) counts every game's sealed, cached for the Overview.
+        self.assertEqual(service.search("", game=None, limit=1, kind="sealed")["total"], 2)
+        self.assertEqual(service.search("", game="onepiece", limit=1, kind="sealed")["total"], 0)
+        self.assertNotIn("total", cards_payload := service.search("umbreon", game="pokemon", limit=10))
+        self.assertEqual(len(cards_payload["results"]), 1)
 
         cards = service.search("umbreon", game="pokemon", limit=10)
         self.assertEqual([row["id"] for row in cards["results"]], ["sv8pt5-161"])

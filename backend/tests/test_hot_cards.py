@@ -30,6 +30,7 @@ HOT_CARDS_KEYS = {"computedAt", "windowHours", "minDistinctUsers", "eligible", "
 HOT_CARD_KEYS = {
     "cardId", "game", "name", "number", "setName", "imageUrl", "distinctUsers",
     "baselineRatio", "priceNow", "changePercent7d", "currencyCode",
+    "priceKind", "condition", "grader", "grade",
 }
 
 
@@ -210,6 +211,8 @@ class HotCardsTests(unittest.TestCase):
         pika = next(i for i in self._items() if i["cardId"] == "pika")
         self.assertEqual(pika["priceNow"], 12.0)
         self.assertEqual(pika["changePercent7d"], 20.0)
+        # The price is the raw Near Mint lane, so the tile can say so.
+        self.assertEqual((pika["priceKind"], pika["condition"], pika["grader"], pika["grade"]), ("raw", "NM", None, None))
 
     def test_game_filter_and_payload_keys(self) -> None:
         self._card("pika")
@@ -227,7 +230,9 @@ class HotCardsTests(unittest.TestCase):
         for item in payload["items"]:
             self.assertEqual(set(item), HOT_CARD_KEYS)
             self.assertEqual(item["currencyCode"], "USD")
-        self.assertIsNone(next(i for i in payload["items"] if i["cardId"] == "pika")["priceNow"])
+        pika = next(i for i in payload["items"] if i["cardId"] == "pika")
+        self.assertIsNone(pika["priceNow"])
+        self.assertIsNone(pika["condition"])
         self.assertEqual([i["cardId"] for i in self._items("onepiece")], ["luffy"])
 
     def _set(self, set_id: str, release_date: str, cards: list[str], *, price: float = 5.0) -> None:
@@ -262,6 +267,7 @@ class HotCardsTests(unittest.TestCase):
         items = build_hot_cards_payload(self.connection)["items"]
         self.assertEqual([i["cardId"] for i in items], ["c5", "c4", "c3", "c2", "c1"])
         self.assertTrue(all(i["priceNow"] and i["imageUrl"] for i in items))
+        self.assertTrue(all(i["condition"] == "NM" and i["priceKind"] == "raw" for i in items))
         # No stored run at all (a fresh box) fills the same way.
         self.connection.execute("DELETE FROM hot_cards_runs")
         self.assertEqual(len(build_hot_cards_payload(self.connection)["items"]), 5)

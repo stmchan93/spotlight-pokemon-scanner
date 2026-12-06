@@ -252,4 +252,26 @@ describe('posthog module', () => {
       properties: { scrubbed: true, secret: 'value' },
     });
   });
+
+  it('keeps a catalog card_id only on the events allowed to carry one', () => {
+    const { capture, moduleExports, scrubObservabilityValue } = loadPostHogModule({ enabled: true, nodeEnv: 'production' });
+    // Stand in for the real scrubber, which redacts any card_id.
+    scrubObservabilityValue.mockImplementation((value) => (
+      value && typeof value === 'object' ? { ...value as Record<string, unknown>, card_id: '[redacted]' } : value
+    ));
+    const client = moduleExports.getPostHogClient() as {
+      config?: { before_send?: (event: Record<string, unknown>) => Record<string, unknown> | null };
+    };
+
+    moduleExports.capturePostHogEvent('card_detail_viewed', { card_id: 'base1-4', game: 'pokemon' });
+    expect(capture).toHaveBeenLastCalledWith('card_detail_viewed', expect.objectContaining({ card_id: 'base1-4' }));
+    moduleExports.capturePostHogEvent('scan_completed', { card_id: 'base1-4' });
+    expect(capture).toHaveBeenLastCalledWith('scan_completed', expect.objectContaining({ card_id: '[redacted]' }));
+
+    const beforeSend = client.config?.before_send;
+    expect(beforeSend?.({ event: 'trending_card_opened', properties: { card_id: 'base1-4', rank: 1 } })?.properties)
+      .toEqual({ card_id: 'base1-4', rank: 1 });
+    expect(beforeSend?.({ event: 'hot_card_opened', properties: { card_id: 'base1-4' } })?.properties)
+      .toEqual({ card_id: '[redacted]' });
+  });
 });

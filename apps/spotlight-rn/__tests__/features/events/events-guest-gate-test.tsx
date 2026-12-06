@@ -222,7 +222,7 @@ describe('guest on the Events list', () => {
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 
-  it('shows only the upcoming list: no search, share, SAVED/PAST EVENTS chips or hearts', async () => {
+  it('shows only the upcoming list: no search, share, SAVED/PAST EVENTS chips or bookmarks', async () => {
     renderList();
     expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
     expect(screen.getByTestId('events-filter-location')).toBeTruthy();
@@ -241,7 +241,7 @@ describe('guest on the Events list', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('signed in: SAVED and PAST EVENTS work; the row has no heart (saved from the detail page)', async () => {
+  it('signed in: SAVED and PAST EVENTS work; the legacy row has no bookmark', async () => {
     mockIsGuest = false;
     renderList();
     expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
@@ -353,7 +353,7 @@ describe('signed in on a show page: unchanged', () => {
     fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('MAP'));
 
     fireEvent.press(screen.getByTestId('event-detail-save'));
-    expect(screen.getByLabelText('Remove from saved events')).toBeTruthy();
+    expect(screen.getByLabelText('Remove from saved shows')).toBeTruthy();
     fireEvent.press(screen.getByTestId('event-detail-share'));
     expect(share).toHaveBeenCalled();
 

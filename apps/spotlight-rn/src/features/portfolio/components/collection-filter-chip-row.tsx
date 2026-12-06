@@ -25,6 +25,8 @@ export type CollectionFilterKey =
   | 'price'
   | 'date'
   | 'favorites'
+  // New tab layout: the unowned watchlist cards, in place of 'favorites'.
+  | 'watchlist'
   | 'ungraded'
   | 'graded'
   | GameFilterKey
@@ -73,6 +75,7 @@ const FILTER_LABELS: Record<Exclude<CollectionFilterKey, GameFilterKey>, string>
   price: 'Price',
   date: 'Date',
   favorites: 'Watched',
+  watchlist: 'Watchlist',
   ungraded: 'Ungraded',
   graded: 'Graded',
   // Rarity chip labels live in the api-client (single client home).
@@ -102,6 +105,8 @@ type CollectionFilterChipRowProps = {
    * tap would apply, which is always descending.
    */
   sortDirection?: CollectionSortDirection;
+  /** New tab layout: a WATCHLIST chip takes the 'Watched' chip's slot (Figma 6977:4457). */
+  watchlistChip?: boolean;
   testID?: string;
 };
 
@@ -110,6 +115,7 @@ export function CollectionFilterChipRow({
   games = [],
   onFilterChange,
   sortDirection = 'desc',
+  watchlistChip = false,
   testID = 'collection-filter-chip-row',
 }: CollectionFilterChipRowProps) {
   const theme = useSpotlightTheme();
@@ -118,11 +124,14 @@ export function CollectionFilterChipRow({
     : [];
   // Game chips sit after the lane chips and before the rarity buckets: "which
   // game" is a coarser cut than "which rarity", so it reads left of it.
-  const rarityStart = COLLECTION_FILTER_ORDER.indexOf(RARITY_FILTER_BUCKETS[0]);
+  const order = watchlistChip
+    ? COLLECTION_FILTER_ORDER.map((key) => (key === 'favorites' ? 'watchlist' : key))
+    : COLLECTION_FILTER_ORDER;
+  const rarityStart = order.indexOf(RARITY_FILTER_BUCKETS[0]);
   const keys = [
-    ...COLLECTION_FILTER_ORDER.slice(0, rarityStart),
+    ...order.slice(0, rarityStart),
     ...gameKeys,
-    ...COLLECTION_FILTER_ORDER.slice(rarityStart),
+    ...order.slice(rarityStart),
   ];
 
   const items: FilterChipItem<CollectionFilterKey>[] = keys.map((key) => {

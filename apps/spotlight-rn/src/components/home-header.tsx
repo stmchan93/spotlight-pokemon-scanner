@@ -41,6 +41,14 @@ export type HomeHeaderTrailing =
   | {
       kind: 'profile';
       onOpenSettings: () => void;
+      /**
+       * New tab layout (Figma 6977:2159): the menu bubble moves LEFT (no Chat
+       * pill) and this bell, badged, takes the right.
+       */
+      notifications?: {
+        onOpen: () => void;
+        unreadCount: number;
+      };
     };
 
 type HomeHeaderProps = {
@@ -294,17 +302,21 @@ export function HomeHeader({
 
   // Social: "+" leads, the bell trails (Figma 6769:7389). A badge is a
   // SIBLING of its bubble, not a child: the bubble's glass clips its children.
+  const bell =
+    trailing.kind === 'social'
+      ? { onOpen: trailing.onOpenNotifications, unreadCount: trailing.unreadCount }
+      : trailing.notifications ?? null;
   const trailingControl =
-    trailing.kind === 'social' ? (
+    bell ? (
       <BadgedBubble
         accessibilityLabel={
-          trailing.unreadCount > 0
-            ? `Notifications, ${trailing.unreadCount} unread`
+          bell.unreadCount > 0
+            ? `Notifications, ${bell.unreadCount} unread`
             : 'Notifications'
         }
         badgeColor={theme.colors.dangerStrong}
-        count={trailing.unreadCount}
-        onPress={trailing.onOpenNotifications}
+        count={bell.unreadCount}
+        onPress={bell.onOpen}
         testID={`${testID}-notifications`}
       >
         <Bell
@@ -314,6 +326,25 @@ export function HomeHeader({
           width={BUTTON_ICON_SIZE}
         />
       </BadgedBubble>
+    ) : null;
+
+  const settingsBubble =
+    trailing.kind === 'profile' ? (
+      <GlassNavBubble
+        accessibilityLabel="Settings"
+        material="frost"
+        onPress={trailing.onOpenSettings}
+        size="medium"
+        surface="onLight"
+        testID={`${testID}-settings`}
+      >
+        <Menu
+          color={glyphColor}
+          height={BUTTON_ICON_SIZE}
+          strokeWidth={glassNavBubbleGlyphStrokeWidth}
+          width={BUTTON_ICON_SIZE}
+        />
+      </GlassNavBubble>
     ) : null;
 
   return (
@@ -371,30 +402,14 @@ export function HomeHeader({
               width={BUTTON_ICON_SIZE}
             />
           </GlassNavBubble>
+        ) : trailing.notifications ? (
+          settingsBubble
         ) : (
           <AssistantChatPill testID={`${testID}-chat`} />
         )}
         <View style={styles.trailingGroup} testID={`${testID}-trailing`}>
           {trailingAccessory}
-          {trailing.kind === 'social' ? (
-            trailingControl
-          ) : (
-            <GlassNavBubble
-              accessibilityLabel="Settings"
-              material="frost"
-              onPress={trailing.onOpenSettings}
-              size="medium"
-              surface="onLight"
-              testID={`${testID}-settings`}
-            >
-              <Menu
-                color={glyphColor}
-                height={BUTTON_ICON_SIZE}
-                strokeWidth={glassNavBubbleGlyphStrokeWidth}
-                width={BUTTON_ICON_SIZE}
-              />
-            </GlassNavBubble>
-          )}
+          {trailingControl ?? settingsBubble}
         </View>
       </View>
       {belowRow ? (

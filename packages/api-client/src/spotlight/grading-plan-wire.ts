@@ -312,6 +312,7 @@ export function parseCollectionGradingPlanPayload(value: unknown): CollectionGra
   return {
     asOf: str(raw.asOf),
     checkedCount: numOrNull(raw.checkedCount) ?? rowCount,
+    noGradingDataCount: numOrNull(raw.noGradingDataCount) ?? 0,
     headline: str(raw.headline) ?? '',
     groups,
     prefer: parseGradingPrefer(raw.prefer),

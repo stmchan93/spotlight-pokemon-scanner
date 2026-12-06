@@ -8,6 +8,10 @@ import { rememberActiveTab } from '@/lib/last-active-tab';
  *
  *   Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, Your posts, Events]
  *
+ * With the `new_tab_layout` switch on (staging/dev, `@/lib/new-tab-layout`):
+ * Home [Overview, Social, Events] | Scan | Chat | Profile; the old tab routes
+ * become redirects (see `@/lib/home-tab`).
+ *
  * Settings is not a page: Home's gear bubble pushes `/settings`.
  *
  * WHY A CUSTOM NAVIGATOR. Apple's native tab bar (expo-router NativeTabs) cannot

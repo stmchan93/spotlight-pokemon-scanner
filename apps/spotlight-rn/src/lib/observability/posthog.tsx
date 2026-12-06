@@ -12,6 +12,7 @@ import {
   getObservabilityUserTraits,
   getPostHogCustomAppProperties,
 } from './context';
+import { CATALOG_CARD_ID_EVENTS } from './analytics-events';
 import { scrubObservabilityValue } from './privacy';
 
 /**
@@ -74,6 +75,16 @@ function scrubPostHogProperties(properties?: PostHogEventProperties) {
   return scrubObservabilityValue(properties) as PostHogEventProperties;
 }
 
+/** Scrub, then restore a catalog `card_id` on the events allowed to carry one. */
+function scrubPostHogEventProperties(event: string, properties?: PostHogEventProperties) {
+  const scrubbed = scrubPostHogProperties(properties);
+  const cardId = properties?.card_id;
+  if (scrubbed && CATALOG_CARD_ID_EVENTS.has(event) && typeof cardId === 'string') {
+    return { ...scrubbed, card_id: cardId };
+  }
+  return scrubbed;
+}
+
 // The SDK's lifecycle capture is one flag: opting in for "Application Opened"
 // also emits these two, which nothing reads and which were 5.6% of ingestion.
 // Returning null from before_send drops an event before it is queued.
@@ -95,7 +106,7 @@ function scrubPostHogEvent(event: CaptureEvent | null) {
   // stored literal "[redacted]" as every user's email.
   return {
     ...event,
-    properties: scrubPostHogProperties(event.properties),
+    properties: scrubPostHogEventProperties(event.event, event.properties),
   };
 }
 
@@ -182,7 +193,10 @@ export function capturePostHogEvent(event: string, properties?: PostHogEventProp
     return;
   }
 
-  client.capture(event, buildTrackedPostHogProperties(properties));
+  client.capture(event, {
+    ...buildBaseProperties(),
+    ...scrubPostHogEventProperties(event, properties),
+  });
 }
 
 /** Set properties on the identified PostHog person (e.g. `is_pro`), for segmenting any dashboard. */

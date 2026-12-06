@@ -35,10 +35,10 @@ const cardResult = {
   pricing: { currencyCode: 'USD', market: 4.2 },
 };
 
-function mockFetch(results: unknown[]) {
+function mockFetch(results: unknown[], extra: Record<string, unknown> = {}) {
   global.fetch = jest.fn().mockImplementation(async (url: string) => {
     if (url.includes('/api/v1/cards/search')) {
-      return jsonResponse(200, { results });
+      return jsonResponse(200, { results, ...extra });
     }
     if (url.includes('/api/v1/deck/entries')) {
       return jsonResponse(200, { entries: [] });
@@ -59,6 +59,22 @@ describe('HttpSpotlightRepository sealed product search', () => {
   afterEach(() => {
     global.fetch = originalFetch;
     jest.restoreAllMocks();
+  });
+
+  it('passes the server total (every sealed match) through to the page', async () => {
+    mockFetch([sealedResult], { hasMore: true, total: 1234 });
+    const repository = new HttpSpotlightRepository('http://example.test');
+    expect((await repository.searchCatalogCardsPage('', 4, 0, { game: 'all', kind: 'sealed' })).total).toBe(1234);
+
+    mockFetch([sealedResult]);
+    expect((await repository.searchCatalogCardsPage('', 4, 0, { game: 'all', kind: 'sealed' })).total).toBeUndefined();
+  });
+
+  it('the mock repository counts every sealed match', async () => {
+    const repository = new MockSpotlightRepository();
+    const all = await repository.searchCatalogCardsPage('', 100, 0, { game: 'all', kind: 'sealed' });
+    const page = await repository.searchCatalogCardsPage('', 1, 0, { game: 'all', kind: 'sealed' });
+    expect(page.total).toBe(all.cards.length);
   });
 
   it('sends kind=sealed and maps supertype Sealed to a sealed result with its product type', async () => {

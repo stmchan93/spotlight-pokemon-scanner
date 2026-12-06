@@ -43,6 +43,11 @@ export type SpotlightEvent = {
   /** Absolute URL (resolved against the API base) or null. */
   flyerUrl: string | null;
   ticketUrl: string | null;
+  /**
+   * `YYYY-MM-DD` (event timezone) tickets go on sale, or null when unknown.
+   * Optional so hand-built events (fixtures, mocks) needn't set it.
+   */
+  ticketsOnSaleAt?: string | null;
   shareUrl: string | null;
   featured: boolean;
   /** `#RRGGBB` for the detail-page gradient, or null for the default. */
@@ -118,6 +123,7 @@ function parseSpotlightEvent(value: unknown, baseUrl: string): SpotlightEvent | 
   const openTime = str(raw.openTime);
   const closeTime = str(raw.closeTime);
   const accentColor = str(raw.accentColor);
+  const onSale = str(raw.ticketsOnSaleAt);
   const tableCount = finite(raw.tableCount);
   const status = STATUSES.includes(raw.status as SpotlightEventStatus)
     ? (raw.status as SpotlightEventStatus)
@@ -144,6 +150,7 @@ function parseSpotlightEvent(value: unknown, baseUrl: string): SpotlightEvent | 
     pricing: parsePricing(raw.pricing),
     flyerUrl: resolveUrl(raw.flyerUrl, baseUrl),
     ticketUrl: httpUrl(raw.ticketUrl),
+    ticketsOnSaleAt: onSale && DATE_RE.test(onSale) ? onSale : null,
     shareUrl: httpUrl(raw.shareUrl),
     featured: raw.featured === true,
     accentColor: accentColor && COLOR_RE.test(accentColor) ? accentColor : null,

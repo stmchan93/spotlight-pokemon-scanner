@@ -32,9 +32,10 @@ export type PageTabsProps<V extends string> = {
    * `gutter` = the same with 16 inset, 16 between tabs and 12 per tab (Figma Social 6322:8030).
    * `gutter-center` = `gutter` spacing with the row centred (Events).
    * `gutter-flush` = `gutter` with the tab boxes touching, 24 word to word (Figma Social 6769:6887).
+   * `text` = bare words 16 apart on the 16 gutter, no tab padding (Figma Search 7021:18626).
    * Defaults to `center`, or `gutter` (left-packed, 16 gap) for `variant="underline"`.
    */
-  align?: 'center' | 'start' | 'gutter' | 'gutter-center' | 'gutter-flush';
+  align?: 'center' | 'start' | 'gutter' | 'gutter-center' | 'gutter-flush' | 'text';
   /**
    * `compact` = the Figma "Collection Tabs" rail (5862:6907): Label 14 (same
    * metrics as Body-medium) boxed by 12pt side padding, 6pt word-to-underline,
@@ -51,9 +52,10 @@ export type PageTabsProps<V extends string> = {
   /**
    * `caption` = the Figma profile tab rail (5938:16814): Caption-medium 13 on
    * the active tab, Caption 13 Regular gray-600 on the rest. Default keeps
-   * Body-medium 14.
+   * Body-medium 14. `label` = the Search category rail (Figma 7021:18626):
+   * SemiBold 14 gray-900 active, Medium 14 gray-500 inactive.
    */
-  labelSize?: 'default' | 'caption';
+  labelSize?: 'default' | 'caption' | 'label';
   /** Renders the labels in capitals (Figma COLLECTION / FOR SALE / ACTIVITY). */
   uppercase?: boolean;
   /**
@@ -84,10 +86,18 @@ export function PageTabs<V extends string>({
   const labelSize = labelSizeProp ?? (underlineVariant ? 'caption' : 'default');
   const compact = size === 'compact';
   const captionLabels = labelSize === 'caption';
+  const labelLabels = labelSize === 'label';
+  const textAlign = align === 'text';
   const gutterSpacing = align === 'gutter' || align === 'gutter-center' || align === 'gutter-flush';
-  const selectedRole = captionLabels ? theme.typography.captionMedium : theme.typography.bodyMedium;
-  const inactiveRole = captionLabels ? theme.typography.caption : theme.typography.body;
+  const selectedRole = captionLabels
+    ? theme.typography.captionMedium
+    : labelLabels
+      ? theme.typography.titleXsmall
+      : theme.typography.bodyMedium;
+  const inactiveRole = captionLabels ? theme.typography.caption : labelLabels ? theme.typography.label : theme.typography.body;
   const showIndicator = indicator === 'underline';
+  // A bare text rail with no indicator keeps no underline box: the row is just the words.
+  const bareText = textAlign && !showIndicator;
 
   // Scrollable only: keep the selected tab inside the viewport.
   const scrollRef = useRef<ScrollView>(null);
@@ -136,7 +146,9 @@ export function PageTabs<V extends string>({
           ? styles.containerCompact
           : align === 'start'
             ? styles.containerStart
-            : gutterSpacing && styles.containerGutter,
+            : textAlign
+              ? styles.containerText
+              : gutterSpacing && styles.containerGutter,
         !compact && align === 'gutter-center' ? styles.containerGutterCenter : null,
         !compact && align === 'gutter-flush' ? styles.containerGutterFlush : null,
         scrollable ? styles.scrollContent : null,
@@ -160,6 +172,7 @@ export function PageTabs<V extends string>({
             style={({ pressed }) => [
               compact ? styles.tabCompact : styles.tab,
               !compact && gutterSpacing ? styles.tabGutter : null,
+              !compact && textAlign ? styles.tabText : null,
               { opacity: pressed ? 0.7 : 1 },
             ]}
             testID={testID ? `${testID}-tab-${tab.value}` : undefined}
@@ -170,6 +183,7 @@ export function PageTabs<V extends string>({
                 style={[
                   selectedRole,
                   compact ? styles.labelCompact : styles.label,
+                  bareText ? styles.labelBare : null,
                   {
                     // Active tab is medium/gray-900; inactive stays regular-weight
                     // gray-600 (Figma 3184-17337). Compact keeps medium on both and
@@ -179,7 +193,7 @@ export function PageTabs<V extends string>({
                       : inactiveRole.fontFamily,
                     color: selected
                       ? theme.colors.textPrimary
-                      : compact
+                      : compact || labelLabels
                         ? theme.colors.gray500
                         : theme.colors.gray600,
                   },
@@ -189,7 +203,7 @@ export function PageTabs<V extends string>({
                     box from the untransformed string and clips the capitals. */}
                 {uppercase ? tab.label.toUpperCase() : tab.label}
               </Text>
-              <View
+              {bareText ? null : <View
                 style={[
                   styles.underline,
                   styles.underlineOverhang,
@@ -198,7 +212,7 @@ export function PageTabs<V extends string>({
                   },
                 ]}
                 testID={testID ? `${testID}-tab-${tab.value}-underline` : undefined}
-              />
+              />}
             </View>
           </Pressable>
         );
@@ -286,6 +300,17 @@ const styles = StyleSheet.create({
   },
   containerGutterFlush: {
     gap: 0,
+  },
+  containerText: {
+    gap: spacing.sm,
+    justifyContent: 'flex-start',
+    paddingHorizontal: spacing.sm,
+  },
+  tabText: {
+    paddingHorizontal: 0,
+  },
+  labelBare: {
+    marginBottom: 0,
   },
   scrollContent: {
     flexGrow: 1,

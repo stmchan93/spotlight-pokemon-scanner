@@ -29,11 +29,11 @@ export function matchesEventToggles(
   return inTime && (!savedOnly || savedIds.has(event.id));
 }
 
-/** Chip state; a guest's choices read as off. */
-export function useEventToggles() {
+/** Chip state; a guest's choices read as off. `initial` seeds it (All Shows deep links). */
+export function useEventToggles(initial: Partial<EventToggles> = {}) {
   const { isGuest } = useGuestGate();
-  const [savedChoice, setSavedChoice] = useState(false);
-  const [pastChoice, setPastChoice] = useState(false);
+  const [savedChoice, setSavedChoice] = useState(initial.savedOnly ?? false);
+  const [pastChoice, setPastChoice] = useState(initial.pastOnly ?? false);
   return {
     isGuest,
     savedOnly: !isGuest && savedChoice,

@@ -347,6 +347,10 @@ export const mockHotCards: HotCards = {
       priceNow: 2410,
       changePercent7d: 31,
       currencyCode: 'USD',
+      priceKind: 'raw',
+      condition: 'NM',
+      grader: null,
+      grade: null,
     },
     {
       cardId: 'pop5-17',

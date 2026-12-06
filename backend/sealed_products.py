@@ -354,6 +354,27 @@ def sealed_set_index(
     return dict(index)
 
 
+def _sealed_where(query: str, *, games: tuple[str, ...] | None) -> tuple[list[str], list[Any]]:
+    """WHERE clauses shared by the sealed search, its filtered form and its count."""
+    tokens = [token for token in re.split(r"\s+", str(query or "").strip().lower()) if token]
+    where = ["supertype = ?"]
+    params: list[Any] = [SEALED_SUPERTYPE]
+    if games is not None:
+        where.append(f"+game IN ({','.join('?' for _ in games)})")
+        params.extend(games)
+    for token in tokens:
+        where.append("(LOWER(name) LIKE ? OR LOWER(set_name) LIKE ?)")
+        params.extend([f"%{token}%", f"%{token}%"])
+    return where, params
+
+
+def count_sealed_products(connection: sqlite3.Connection, query: str, *, games: tuple[str, ...] | None) -> int:
+    """How many sealed products `search_sealed_products` would match (all pages)."""
+    where, params = _sealed_where(query, games=games)
+    row = connection.execute(f"SELECT COUNT(*) FROM cards WHERE {' AND '.join(where)}", params).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
 def search_sealed_products(
     connection: sqlite3.Connection,
     query: str,
@@ -367,15 +388,7 @@ def search_sealed_products(
     A plain LIKE scan is enough: there are ~7k sealed rows, a small slice of
     the catalog, and `supertype` narrows to them first. `game=None` searches
     every game (typed queries do, like card search)."""
-    tokens = [token for token in re.split(r"\s+", str(query or "").strip().lower()) if token]
-    where = ["supertype = ?"]
-    params: list[Any] = [SEALED_SUPERTYPE]
-    if game is not None:
-        where.append("+game = ?")
-        params.append(normalize_game(game))
-    for token in tokens:
-        where.append("(LOWER(name) LIKE ? OR LOWER(set_name) LIKE ?)")
-        params.extend([f"%{token}%", f"%{token}%"])
+    where, params = _sealed_where(query, games=None if game is None else (normalize_game(game),))
     params.extend([max(1, min(int(limit), 100)), max(0, int(offset))])
     rows = connection.execute(
         f"SELECT id FROM cards WHERE {' AND '.join(where)} "
@@ -432,15 +445,26 @@ def search_sealed_products_filtered(
     (price_asc / price_desc / newest; anything else keeps its order). The
     sealed catalog is small (~7k rows), so the whole match set is priced and
     ordered in Python. Returns (page cards, {card_id: USD market})."""
-    tokens = [token for token in re.split(r"\s+", str(query or "").strip().lower()) if token]
-    where = ["supertype = ?"]
-    params: list[Any] = [SEALED_SUPERTYPE]
-    if games is not None:
-        where.append(f"+game IN ({','.join('?' for _ in games)})")
-        params.extend(games)
-    for token in tokens:
-        where.append("(LOWER(name) LIKE ? OR LOWER(set_name) LIKE ?)")
-        params.extend([f"%{token}%", f"%{token}%"])
+    cards, prices, _total = search_sealed_products_filtered_with_total(
+        connection, query, games=games, price_min=price_min, price_max=price_max,
+        sort=sort, limit=limit, offset=offset,
+    )
+    return cards, prices
+
+
+def search_sealed_products_filtered_with_total(
+    connection: sqlite3.Connection,
+    query: str,
+    *,
+    games: tuple[str, ...] | None,
+    price_min: float | None,
+    price_max: float | None,
+    sort: str,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], dict[str, float], int]:
+    """`search_sealed_products_filtered` plus the match count after the price range."""
+    where, params = _sealed_where(query, games=games)
     ids = [
         str(row[0])
         for row in connection.execute(
@@ -465,4 +489,4 @@ def search_sealed_products_filtered(
     # newest / relevance: the base order already is release date desc, name, id.
     page_ids = ids[max(0, int(offset)) : max(0, int(offset)) + max(1, min(int(limit), 101))]
     by_id = cards_by_ids(connection, page_ids)
-    return [by_id[card_id] for card_id in page_ids if card_id in by_id], prices
+    return [by_id[card_id] for card_id in page_ids if card_id in by_id], prices, len(ids)

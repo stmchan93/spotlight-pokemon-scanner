@@ -26,6 +26,9 @@ describe('DesignSystemCatalogScreen', () => {
       });
     }
     expect(screen.getByTestId('catalog-button-primary')).toBeTruthy();
+    expect(screen.getByTestId('catalog-section-eyebrow')).toBeTruthy();
+    expect(screen.getByTestId('catalog-section-band')).toBeTruthy();
+    expect(screen.getByTestId('catalog-centered-toolbar')).toBeTruthy();
     expect(screen.getByTestId('catalog-button-secondary')).toBeTruthy();
     expect(screen.getByTestId('catalog-button-ghost')).toBeTruthy();
     expect(screen.getByTestId('catalog-button-accessory')).toBeTruthy();

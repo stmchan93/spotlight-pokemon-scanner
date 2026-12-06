@@ -31,6 +31,7 @@ import {
   planCounts,
   planGradeCount,
   keepMoneyTogether,
+  planCheckedLine,
   planHeadline,
   COLLECTION_PLAN_LIMIT_COPY,
   signedUsd,
@@ -97,8 +98,8 @@ export function progressLine(rawCardCount: number | null | undefined): string {
     : `Checking your cards · ${GRADER_COUNT} graders…`;
 }
 
-/** Only Grade and Sell raw get a chip (owner, 2026-11-29); Hold and Skip stay off this screen. */
-const PLAN_CHIP_ACTIONS = GRADING_ACTIONS.filter((action) => action === 'grade' || action === 'sell_raw');
+/** Grade, Sell raw and Not worth it get a chip (owner, 2026-12-04: a cheap-only collection showed two zeros). Hold stays off. */
+const PLAN_CHIP_ACTIONS = GRADING_ACTIONS.filter((action) => action !== 'hold');
 
 /**
  * The loading lines, in order; the last one stays. Leaving is safe: the server
@@ -154,7 +155,16 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
     };
   }
   if (row.action === 'skip') {
-    return null;
+    if (row.rawPriceUsd == null) {
+      return null;
+    }
+    const ten = row.netAt10Usd;
+    return {
+      value: usd(row.rawPriceUsd),
+      kind: 'raw',
+      caption: ten != null ? `${row.grader ? `${row.grader} ` : ''}10 nets ${signedUsd(ten)}` : null,
+      ten: null,
+    };
   }
   const grade = row.breakEvenGrade === '9' || row.breakEvenGrade === '10'
     ? row.breakEvenGrade
@@ -436,6 +446,21 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       accessibilityLabel: `${GRADING_GROUP_TITLES[action]}, ${counts[action]} card${counts[action] === 1 ? '' : 's'}`,
     }));
   }, [plan]);
+  // No GRADE rows: open on the first tab that has cards, once per finished plan.
+  const autoFilterRef = useRef(false);
+  useEffect(() => {
+    if (!plan || state.kind !== 'ready' || autoFilterRef.current) {
+      return;
+    }
+    autoFilterRef.current = true;
+    if (plan.groups.grade.length > 0) {
+      return;
+    }
+    const next = PLAN_CHIP_ACTIONS.find((action) => plan.groups[action].length > 0);
+    if (next) {
+      setFilter(next);
+    }
+  }, [plan, state.kind]);
   const rows = plan ? plan.groups[filter] : [];
 
   // Paywall off: a finished plan with more GRADE rows than the free tier shows
@@ -548,6 +573,11 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
             <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
               {keepMoneyTogether(planHeadline(plan))}
             </Text>
+            {planCheckedLine(plan) ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-checked-count">
+                {planCheckedLine(plan)}
+              </Text>
+            ) : null}
             {/* Bleeds to the screen edges so the rail scrolls like the Collection's. */}
             <FilterChipRow
               activeKey={filter}

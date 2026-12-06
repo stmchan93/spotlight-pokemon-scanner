@@ -23,6 +23,7 @@ import {
 } from '@spotlight/design-system';
 
 import { useCircularTabAvatar } from '@/components/circular-tab-avatar';
+import { EkalightMark } from '@/components/ekalight-mark';
 import {
   SCAN_PAGE_INDEX,
   TAB_PAGER_ORDER,
@@ -65,6 +66,8 @@ export const TAB_BAR_LABELS: Record<PagerTab, string> = {
   scan: 'SCAN',
   wishlist: 'WATCHLIST',
   social: 'SOCIAL',
+  chat: 'CHAT',
+  profile: 'PROFILE',
 };
 
 // Figma 6711:2913: home and eye draw at 24, search / viewfinder / avatar at 20.
@@ -89,6 +92,9 @@ const TAB_CELL_WIDTHS: Record<PagerTab, number> = {
   scan: 65,
   wishlist: 93,
   social: 75,
+  // New layout (Figma 6977:15963), same 18pt-plus-label rule.
+  chat: 64,
+  profile: 78,
 };
 // Row padding either side of the cells (Figma "Tab Bar Buttons" px-2).
 const ROW_PADDING_X = 2;
@@ -230,6 +236,14 @@ function ViewfinderGlyph({ color }: { color: string }) {
       />
     </Svg>
   );
+}
+
+// The mark's own 56:52 aspect, fitted to the icon box's width.
+const CHAT_GLYPH_HEIGHT = (SMALL_ICON_SIZE * 52) / 56;
+
+/** CHAT: the Ekalight mark (Figma 6977:16110). */
+function ChatGlyph({ color }: { color: string }) {
+  return <EkalightMark color={color} height={CHAT_GLYPH_HEIGHT} testID="app-tab-chat-glyph" width={SMALL_ICON_SIZE} />;
 }
 
 /** Two copies of a glyph that cannot take an animated colour, cross-faded light -> dark. */
@@ -545,7 +559,17 @@ export function AppTabBar({
                 scan={scan}
               />
             );
+          } else if (tab === 'chat') {
+            icon = (
+              <CrossfadeGlyph
+                darkColor={DARK_UNSELECTED}
+                lightColor={LIGHT_UNSELECTED}
+                render={(color) => <ChatGlyph color={color} />}
+                scan={scan}
+              />
+            );
           } else {
+            // SOCIAL today, PROFILE in the new layout: the account photo.
             icon = <SocialAvatar focused={isSelected} scan={scan} />;
           }
           return (

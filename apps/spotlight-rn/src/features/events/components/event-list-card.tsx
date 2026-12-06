@@ -1,11 +1,13 @@
 import { Pressable, StyleSheet, View } from 'react-native';
-import { MapPin } from 'iconoir-react-native';
+import { MapPin, NavArrowRight } from 'iconoir-react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
 import { Text, borderWidths, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
-import { formatEventDateRange, formatEventHours } from '@/features/events/event-format';
+import { eventCityLabel, eventRegion, formatEventDateRange, formatEventHours } from '@/features/events/event-format';
+import { eventTicketTag } from '@/features/events/live-show';
 
+import { EventBookmarkButton } from './event-bookmark-button';
 import { EventFlyer } from './event-flyer';
 
 // Figma 6813:14257 — full-width white row, 16/12 padding, 117×123 flyer at
@@ -17,30 +19,99 @@ const PIN_SIZE = 16;
 const TIMING_DIVIDER_HEIGHT = 16;
 const TAG_PADDING_H = 6;
 const TAG_PADDING_V = 2;
+// Figma 7073:24819 compact row and past-show rail card.
+const COMPACT_FLYER_SIZE = 96;
+const SUMMARY_GAP = 6;
+const CHEVRON_SIZE = 20;
+export const POSTER_CARD_WIDTH = 313;
+/** Hero and poster flyers share the 361×370 frame. */
+export const SHOW_FLYER_ASPECT = 370 / 361;
 
-type EventListCardProps = {
+/**
+ * `filled`: gray-100 (TABLES). `positive`: green-100 (TIX ON SALE).
+ * `outline`: white with a gray-200 stroke (ON SALE <MON D>); the stroke eats
+ * into the padding so all three are the same size.
+ * `inverse`: gray-900 with white text, 8/4 padding, over a flyer (Figma 7073:25091).
+ */
+export type EventTagTone = 'filled' | 'positive' | 'outline' | 'inverse';
+
+type EventTagProps = { label: string; testID?: string; tone: EventTagTone };
+
+export function EventTag({ label, testID, tone }: EventTagProps) {
+  const theme = useSpotlightTheme();
+  const toneStyle =
+    tone === 'inverse'
+      ? [styles.tagInverse, { backgroundColor: theme.colors.gray900 }]
+      : tone === 'outline'
+        ? [styles.tagOutline, { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray200 }]
+        : { backgroundColor: tone === 'positive' ? theme.colors.green100 : theme.colors.gray100 };
+  return (
+    <View style={[styles.tag, toneStyle]} testID={testID}>
+      <Text style={[theme.typography.stepperLabel, { color: tone === 'inverse' ? theme.colors.gray0 : theme.colors.gray900 }]}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/** "JAN. 30–31 | 10AM - 5PM": the compact / poster timing line. */
+export function EventTimingLine({ event }: { event: SpotlightEvent }) {
+  const theme = useSpotlightTheme();
+  const hours = formatEventHours(event);
+  const style = [theme.typography.caption, { color: theme.colors.gray700 }];
+  return (
+    <View style={styles.row}>
+      <Text numberOfLines={1} style={style}>{formatEventDateRange(event).toUpperCase()}</Text>
+      {hours ? (
+        <>
+          <View style={[styles.divider, { backgroundColor: theme.colors.gray300 }]} />
+          <Text numberOfLines={1} style={style}>{hours.toUpperCase()}</Text>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+type EventSaveProps = {
+  /** With `onToggleSave`, the card draws the bookmark. */
+  saved?: boolean;
+  onToggleSave?: () => void;
+};
+
+type EventListCardProps = EventSaveProps & {
   event: SpotlightEvent;
   onPress: () => void;
   /**
    * `list` (default): the Events / Search EVENTS row (Figma 6813:14257).
    * `rail`: Search's UPCOMING SHOWS card (Figma 6813:13499) — gray-50, 12
    * corners, 8 padding, no tags.
-   * No save heart on either: a show is saved from its detail page's heart.
+   * Tags (list only): TABLES, then TIX ON SALE or ON SALE <MON D> (Figma 6977:9566).
+   * `compact`: the SHOW page's 96pt row with a chevron (Figma 7073:25096).
+   * `poster`: the 313-wide PAST SHOWS rail card (Figma 7073:25253).
+   * Compact and poster carry the save bookmark when given `onToggleSave`.
    */
-  variant?: 'list' | 'rail';
+  variant?: 'list' | 'rail' | 'compact' | 'poster';
 };
 
 /** One show in the Events list (Figma 6813:14257). Copy renders uppercase, as drawn. */
-export function EventListCard({ event, onPress, variant = 'list' }: EventListCardProps) {
+export function EventListCard(props: EventListCardProps) {
+  if (props.variant === 'compact') {
+    return <EventCompactCard {...props} />;
+  }
+  if (props.variant === 'poster') {
+    return <EventPosterCard {...props} />;
+  }
+  return <EventRowCard {...props} />;
+}
+
+function EventRowCard({ event, onPress, variant = 'list' }: EventListCardProps) {
   const theme = useSpotlightTheme();
   const isRail = variant === 'rail';
   const hours = formatEventHours(event);
   // Title Bold 14, meta Regular 12, tags Medium 11.
   const title = [theme.typography.titleXsmallBold, { color: theme.colors.gray900 }];
   const meta = [theme.typography.overline, { color: theme.colors.gray700 }];
-  const tag = [theme.typography.stepperLabel, { color: theme.colors.gray900 }];
-  // No sale-date field exists, so only a live ticket link earns the tag.
-  const ticketsOnSale = event.status !== 'past' && Boolean(event.ticketUrl);
+  const ticketTag = isRail ? null : eventTicketTag(event, new Date());
 
   return (
     <Pressable
@@ -79,17 +150,16 @@ export function EventListCard({ event, onPress, variant = 'list' }: EventListCar
             {event.city.toUpperCase()}
           </Text>
         </View>
-        {!isRail && (event.tableCount || ticketsOnSale) ? (
+        {!isRail && (event.tableCount || ticketTag) ? (
           <View style={styles.tags}>
             {event.tableCount ? (
-              <View style={[styles.tag, { backgroundColor: theme.colors.gray100 }]} testID={`event-card-${event.id}-tables`}>
-                <Text style={tag}>{`${event.tableCount} TABLES`}</Text>
-              </View>
+              <EventTag label={`${event.tableCount} TABLES`} testID={`event-card-${event.id}-tables`} tone="filled" />
             ) : null}
-            {ticketsOnSale ? (
-              <View style={[styles.tag, { backgroundColor: theme.colors.green100 }]} testID={`event-card-${event.id}-tickets`}>
-                <Text style={tag}>TIX ON SALE</Text>
-              </View>
+            {ticketTag?.kind === 'on-sale' ? (
+              <EventTag label="TIX ON SALE" testID={`event-card-${event.id}-tickets`} tone="positive" />
+            ) : null}
+            {ticketTag?.kind === 'upcoming' ? (
+              <EventTag label={ticketTag.label} testID={`event-card-${event.id}-on-sale-date`} tone="outline" />
             ) : null}
           </View>
         ) : null}
@@ -98,7 +168,100 @@ export function EventListCard({ event, onPress, variant = 'list' }: EventListCar
   );
 }
 
+function eyebrowStyle(theme: ReturnType<typeof useSpotlightTheme>) {
+  return [theme.typography.captionTiny, { color: theme.colors.gray700 }];
+}
+
+function EventCompactCard({ event, onPress, saved = false, onToggleSave }: EventListCardProps) {
+  const theme = useSpotlightTheme();
+  const eyebrow = (eventRegion(event)?.label ?? eventCityLabel(event)).toUpperCase();
+  return (
+    <Pressable
+      accessibilityLabel={`${event.shortTitle}, ${formatEventDateRange(event)}, ${event.city}`}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.compact, { opacity: pressed ? 0.85 : 1 }]}
+      testID={`event-card-${event.id}`}
+    >
+      <EventFlyer height={COMPACT_FLYER_SIZE} radius={FLYER_RADIUS} uri={event.flyerUrl} width={COMPACT_FLYER_SIZE} />
+      <View style={styles.summary}>
+        <Text numberOfLines={1} style={eyebrowStyle(theme)}>{eyebrow}</Text>
+        <Text numberOfLines={1} style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
+          {event.shortTitle.toUpperCase()}
+        </Text>
+        <EventTimingLine event={event} />
+      </View>
+      <View style={styles.trailing}>
+        {onToggleSave ? (
+          <EventBookmarkButton onPress={onToggleSave} saved={saved} testID={`event-card-${event.id}-save`} />
+        ) : null}
+        <NavArrowRight color={theme.colors.gray900} height={CHEVRON_SIZE} strokeWidth={1.5} width={CHEVRON_SIZE} />
+      </View>
+    </Pressable>
+  );
+}
+
+function EventPosterCard({ event, onPress, saved = false, onToggleSave }: EventListCardProps) {
+  const theme = useSpotlightTheme();
+  return (
+    <Pressable
+      accessibilityLabel={`${event.shortTitle}, ${formatEventDateRange(event)}, ${event.city}`}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.poster, { opacity: pressed ? 0.85 : 1 }]}
+      testID={`event-card-${event.id}`}
+    >
+      <EventFlyer
+        height={Math.round(POSTER_CARD_WIDTH * SHOW_FLYER_ASPECT)}
+        radius={radii.sm}
+        uri={event.flyerUrl}
+        width={POSTER_CARD_WIDTH}
+      />
+      <View style={styles.posterSummary}>
+        <View style={styles.headRow}>
+          <View style={styles.summary}>
+            <Text numberOfLines={1} style={eyebrowStyle(theme)}>{eventCityLabel(event).toUpperCase()}</Text>
+            <Text numberOfLines={1} style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
+              {event.shortTitle.toUpperCase()}
+            </Text>
+          </View>
+          {onToggleSave ? (
+            <EventBookmarkButton onPress={onToggleSave} saved={saved} testID={`event-card-${event.id}-save`} />
+          ) : null}
+        </View>
+        <EventTimingLine event={event} />
+      </View>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  compact: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  trailing: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxs,
+  },
+  poster: {
+    gap: spacing.xxs,
+    width: POSTER_CARD_WIDTH,
+  },
+  posterSummary: {
+    gap: SUMMARY_GAP,
+  },
+  headRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: spacing.xxs,
+  },
+  tagInverse: {
+    paddingHorizontal: spacing.xxs,
+    paddingVertical: spacing.xxxs,
+  },
   card: {
     alignItems: 'center',
     flexDirection: 'row',
@@ -119,7 +282,7 @@ const styles = StyleSheet.create({
   },
   summary: {
     flex: 1,
-    gap: 6,
+    gap: SUMMARY_GAP,
     minWidth: 0,
   },
   row: {
@@ -145,5 +308,10 @@ const styles = StyleSheet.create({
     borderRadius: radii.xs,
     paddingHorizontal: TAG_PADDING_H,
     paddingVertical: TAG_PADDING_V,
+  },
+  tagOutline: {
+    borderWidth: borderWidths.containerRule,
+    paddingHorizontal: TAG_PADDING_H - borderWidths.containerRule,
+    paddingVertical: TAG_PADDING_V - borderWidths.containerRule,
   },
 });

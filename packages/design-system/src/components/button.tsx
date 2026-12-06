@@ -11,9 +11,10 @@ export type ButtonShape = 'pill' | 'rounded';
  * Label role. `bodyMedium` (Figma Body-medium 14/500) is the default button
  * label; `control` is its legacy alias and `bodyStrong` folds into it (there is
  * no SemiBold-15 button in Figma). `label` is Label 14 for chip-style actions,
- * `caption` is Caption 13 Regular (the FOLLOW-style quiet button).
+ * `caption` is Caption 13 Regular (the FOLLOW-style quiet button). `overline`
+ * is Medium 12, the 32pt VIEW SHOW / SHOW MORE buttons (Figma 7073:25079).
  */
-export type ButtonLabelStyleVariant = 'body' | 'bodyMedium' | 'bodyStrong' | 'caption' | 'control' | 'label';
+export type ButtonLabelStyleVariant = 'body' | 'bodyMedium' | 'bodyStrong' | 'caption' | 'control' | 'label' | 'overline';
 
 type ButtonProps = {
   contentStyle?: StyleProp<ViewStyle>;
@@ -97,6 +98,8 @@ export function Button({
         ? theme.typography.body
       : labelStyleVariant === 'label'
         ? theme.typography.label
+      : labelStyleVariant === 'overline'
+        ? theme.typography.overlineMedium
         : theme.typography.bodyMedium;
 
   // Light/bordered variants fade when disabled via colors with the alpha BAKED

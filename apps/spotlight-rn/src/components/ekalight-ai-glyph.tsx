@@ -1,17 +1,10 @@
 import { StyleSheet } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
-/** Figma "Ekalight AI" gradient (6430:11314): yellow -> orange -> pink -> magenta -> purple. */
-const EKALIGHT_AI_STOPS = [
-  { offset: '0', color: '#FEE333' },
-  { offset: '0.25', color: '#FFB547' },
-  { offset: '0.5', color: '#FF7A8A' },
-  { offset: '0.75', color: '#E35BD8' },
-  { offset: '1', color: '#A54BFA' },
-] as const;
+import { gradients } from '@spotlight/design-system';
 
 function gradientStops() {
-  return EKALIGHT_AI_STOPS.map((stop) => <Stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />);
+  return gradients.ekalightAi.map((stop) => <Stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />);
 }
 
 /** The Ask Ekalight "flare" sparkle, the exact Figma 6430:11314 path, 22pt. */

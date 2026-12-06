@@ -316,6 +316,14 @@ def _prune_runs(connection: sqlite3.Connection) -> None:
         connection.execute("DELETE FROM hot_cards_runs WHERE computed_at = ?", (row[0],))
 
 
+def price_condition_fields(price_now: Any) -> dict[str, Any]:
+    """What `priceNow` prices: always the raw Near Mint lane here (raw_price_changes);
+    grader/grade stay null until a graded price can stand in."""
+    if price_now is None:
+        return {"priceKind": None, "condition": None, "grader": None, "grade": None}
+    return {"priceKind": "raw", "condition": "NM", "grader": None, "grade": None}
+
+
 def build_hot_cards_payload(
     connection: sqlite3.Connection, *, game: str | None = None, min_items: int | None = None
 ) -> dict[str, Any]:
@@ -385,6 +393,7 @@ def _stored_hot_payload(connection: sqlite3.Connection, *, game: str | None) -> 
                 "priceNow": row[4],
                 "changePercent7d": row[5],
                 "currencyCode": "USD",
+                **price_condition_fields(row[4]),
             }
         )
     return payload
@@ -435,6 +444,7 @@ def _newest_set_fill(
                 "priceNow": round_money(prices[cid].price_now),
                 "changePercent7d": round_pct(prices[cid].change_pct),
                 "currencyCode": "USD",
+                **price_condition_fields(prices[cid].price_now),
             }
             for cid in ranked
         ]

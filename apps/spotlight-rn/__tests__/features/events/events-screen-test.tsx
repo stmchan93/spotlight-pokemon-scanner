@@ -202,10 +202,10 @@ describe('EventsScreen', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'pomona-2026-12' } });
   });
 
-  it('SAVED starts empty and fills when a show is saved (from its detail page)', async () => {
+  it('SAVED starts empty and fills when a show is bookmarked', async () => {
     renderEvents();
     await screen.findByTestId('event-card-hawaii-2026-10');
-    // Figma 6813:14257 draws no heart on the row; the detail page's heart saves.
+    // The legacy list row (Figma 6813:14257) draws no bookmark; the SHOW cards and detail page do.
     expect(screen.queryByTestId('event-card-pomona-2026-12-save')).toBeNull();
 
     fireEvent.press(screen.getByTestId('events-filter-saved'));

@@ -4,10 +4,10 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { useAppServices } from '@/providers/app-providers';
 
 /*
-  Hearted events, on device. Its own list (not the card Wishlist). The storage
+  Bookmarked shows, on device. Its own list (not the card Wishlist). The storage
   key carries the session owner so one account's saves never paint for another
-  (see `sessionOwnerKey`). A module-level store keeps the list and detail
-  hearts in sync without a provider.
+  (see `sessionOwnerKey`). A module-level store keeps every show
+  bookmark in sync without a provider.
 */
 const STORAGE_KEY_PREFIX = '@spotlight/events/saved/';
 
@@ -50,7 +50,7 @@ export async function loadSavedEvents(ownerKey: string): Promise<void> {
       emit({ ownerKey, ids });
       return;
     }
-    // A heart was tapped while storage was read: keep it alongside what was stored.
+    // A bookmark was tapped while storage was read: keep it alongside what was stored.
     snapshot.ids.forEach((id) => ids.add(id));
     emit({ ownerKey, ids });
     void AsyncStorage.setItem(`${STORAGE_KEY_PREFIX}${ownerKey}`, JSON.stringify([...ids])).catch(() => undefined);

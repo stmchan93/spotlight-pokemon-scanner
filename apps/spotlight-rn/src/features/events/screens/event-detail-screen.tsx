@@ -16,7 +16,7 @@ import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Clock, Heart, HeartSolid, MapsArrowDiagonal, PeopleTag, ShareIos } from 'iconoir-react-native';
+import { Bookmark, BookmarkSolid, Clock, MapsArrowDiagonal, PeopleTag, ShareIos } from 'iconoir-react-native';
 
 import type { SpotlightEvent, SpotlightEventPricing } from '@spotlight/api-client';
 import {
@@ -60,7 +60,7 @@ import { useBoothFloor } from '@/features/events/hooks/use-booth-floor';
 import { useEventPresence } from '@/features/events/hooks/use-event-presence';
 import { useSpotlightEventMap } from '@/features/events/hooks/use-spotlight-event-map';
 import { useSpotlightEvent } from '@/features/events/hooks/use-spotlight-events';
-import { useSavedEvents } from '@/features/events/saved-events-store';
+import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -120,7 +120,7 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
   const bottomPadding = usePageBottomPadding();
   const { width: windowWidth } = useWindowDimensions();
   const { event, failed, refresh } = useSpotlightEvent(eventId);
-  const { isSaved, toggle } = useSavedEvents();
+  const { isSaved, toggleSave } = useEventSave();
   // Guests only look at the event and its map (owner, 2026-11-21): no Feed, save or share; the address asks for an account.
   const { gate, isGuest } = useGuestGate();
   const scrollRef = useRef<ScrollView>(null);
@@ -464,18 +464,18 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
           <GlassNavBubbleGroup
             items={[
               {
-                accessibilityLabel: saved ? 'Remove from saved events' : 'Save event',
+                accessibilityLabel: saved ? 'Remove from saved shows' : 'Save show',
                 children: saved ? (
-                  <HeartSolid color={theme.colors.red500} height={glassNavBubbleGlyphSize} width={glassNavBubbleGlyphSize} />
+                  <BookmarkSolid color={theme.colors.gray900} height={glassNavBubbleGlyphSize} width={glassNavBubbleGlyphSize} />
                 ) : (
-                  <Heart
+                  <Bookmark
                     color={theme.colors.gray900}
                     height={glassNavBubbleGlyphSize}
                     strokeWidth={glassNavBubbleGlyphStrokeWidth}
                     width={glassNavBubbleGlyphSize}
                   />
                 ),
-                onPress: () => toggle(eventId),
+                onPress: () => toggleSave(eventId, 'detail'),
                 testID: 'event-detail-save',
               },
               {

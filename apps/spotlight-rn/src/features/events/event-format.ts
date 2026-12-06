@@ -94,6 +94,11 @@ export function eventRegion(event: Pick<SpotlightEvent, 'city'>): EventRegion | 
   return { value: code, label: REGION_LABELS[code] ?? code };
 }
 
+/** The city without its state ("Seattle, WA" -> "Seattle"), the past-show eyebrow. */
+export function eventCityLabel(event: Pick<SpotlightEvent, 'city'>): string {
+  return event.city.replace(/,\s*[A-Za-z]{2}\s*$/, '').trim() || event.city;
+}
+
 /** Distinct regions in feed order, for the ALL / HAWAII / CALIFORNIA... tabs. */
 export function eventRegions(events: readonly Pick<SpotlightEvent, 'city'>[]): EventRegion[] {
   const seen = new Map<string, EventRegion>();

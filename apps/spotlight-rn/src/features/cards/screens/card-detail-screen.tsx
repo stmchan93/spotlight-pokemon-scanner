@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as Haptics from 'expo-haptics';
 
 import {
   buildWatchKey,
@@ -30,6 +31,7 @@ import {
   type CardPriceTrendList as CardPriceTrendListRecord,
   type CardPriceTrendRow,
   type CardEbayListingsRecord,
+  type Collection,
   type CardRecentSalesRecord,
   type DeckConditionCode,
   type InventoryCardEntry,
@@ -56,7 +58,12 @@ import { ShareIos, Trash } from 'iconoir-react-native';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { useTrackCardDetailViewed } from '@/features/cards/card-detail-analytics';
 import { AddToCollectionSheet } from '@/features/cards/components/add-to-collection-sheet';
+import {
+  AddToCollectionsSheet,
+  type AddToCollectionsToast,
+} from '@/features/cards/components/add-to-collections-sheet';
 import {
   InventoryEntryMenu,
   type InventoryEntryMenuAnchor,
@@ -326,6 +333,14 @@ export function CardDetailScreen({
   // The "Add to Collection" sheet hosts Grade + Quantity (moved out of the
   // always-visible configurator). Opened by ADD ITEM (add) or Edit (owned line).
   const [addSheetOpen, setAddSheetOpen] = useState(false);
+  // ADD TO sheet (hero grid-plus): instant adds into named collections + watch switch.
+  const [addToSheetOpen, setAddToSheetOpen] = useState(false);
+  const [addToCollections, setAddToCollections] = useState<Collection[]>([]);
+  const [addToCollectionsLoading, setAddToCollectionsLoading] = useState(false);
+  const [addToPendingIDs, setAddToPendingIDs] = useState<ReadonlySet<string>>(new Set());
+  // collectionID → deckEntryID for adds made while the sheet is open (✓ + undo).
+  const [addToSessionAdds, setAddToSessionAdds] = useState<ReadonlyMap<string, string>>(new Map());
+  const [addToToast, setAddToToast] = useState<AddToCollectionsToast | null>(null);
   // The add sheet owns its OWN variant/grader/grade/condition, seeded from the page
   // when it opens. Editing the sheet must NOT change what the PDP shows behind it.
   const [addVariant, setAddVariant] = useState<string | null>(null);
@@ -475,6 +490,8 @@ export function CardDetailScreen({
   // multi-game carry no game) and every reader must treat it as Pokémon — which
   // is exactly what the capability helpers do.
   const cardGame = detail?.game ?? detailPreview?.game;
+  // Waits for this card's full detail so `game` is the real one.
+  useTrackCardDetailViewed(cardId, detail?.game, detail?.cardId === cardId);
   // Sealed product (booster box, ETB, tin…): no number, condition, grade,
   // printing or language. Added as one condition-less entry and watched like a
   // card. Declared up here for the same dependency-array reason as `cardGame`.
@@ -1477,7 +1494,9 @@ export function CardDetailScreen({
     tcgPlayerProductId,
   ]);
 
-  const handleToggleFavorite = useCallback(() => {
+  // `promptTarget`: the hero heart used to follow a watch with the target sheet;
+  // the ADD TO sheet's switch doesn't (no sheet-on-sheet). Target stays on Watchlist.
+  const handleToggleFavorite = useCallback((options: { surface: string; promptTarget: boolean }) => {
     if (isFavoritePending) {
       return;
     }
@@ -1516,7 +1535,12 @@ export function CardDetailScreen({
         // write that silently disagreed with the UI is not counted as a save.
         capturePostHogEvent(
           result.isFavorite ? AnalyticsEvent.watchlistItemAdded : AnalyticsEvent.watchlistItemRemoved,
-          { source: 'card_detail', kind: isSealed ? 'sealed' : 'card', has_printing: variant != null },
+          {
+            source: 'card_detail',
+            surface: options.surface,
+            kind: isSealed ? 'sealed' : 'card',
+            has_printing: variant != null,
+          },
         );
         applyWatched(result.isFavorite);
         setWatchState((current) => ({
@@ -1533,7 +1557,7 @@ export function CardDetailScreen({
           { ...result, watchVariant: result.watchVariant ?? variant ?? null },
           detail?.cardId === activeCardId ? watchlistCardBasicsFromDetail(detail) : null,
         );
-        if (nextIsFavorite && result.isFavorite) {
+        if (nextIsFavorite && result.isFavorite && options.promptTarget) {
           setPromptTargetAfterWatch(true);
         }
         // The short-TTL detail cache still holds the pre-toggle `isFavorite`;
@@ -2260,6 +2284,156 @@ export function CardDetailScreen({
     spotlightRepository,
   ]);
 
+  // --- ADD TO sheet (Figma 7108:40233) ---
+  // Collections holding this card: owned entries (unscoped read) + this session's adds.
+  const addToContainedIDs = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>();
+    for (const entry of inventoryEntries) {
+      if (entry.collectionId) {
+        ids.add(entry.collectionId);
+      }
+    }
+    for (const collectionID of addToSessionAdds.keys()) {
+      ids.add(collectionID);
+    }
+    return ids;
+  }, [addToSessionAdds, inventoryEntries]);
+  const addToChangedRef = useRef(false);
+
+  const handleOpenAddTo = useCallback(() => {
+    setAddToSessionAdds(new Map());
+    setAddToToast(null);
+    setAddToSheetOpen(true);
+    setAddToCollectionsLoading(true);
+    void spotlightRepository.listCollections()
+      .then((snapshot) => setAddToCollections(snapshot.collections))
+      .catch(() => setAddToToast({ message: 'Could not load your collections.' }))
+      .finally(() => setAddToCollectionsLoading(false));
+  }, [spotlightRepository]);
+
+  // Optimistic count/value; a fresh collection borrows this card's art as its cover.
+  const bumpAddToCollection = useCallback((collectionID: string, direction: 1 | -1) => {
+    const unitValue = isRawLane && detail?.marketPrice != null ? detail.marketPrice : 0;
+    setAddToCollections((current) => current.map((collection) => (
+      collection.id === collectionID
+        ? {
+            ...collection,
+            cardCount: Math.max(0, collection.cardCount + direction),
+            totalValue: Math.max(0, collection.totalValue + direction * unitValue),
+            coverImageUrl: collection.coverImageUrl ?? (direction > 0 ? heroImageUrl : null),
+          }
+        : collection
+    )));
+  }, [detail?.marketPrice, heroImageUrl, isRawLane]);
+
+  // ⊕ adds ONE copy as the page shows it now: displayed language's card, selected
+  // printing, and Raw+condition or the selected grader+grade.
+  const addCurrentSelectionTo = useCallback(async (collection: Collection, options: { isNewCollection: boolean }) => {
+    setAddToPendingIDs((current) => new Set(current).add(collection.id));
+    const slabContext: SlabContext | null = isSealed || isRawLane || !selectedGrader
+      ? null
+      : {
+          grader: selectedGrader,
+          grade: selectedGrade,
+          certNumber: null,
+          variantName: selectedGrade ? `${selectedGrader} ${selectedGrade}` : null,
+        };
+    const sourceScanID = scanReviewSession?.candidates.some((candidate) => candidate.cardId === activeCardId)
+      ? scanReviewSession.scanID
+      : null;
+    try {
+      const response = await spotlightRepository.createInventoryEntry({
+        cardID: activeCardId,
+        slabContext,
+        variantName: isSealed || slabContext ? null : selectedVariantLabel,
+        condition: isSealed || slabContext ? null : selectedCondition,
+        quantity: 1,
+        sourceScanID,
+        addedAt: new Date().toISOString(),
+        collectionID: collection.id,
+      });
+      addToChangedRef.current = true;
+      setAddToSessionAdds((current) => new Map(current).set(collection.id, response.deckEntryID));
+      bumpAddToCollection(collection.id, 1);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      capturePostHogEvent('card_detail_add_item_succeeded', {
+        kind: isSealed ? 'sealed' : slabContext ? 'graded' : 'raw',
+        quantity: 1,
+        surface: 'add_to_sheet',
+        is_new_collection: options.isNewCollection,
+      });
+      setAddToToast({
+        message: `Added to ${collection.name} · Tap to undo`,
+        onUndo: () => {
+          setAddToToast(null);
+          void spotlightRepository.deletePortfolioEntry({ deckEntryID: response.deckEntryID })
+            .then(() => {
+              setAddToSessionAdds((current) => {
+                const next = new Map(current);
+                next.delete(collection.id);
+                return next;
+              });
+              bumpAddToCollection(collection.id, -1);
+            })
+            .catch(() => setAddToToast({ message: 'Could not undo that add.' }));
+        },
+      });
+    } catch {
+      setAddToToast({ message: `Could not add to ${collection.name}.` });
+    } finally {
+      setAddToPendingIDs((current) => {
+        const next = new Set(current);
+        next.delete(collection.id);
+        return next;
+      });
+    }
+  }, [
+    activeCardId,
+    bumpAddToCollection,
+    isRawLane,
+    isSealed,
+    scanReviewSession,
+    selectedCondition,
+    selectedGrade,
+    selectedGrader,
+    selectedVariantLabel,
+    spotlightRepository,
+  ]);
+
+  const handleAddToCollection = useCallback((collection: Collection) => {
+    if (addToPendingIDs.has(collection.id)) {
+      return;
+    }
+    void addCurrentSelectionTo(collection, { isNewCollection: false });
+  }, [addCurrentSelectionTo, addToPendingIDs]);
+
+  // ✓ is not destructive: removal stays in the Collection screen.
+  const handlePressContained = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }, []);
+
+  // CREATE = make the collection, put it on top, then add this card into it.
+  const handleCreateCollectionAndAdd = useCallback(async (name: string) => {
+    const created = await spotlightRepository.createCollection(name);
+    capturePostHogEvent(AnalyticsEvent.collectionCreated, {
+      collection_count_after: addToCollections.length + 1,
+      surface: 'add_to_sheet',
+    });
+    setAddToCollections((current) => [created, ...current.filter((entry) => entry.id !== created.id)]);
+    // Resolve once created; an add failure surfaces as a toast, not a re-create.
+    void addCurrentSelectionTo(created, { isNewCollection: true });
+  }, [addCurrentSelectionTo, addToCollections.length, spotlightRepository]);
+
+  const handleCloseAddTo = useCallback(() => {
+    setAddToSheetOpen(false);
+    setAddToToast(null);
+    if (addToChangedRef.current) {
+      addToChangedRef.current = false;
+      invalidateCardDetailCache(activeCardId);
+      refreshData();
+    }
+  }, [activeCardId, refreshData]);
+
   // Opening the Add to Collection sheet always starts a fresh add at a fixed
   // default — first variant, Raw / Near Mint, quantity 1 — regardless of what the
   // PDP is currently showing. Edits stay local to the sheet (Figma 1640:4077).
@@ -2914,9 +3088,8 @@ export function CardDetailScreen({
         <CardDetailHero
           imageUnavailable={detail != null && detail.cardId === activeCardId && !heroImageUrl}
           imageUrl={heroImageUrl}
-          isFavorite={isFavorite}
           name={displayName}
-          onToggleFavorite={gate(handleToggleFavorite)}
+          onPressAddTo={gate(handleOpenAddTo)}
           testID="detail-hero-card"
           variant={isSealed ? 'product' : 'card'}
         />
@@ -3237,6 +3410,27 @@ export function CardDetailScreen({
             testID="detail-similar"
           />
         )}
+
+        <AddToCollectionsSheet
+          cardImageUrl={heroImageUrl}
+          collections={addToCollections}
+          containedCollectionIDs={addToContainedIDs}
+          loading={addToCollectionsLoading}
+          onAddToCollection={handleAddToCollection}
+          onClose={handleCloseAddTo}
+          onCreateCollection={handleCreateCollectionAndAdd}
+          onPressContained={handlePressContained}
+          onToastDismiss={() => setAddToToast(null)}
+          pendingCollectionIDs={addToPendingIDs}
+          subtitle={[displayName.toUpperCase(), displayNumber(displayCardNumber)].filter(Boolean).join(' · ')}
+          testID="detail-add-to-sheet"
+          toast={addToToast}
+          visible={addToSheetOpen}
+          watch={{
+            watched: isFavorite,
+            onToggle: () => handleToggleFavorite({ surface: 'add_to_sheet', promptTarget: false }),
+          }}
+        />
 
         <AddToCollectionSheet
           confirmDisabled={isAddPending || !addDetail}

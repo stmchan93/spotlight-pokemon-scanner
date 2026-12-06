@@ -278,4 +278,18 @@ describe('PageTabs scrollable rail', () => {
 
     expect(scrollTo).toHaveBeenLastCalledWith({ x: 0, animated: true });
   });
+
+  it('text + label: bare words 16 apart, SemiBold 14 active, Medium 14 gray-500 inactive, no underline (Figma 7021:18626)', () => {
+    renderWithProviders(
+      <PageTabs align="text" indicator="none" labelSize="label" onChange={jest.fn()} tabs={TABS} testID="rail" value="portfolio" />,
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('rail-row').props.style).gap).toBe(16);
+    expect(screen.queryByTestId('rail-tab-portfolio-underline')).toBeNull();
+    expect(StyleSheet.flatten(screen.getByText('Portfolio').props.style)).toMatchObject({ fontFamily: 'SpotlightBodySemiBold', fontSize: 14 });
+    expect(StyleSheet.flatten(screen.getByText('Favorites').props.style)).toMatchObject({
+      color: colors.gray500,
+      fontFamily: 'SpotlightBodyMedium',
+      fontSize: 14,
+    });
+  });
 });

@@ -33,6 +33,23 @@ jest.mock('expo-router', () => ({
   useRouter: jest.fn(),
 }));
 
+// Watching moved from the hero heart into the ADD TO sheet's switch.
+function watchSwitch() {
+  if (!screen.queryByTestId('detail-add-to-sheet-watch-switch')) {
+    fireEvent.press(screen.getByTestId('detail-hero-card-add-to'));
+  }
+  return screen.getByTestId('detail-add-to-sheet-watch-switch');
+}
+
+async function findWatchSwitch() {
+  await screen.findByTestId('detail-hero-card-add-to');
+  return watchSwitch();
+}
+
+function watchLabel() {
+  return watchSwitch().props.accessibilityState?.checked ? 'Remove from watchlist' : 'Add to watchlist';
+}
+
 const mockReplace = jest.fn();
 const mockDismissTo = jest.fn();
 const mockBack = jest.fn();
@@ -97,7 +114,7 @@ describe('CardDetailScreen', () => {
     // Back is a lone 44pt bubble, the same shape as Home's menu bubble.
     expect(screen.getByTestId('detail-back')).toBeTruthy();
     expect(screen.getByTestId('detail-hero-card')).toBeTruthy();
-    expect(screen.getByTestId('detail-hero-card-favorite')).toBeTruthy();
+    expect(screen.getByTestId('detail-hero-card-add-to')).toBeTruthy();
 
     // Action buttons.
     expect(screen.getByTestId('detail-add-item')).toBeTruthy();
@@ -1589,7 +1606,7 @@ describe('CardDetailScreen', () => {
     expect(screen.queryByTestId('detail-product-details')).toBeNull();
   });
 
-  it('toggles favorite via the hero heart, persisting via setCardFavorite', async () => {
+  it('toggles the watch via the ADD TO sheet switch, persisting via setCardFavorite', async () => {
     let nextIsFavorite = false;
     const setCardFavorite = jest.fn(async (_cardId: string, isFavorite?: boolean | null) => {
       nextIsFavorite = isFavorite ?? !nextIsFavorite;
@@ -1610,20 +1627,20 @@ describe('CardDetailScreen', () => {
       },
     );
 
-    const heart = await screen.findByTestId('detail-hero-card-favorite');
-    expect(heart.props.accessibilityLabel).toBe('Add to watchlist');
+    const heart = await findWatchSwitch();
+    expect(watchLabel()).toBe('Add to watchlist');
 
     fireEvent.press(heart);
     await waitFor(() => {
       expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', true, { variant: 'Normal' });
-      expect(screen.getByTestId('detail-hero-card-favorite').props.accessibilityLabel)
+      expect(watchLabel())
         .toBe('Remove from watchlist');
     });
 
-    fireEvent.press(screen.getByTestId('detail-hero-card-favorite'));
+    fireEvent.press(watchSwitch());
     await waitFor(() => {
       expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', false, { variant: 'Normal' });
-      expect(screen.getByTestId('detail-hero-card-favorite').props.accessibilityLabel)
+      expect(watchLabel())
         .toBe('Add to watchlist');
     });
 
@@ -1632,134 +1649,167 @@ describe('CardDetailScreen', () => {
       has_printing: true,
       kind: 'card',
       source: 'card_detail',
+      surface: 'add_to_sheet',
     });
     expect(capturePostHogEvent).toHaveBeenCalledWith('watchlist_item_removed', {
       has_printing: true,
       kind: 'card',
       source: 'card_detail',
+      surface: 'add_to_sheet',
     });
     expect(capturePostHogEvent).not.toHaveBeenCalledWith('wishlist_item_added', expect.anything());
   });
 
-  describe('optional target prompt after watching', () => {
-    function repositoryWith(setCardFavoriteTarget = jest.fn(async (cardId: string, cents: number | null) => ({
-      status: 'ok' as const,
-      target: {
-        cardId,
-        targetCurrency: cents === null ? null : 'USD',
-        targetPriceCents: cents,
-        targetSetAt: cents === null ? null : '2026-09-23T00:00:00.000Z',
-        targetTriggeredAt: null,
+  describe('ADD TO sheet', () => {
+    const collections = [
+      {
+        id: 'col-main',
+        name: 'Main Collection',
+        sortOrder: 0,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        cardCount: 1,
+        totalValue: 12.5,
+        isDefault: true,
+        hidden: false,
+        coverImageUrl: 'https://cdn.spotlight.test/cover.png',
       },
-    }))) {
-      let isFavorite = false;
-      const setCardFavorite = jest.fn(async (cardId: string, next?: boolean | null) => {
-        isFavorite = next ?? !isFavorite;
-        return { cardId, favoritedAt: isFavorite ? '2026-09-23T00:00:00.000Z' : null, isFavorite };
+      {
+        id: 'col-grails',
+        name: 'Grails',
+        sortOrder: 1,
+        createdAt: '2026-01-02T00:00:00.000Z',
+        cardCount: 0,
+        totalValue: 0,
+        isDefault: false,
+        hidden: false,
+        coverImageUrl: null,
+      },
+    ];
+
+    function addToRepository(overrides: Parameters<typeof createTestSpotlightRepository>[0] = {}) {
+      return createTestSpotlightRepository({
+        listCollections: async () => ({
+          collections: collections.map((collection) => ({ ...collection })),
+          defaultCollectionID: 'col-main',
+          all: { cardCount: 1, totalValue: 12.5 },
+        }),
+        ...overrides,
       });
-      return {
-        setCardFavorite,
-        setCardFavoriteTarget,
-        repository: createTestSpotlightRepository({ setCardFavorite, setCardFavoriteTarget }),
-      };
     }
 
-    it('opens after a watch; Not now dismisses without writing a target', async () => {
-      const { repository, setCardFavoriteTarget } = repositoryWith();
+    it('⊕ adds one copy of the page selection into that collection, then shows ✓ and an undo toast', async () => {
+      const createInventoryEntry = jest.fn(async () => ({
+        deckEntryID: 'entry-new',
+        cardID: 'sm7-1',
+        addedAt: '2026-12-05T00:00:00.000Z',
+      }));
+      const deletePortfolioEntry = jest.fn(async () => ({ deckEntryID: 'entry-new', cardID: 'sm7-1' }));
       renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
-        spotlightRepository: repository,
+        spotlightRepository: addToRepository({ createInventoryEntry, deletePortfolioEntry }),
       });
 
-      fireEvent.press(await screen.findByTestId('detail-hero-card-favorite'));
-      expect(await screen.findByText('Watching for deals')).toBeTruthy();
+      fireEvent.press(await screen.findByTestId('detail-hero-card-add-to'));
+      expect(await screen.findByTestId('detail-add-to-sheet-row-col-grails-meta')).toHaveTextContent('0 CARDS · $0.00');
+      expect(screen.getByTestId('detail-add-to-sheet-row-col-main-meta')).toHaveTextContent('1 CARD · $12.50');
 
-      fireEvent.press(screen.getByTestId('wishlist-target-skip'));
+      fireEvent.press(screen.getByTestId('detail-add-to-sheet-row-col-grails-add'));
+      await waitFor(() => expect(screen.getByTestId('detail-add-to-sheet-row-col-grails-added')).toBeTruthy());
+      expect(createInventoryEntry).toHaveBeenCalledWith(expect.objectContaining({
+        cardID: 'sm7-1',
+        collectionID: 'col-grails',
+        quantity: 1,
+        slabContext: null,
+        variantName: 'Normal',
+        condition: 'near_mint',
+      }));
+      expect(screen.getByTestId('detail-add-to-sheet-row-col-grails-meta')).toHaveTextContent(/^1 CARD · /);
+      expect(capturePostHogEvent).toHaveBeenCalledWith('card_detail_add_item_succeeded', {
+        kind: 'raw',
+        quantity: 1,
+        surface: 'add_to_sheet',
+        is_new_collection: false,
+      });
+
+      // Tapping the toast undoes the add.
+      fireEvent.press(await screen.findByLabelText('Undo'));
       await waitFor(() => {
-        expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
+        expect(deletePortfolioEntry).toHaveBeenCalledWith({ deckEntryID: 'entry-new' });
+        expect(screen.getByTestId('detail-add-to-sheet-row-col-grails-add')).toBeTruthy();
       });
-      expect(setCardFavoriteTarget).not.toHaveBeenCalled();
     });
 
-    it('saves a typed target', async () => {
-      const { repository, setCardFavoriteTarget } = repositoryWith();
+    it('✓ is a no-op: it never deletes', async () => {
+      const deletePortfolioEntry = jest.fn();
+      const createInventoryEntry = jest.fn(async () => ({
+        deckEntryID: 'entry-new',
+        cardID: 'sm7-1',
+        addedAt: '2026-12-05T00:00:00.000Z',
+      }));
       renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
-        spotlightRepository: repository,
+        spotlightRepository: addToRepository({ createInventoryEntry, deletePortfolioEntry }),
       });
 
-      fireEvent.press(await screen.findByTestId('detail-hero-card-favorite'));
-      fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '40');
-      fireEvent.press(screen.getByTestId('wishlist-target-save'));
-
-      await waitFor(() => {
-        expect(setCardFavoriteTarget).toHaveBeenCalledWith('sm7-1', 4000, { variant: 'Normal' });
-        expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
-      });
-      expect(capturePostHogEvent).toHaveBeenCalledWith('watch_target_set', {
-        cleared: false,
-        source: 'card_detail',
-      });
+      fireEvent.press(await screen.findByTestId('detail-hero-card-add-to'));
+      fireEvent.press(await screen.findByTestId('detail-add-to-sheet-row-col-grails-add'));
+      const added = await screen.findByTestId('detail-add-to-sheet-row-col-grails-added');
+      fireEvent.press(added);
+      expect(deletePortfolioEntry).not.toHaveBeenCalled();
+      expect(createInventoryEntry).toHaveBeenCalledTimes(1);
     });
 
-    it('a target on an unwatched card watches it and reports the add as target_price', async () => {
-      let watched = false;
-      const setCardFavoriteTarget = jest.fn(async (cardId: string, cents: number | null) => (
-        watched
-          ? {
-              status: 'ok' as const,
-              target: {
-                cardId,
-                targetCurrency: 'USD',
-                targetPriceCents: cents,
-                targetSetAt: '2026-09-23T00:00:00.000Z',
-                targetTriggeredAt: null,
-              },
-            }
-          : { status: 'not_watchlisted' as const, target: null }
-      ));
-      const { repository, setCardFavorite } = repositoryWith(setCardFavoriteTarget as never);
-      setCardFavorite.mockImplementation(async (cardId: string) => {
-        watched = true;
-        return { cardId, favoritedAt: '2026-09-23T00:00:00.000Z', isFavorite: true };
-      });
+    it('CREATE makes the collection, puts it on top and adds the card into it', async () => {
+      const created = {
+        id: 'col-new',
+        name: 'Gengar Gengar',
+        sortOrder: 2,
+        createdAt: '2026-12-05T00:00:00.000Z',
+        cardCount: 0,
+        totalValue: 0,
+        isDefault: false,
+        hidden: false,
+        coverImageUrl: null,
+      };
+      const createCollection = jest.fn(async () => created);
+      const createInventoryEntry = jest.fn(async () => ({
+        deckEntryID: 'entry-new',
+        cardID: 'sm7-1',
+        addedAt: '2026-12-05T00:00:00.000Z',
+      }));
       renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
-        spotlightRepository: repository,
+        spotlightRepository: addToRepository({ createCollection, createInventoryEntry }),
       });
 
-      fireEvent.press(await screen.findByTestId('detail-hero-card-favorite'));
-      await screen.findByTestId('wishlist-target-input');
-      // Simulate the card leaving the watchlist before the target is saved.
-      watched = false;
-      (capturePostHogEvent as jest.Mock).mockClear();
-      fireEvent.changeText(screen.getByTestId('wishlist-target-input'), '25');
-      fireEvent.press(screen.getByTestId('wishlist-target-save'));
+      fireEvent.press(await screen.findByTestId('detail-hero-card-add-to'));
+      await screen.findByTestId('detail-add-to-sheet-row-col-grails');
+      fireEvent.press(screen.getByTestId('detail-add-to-sheet-add-new'));
+      const input = await screen.findByTestId('detail-add-to-sheet-name-input');
+      expect(screen.queryByTestId('detail-add-to-sheet-name-input-floating-label')).toBeNull();
+      fireEvent.changeText(input, 'Gengar Gengar');
+      expect(screen.getByTestId('detail-add-to-sheet-name-input-floating-label')).toHaveTextContent('NAME');
+      fireEvent.press(screen.getByTestId('detail-add-to-sheet-create'));
 
-      await waitFor(() => {
-        expect(capturePostHogEvent).toHaveBeenCalledWith('watch_target_set', {
-          cleared: false,
-          source: 'card_detail',
-        });
-      });
-      expect(capturePostHogEvent).toHaveBeenCalledWith('watchlist_item_added', {
-        has_printing: true,
-        kind: 'card',
-        source: 'target_price',
-      });
+      await waitFor(() => expect(screen.getByTestId('detail-add-to-sheet-row-col-new-added')).toBeTruthy());
+      expect(createCollection).toHaveBeenCalledWith('Gengar Gengar');
+      expect(createInventoryEntry).toHaveBeenCalledWith(expect.objectContaining({ collectionID: 'col-new', quantity: 1 }));
+      const rowIDs = screen.getAllByTestId(/^detail-add-to-sheet-row-col-[a-z]+$/).map((row) => row.props.testID);
+      expect(rowIDs[0]).toBe('detail-add-to-sheet-row-col-new');
+    });
+  });
+
+  it('the ADD TO watch switch does not stack the target-price prompt', async () => {
+    let isFavorite = false;
+    const setCardFavorite = jest.fn(async (cardId: string, next?: boolean | null) => {
+      isFavorite = next ?? !isFavorite;
+      return { cardId, favoritedAt: isFavorite ? '2026-09-23T00:00:00.000Z' : null, isFavorite };
+    });
+    renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
+      spotlightRepository: createTestSpotlightRepository({ setCardFavorite }),
     });
 
-    it('does not open when un-watching', async () => {
-      const { repository, setCardFavorite } = repositoryWith();
-      renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
-        spotlightRepository: repository,
-      });
-
-      fireEvent.press(await screen.findByTestId('detail-hero-card-favorite'));
-      fireEvent.press(await screen.findByTestId('wishlist-target-skip'));
-      await waitFor(() => expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen());
-
-      fireEvent.press(screen.getByTestId('detail-hero-card-favorite'));
-      await waitFor(() => expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', false, { variant: 'Normal' }));
-      expect(screen.queryByTestId('wishlist-target-sheet')).toBeNull();
-    });
+    fireEvent.press(await findWatchSwitch());
+    await waitFor(() => expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', true, { variant: 'Normal' }));
+    await waitFor(() => expect(watchLabel()).toBe('Remove from watchlist'));
+    expect(screen.queryByTestId('wishlist-target-sheet')).toBeNull();
   });
 
   describe('watch per printing', () => {
@@ -1789,8 +1839,6 @@ describe('CardDetailScreen', () => {
       });
     }
 
-    const heartLabel = () => screen.getByTestId('detail-hero-card-favorite').props.accessibilityLabel;
-
     it('reads the selected printing, and "You\'re watching…" switches the picker to the watched one', async () => {
       renderWithProviders(<CardDetailScreen cardId="sm7-1" onBack={jest.fn()} />, {
         spotlightRepository: printingRepository({ watchedVariants: ['Reverse Holofoil'] }),
@@ -1799,15 +1847,15 @@ describe('CardDetailScreen', () => {
       const line = await screen.findByTestId('detail-watching-other-printings');
       expect(line).toHaveTextContent("You're watching the Reverse Holofoil");
       // Holofoil is selected and NOT watched.
-      expect(heartLabel()).toBe('Add to watchlist');
+      expect(watchLabel()).toBe('Add to watchlist');
 
       fireEvent.press(screen.getByTestId('detail-watching-printing-Reverse Holofoil'));
 
-      await waitFor(() => expect(heartLabel()).toBe('Remove from watchlist'));
+      await waitFor(() => expect(watchLabel()).toBe('Remove from watchlist'));
       expect(screen.queryByTestId('detail-watching-other-printings')).toBeNull();
     });
 
-    it('watches only the selected printing, targets it, and keeps the other one', async () => {
+    it('watches only the selected printing and keeps the other one', async () => {
       const setCardFavorite = jest.fn(async (cardId: string, isFavorite?: boolean | null) => ({
         cardId,
         favoritedAt: '2026-09-24T00:00:00.000Z',
@@ -1825,22 +1873,17 @@ describe('CardDetailScreen', () => {
       });
 
       await screen.findByTestId('detail-watching-other-printings');
-      fireEvent.press(screen.getByTestId('detail-hero-card-favorite'));
+      fireEvent.press(watchSwitch());
 
       await waitFor(() => {
         expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', true, { variant: 'Holofoil' });
-        expect(heartLabel()).toBe('Remove from watchlist');
+        expect(watchLabel()).toBe('Remove from watchlist');
       });
       // The other printing is still watched and still named.
       expect(screen.getByTestId('detail-watching-other-printings'))
         .toHaveTextContent("You're watching the Reverse Holofoil");
 
-      // The after-watch target prompt acts on the printing just watched.
-      fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '200');
-      fireEvent.press(screen.getByTestId('wishlist-target-save'));
-      await waitFor(() => {
-        expect(setCardFavoriteTarget).toHaveBeenCalledWith('sm7-1', 20000, { variant: 'Holofoil' });
-      });
+      expect(setCardFavoriteTarget).not.toHaveBeenCalled();
     });
 
     it('names every other watched printing', async () => {
@@ -1865,7 +1908,7 @@ describe('CardDetailScreen', () => {
 
       expect(await screen.findByTestId('detail-watching-other-printings'))
         .toHaveTextContent("You're watching the Holofoil and 1st Edition Holofoil");
-      expect(heartLabel()).toBe('Add to watchlist');
+      expect(watchLabel()).toBe('Add to watchlist');
     });
 
     it('shows a scanned art version in the header while that printing is selected', async () => {
@@ -1950,7 +1993,7 @@ describe('CardDetailScreen', () => {
         { spotlightRepository: printingRepository({ watchedVariants: ['Reverse Holofoil'] }) },
       );
 
-      await waitFor(() => expect(heartLabel()).toBe('Remove from watchlist'));
+      await waitFor(() => expect(watchLabel()).toBe('Remove from watchlist'));
       expect(screen.queryByTestId('detail-watching-other-printings')).toBeNull();
     });
 
@@ -2003,31 +2046,11 @@ describe('CardDetailScreen', () => {
         },
       );
 
-      await waitFor(() => expect(heartLabel()).toBe('Remove from watchlist'));
-      fireEvent.press(screen.getByTestId('detail-hero-card-favorite'));
+      await waitFor(() => expect(watchLabel()).toBe('Remove from watchlist'));
+      fireEvent.press(watchSwitch());
       await waitFor(() => {
         expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', false, { variant: 'First Edition' });
       });
-    });
-
-    it('the after-watch prompt quotes the watched printing, not the card headline', async () => {
-      const setCardFavorite = jest.fn(async (cardId: string, isFavorite?: boolean | null) => ({
-        cardId,
-        favoritedAt: '2026-09-29T00:00:00.000Z',
-        isFavorite: Boolean(isFavorite),
-        watchVariant: '1st Edition',
-        watchMarketPrice: 9.72,
-      }));
-      renderWithProviders(
-        <CardDetailScreen cardId="sm7-1" initialVariant="First Edition" onBack={jest.fn()} />,
-        { spotlightRepository: editionRepository({ watchedVariants: [] }, { setCardFavorite }) },
-      );
-
-      await waitFor(() => expect(heartLabel()).toBe('Add to watchlist'));
-      fireEvent.press(screen.getByTestId('detail-hero-card-favorite'));
-
-      expect(await screen.findByText('Market $9.72')).toBeOnTheScreen();
-      expect(screen.queryByText('Market $3.02')).toBeNull();
     });
 
     it('a legacy main-printing watch covers the default printing and unwatches with no variant', async () => {
@@ -2040,12 +2063,12 @@ describe('CardDetailScreen', () => {
         spotlightRepository: printingRepository({ watchedVariants: [''] }, { setCardFavorite }),
       });
 
-      await waitFor(() => expect(heartLabel()).toBe('Remove from watchlist'));
-      fireEvent.press(screen.getByTestId('detail-hero-card-favorite'));
+      await waitFor(() => expect(watchLabel()).toBe('Remove from watchlist'));
+      fireEvent.press(watchSwitch());
 
       await waitFor(() => {
         expect(setCardFavorite).toHaveBeenLastCalledWith('sm7-1', false, { variant: null });
-        expect(heartLabel()).toBe('Add to watchlist');
+        expect(watchLabel()).toBe('Add to watchlist');
       });
     });
   });
@@ -2075,7 +2098,7 @@ describe('CardDetailScreen', () => {
     // Toggling favorite must drop that cache entry — otherwise reopening the PDP
     // within the TTL would read the stale (pre-toggle) `isFavorite` and show the
     // wrong heart even though the favorite persisted to the wishlist.
-    fireEvent.press(await screen.findByTestId('detail-hero-card-favorite'));
+    fireEvent.press(await findWatchSwitch());
     await waitFor(() => {
       expect(setCardFavorite).toHaveBeenCalledWith('sm7-1', true, { variant: 'Normal' });
       expect(hasFreshCardDetail('sm7-1')).toBe(false);
@@ -3281,7 +3304,7 @@ describe('CardDetailScreen', () => {
       // Same actions as a card: add + share in the bar, watch on the hero.
       expect(screen.getByTestId('detail-add-item')).toBeTruthy();
       expect(screen.getByTestId('detail-share-button')).toBeTruthy();
-      expect(screen.getByTestId('detail-hero-card-favorite')).toBeTruthy();
+      expect(screen.getByTestId('detail-hero-card-add-to')).toBeTruthy();
       expect(screen.queryByTestId('detail-tcgplayer-button')).toBeNull();
     });
 
@@ -3408,7 +3431,7 @@ describe('CardDetailScreen', () => {
       );
     });
 
-    it('watches a sealed product from the hero toggle', async () => {
+    it('watches a sealed product from the ADD TO sheet switch', async () => {
       const setCardFavorite = jest.fn(async (_cardId: string, isFavorite?: boolean | null) => ({
         cardId: sealedId,
         favoritedAt: isFavorite ? '2026-09-23T00:00:00.000Z' : null,
@@ -3419,10 +3442,10 @@ describe('CardDetailScreen', () => {
         { spotlightRepository: sealedRepository({ setCardFavorite }) },
       );
 
-      fireEvent.press(await screen.findByTestId('detail-hero-card-favorite'));
+      fireEvent.press(await findWatchSwitch());
       await waitFor(() => {
         expect(setCardFavorite).toHaveBeenLastCalledWith(sealedId, true, { variant: null });
-        expect(screen.getByTestId('detail-hero-card-favorite').props.accessibilityLabel)
+        expect(watchLabel())
           .toBe('Remove from watchlist');
       });
     });
@@ -3483,7 +3506,7 @@ describe('CardDetailScreen', () => {
 
     expect(await screen.findByTestId('detail-configurator')).toBeTruthy();
     expect(screen.getByTestId('detail-add-item')).toBeTruthy();
-    expect(screen.getByTestId('detail-hero-card-favorite')).toBeTruthy();
+    expect(screen.getByTestId('detail-hero-card-add-to')).toBeTruthy();
     expect(screen.queryByTestId('detail-tcgplayer-button')).toBeNull();
     expect(screen.getByTestId('detail-identity-number-set').props.children).toContain('001/096');
     const frameStyle = StyleSheet.flatten(screen.getByTestId('detail-hero-card-frame').props.style);

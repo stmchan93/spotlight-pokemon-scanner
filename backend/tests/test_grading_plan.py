@@ -433,7 +433,17 @@ class CollectionSummaryTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["gradeCount"], 0)
         self.assertEqual(payload["summary"]["expectedProfitUsd"], 0.0)
         self.assertIsNone(payload["summary"]["grader"])
-        self.assertEqual(payload["headline"], "None of your 2 cards gain from grading at today's prices")
+        self.assertEqual(payload["headline"], "Nothing worth grading right now")
+        self.assertEqual(payload["noGradingDataCount"], 0)
+
+    def test_cards_without_grading_data_are_counted(self) -> None:
+        payload, _ = grading_plan.build_collection_plan(
+            self._entries(self.SPECS[2:], "psa"), _all_fees(), as_of="x", no_data_count=1
+        )
+        self.assertEqual(payload["checkedCount"], 2)
+        self.assertEqual(payload["noGradingDataCount"], 1)
+        empty, _ = grading_plan.build_collection_plan([], _all_fees(), as_of="x", no_data_count=2)
+        self.assertEqual(empty["headline"], "No graded prices for your cards yet")
 
 
 def _graded(by_grader: dict[str, dict[str, float]]) -> str:

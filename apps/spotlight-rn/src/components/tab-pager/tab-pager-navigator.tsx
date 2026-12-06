@@ -68,6 +68,7 @@ import {
   TAB_PAGER_ORDER,
   clampWithRubberBand,
   guestBlockedPages,
+  guestLaunchBlockedPages,
   isPageLive,
   pageIndexForState,
   resolveOuterSwipe,
@@ -81,7 +82,7 @@ import { useAuth } from '@/providers/auth-provider';
 
 /*
   ─────────────────────────────────────────────────────────────────────────────
-  THE TAB PAGER — one horizontal strip of the five tab pages, dragged 1:1
+  THE TAB PAGER — one horizontal strip of the tab pages, dragged 1:1
   ─────────────────────────────────────────────────────────────────────────────
   Routing: see `src/app/(tabs)/_layout.tsx`. The route picks the page; a settled
   swipe dispatches JUMP_TO. `position` (in pages) is the one animated value: the
@@ -446,20 +447,28 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // them to Scan; anything after launch also opens sign-in. Scan first, so
   // closing sign-in lands on the scanner instead of re-opening it in a loop.
   const guestLaunchHandledRef = useRef(false);
+  // Until a guest first reaches Scan, pages open to guests but not launched
+  // onto (new layout's Home) still move them there. A ref, not `isLaunch`:
+  // this effect can re-run before the first jump lands.
+  const guestLandingPendingRef = useRef(true);
   useEffect(() => {
     if (focusedPage < 0) {
       return;
     }
     const isLaunch = !guestLaunchHandledRef.current;
     guestLaunchHandledRef.current = true;
-    if (!isGuest || !guestBlockedPages(true)[focusedPage]) {
+    const blocked = guestLandingPendingRef.current ? guestLaunchBlockedPages(true) : guestBlockedPages(true);
+    if (isGuest && !blocked[focusedPage]) {
+      guestLandingPendingRef.current = false;
+    }
+    if (!isGuest || !blocked[focusedPage]) {
       return;
     }
     // At launch the navigator can drop a jump dispatched before it is ready,
     // so retry briefly until the strip is actually on Scan.
     const jumpToScan = () => {
       const current = latest.current;
-      if (!guestBlockedPages(true)[current.focusedPage]) {
+      if (!blocked[current.focusedPage]) {
         return true;
       }
       const scanRoute = current.state.routes.find((candidate) => candidate.name === 'scan');

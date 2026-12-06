@@ -265,7 +265,10 @@ class GradingPlanJobs:
             for start in range(0, len(singles), self._chunk_size):
                 chunk = singles[start : start + self._chunk_size]
                 self._with_slot(lambda chunk=chunk: entries.extend(service.collection_grading_entries(chunk, fees, prefer)))
-                partial, _ = grading_plan.build_collection_plan(list(entries), fees, as_of=today, prefer=prefer)
+                partial, _ = grading_plan.build_collection_plan(
+                    list(entries), fees, as_of=today, prefer=prefer,
+                    no_data_count=start + len(chunk) - len(entries),
+                )
                 with self._lock:
                     job.checked = start + len(chunk)
                     job.plan = partial

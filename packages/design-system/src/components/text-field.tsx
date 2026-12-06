@@ -27,6 +27,8 @@ type TextFieldProps = Omit<TextInputProps, 'style'> & {
   helperText?: string;
   inputStyle?: StyleProp<TextStyle>;
   label?: string;
+  /** In-box eyebrow shown above the value only once the field has text. */
+  floatingLabel?: string;
   leading?: ReactNode;
   trailing?: ReactNode;
   variant?: TextFieldVariant;
@@ -37,6 +39,7 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
   helperText,
   inputStyle,
   label,
+  floatingLabel,
   leading,
   placeholderTextColor,
   trailing,
@@ -59,6 +62,7 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
   const { lineHeight: _lineHeight, ...singleLineTypography } = theme.typography.body;
   const inputTypography = inputProps.multiline ? theme.typography.body : singleLineTypography;
   const { onChangeText, placeholderStyle } = usePlaceholderTypography(inputProps);
+  const showFloatingLabel = Boolean(floatingLabel) && Boolean(inputProps.value);
 
   return (
     <View style={styles.fieldWrap}>
@@ -92,11 +96,30 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
         ]}
       >
         {leading}
+        {showFloatingLabel ? (
+          <Text
+            maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
+            style={[
+              theme.typography.overline,
+              styles.floatingLabel,
+              { color: theme.colors.gray500, left: variant === 'underline' ? 0 : theme.spacing.sm },
+            ]}
+            testID={inputProps.testID ? `${inputProps.testID}-floating-label` : undefined}
+          >
+            {floatingLabel?.toUpperCase()}
+          </Text>
+        ) : null}
         <TextInput
           maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
           ref={ref}
           placeholderTextColor={placeholderTextColor ?? theme.colors.textSecondary}
-          style={[inputTypography, styles.input, placeholderStyle, inputStyle]}
+          style={[
+            inputTypography,
+            styles.input,
+            showFloatingLabel ? styles.inputBelowFloatingLabel : null,
+            placeholderStyle,
+            inputStyle,
+          ]}
           {...inputProps}
           onChangeText={onChangeText}
         />
@@ -125,8 +148,16 @@ const styles = StyleSheet.create({
   fieldWrap: {
     gap: 8,
   },
+  // Figma 7096:34040: label sits inside the 48pt box, value drops below it.
+  floatingLabel: {
+    position: 'absolute',
+    top: 2,
+  },
   helperText: {},
   input: {
     flex: 1,
+  },
+  inputBelowFloatingLabel: {
+    paddingTop: 14,
   },
 });

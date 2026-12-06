@@ -4,13 +4,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
   type SetStateAction,
 } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Platform,
   RefreshControl,
@@ -47,9 +45,7 @@ import {
   liveShowPillOffset,
   useLiveShowPill,
 } from '@/features/events/hooks/use-live-show-pill';
-import { NewsArticleRow } from '@/features/social/components/news-article-row';
-import { PostCard } from '@/features/social/components/post-card';
-import { RepostAttribution } from '@/features/social/components/repost-attribution';
+import { FeedRowView } from '@/features/social/components/feed-row-view';
 import {
   type ForYouRow,
   type MixedFeedSource,
@@ -61,16 +57,11 @@ import { getFeedRefreshVersion } from '@/features/social/screens/new-post-screen
 import { NewsPage } from '@/features/social/screens/news-page';
 import { YourPostsPage } from '@/features/social/screens/your-posts-page';
 import { EventsPage } from '@/features/events/screens/events-screen';
-import {
-  type FeedItem,
-  type FeedPost,
-  type FeedPostAuthor,
-  fetchGlobalFeedItems,
-} from '@/features/social/social-service';
+import { type FeedItem, fetchGlobalFeedItems } from '@/features/social/social-service';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { useNewsReactions } from '@/features/social/use-news-reactions';
-import { usePostDeletion } from '@/features/social/use-post-deletion';
-import { fetchFollowing, followUser, unfollowUser } from '@/features/profile/profile-service';
+import { useFeedFollowControls } from '@/features/social/use-feed-follow-controls';
+import { useFeedItemEditing } from '@/features/social/use-feed-item-editing';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
 import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
@@ -128,29 +119,10 @@ const TOOLBAR_TO_TABS_GAP = 14;
  * subscriptions would remove the window entirely, at the cost of a live channel
  * per feed view; not worth it for a count.
  */
-const FEED_STALE_AFTER_MS = 30_000;
+export const FEED_STALE_AFTER_MS = 30_000;
 
 
 type FeedStatus = 'loading' | 'ready' | 'error';
-
-/**
- * The name for the "<name> reposted" line, or null to let `RepostAttribution`
- * say "You reposted".
- *
- * Matched on HANDLE — unique, and the only identifier `FeedPostAuthor` carries.
- * A handle-less viewer simply gets the reposter's display name, which is still
- * correct, just less personal.
- */
-function reposterAttributionName(
-  repostedBy: FeedPostAuthor,
-  viewerHandle: string | null,
-): string | null {
-  const reposterHandle = repostedBy.handle?.trim();
-  if (viewerHandle && reposterHandle && viewerHandle === reposterHandle) {
-    return null;
-  }
-  return repostedBy.displayName?.trim() || (reposterHandle ? `@${reposterHandle}` : 'Someone');
-}
 
 /** Both sources' loaded rows plus where each one's next page starts. */
 type MixedFeedState = MixedFeedSources & {
@@ -184,13 +156,6 @@ function readFeed(before?: string): Promise<FeedItem[]> {
  *
  * EVENTS — `EventsPage`.
  */
-/**
- * How many of the viewer's followees to read for the feed's follow controls.
- * A feed page shows a couple of dozen authors; anyone following past this many
- * people simply sees "Follow" on a row they already follow, and pressing it is
- * a no-op upsert rather than a wrong write.
- */
-const FOLLOW_SET_LIMIT = 500;
 
 export function FeedScreen({
   initialTab = 'forYou',
@@ -211,20 +176,13 @@ export function FeedScreen({
     trailingSpace: theme.borderWidths.sectionBand,
   });
   const router = useRouter();
-  const { accessToken, applyFollowingDelta, currentUser } = useAuth();
+  const { accessToken, currentUser } = useAuth();
   const apiBaseUrl = resolveRepositoryBaseUrl();
   // Lets a row you reposted yourself read "You reposted" rather than your name.
   const viewerHandle = currentUser?.handle?.trim() ?? null;
 
-  /*
-    WHO THE VIEWER ALREADY FOLLOWS — read ONCE for the whole feed, not per card.
-    Every author on screen needs the answer, and the answer is one set; asking
-    per card would be a query per row. `null` means "not read yet", which is
-    what keeps the control off the screen until it can say which state it is in
-    (a button that starts on "Follow" and flips to "Following" a beat later is
-    worse than one that arrives late).
-  */
-  const [followedAuthorIds, setFollowedAuthorIds] = useState<Set<string> | null>(null);
+  // Who the viewer follows, read once for the whole feed (see the hook).
+  const { followedAuthorIds, handleFollowAuthor, handleUnfollowAuthor } = useFeedFollowControls();
 
   const { spotlightRepository } = useAppServices();
   const { activeTab, selectTab, visitedTabs } = useSocialHubTabs(
@@ -349,76 +307,8 @@ export function FeedScreen({
   );
 
 
-  // Delete-your-own-post: confirm → optimistic removal from THIS list → restore
-  // + alert if the write fails. The sheet is rendered below the list, not by the
-  // row, so the confirmed delete can unmount the row safely.
-  /*
-    `usePostDeletion` speaks `FeedPost[]`; this list holds `FeedItem[]`. Adapt
-    between the two rather than making the hook generic for one caller — the
-    same shape Portfolio → Activity uses.
-
-    Rebuilding from the key map preserves the repost attribution across a failed
-    delete's restore; a row the map doesn't know can only be a plain post. A
-    delete removes EVERY row for that post, original and reposts alike, because
-    the post itself is gone.
-  */
-  const setFeedPosts = useCallback<Dispatch<SetStateAction<FeedPost[]>>>((action) => {
-    setItems((current) => {
-      // Rows are grouped by post id, in first-appearance order, so the hook sees
-      // each post ONCE even when the feed holds both an original and a repost of
-      // it — otherwise a delete would hand it duplicates to filter.
-      const rowsByPostId = new Map<string, FeedItem[]>();
-      for (const item of current) {
-        const rows = rowsByPostId.get(item.post.id);
-        if (rows) {
-          rows.push(item);
-        } else {
-          rowsByPostId.set(item.post.id, [item]);
-        }
-      }
-      const posts = Array.from(rowsByPostId.values(), (rows) => rows[0].post);
-      const next = typeof action === 'function' ? action(posts) : action;
-
-      // Rebuilt in THE HOOK'S order, not re-sorted: a failed delete restores the
-      // post at its original index, and re-sorting here would silently move it.
-      const rebuilt: FeedItem[] = [];
-      for (const post of next) {
-        const rows = rowsByPostId.get(post.id);
-        if (rows) {
-          // Every row for a surviving post survives — original and reposts alike.
-          rebuilt.push(...rows);
-        } else {
-          // A post we no longer hold can only be one the hook just restored,
-          // which can only be one the viewer wrote (you cannot delete a repost
-          // of someone else's post from here).
-          rebuilt.push({
-            key: `post:${post.id}`,
-            post,
-            repostedBy: null,
-            repostedById: null,
-            repostedAt: null,
-            activityAt: post.createdAt,
-          });
-        }
-      }
-      return rebuilt;
-    });
-  }, [setItems]);
-
-  // Blocking someone clears EVERY row they are in, not just the card that was
-  // tapped: their own posts AND their reposts (which carry someone else's post,
-  // so filtering on `post.authorId` alone leaves them on screen — the reported
-  // bug). The next read drops them server-side via RLS; this is what makes the
-  // block look instant instead of arriving on the next refresh.
-  const handleAuthorBlocked = useCallback((userId: string) => {
-    setItems((current) => current.filter((item) => (
-      item.post.authorId !== userId && item.repostedById !== userId
-    )));
-  }, [setItems]);
-
-  const { requestDelete, confirmSheet: deleteConfirmSheet } = usePostDeletion(setFeedPosts, {
-    testID: `${testID}-delete-confirm`,
-  });
+  // Delete-your-own-post and block, over feed rows (original + reposts).
+  const { deleteConfirmSheet, handleAuthorBlocked, requestDelete } = useFeedItemEditing(setItems, testID);
 
   // Load (or reload) the feed from the top. A per-load token guards against a
   // slower earlier response landing after a faster one (a refresh racing the
@@ -488,92 +378,6 @@ export function FeedScreen({
   useEffect(() => {
     loadFeed();
   }, [loadFeed]);
-
-  // The follow set, once per signed-in viewer. Signed out there is nobody to
-  // follow FOR, so it stays null and no card draws the control.
-  useEffect(() => {
-    const viewerId = currentUser?.id;
-    if (!viewerId) {
-      setFollowedAuthorIds(null);
-      return undefined;
-    }
-    let cancelled = false;
-    void fetchFollowing(viewerId, FOLLOW_SET_LIMIT).then((profiles) => {
-      if (!cancelled) {
-        setFollowedAuthorIds(new Set(profiles.map((profile) => profile.userID)));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUser?.id]);
-
-  /*
-    Follow, optimistically and ONE WAY. The row flips to "Following" on the tap
-    and the write follows; a failure puts it back, because a control that
-    silently keeps a state the server rejected is how someone ends up thinking
-    they follow a person they do not. There is no unfollow here by design — see
-    `FollowButton`.
-  */
-  const handleFollowAuthor = useCallback((authorId: string) => {
-    if (!authorId) {
-      return;
-    }
-    setFollowedAuthorIds((current) => {
-      const next = new Set(current ?? []);
-      next.add(authorId);
-      return next;
-    });
-    // Your own "Following" count moves with the tap, as on a profile page.
-    applyFollowingDelta(1);
-    void followUser(authorId).then((ok) => {
-      if (ok) {
-        return;
-      }
-      applyFollowingDelta(-1);
-      setFollowedAuthorIds((current) => {
-        if (!current) {
-          return current;
-        }
-        const next = new Set(current);
-        next.delete(authorId);
-        return next;
-      });
-    });
-  }, [applyFollowingDelta]);
-
-  /*
-    Unfollow from the feed (owner, 2026-11-22): FOLLOWING on a post is the way
-    out. Confirmed first — a stray tap on a status-looking box should not
-    silently drop someone — then optimistic, put back if the write fails.
-  */
-  const handleUnfollowAuthor = useCallback((authorId: string, displayName: string) => {
-    if (!authorId) {
-      return;
-    }
-    const unfollow = () => {
-      setFollowedAuthorIds((current) => {
-        if (!current) {
-          return current;
-        }
-        const next = new Set(current);
-        next.delete(authorId);
-        return next;
-      });
-      applyFollowingDelta(-1);
-      void unfollowUser(authorId).then((ok) => {
-        if (ok) {
-          return;
-        }
-        applyFollowingDelta(1);
-        setFollowedAuthorIds((current) => new Set(current ?? []).add(authorId));
-      });
-    };
-    Alert.alert(`Unfollow ${displayName}?`, undefined, [
-      { style: 'cancel', text: 'Cancel' },
-      { onPress: unfollow, style: 'destructive', text: 'Unfollow' },
-    ]);
-  }, [applyFollowingDelta]);
 
   /*
     Refetch on focus, for two different reasons with two different urgencies.
@@ -867,49 +671,23 @@ export function FeedScreen({
               tintColor={theme.colors.gray400}
             />
           }
-          renderItem={({ item: row, index }: { item: ForYouRow; index: number }) => (
-            <>
-              {row.kind === 'news' ? (
-                // Figma 6642:10973 / 6642:11002: a story with art gets the large
-                // image; one without is the text row.
-                <NewsArticleRow
-                  item={row.news}
-                  lead={Boolean(row.news.imageUrl)}
-                  liked={isNewsLiked(row.news.id)}
-                  reposted={isNewsReposted(row.news.id)}
-                  testID={`${testID}-news-${row.news.id}`}
-                  thread={newsReactions.threads.get(row.news.id) ?? null}
-                />
-              ) : (
-                <>
-                  {/*
-                    The card below carries the ORIGINAL author's name and avatar, so
-                    without this line a reposted row reads as though the reposter
-                    wrote it. Same component Your posts uses.
-                  */}
-                  {row.item.repostedBy ? (
-                    <RepostAttribution
-                      name={reposterAttributionName(row.item.repostedBy, viewerHandle)}
-                      testID={`${testID}-repost-attribution`}
-                    />
-                  ) : null}
-                  <PostCard
-                    accessToken={accessToken}
-                    apiBaseUrl={apiBaseUrl}
-                    isFollowingAuthor={
-                      followedAuthorIds ? followedAuthorIds.has(row.item.post.authorId) : null
-                    }
-                    onAuthorBlocked={handleAuthorBlocked}
-                    onFollowAuthor={handleFollowAuthor}
-                    onUnfollowAuthor={handleUnfollowAuthor}
-                    onPressCard={handleOpenCard}
-                    onRequestDelete={requestDelete}
-                    post={row.item.post}
-                    testID={`${testID}-post`}
-                  />
-                </>
-              )}
-            </>
+          renderItem={({ item: row }: { item: ForYouRow }) => (
+            <FeedRowView
+              accessToken={accessToken}
+              apiBaseUrl={apiBaseUrl}
+              followedAuthorIds={followedAuthorIds}
+              newsLiked={row.kind === 'news' && isNewsLiked(row.news.id)}
+              newsReposted={row.kind === 'news' && isNewsReposted(row.news.id)}
+              newsThread={row.kind === 'news' ? newsReactions.threads.get(row.news.id) ?? null : null}
+              onAuthorBlocked={handleAuthorBlocked}
+              onFollowAuthor={handleFollowAuthor}
+              onPressCard={handleOpenCard}
+              onRequestDelete={requestDelete}
+              onUnfollowAuthor={handleUnfollowAuthor}
+              row={row}
+              testID={testID}
+              viewerHandle={viewerHandle}
+            />
           )}
           testID={`${testID}-list`}
         />

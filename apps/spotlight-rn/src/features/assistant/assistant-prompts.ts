@@ -4,13 +4,15 @@ import type { AssistantPageContext, AssistantUsage } from '@spotlight/api-client
 export const ASSISTANT_MARKET_PROMPTS = [
   // Figma 6607:10700 / 6607:10716 / 6607:10710 (owner, 2026-11-21).
   "What's my collection worth?",
+  // Owner, 2026-12-03: grading the whole collection is a starter chip.
+  'Is my collection worth grading?',
   'Which of my cards went up this week?',
   "What's trending in the market right now?",
 ] as const;
 
 /**
  * Starter prompts for a new chat: card-specific when opened with cards, else the
- * three market prompts. The scanner always gets the three market prompts.
+ * market prompts. The scanner always gets the market prompts.
  */
 export function assistantStarterPrompts(trayCardCount: number, source: 'home' | 'scanner' = 'home'): string[] {
   // The scanner opens with the same chips as everywhere else (owner, 2026-11-20); the tray still rides along as context.

@@ -181,7 +181,8 @@ class SearchAndCardTests(McpToolsCase):
         owned = self.call("search_cards", card_filter={"scene": ["beach"]}, owned="owned")
         self.assertEqual(sorted(self.ids(owned["results"])), ["jp-1", "ssp-1", "ssp-3"])
         not_owned = self.call("search_cards", USER_B, card_filter={"scene": ["beach"]}, owned="not_owned")
-        self.assertEqual(sorted(self.ids(not_owned["results"])), ["jp-1", "ssp-1"])
+        # jp-1 is ssp-1's art group twin: not_owned lists one card per artwork (English first).
+        self.assertEqual(self.ids(not_owned["results"]), ["ssp-1"])
 
     def test_search_pagination_and_caps(self) -> None:
         first = self.call("search_cards", card_filter={"set": "Surging Sparks"}, sort="price_asc", limit=2)
@@ -223,7 +224,7 @@ class SearchAndCardTests(McpToolsCase):
 
     def test_list_facets_only_filterable(self) -> None:
         facets = self.call("list_facets")
-        self.assertEqual(set(facets["facets"]), {"scene", "weather_time", "activity", "mood", "art_style", "palette"})
+        self.assertEqual(set(facets["facets"]), {"scene", "weather_time", "activity", "objects", "mood", "art_style", "palette"})
         self.assertIn({"value": "beach", "count": 2}, facets["facets"]["scene"])
         self.assertTrue(facets["themes"])
 
@@ -535,8 +536,10 @@ class RankingCorrectnessTests(McpToolsCase):
             normalize_card_filter({"game": "magic"})
         with self.assertRaises(ToolInputError):
             normalize_card_filter({"product": "boxes"})
+        # Art filters are game-scoped now; sealed products carry no art tags.
+        self.assertEqual(self.call("search_cards", card_filter={"scene": ["beach"], "game": "onepiece"})["results"], [])
         with self.assertRaises(ToolInputError):
-            self.call("search_cards", card_filter={"scene": ["beach"], "game": "onepiece"})
+            self.call("search_cards", card_filter={"scene": ["beach"], "product": "sealed"})
 
     # --- product -------------------------------------------------------------
 

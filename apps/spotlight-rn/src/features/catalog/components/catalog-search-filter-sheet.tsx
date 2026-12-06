@@ -49,13 +49,8 @@ const CONDITION_MODES: readonly { label: string; value: CatalogConditionMode }[]
   { label: 'GRADED', value: 'graded' },
 ];
 
-type LanguageMode = 'all' | CatalogSearchLanguage;
-
-const LANGUAGE_MODES: readonly { label: string; value: LanguageMode }[] = [
-  { label: 'ALL', value: 'all' },
-  { label: LANGUAGE_LABELS.en, value: 'en' },
-  { label: LANGUAGE_LABELS.ja, value: 'ja' },
-];
+// Figma 6808:13146: two chips; none selected = every language.
+const LANGUAGES: readonly CatalogSearchLanguage[] = ['en', 'ja'];
 
 const CHECKBOX_SIZE = 20;
 // Checkbox → label gap (Figma 6808:13370); not on the spacing scale.
@@ -162,7 +157,8 @@ export function CatalogSearchFilterSheet({
     });
   const allConditionsChecked = draft.conditions.length === RAW_CONDITIONS.length;
 
-  const labelStyle = [theme.typography.label, { color: theme.colors.gray900 }];
+  // Figma "Caption-medium" section titles.
+  const labelStyle = [theme.typography.captionMedium, { color: theme.colors.gray900 }];
 
   const renderCheckRow = (key: string, label: string, checked: boolean, onPress: () => void) => (
     <Pressable
@@ -175,19 +171,20 @@ export function CatalogSearchFilterSheet({
       testID={`${testID}-${key}`}
     >
       <Checkbox checked={checked} size={CHECKBOX_SIZE} variant="dark" />
-      <Text style={[theme.typography.chatBody, { color: theme.colors.gray700 }]}>{label}</Text>
+      <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]}>{label}</Text>
     </Pressable>
   );
 
+  // Option chips: Regular 12 on a ~29pt chip; the grade chips keep Caption 13 (Figma 6808:13377).
   const chip = (key: string, label: string, selected: boolean, onPress: () => void, minWidth?: number) => (
     <PillButton
       key={key}
       label={label}
-      labelRole="caption"
+      labelRole={minWidth ? 'caption' : 'overline'}
       minWidth={minWidth}
       onPress={onPress}
       selected={selected}
-      size="sm"
+      size={minWidth ? 'sm' : 'xs'}
       testID={`${testID}-${key}`}
       tone="secondary"
       uppercase
@@ -271,14 +268,13 @@ export function CatalogSearchFilterSheet({
         )}
         {group(
           'LANGUAGE',
-          <SegmentedControl
-            items={LANGUAGE_MODES}
-            onChange={(mode) => update({ language: mode === 'all' ? null : mode })}
-            size="sm"
-            testID={`${testID}-language`}
-            tone="muted"
-            value={draft.language ?? 'all'}
-          />,
+          <View style={styles.chips} testID={`${testID}-language`}>
+            {LANGUAGES.map((language) =>
+              chip(`language-${language}`, LANGUAGE_LABELS[language], draft.language === language, () =>
+                update({ language: draft.language === language ? null : language }),
+              ),
+            )}
+          </View>,
         )}
         {group(
           'CONDITION',

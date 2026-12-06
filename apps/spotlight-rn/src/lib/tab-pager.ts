@@ -1,38 +1,59 @@
+import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
+
 /**
  * The pure half of the bottom-tab pager (`@/components/tab-pager`): page order,
  * the route <-> page mapping, the inner -> outer hand-off rule, and the settle
  * maths. Everything a gesture worklet calls is marked `'worklet'` so the same
  * function runs on the UI thread in the app and in plain JS under jest.
  *
- *   Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, …, Events]
+ * Two orders, picked once at module load by the `new_tab_layout` switch:
  *
- * Order per Figma "Tab Bar - iPhone" (6775:16938). Settings is not a page: it is
- * Home's gear bubble, pushing the `/settings` stack route. The Watchlist page's
- * route keeps its internal name, `wishlist`. Events is a page of Social;
- * `/events` survives as a redirect route, not a page.
+ *   today: Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, …, Events]
+ *   new:   Home [Overview, Social, Events] | Scan | Chat | Profile [Collection, …]
+ *
+ * Today's order per Figma "Tab Bar - iPhone" (6775:16938), the new one per
+ * 6977:15963. Settings is not a page. Routes that are not pages in the active
+ * order (`/events`, `/wishlist`, … ) are redirect routes.
  */
 
-/** Bottom-tab route names in strip order, left -> right. The one place it is defined. */
-export const TAB_PAGER_ORDER = ['index', 'search', 'scan', 'wishlist', 'social'] as const;
+export const LEGACY_TAB_PAGER_ORDER = ['index', 'search', 'scan', 'wishlist', 'social'] as const;
+export const NEW_TAB_PAGER_ORDER = ['index', 'scan', 'chat', 'profile'] as const;
 
-export type PagerTab = (typeof TAB_PAGER_ORDER)[number];
+export type PagerTab = (typeof LEGACY_TAB_PAGER_ORDER)[number] | (typeof NEW_TAB_PAGER_ORDER)[number];
+
+/** The switch, read once: the strip's length and order can't change under a running pager. */
+export const NEW_TAB_LAYOUT = isNewTabLayoutEnabled();
+
+/** Bottom-tab route names in strip order, left -> right. The one place it is chosen. */
+export const TAB_PAGER_ORDER: readonly PagerTab[] = NEW_TAB_LAYOUT ? NEW_TAB_PAGER_ORDER : LEGACY_TAB_PAGER_ORDER;
 
 export const TAB_PAGE_COUNT = TAB_PAGER_ORDER.length;
 
 export const SCAN_PAGE_INDEX = TAB_PAGER_ORDER.indexOf('scan');
 
 /**
- * The tabs a GUEST can open: Scan and Social (it shows a guest its Events
- * page). Home, Search and Watchlist need an account (Search: owner, 2026-12-02)
- * — tapping one opens sign-in and stays put.
- * Guests can't swipe the strip at all; they tap. The Settings button beside the
- * bar is open to guests too (its gated rows open sign-in).
+ * The tabs a GUEST can open. Today: Scan and Social (it shows a guest its
+ * Events page); Home, Search and Watchlist need an account (Search: owner,
+ * 2026-12-02). New layout: Scan and Home (which shows a guest only its Events
+ * tab); Chat and Profile need an account. Tapping a gated tab opens sign-in and
+ * stays put. Guests can't swipe the strip at all; they tap.
  */
-export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(['scan', 'social']);
+export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(
+  NEW_TAB_LAYOUT ? ['scan', 'index'] : ['scan', 'social'],
+);
 
 /** Per page, whether a guest is kept off it. Plain array so a worklet can read it. */
 export function guestBlockedPages(isGuest: boolean): boolean[] {
   return TAB_PAGER_ORDER.map((tab) => isGuest && !GUEST_OPEN_TABS.has(tab));
+}
+
+/**
+ * Per page, whether a guest who LAUNCHES onto it is moved to Scan. Guests land
+ * on the Scanner: in the new layout Home is open to them but is still not
+ * where the app starts them.
+ */
+export function guestLaunchBlockedPages(isGuest: boolean): boolean[] {
+  return TAB_PAGER_ORDER.map((tab) => isGuest && (!GUEST_OPEN_TABS.has(tab) || (NEW_TAB_LAYOUT && tab === 'index')));
 }
 
 /** `next` = the page to the RIGHT, reached by a right-to-left finger drag. */
@@ -41,7 +62,7 @@ export type SwipeDirection = 'next' | 'previous';
 /** Where a page's own inner pager is. `null` for pages without one. */
 export type InnerPagePosition = { count: number; index: number };
 
-/** Strip index of a route, or -1 for routes that are not pages (`/you`, `/portfolio`, `/events` redirects). */
+/** Strip index of a route, or -1 for routes that are not pages in the active order (redirect routes). */
 export function pageIndexForRoute(routeName: string | undefined): number {
   return TAB_PAGER_ORDER.indexOf(routeName as PagerTab);
 }

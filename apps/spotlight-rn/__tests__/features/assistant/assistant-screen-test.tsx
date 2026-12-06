@@ -476,7 +476,7 @@ describe('AssistantScreen', () => {
     expect(await screen.findByTestId('assistant-threads-empty')).toBeTruthy();
   });
 
-  it.each(['home', 'scanner'] as const)('a %s chat without cards offers exactly the 3 market prompts, full width, one per row', async (source) => {
+  it.each(['home', 'scanner'] as const)('a %s chat without cards offers exactly the 4 market prompts, full width, one per row', async (source) => {
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(null));
     renderScreen({ sendAssistantMessage }, { source });
     const chips = await screen.findByTestId('assistant-suggestions');
@@ -484,14 +484,15 @@ describe('AssistantScreen', () => {
     expect(StyleSheet.flatten(chips.props.style).flexDirection).not.toBe('row');
     expect(ASSISTANT_MARKET_PROMPTS).toEqual([
       "What's my collection worth?",
+      'Is my collection worth grading?',
       'Which of my cards went up this week?',
       "What's trending in the market right now?",
     ]);
     ASSISTANT_MARKET_PROMPTS.forEach((prompt, index) => {
       expect(screen.getByTestId(`assistant-suggestion-${index}`)).toHaveTextContent(prompt);
     });
-    expect(screen.queryByTestId('assistant-suggestion-3')).not.toBeOnTheScreen();
-    fireEvent.press(screen.getByTestId('assistant-suggestion-1'));
+    expect(screen.queryByTestId('assistant-suggestion-4')).not.toBeOnTheScreen();
+    fireEvent.press(screen.getByTestId('assistant-suggestion-2'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
     expect(sendAssistantMessage.mock.calls[0][0].text).toBe('Which of my cards went up this week?');
   });

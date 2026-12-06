@@ -199,7 +199,7 @@ MOVER_SCOPE_KEYS = ("set", "rarity_bucket", "text", "artist")
 MAX_TREND_CARDS = 5
 MAX_TREND_SETS = 3
 # CardFilter keys that scope a query but are not art_search filter keys.
-ART_SCOPE_KEYS = frozenset({"game", "product"})
+ART_SCOPE_KEYS = frozenset({"product"})
 # Tool condition code -> card_price_history_cell condition code.
 HISTORY_CONDITIONS = {"NM": "NM", "LP": "LP", "MP": "MP", "HP": "HP", "DMG": "DM"}
 DECK_CONDITION_CODES = {
@@ -495,8 +495,8 @@ class CollectionTools:
     # ------------------------------------------------------------------
 
     def _art_call(self, fn_name: str, *args: Any, **kwargs: Any) -> Any:
-        # game/product are scope checks done by the callers (art tags are Pokémon
-        # singles only); art_search rejects them as unknown filter keys.
+        # product is a scope check done by the callers (art tags cover singles
+        # only); game passes through as art_search's game scope.
         args = tuple(
             {key: value for key, value in arg.items() if key not in ART_SCOPE_KEYS} if isinstance(arg, dict) else arg
             for arg in args
@@ -505,6 +505,11 @@ class CollectionTools:
             return getattr(art_search, fn_name)(*args, **kwargs)
         except art_search.ArtFilterError as error:
             raise ToolInputError(str(error)) from None
+        except sqlite3.OperationalError as error:
+            # A DB the art tagger never ran on: callers fall back as for a bad filter.
+            if "no such table" not in str(error):
+                raise
+            raise ToolInputError("Art search is not available on this server yet.") from None
 
     def app_url(self, card_id: str) -> str:
         # RN route: app/(stack)/cards/[cardId].tsx — groups are not in the URL.
@@ -1162,7 +1167,9 @@ class CollectionTools:
         sort: str,
         max_ids: int,
     ) -> tuple[list[str], int, bool]:
-        """Page art_search up to `max_ids`. Returns (ids, total_estimate, capped)."""
+        """Page art_search up to `max_ids`. Returns (ids, total_estimate, capped).
+        Every matching printing (no artwork dedupe): callers use it as a
+        membership pool (rankings, holdings, set completion)."""
         ids: list[str] = []
         cursor: str | None = None
         total = 0
@@ -1176,6 +1183,7 @@ class CollectionTools:
                 sort=sort,
                 limit=min(ART_PAGE_SIZE, max_ids - len(ids)),
                 cursor=cursor,
+                dedupe_art=False,
             )
             ids.extend(str(card_id) for card_id in result.get("card_ids") or [])
             total = int(result.get("total_estimate") or len(ids))
@@ -1195,11 +1203,23 @@ class CollectionTools:
     # Tools
     # ------------------------------------------------------------------
 
-    def _art_coverage(self) -> dict[str, Any]:
-        tagged = self.conn.execute("SELECT COUNT(*) FROM card_art_group_members").fetchone()[0] if self._has_table(
-            "card_art_group_members"
-        ) else 0
-        total = self.conn.execute("SELECT COUNT(*) FROM cards WHERE game = ?", (GAME,)).fetchone()[0]
+    @staticmethod
+    def _art_game(card_filter: dict[str, Any]) -> str:
+        try:
+            return art_search.scope_game(card_filter)
+        except art_search.ArtFilterError:
+            return GAME
+
+    def _art_coverage(self, game: str = GAME) -> dict[str, Any]:
+        scoped = game != art_search.GAME_ALL
+        tagged = self.conn.execute(
+            "SELECT COUNT(*) FROM card_art_group_members m JOIN cards c ON c.id = m.card_id"
+            + (" WHERE c.game = ?" if scoped else ""),
+            (game,) if scoped else (),
+        ).fetchone()[0] if self._has_table("card_art_group_members") else 0
+        total = self.conn.execute(
+            "SELECT COUNT(*) FROM cards" + (" WHERE game = ?" if scoped else ""), (game,) if scoped else ()
+        ).fetchone()[0]
         return {
             "tagged_cards": int(tagged),
             "catalog_cards": int(total),
@@ -1225,14 +1245,15 @@ class CollectionTools:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
         ).fetchone() is not None
 
-    def list_facets(self, owner_user_id: str) -> dict[str, Any]:
+    def list_facets(self, owner_user_id: str, *, game: str = GAME) -> dict[str, Any]:
         del owner_user_id  # catalog-wide; no account data
-        result = self._art_call("list_facets", self.conn, game=GAME)
+        result = self._art_call("list_facets", self.conn, game=game)
         facets = result.get("facets") or {}
         return {
             "facets": {facet: facets.get(facet) or [] for facet in FILTERABLE_FACETS},
             "themes": result.get("themes") or [],
-            "art_coverage": self._art_coverage(),
+            **({"characters": result["characters"]} if "characters" in result else {}),
+            "art_coverage": self._art_coverage(game),
         }
 
     def search_cards(
@@ -1278,8 +1299,8 @@ class CollectionTools:
             return japanese_ok or not is_japanese_card(item["card_id"], item.get("language"))
 
         if uses_art_filters(card_filter):
-            if card_filter.get("game", GAME) != GAME or card_filter.get("product") == "sealed":
-                raise ToolInputError("Art filters cover Pokémon single cards only.")
+            if card_filter.get("product") == "sealed":
+                raise ToolInputError("Art filters cover single cards only.")
             payload = decode_cursor(cursor, kind="search_art")
             if payload is not None and payload.get("q") != query_hash:
                 raise ToolInputError("cursor belongs to a different query; start again without cursor.")
@@ -1305,7 +1326,7 @@ class CollectionTools:
                 if next_art
                 else None,
                 "total_estimate": int(result.get("total_estimate") or len(ids)),
-                "art_coverage": self._art_coverage(),
+                "art_coverage": self._art_coverage(self._art_game(card_filter)),
                 **({"set_resolved": set_resolved} if set_resolved else {}),
             }
 
@@ -1894,8 +1915,8 @@ class CollectionTools:
         games: dict[str, str] = {}
 
         if uses_art_filters(card_filter):
-            if card_filter.get("game", GAME) != GAME or card_filter.get("product") == "sealed":
-                raise ToolInputError("Art filters cover Pokémon single cards only.")
+            if card_filter.get("product") == "sealed":
+                raise ToolInputError("Art filters cover single cards only.")
             # Ask art_search for the not-owned side directly so the pool cap only
             # bounds what we return, and count the owned side exactly.
             pool_ids, missing_total, capped = self._art_ids(
@@ -1913,6 +1934,7 @@ class CollectionTools:
                 owned_mode="owned",
                 sort="relevance",
                 limit=1,
+                dedupe_art=False,
             )
             summaries = self._summaries(pool_ids)
             matching = [distrust_japanese_anchor(summaries[card_id]) for card_id in pool_ids if card_id in summaries]
@@ -2009,7 +2031,7 @@ class CollectionTools:
                 else {}
             ),
             **({"set_resolved": set_resolved} if set_resolved else {}),
-            **({"art_coverage": self._art_coverage()} if uses_art_filters(card_filter) else {}),
+            **({"art_coverage": self._art_coverage(self._art_game(card_filter))} if uses_art_filters(card_filter) else {}),
         }
 
     def _fill_last_recorded_prices(self, items: list[dict[str, Any]]) -> None:

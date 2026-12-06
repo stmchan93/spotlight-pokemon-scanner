@@ -183,6 +183,7 @@ from market_movers import (
     compute_top_movers,
     market_movers_version_token,
 )
+import market_trending
 import price_lows
 from price_insight import compute_price_insight
 import market_analytics
@@ -200,8 +201,9 @@ import ebay_listings
 from sealed_products import (
     is_sealed_card,
     sealed_set_index,
+    count_sealed_products,
     search_sealed_products,
-    search_sealed_products_filtered,
+    search_sealed_products_filtered_with_total,
 )
 import search_price_index
 from expansion_eras import classify_expansions, parse_payload as parse_expansion_payload
@@ -2242,11 +2244,13 @@ _ART_SCALAR_PARAMS = {
     "text": "text", "q": "text", "pokemonRole": "pokemon_role", "artist": "artist",
     "theme": "theme", "set": "set", "language": "language",
     "priceMinUsd": "price_min_usd", "priceMaxUsd": "price_max_usd",
+    "game": "game", "characterRole": "character_role", "artText": "art_text",
 }
 _ART_LIST_PARAMS = {
     "pokemon": "pokemon", "scene": "scene", "weatherTime": "weather_time",
     "activity": "activity", "mood": "mood", "artStyle": "art_style",
-    "palette": "palette", "rarityBucket": "rarity_bucket",
+    "palette": "palette", "rarityBucket": "rarity_bucket", "pose": "pose",
+    "character": "character", "objects": "objects",
 }
 
 
@@ -2641,6 +2645,38 @@ def _deal_alert_price_split(item: dict[str, Any]) -> tuple[int, int] | None:
     return int(round(float(price) * 100)), max(0, int(round(float(shipping) * 100)))
 
 
+def _collection_cover_image_url(entries: list[dict[str, Any]]) -> str | None:
+    """A collection's cover: the small image of its most valuable holding (by
+    unit price), falling back to the first holding with any image."""
+    best_url: str | None = None
+    best_price = -1.0
+    for entry in entries:
+        card = entry.get("card") if isinstance(entry, dict) else None
+        if not isinstance(card, dict):
+            continue
+        url = str(
+            entry.get("printingImageSmallUrl")
+            or card.get("imageSmallURL")
+            or card.get("imageLargeURL")
+            or card.get("imageURL")
+            or ""
+        ).strip()
+        if not url:
+            continue
+        pricing = card.get("pricing") if isinstance(card.get("pricing"), dict) else {}
+        price = next(
+            (
+                float(pricing[key])
+                for key in ("market", "mid", "low", "trend")
+                if isinstance(pricing.get(key), (int, float))
+            ),
+            0.0,
+        )
+        if best_url is None or price > best_price:
+            best_url, best_price = url, price
+    return best_url
+
+
 class SpotlightScanService:
     def __init__(self, database_path: Path, repo_root: Path) -> None:
         self.database_path = database_path
@@ -2777,6 +2813,11 @@ class SpotlightScanService:
         # there is exactly one payload to compute.
         self._market_movers_cache: dict[int, tuple[str, dict[str, Any]]] = {}
         self._market_movers_lock = threading.Lock()
+        # Trending cards: history pool per window + payload per
+        # (window, direction, game), both keyed on the movers version token.
+        self._trending_pool_cache: dict[int, tuple[str, Any]] = {}
+        self._trending_payload_cache: dict[tuple[str, str, str], tuple[str, dict[str, Any]]] = {}
+        self._trending_lock = threading.Lock()
         # Daily price-lows job (price_lows.py) runs on the ops prewarm hook only.
         self._price_lows_lock = threading.Lock()
         # Watchlist market-price target alerts (watch_targets.py), same hook.
@@ -2805,6 +2846,8 @@ class SpotlightScanService:
         self._meta_group_cache: dict[tuple[str, int, str], tuple[str, dict[str, Any] | None]] = {}
         self._meta_exposure_cache: dict[tuple[str, str, int], tuple[str, float, dict[str, Any]]] = {}
         self._hot_cards_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+        # Sealed search totals for a browse (empty query): (games) -> (stored_at, total).
+        self._sealed_total_cache: dict[tuple[str, ...] | None, tuple[float, int]] = {}
         self._set_spotlight_cache: dict[str, tuple[str, float, dict[str, Any]]] = {}
         self._set_catalog_cache: tuple[float, list[dict[str, Any]]] | None = None
         # Set performance: (set_id, window) -> (price version|day, payload or None).
@@ -8887,7 +8930,8 @@ class SpotlightScanService:
     ) -> dict[str, Any]:
         """The one AI call (top rows' one-liners), then the payload goes into the day cache."""
         payload, ai_rows = grading_plan.build_collection_plan(
-            entries, context["fees"], as_of=context["today"], prefer=context["prefer"]
+            entries, context["fees"], as_of=context["today"], prefer=context["prefer"],
+            no_data_count=len(context["singles"]) - len(entries),
         )
         lines = grading_plan.ai_collection_lines(ai_rows)
         for index, row in enumerate(ai_rows):
@@ -8942,12 +8986,12 @@ class SpotlightScanService:
             if not with_ai:
                 # The chat reads numbers only: rules lines, no AI call, not cached, and
                 # only the most valuable cards so a tool call stays quick.
-                entries = self.collection_grading_entries(
-                    context["singles"][: grading_plan.CHAT_MAX_COLLECTION_CARDS], context["fees"], prefer
-                )
+                chat_singles = context["singles"][: grading_plan.CHAT_MAX_COLLECTION_CARDS]
+                entries = self.collection_grading_entries(chat_singles, context["fees"], prefer)
                 checked = len(entries)
                 payload, _ = grading_plan.build_collection_plan(
-                    entries, context["fees"], as_of=context["today"], prefer=prefer
+                    entries, context["fees"], as_of=context["today"], prefer=prefer,
+                    no_data_count=len(chat_singles) - len(entries),
                 )
                 source = payload["reasonSource"]
                 return payload
@@ -15596,6 +15640,7 @@ class SpotlightScanService:
                 kind=kind,
                 filters=filters,
             )
+        sealed_total: int | None = None
         if kind == "sealed":
             # Sealed product: its own small name/set search (sealed_products.py).
             raw = search_sealed_products(
@@ -15603,6 +15648,7 @@ class SpotlightScanService:
             )
             has_more = len(raw) > limit
             results = raw[:limit]
+            sealed_total = self._sealed_total(query, games=None if game is None else (normalize_game(game),))
         elif game is None:
             results, has_more = self._search_every_game(
                 query,
@@ -15634,12 +15680,30 @@ class SpotlightScanService:
             if isinstance(card, dict):
                 card["displayPrice"] = self._search_display_from_pricing(card, kind=kind)
         payload: dict[str, Any] = {"results": results, "hasMore": has_more}
+        if sealed_total is not None:
+            # Additive: every match across pages (the SEALED count).
+            payload["total"] = sealed_total
         # Typo-corrected retry fired: surface what was actually searched.
         # Additive field — clients ignore unknown keys.
         corrected_query = getattr(raw, "corrected_query", None)
         if corrected_query:
             payload["correctedQuery"] = corrected_query
         return payload
+
+    _SEALED_TOTAL_TTL_S = 3600.0
+
+    def _sealed_total(self, query: str, *, games: tuple[str, ...] | None) -> int:
+        """Sealed match count; a browse (no text) is cached for an hour, typed queries count live."""
+        if str(query or "").strip():
+            return count_sealed_products(self.connection, query, games=games)
+        now = monotonic()
+        cached = self._sealed_total_cache.get(games)
+        if cached is not None and now - cached[0] < self._SEALED_TOTAL_TTL_S:
+            return cached[1]
+        total = count_sealed_products(self.connection, "", games=games)
+        with self._feed_cache_lock:
+            self._sealed_total_cache[games] = (now, total)
+        return total
 
     # ------------------------------------------------------------------
     # Filtered catalog search (games / sort / price range / condition).
@@ -15746,7 +15810,7 @@ class SpotlightScanService:
         games = filters.games or ((game,) if game is not None else tuple(SUPPORTED_GAMES))
         if kind == "sealed":
             sealed_games = filters.games or ((game,) if game is not None else None)
-            cards, prices = search_sealed_products_filtered(
+            cards, prices, total = search_sealed_products_filtered_with_total(
                 self.connection, query, games=sealed_games, price_min=filters.price_min,
                 price_max=filters.price_max, sort=filters.sort, limit=limit + 1, offset=offset,
             )
@@ -15754,7 +15818,7 @@ class SpotlightScanService:
             self.hydrate_search_results(results, game=game, kind=kind)
             for card in results:
                 card["displayPrice"] = self._sealed_display_price(prices.get(str(card.get("id") or "")))
-            return {"results": results, "hasMore": len(cards) > limit}
+            return {"results": results, "hasMore": len(cards) > limit, "total": total}
 
         structured_filters, search_text = _manual_search_parse_query(query)
         if not _normalized_alias_text(search_text):
@@ -24713,7 +24777,7 @@ class SpotlightScanService:
         collections: list[dict[str, Any]] = []
         for row in rows:
             collection_id = str(row["id"] or "").strip()
-            summary = self.deck_entries_for_owner(
+            scoped = self.deck_entries_for_owner(
                 owner_user_id,
                 limit=1000,
                 offset=0,
@@ -24721,7 +24785,8 @@ class SpotlightScanService:
                 compute_day_change=False,
                 collection_id=collection_id,
                 include_series=False,
-            )["summary"]
+            )
+            summary = scoped["summary"]
             collections.append(
                 {
                     "id": collection_id,
@@ -24732,6 +24797,8 @@ class SpotlightScanService:
                     "totalValue": round(float(summary.get("totalValue") or 0.0), 2),
                     "isDefault": collection_id == default_collection_id,
                     "hidden": bool(row["hidden"]),
+                    # Derived from the rows already read for the summary: no extra query.
+                    "coverImageUrl": _collection_cover_image_url(scoped.get("entries") or []),
                 }
             )
 
@@ -24794,6 +24861,8 @@ class SpotlightScanService:
                 "cardCount": 0,
                 "totalValue": 0.0,
                 "isDefault": False,
+                "hidden": False,
+                "coverImageUrl": None,
             }
         }
 
@@ -25903,6 +25972,62 @@ class SpotlightScanService:
             self._log_market_movers_timing(started_at, outcome="miss")
             return payload
 
+    def market_trending_cards(
+        self, *, direction: str, window: str, game: str, limit: int = market_trending.MAX_LIMIT
+    ) -> dict[str, Any]:
+        """Trending risers/fallers (market_trending.py). Params must already be
+        validated. Cached at the max limit and sliced per request."""
+        started_at = perf_counter()
+        try:
+            version = market_movers_version_token(self.connection, window_days=0)
+        except Exception:  # noqa: BLE001 - cache bookkeeping must never break the feed
+            traceback.print_exc()
+            version = None
+        key = (window, direction, game)
+        cached = self._trending_payload_cache.get(key)
+        if version is not None and cached is not None and cached[0] == version:
+            self._log_trending_timing(started_at, outcome="hit", key=key)
+            return market_trending.slice_payload(cached[1], limit)
+        with self._trending_lock:
+            cached = self._trending_payload_cache.get(key)
+            if version is not None and cached is not None and cached[0] == version:
+                self._log_trending_timing(started_at, outcome="hit_after_wait", key=key)
+                return market_trending.slice_payload(cached[1], limit)
+            window_days = market_trending.WINDOW_DAYS[window]
+            pool_entry = self._trending_pool_cache.get(window_days)
+            if version is not None and pool_entry is not None and pool_entry[0] == version:
+                pool = pool_entry[1]
+                outcome = "pool_hit"
+            else:
+                pool = market_trending.build_trending_pool(self.connection, window_days=window_days)
+                outcome = "miss"
+            payload = market_trending.select_trending(
+                self.connection, pool, direction=direction, game=game, window=window,
+                limit=market_trending.MAX_LIMIT,
+            )
+            if version is not None:
+                if pool_entry is None or pool_entry[0] != version:
+                    # New version: drop every stale payload at once.
+                    self._trending_payload_cache = {
+                        k: v for k, v in self._trending_payload_cache.items() if v[0] == version
+                    }
+                self._trending_pool_cache[window_days] = (version, pool)
+                self._trending_payload_cache[key] = (version, payload)
+            self._log_trending_timing(started_at, outcome=outcome, key=key)
+            return market_trending.slice_payload(payload, limit)
+
+    def _log_trending_timing(self, started_at: float, *, outcome: str, key: tuple[str, str, str]) -> None:
+        self._emit_structured_log(
+            {
+                "event": "market_trending_request",
+                "outcome": outcome,
+                "window": key[0],
+                "direction": key[1],
+                "game": key[2],
+                "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
+            }
+        )
+
     def _persist_market_movers(self, version: str, payload: dict[str, Any]) -> None:
         # The MCP process (assistant get_market_trends) reads this copy instead
         # of recomputing Top Trends itself.
@@ -26280,6 +26405,8 @@ class SpotlightScanService:
         warmed = False
         try:
             self.market_top_movers()
+            # Home → Overview's TRENDING THIS WEEK reads exactly this list.
+            self.market_trending_cards(direction="rising", window="7d", game="pokemon")
             warmed = True
         except Exception:  # noqa: BLE001 - prewarm is best-effort
             traceback.print_exc()
@@ -30087,6 +30214,36 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"error": f"Top movers failed: {error}"},
+                )
+                return
+            finally:
+                _release_heavy_read_slot()
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
+        if parsed.path == "/api/v1/market/trending":
+            query_params = parse_qs(parsed.query)
+            try:
+                direction, window, game, limit = market_trending.validate_params(
+                    direction=query_params.get("direction", [None])[0],
+                    window=query_params.get("window", [None])[0],
+                    game=query_params.get("game", [None])[0],
+                    limit=query_params.get("limit", [None])[0],
+                )
+            except ValueError as error:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                return
+            # Same slot as top-movers: only a cache miss scans history.
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_trending_cards(
+                    direction=direction, window=window, game=game, limit=limit
+                )
+            except Exception as error:  # noqa: BLE001 - surface as a 500, never a hang
+                traceback.print_exc()
+                self._write_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Trending cards failed: {error}"}
                 )
                 return
             finally:

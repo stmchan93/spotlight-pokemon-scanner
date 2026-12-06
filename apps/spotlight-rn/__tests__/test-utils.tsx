@@ -242,6 +242,10 @@ export function createTestSpotlightRepository(
       return overrides.getTopMovers?.(...args)
         ?? baseRepository.getTopMovers(...args);
     },
+    getTrendingCards: (...args) => {
+      return overrides.getTrendingCards?.(...args)
+        ?? baseRepository.getTrendingCards(...args);
+    },
     getMarketAnalytics: (...args) => {
       return overrides.getMarketAnalytics?.(...args)
         ?? baseRepository.getMarketAnalytics(...args);

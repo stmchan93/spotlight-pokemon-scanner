@@ -11,6 +11,7 @@ import {
   askWhyPrompt,
   businessDaysAsWeeks,
   planCounts,
+  planCheckedLine,
   planHeadline,
 } from '@/features/grading/grading-format';
 import { barOutcomes, bestGraderReason, gradingMath, mathGrades, mathTitle } from '@/features/grading/components/grading-plan-card-view';
@@ -31,8 +32,18 @@ describe('plan helpers', () => {
   it('uses the server headline, or says plainly when nothing is worth grading', () => {
     expect(planHeadline(mockCollectionGradingPlan)).toBe(mockCollectionGradingPlan.headline);
     const nothing = { ...mockCollectionGradingPlan, groups: { ...mockCollectionGradingPlan.groups, grade: [] } };
-    expect(planHeadline(nothing)).toBe('Nothing worth grading right now. We checked 87 cards.');
-    expect(planHeadline({ ...nothing, checkedCount: 0 })).toBe('No raw cards to check yet.');
+    expect(planHeadline(nothing)).toBe('Nothing worth grading right now');
+    expect(planHeadline({ ...nothing, checkedCount: 0 })).toBe('No raw cards to check yet');
+    expect(planHeadline({ ...nothing, checkedCount: 0, noGradingDataCount: 2 })).toBe('No graded prices for your cards yet');
+  });
+
+  it('counts every raw card, including ones with no graded prices', () => {
+    expect(planCheckedLine({ ...mockCollectionGradingPlan, checkedCount: 1, noGradingDataCount: 1 }))
+      .toBe('2 cards checked · 1 without graded prices yet');
+    expect(planCheckedLine({ ...mockCollectionGradingPlan, checkedCount: 1, noGradingDataCount: 0 })).toBe('1 card checked');
+    expect(planCheckedLine({ ...mockCollectionGradingPlan, checkedCount: 0, noGradingDataCount: 2 }))
+      .toBe('2 cards checked · none have graded prices yet');
+    expect(planCheckedLine({ ...mockCollectionGradingPlan, checkedCount: 0, noGradingDataCount: 0 })).toBeNull();
   });
 
   it('leads a GRADE row with the gain at the break-even grade', () => {

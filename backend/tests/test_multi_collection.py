@@ -13,7 +13,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from catalog_tools import apply_schema, connect, upsert_card  # noqa: E402
 from request_auth import RequestIdentity  # noqa: E402
-from server import SpotlightScanService  # noqa: E402
+from server import SpotlightScanService, _collection_cover_image_url  # noqa: E402
 
 
 class MultiCollectionTests(unittest.TestCase):
@@ -315,6 +315,53 @@ class MultiCollectionTests(unittest.TestCase):
             survivors = self.service.deck_entries(limit=10)
 
         self.assertEqual([e["card"]["id"] for e in survivors["entries"]], ["tst-1"])
+
+    def test_collections_carry_a_cover_image(self) -> None:
+        """ADD TO sheet thumbnails: each collection names a cover image, null when empty."""
+        upsert_card(
+            self.service.connection,
+            card_id="tst-1",
+            name="Pikachu",
+            set_name="Test Set",
+            number="1/1",
+            rarity="Rare",
+            variant="Raw",
+            language="English",
+            source_provider="scrydex",
+            source_record_id="tst-1",
+            set_id="tst",
+            image_url="https://img.example/tst-1/large.png",
+            image_small_url="https://img.example/tst-1/small.png",
+            source_payload={"id": "tst-1"},
+        )
+        self.service.connection.commit()
+        self._add_card(user_id="user-a", card_id="tst-1")
+
+        with self.service.request_identity_context(self._identity("user-a")):
+            self.service.create_collection({"name": "Empty"})
+            created_cover = self.service.create_collection({"name": "Other"})["collection"]["coverImageUrl"]
+            payload = self.service.list_collections()
+
+        covers = {c["name"]: c["coverImageUrl"] for c in payload["collections"]}
+        self.assertEqual(covers["Main Collection"], "https://img.example/tst-1/small.png")
+        self.assertIsNone(covers["Empty"])
+        self.assertIsNone(created_cover)
+
+    def test_cover_image_is_the_most_valuable_holding(self) -> None:
+        def entry(url: str | None, market: float | None, printing: str | None = None) -> dict:
+            return {
+                "printingImageSmallUrl": printing,
+                "card": {"imageSmallURL": url, "pricing": {"market": market} if market is not None else None},
+            }
+
+        self.assertIsNone(_collection_cover_image_url([]))
+        self.assertEqual(
+            _collection_cover_image_url([entry("a", 5.0), entry("b", 90.0), entry("c", 12.0)]),
+            "b",
+        )
+        # Unpriced rows still give a cover; a printing image beats the card image.
+        self.assertEqual(_collection_cover_image_url([entry("a", None), entry(None, 3.0)]), "a")
+        self.assertEqual(_collection_cover_image_url([entry("a", 1.0, printing="p")]), "p")
 
     def test_entries_carry_collection_id_and_name(self) -> None:
         """Every entry DTO names its collection — scoped and unscoped reads alike —

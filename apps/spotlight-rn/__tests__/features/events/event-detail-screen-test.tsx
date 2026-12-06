@@ -163,21 +163,21 @@ describe('EventDetailScreen', () => {
     expect(screen.queryByTestId('event-detail-categories')).toBeNull();
   });
 
-  it('toggles the saved heart', async () => {
+  it('toggles the save bookmark', async () => {
     renderDetail('hawaii-2026-10');
     await screen.findByTestId('event-detail-title');
     const save = () => screen.getByTestId('event-detail-save');
-    expect(save().props.accessibilityLabel).toBe('Save event');
+    expect(save().props.accessibilityLabel).toBe('Save show');
 
     fireEvent.press(save());
-    expect(save().props.accessibilityLabel).toBe('Remove from saved events');
+    expect(save().props.accessibilityLabel).toBe('Remove from saved shows');
     expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
       '@spotlight/events/saved/anonymous',
       JSON.stringify(['hawaii-2026-10']),
     );
 
     fireEvent.press(save());
-    expect(save().props.accessibilityLabel).toBe('Save event');
+    expect(save().props.accessibilityLabel).toBe('Save show');
   });
 
   it('shares just the link when the event has a share link', async () => {

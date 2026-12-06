@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 describe('Social route', () => {
-  it('guest: EVENTS only, upcoming list without saved/past/hearts, and no feed reads', async () => {
+  it('guest: EVENTS only, upcoming list without saved/past/bookmarks, and no feed reads', async () => {
     renderRoute();
     expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
     expect(screen.getByTestId('feed-tabs-tab-events')).toBeTruthy();

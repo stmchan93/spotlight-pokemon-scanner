@@ -99,6 +99,7 @@
         <div><label>Ticket link</label><input name="ticketUrl" type="url" placeholder="https://"></div>
         <div><label>Share link</label><input name="shareUrl" type="url" placeholder="https://spotlightcardshow.com/…"></div>
       </div>
+      <label>Tickets on sale (blank = no date)</label><input name="ticketsOnSaleAt" type="date">
       <div class="row">
         <div><label>Accent colour</label><input name="accentColor" type="color" value="#7c3aed"></div>
         <div><label>Use accent colour</label><select name="useAccent"><option value="true">Yes</option><option value="false">No</option></select></div>
@@ -199,7 +200,7 @@
   function fill(e) {
     current = e;
     const f = form.elements;
-    for (const k of ['id','title','shortTitle','venue','city','address','startDate','endDate','openTime','closeTime','timezone','about','ticketUrl','shareUrl']) f[k].value = e[k] ?? '';
+    for (const k of ['id','title','shortTitle','venue','city','address','startDate','endDate','openTime','closeTime','timezone','about','ticketUrl','shareUrl','ticketsOnSaleAt']) f[k].value = e[k] ?? '';
     f.latitude.value = e.latitude ?? ''; f.longitude.value = e.longitude ?? '';
     f.tableCount.value = e.tableCount ?? '';
     f.categories.value = (e.categories || []).join(', ');
@@ -296,6 +297,7 @@
       openTime: str(f.openTime.value), closeTime: str(f.closeTime.value), tableCount: num(f.tableCount.value),
       categories: f.categories.value.split(',').map((s) => s.trim()).filter(Boolean),
       about: str(f.about.value), ticketUrl: str(f.ticketUrl.value), shareUrl: str(f.shareUrl.value),
+      ticketsOnSaleAt: str(f.ticketsOnSaleAt.value),
       featured: f.featured.value === 'true',
       accentColor: f.useAccent.value === 'true' ? f.accentColor.value.toUpperCase() : null,
       pricing: general ? {

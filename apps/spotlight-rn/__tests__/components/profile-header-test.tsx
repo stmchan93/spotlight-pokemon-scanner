@@ -414,4 +414,29 @@ describe('ProfileHeader', () => {
       await flushMotionProbe();
     });
   });
+
+  it('draws the avatar edit badge only when asked', async () => {
+    const onAvatarPress = jest.fn();
+    const { rerender } = renderHeader(
+      <ProfileHeader displayName="Ash" initials="A" onAvatarPress={onAvatarPress} />,
+    );
+    expect(screen.queryByTestId('profile-header-avatar-edit-badge')).toBeNull();
+
+    rerender(
+      <SafeAreaProvider
+        initialMetrics={{
+          frame: { x: 0, y: 0, width: 393, height: 852 },
+          insets: { top: 59, left: 0, right: 0, bottom: 34 },
+        }}
+      >
+        <SpotlightThemeProvider>
+          <ProfileHeader displayName="Ash" initials="A" onAvatarPress={onAvatarPress} showAvatarEditBadge />
+        </SpotlightThemeProvider>
+      </SafeAreaProvider>,
+    );
+    expect(screen.getByTestId('profile-header-avatar-edit-badge')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('profile-header-avatar-button'));
+    expect(onAvatarPress).toHaveBeenCalledTimes(1);
+    await flushMotionProbe();
+  });
 });

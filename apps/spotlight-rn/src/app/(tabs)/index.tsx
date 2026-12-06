@@ -1,42 +1,59 @@
 import { useCallback, useEffect } from 'react';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 
+import { FocusedStatusBar } from '@/components/focused-status-bar';
 import { GuestScannerRedirect } from '@/features/auth/components/guest-scanner-redirect';
-import {
-  cardDetailPreviewFromInventoryEntry,
-  saveCardDetailPreviewFromInventoryEntry,
-} from '@/features/cards/card-detail-preview-session';
-import {
-  defaultLaneFromPreview,
-  prefetchCardDetail,
-} from '@/features/cards/card-detail-prefetch';
-import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
-import { useAppServices } from '@/providers/app-providers';
+import { HomeScreen } from '@/features/home/screens/home-screen';
+import { OwnProfileScreen } from '@/features/home/screens/own-profile-screen';
 import { useAuth } from '@/providers/auth-provider';
 import { HOME_PROFILE_TAB_PARAM, parseHomeProfileTabParam } from '@/lib/home-profile-tab';
+import { HOME_TAB_PARAM, profileHref, resolveHomeTabRequest } from '@/lib/home-tab';
+import { NEW_TAB_LAYOUT } from '@/lib/tab-pager';
 import { MARKET_ANALYTICS_HREF, WATCHLIST_HREF } from '@/lib/watchlist-tab';
 
 /**
- * Home — your own collection, and the landing surface after login.
+ * Home — the tabs root and the landing surface after login.
  *
- * This screen has been here twice. It was the tabs root originally, moved to
- * `(tabs)/you` when the feed was promoted to Home, and came back when the tabs
- * were reordered so the app opens on your cards again. The feed went the other
- * way and now lives at `(tabs)/social`, last in the bar. Only the routes moved
- * in either direction — `PortfolioScreen` and `FeedScreen` are untouched.
+ * Today (switch off): your own collection (`PortfolioScreen`). `(tabs)/you` and
+ * `(tabs)/portfolio` redirect here.
  *
- * `(tabs)/you` and `(tabs)/portfolio` are redirects here, so old links and the
- * "tapped my own name in the feed" navigation still land on the collection.
+ * New tab layout (switch on): the Home screen — search pill + bell, then
+ * OVERVIEW · SOCIAL · EVENTS. `/?tab=overview|social|events` picks the tab;
+ * the old `/?tab=collection|watchlist|…` profile links forward to PROFILE.
  *
- * NO `<StatusBar>` HERE. `PortfolioScreen` owns one, and it is scroll-aware:
- * white over the profile cover, dark once the white sheet is pinned under the
- * bar. A second, fixed `dark` at this level did not merely duplicate it — both
- * set the style process-wide, so the route's `dark` kept winning and the cover
- * never got its white time/battery at all.
+ * NO `<StatusBar>` on today's branch: `PortfolioScreen` owns a scroll-aware one,
+ * and a second fixed one here kept winning over it.
  */
 export default function HomeRoute() {
+  return NEW_TAB_LAYOUT ? <NewHomeRoute /> : <LegacyHomeRoute />;
+}
+
+function NewHomeRoute() {
   const router = useRouter();
-  const { spotlightRepository } = useAppServices();
+  const request = resolveHomeTabRequest(useLocalSearchParams()[HOME_TAB_PARAM]);
+  const clearRequest = useCallback(() => {
+    router.setParams({ [HOME_TAB_PARAM]: undefined } as never);
+  }, [router]);
+  const profileTab = request?.kind === 'profile' ? request.tab : null;
+  useEffect(() => {
+    if (profileTab) {
+      router.replace(profileHref(profileTab) as Href);
+    }
+  }, [profileTab, router]);
+
+  return (
+    <>
+      <FocusedStatusBar style="dark" />
+      <HomeScreen
+        onRequestedTabHandled={clearRequest}
+        requestedTab={request?.kind === 'home' ? request.tab : null}
+      />
+    </>
+  );
+}
+
+function LegacyHomeRoute() {
+  const router = useRouter();
   const { isGuest } = useAuth();
   // `/?tab=watchlist|masterset|market|collection` opens Home on that profile tab.
   const requestedProfileTab = parseHomeProfileTabParam(useLocalSearchParams()[HOME_PROFILE_TAB_PARAM]);
@@ -50,7 +67,6 @@ export default function HomeRoute() {
       router.replace(requestedProfileTab === 'market' ? MARKET_ANALYTICS_HREF : WATCHLIST_HREF);
     }
   }, [requestedProfileTab, router]);
-  // Signed in, the app opens on the Scanner; Home is only the route it starts on.
 
   // Collection is gated for guests, so there is nothing to show them here. Send
   // them a sign-in page in place (no redirect: it fought the swipe pager).
@@ -59,26 +75,9 @@ export default function HomeRoute() {
   }
 
   return (
-    <PortfolioScreen
+    <OwnProfileScreen
       onRequestedProfileTabHandled={clearRequestedProfileTab}
       requestedProfileTab={requestedProfileTab}
-      onOpenInventoryEntry={(entry) => {
-        const preview = cardDetailPreviewFromInventoryEntry(entry);
-        prefetchCardDetail(
-          spotlightRepository,
-          entry.cardId,
-          defaultLaneFromPreview(preview),
-          preview.largeImageUrl ?? preview.imageUrl,
-        );
-        router.push({
-          pathname: '/cards/[cardId]',
-          params: {
-            cardId: entry.cardId,
-            entryId: entry.id,
-            previewId: saveCardDetailPreviewFromInventoryEntry(entry),
-          },
-        });
-      }}
     />
   );
 }

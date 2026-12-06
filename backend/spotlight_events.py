@@ -172,6 +172,8 @@ def _validate_event(row: object) -> dict[str, Any]:
     accent = _optional_str(row, "accentColor")
     if accent is not None and not _COLOR_RE.match(accent):
         raise _Invalid("accentColor must be #RRGGBB or null")
+    # Ticket on-sale day, a calendar date in the event's timezone (like startDate).
+    on_sale = _date(row, "ticketsOnSaleAt").isoformat() if _optional_str(row, "ticketsOnSaleAt") else None
     return {
         "id": event_id,
         "title": title,
@@ -193,6 +195,7 @@ def _validate_event(row: object) -> dict[str, Any]:
         "flyer": flyer,
         "ticketUrl": _https_url(row, "ticketUrl"),
         "shareUrl": _https_url(row, "shareUrl"),
+        "ticketsOnSaleAt": on_sale,
         "featured": featured,
         "accentColor": accent.upper() if accent else None,
     }

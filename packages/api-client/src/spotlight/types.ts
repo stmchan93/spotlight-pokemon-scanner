@@ -771,6 +771,8 @@ export type Collection = {
    * so hiding is reversible; it means "don't count this", not "hide it away".
    */
   hidden: boolean;
+  /** Small image of the most valuable holding; null when empty or on older servers. */
+  coverImageUrl?: string | null;
 };
 
 export type CollectionsSnapshot = {
@@ -1803,6 +1805,44 @@ export type TopMovers = {
   games: TopMoversGame[];
 };
 
+// --- Trending cards (GET /api/v1/market/trending) ---
+export type TrendingDirection = 'rising' | 'falling';
+export type TrendingWindow = '1d' | '7d' | '30d';
+
+export type TrendingCard = {
+  cardId: string;
+  game: CardGame;
+  name: string;
+  number: string | null;
+  setName: string | null;
+  imageUrl: string | null;
+  /** Raw NM main price now, USD. */
+  priceNow: number;
+  /** Raw NM main price at the start of the window, USD. */
+  pricePrev: number;
+  /** Signed percent, e.g. 18.4 or -12.1. */
+  changePercent: number;
+  currencyCode: 'USD';
+  /** YYYY-MM-DD, or null when the set's release date is unknown. */
+  setReleaseDate: string | null;
+};
+
+export type TrendingCardsPayload = {
+  computedAt: string;
+  window: TrendingWindow;
+  direction: TrendingDirection;
+  /** A game id, or 'all'. */
+  game: string;
+  items: TrendingCard[];
+};
+
+export type TrendingCardsParams = {
+  direction?: TrendingDirection;
+  window?: TrendingWindow;
+  game?: string;
+  limit?: number;
+};
+
 // Meta feed blocks — contract in docs/meta-feed-api-contracts-2026-09-23.md.
 export type MetaLane = 'raw' | 'graded';
 export type MetaLaneFilter = 'all' | MetaLane;
@@ -1875,6 +1915,11 @@ export type HotCard = {
   priceNow: number | null;
   changePercent7d: number | null;
   currencyCode: string;
+  /** What `priceNow` prices: raw + condition ("NM"), or slab + grader/grade. Null on older backends. */
+  priceKind?: 'raw' | 'slab' | null;
+  condition?: string | null;
+  grader?: string | null;
+  grade?: string | null;
 };
 
 export type HotCards = {
@@ -4091,6 +4136,8 @@ export type CollectionGradingPlanSummary = {
 export type CollectionGradingPlan = {
   asOf: string | null;
   checkedCount: number;
+  /** Raw cards left out because no grader prices them yet (e.g. most Gundam cards). */
+  noGradingDataCount?: number;
   /** Describes the whole GRADE group (v1.1). */
   headline: string;
   groups: Record<GradingAction, CollectionGradingPlanRow[]>;

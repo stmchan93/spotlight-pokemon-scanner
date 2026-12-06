@@ -100,7 +100,7 @@ describe('saved-events-store', () => {
     expect(AsyncStorage.setItem).not.toHaveBeenCalled();
   });
 
-  it('keeps a heart tapped while the stored list is still loading', async () => {
+  it('keeps a bookmark tapped while the stored list is still loading', async () => {
     await AsyncStorage.setItem(KEY_A, JSON.stringify(['ontario']));
     jest.clearAllMocks();
 

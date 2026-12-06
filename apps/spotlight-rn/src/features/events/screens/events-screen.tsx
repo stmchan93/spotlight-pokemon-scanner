@@ -91,7 +91,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
     }
     if (rows.length === 0) {
       const empty = savedOnly
-        ? { id: 'saved-empty', title: 'No saved events', message: 'Open a show and tap its heart to keep it here.' }
+        ? { id: 'saved-empty', title: 'No saved events', message: 'Tap the bookmark on any show to keep it here.' }
         : pastOnly
           ? { id: 'past-empty', title: 'No past events', message: 'Shows that have wrapped will show up here.' }
           : { id: 'upcoming-empty', title: 'No upcoming events', message: 'New shows are announced here first.' };

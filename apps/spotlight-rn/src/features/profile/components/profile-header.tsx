@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { Link } from 'iconoir-react-native';
+import { EditPencil, Link } from 'iconoir-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
@@ -13,7 +13,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { Avatar, Text, useSpotlightTheme } from '@spotlight/design-system';
+import { Avatar, Text, borderWidths, radii, useSpotlightTheme } from '@spotlight/design-system';
 
 import { VerifiedSeal } from '@/features/profile/components/verified-seal';
 import { normalizeSocialLink } from '@/features/profile/social-link';
@@ -39,6 +39,8 @@ type ProfileHeaderProps = {
   onAddBioPress?: () => void;
   /** Own profile only: tapping your avatar opens Edit profile. Absent = not tappable. */
   onAvatarPress?: () => void;
+  /** Own profile, new tab layout: a small edit badge on the avatar (Facebook-style). */
+  showAvatarEditBadge?: boolean;
   socialLink?: string | null;
   avatarUrl?: string | null;
   coverUrl?: string | null;
@@ -79,6 +81,8 @@ type ProfileHeaderProps = {
 const MIN_CONTENT_HEIGHT = 258;
 const DEFAULT_AVATAR_TOP = 66;
 const AVATAR_SIZE = 80;
+const AVATAR_EDIT_BADGE_SIZE = 24;
+const AVATAR_EDIT_GLYPH_SIZE = 14;
 /**
  * The lip IS the 16pt gap Figma 4157:74399 draws between the sheet's top edge
  * and the tab labels — `PageTabs` adds no padding of its own on these screens.
@@ -130,6 +134,7 @@ export function ProfileHeader({
   bio,
   onAddBioPress,
   onAvatarPress,
+  showAvatarEditBadge = false,
   socialLink,
   avatarUrl,
   coverUrl,
@@ -246,6 +251,22 @@ export function ProfileHeader({
               testID={`${testID}-avatar`}
               uri={avatarUrl}
             />
+            {showAvatarEditBadge ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.avatarEditBadge,
+                  { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray200 },
+                ]}
+                testID={`${testID}-avatar-edit-badge`}
+              >
+                <EditPencil
+                  color={theme.colors.gray900}
+                  height={AVATAR_EDIT_GLYPH_SIZE}
+                  width={AVATAR_EDIT_GLYPH_SIZE}
+                />
+              </View>
+            ) : null}
           </Pressable>
           <View style={styles.identity}>
             <View style={styles.nameRow}>
@@ -435,6 +456,19 @@ const styles = StyleSheet.create({
   },
   avatarSlot: {
     padding: 1,
+  },
+  // Bottom-right of the 82pt slot, overlapping the avatar's edge.
+  avatarEditBadge: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    borderWidth: borderWidths.containerRule,
+    bottom: 0,
+    height: AVATAR_EDIT_BADGE_SIZE,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 0,
+    width: AVATAR_EDIT_BADGE_SIZE,
   },
   avatarPressed: {
     opacity: 0.7,

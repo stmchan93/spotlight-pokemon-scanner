@@ -187,6 +187,8 @@ export const colors = {
   // Chrome drawn over video thumbnails (VideoTile): the duration badge's
   // scrim and the round play button.
   mediaScrim: 'rgba(0, 0, 0, 0.75)',
+  // The dim behind a bottom sheet.
+  sheetScrim: 'rgba(0, 0, 0, 0.4)',
   mediaPlayButton: 'rgba(255, 255, 255, 0.9)',
   // Purple mid-stop of the Search sets-list banner wash (Figma 6552:1916).
   setsBannerWash: '#875FAD',
@@ -257,6 +259,23 @@ export const borderWidths = {
   // Left emphasis rule on a list row (`CardListRow` `accent`).
   accentRule: 3,
 } as const;
+
+/**
+ * Figma "Ekalight AI" gradient (6430:11314): yellow -> orange -> pink ->
+ * magenta -> purple. The Ask Ekalight glyphs and rings, and the AI search
+ * pill's border (`SearchEntryPill variant="ai"`, Figma 6977:9951).
+ */
+export const gradients = {
+  ekalightAi: [
+    { offset: 0, color: '#FEE333' },
+    { offset: 0.25, color: '#FFB547' },
+    { offset: 0.5, color: '#FF7A8A' },
+    { offset: 0.75, color: '#E35BD8' },
+    { offset: 1, color: EKALIGHT_PURPLE },
+  ],
+} as const;
+
+export type GradientStop = { readonly offset: number; readonly color: string };
 
 /**
  * CARD-VIEW GRID (Collection, Wishlist, public profile): white tiles on a
@@ -529,6 +548,15 @@ export const textStyles = {
     fontFamily: fontFamilies.bodyMedium,
     fontSize: 12,
     lineHeight: 16,
+    color: colors.gray600,
+  } satisfies TextStyle,
+  // Raw Medium 13 at +3% tracking: section eyebrows "UPCOMING" / "PAST SHOWS" (Figma 7073:24909).
+  sectionEyebrow: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyMedium,
+    fontSize: 13,
+    lineHeight: 17,
+    letterSpacing: 0.39,
     color: colors.gray600,
   } satisfies TextStyle,
   // Raw Medium 10 (set page tile stepper "QTY: 1", Figma 6425:3346).

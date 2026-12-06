@@ -335,6 +335,10 @@ class FilterBehaviorMixin:
             self.assertIsNone(asc["results"][2]["displayPrice"])
             ranged = self.search(kind="sealed", priceMin="100", condition="graded", grades="PSA:10")
             self.assertEqual([c["id"] for c in ranged["results"]], ["sealed-dragon-box"])
+            # The count is every match after the filters, not the page.
+            self.assertEqual(asc["total"], 3)
+            self.assertEqual(ranged["total"], 1)
+            self.assertEqual(self.search(kind="sealed", sort="price_asc", limit=1)["total"], 3)
             # Sealed never leaks into card results.
             self.assertNotIn("sealed-dragon-box", [c["id"] for c in self.search(sort="price_desc")["results"]])
 

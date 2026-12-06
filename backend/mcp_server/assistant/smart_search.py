@@ -17,7 +17,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from art_search import ART_FACETS, LIST_FILTER_FACETS, THEME_LABELS
+from art_search import ART_FACETS, ART_POSES, GENERATION_LABELS, LIST_FILTER_FACETS, THEME_LABELS, art_text_words
 from catalog_tools import SUPPORTED_GAMES, cards_by_ids, game_display_name
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
@@ -41,6 +41,7 @@ logger = logging.getLogger("ekalight.assistant")
 INTENTS = ("search", "question", "plain")
 MAX_QUERY_CHARS = 200
 MAX_LIMIT = 30
+ART_TEXT_MAX_CHARS = 60
 INTERPRET_MAX_TOKENS = 400
 CACHE_SIZE = 512
 TOOL_NAME = "interpret_search"
@@ -59,6 +60,9 @@ CHANGE_SORT_LABELS = {"change_desc": "Biggest gainers", "change_asc": "Biggest l
 WINDOW_LABELS = {"7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year"}
 OWNED_LABELS = {"owned": "Owned", "not_owned": "Not owned"}
 ROLE_LABELS = {"main": "Main subject", "background_or_cameo": "Cameo"}
+ROLE_FIELDS = ("pokemon_role", "character_role")
+FLAG_LABELS = {"shiny_in_art": "Shiny in art", "multiple_forms": "Multiple forms"}
+POSE_LABELS = {"hands_raised": "Hands raised"}
 
 
 def _filter_schema() -> dict[str, Any]:
@@ -67,8 +71,23 @@ def _filter_schema() -> dict[str, Any]:
     props = schema["properties"]
     for facet in LIST_FILTER_FACETS:
         props[facet] = {"type": "array", "items": {"type": "string", "enum": list(ART_FACETS[facet])},
-                        "description": "Art facet (Pokémon single cards only)."}
+                        "description": "Art facet (single cards, any game)."}
     props["theme"] = {"type": "string", "enum": sorted(THEME_LABELS), "description": "Curated art theme."}
+    props["generation"] = {
+        "type": "array", "items": {"type": "integer", "enum": sorted(GENERATION_LABELS)},
+        "description": "Generation of the card's main Pokémon: Kanto / Gen 1 / original 151 = 1, Johto = 2, "
+                       "Hoenn = 3, Sinnoh = 4, Unova = 5, Kalos = 6, Alola = 7, Galar = 8, Paldea = 9.",
+    }
+    props["art_text"] = {
+        "type": "string", "maxLength": ART_TEXT_MAX_CHARS,
+        "description": "1-3 plain words for a visual detail no art enum covers, matched against each artwork's "
+                       "description (every word must appear), e.g. \"leaf\", \"rainbow\", \"birthday cake\".",
+    }
+    props["pose"] = {
+        "type": "array", "items": {"type": "string", "enum": list(ART_POSES)},
+        "description": "Pose of a Pokémon (or other games' character) in the art: hands_raised = both hands / arms / claws raised or reaching "
+                       "toward the viewer (\"nu-metal hands\", \"claws up\"). Never for one raised hand or a wave.",
+    }
     props["rarity_bucket"]["description"] = (
         "alt art / alternate art = [sir, illustration]; special illustration rare = [sir]; illustration rare = "
         "[illustration]; full art = [ultra]; secret / hyper rare = [secret]; promo = [promo]; shiny = [shiny]."
@@ -124,9 +143,27 @@ With a change sort "top" means the ranking, not the price.
 - "my cards / I own / in my collection" = owned "owned"; "I don't own / I'm missing / I need" = owned "not_owned".
 - Japanese / English = language. Booster boxes, ETBs, tins = product sealed.
 - Artwork content ("Pikachu in the rain", "sleeping Snorlax", "cozy", "at the beach"): put the Pokémon in \
-pokemon (who is shown in the art) and use the scene, weather_time, activity, mood, art_style and palette enums. \
-Art fields cover Pokémon single cards only; with them, leave text empty.
-- game only when the user names a game (One Piece = onepiece, Disney Lorcana = lorcana).
+pokemon (who is shown in the art) and use the scene, weather_time, activity, objects, mood, art_style and palette \
+enums. With art fields, leave text empty. Art fields work for every game's single cards.
+- Other games (One Piece, Lorcana, Gundam, Riftbound): put who is shown in character (the name as typed, \
+"Luffy", "Mickey") and set game; a character names its game (Luffy / Zoro / Nami = onepiece, Mickey / Elsa / \
+Stitch = lorcana). pokemon, generation, shiny_in_art and multiple_forms are Pokémon only.
+- objects = things in the picture: "eating food / snacks" = activity eating + objects food; "with an umbrella" = \
+objects umbrella; "cake / candy" = objects sweets.
+- A region or generation ("Kanto", "Gen 1", "original 151", "Paldean Pokémon") = generation; it is an art \
+filter too, so leave text empty with it.
+- art_text = only the visual detail no enum captures, in 1-3 plain words that would appear in a one-sentence \
+description of the picture ("Eevee with a green leaf" -> pokemon Eevee, art_text "green leaf"; "rainbow in the \
+background" -> weather_time rainbow; "holding a microphone" -> art_text "microphone"). Never put a Pokémon name, \
+price, rarity or set in art_text, and leave it out when the enums already say it all.
+- shiny_in_art true = a shiny Pokémon somewhere in the art that is not the card's subject ("shiny hidden in the \
+background", "shiny cameo"); a shiny card itself is rarity_bucket shiny. multiple_forms true = one species shown in \
+different forms ("different forms of the same Pokémon", "Alolan and regular", "male and female", "shiny and \
+normal together"). Both are art filters: leave text empty, and leave them out unless asked.
+- pose [hands_raised] = a Pokémon with both hands / arms / claws raised or reaching toward the viewer ("nu-metal \
+hands", "both hands raised", "claws up", "hands up"); use it instead of art_text for those poses. One raised hand, a \
+wave or a salute is not a pose filter. It is an art filter: leave text empty.
+- game only when the user names a game (One Piece = onepiece, Disney Lorcana = lorcana) or a character from one.
 - Use only enum values; leave out anything the filter cannot express (a release year, a condition).
 
 Examples:
@@ -134,7 +171,18 @@ Examples:
 - "what's dropping in evolving skies this month" -> search, set Evolving Skies, sort change_asc, window 30d.
 - "biggest movers this week" -> search, sort change_desc, window 7d.
 - "zard losers last year" -> search, text Charizard, sort change_asc, window 1y.
-- "charizads going up" -> search, text Charizard, sort change_desc."""
+- "charizads going up" -> search, text Charizard, sort change_desc.
+- "pokemon eating food" -> search, activity [eating], objects [food].
+- "kanto illustration rares" -> search, generation [1], rarity_bucket [illustration].
+- "eevee with a green leaf under $20" -> search, pokemon [Eevee], art_text "green leaf", price_max_usd 20.
+- "cards with a shiny pokemon hidden in the background" -> search, shiny_in_art true.
+- "cards showing different forms of the same pokemon" -> search, multiple_forms true.
+- "pokemon doing the nu-metal hands" -> search, pose [hands_raised].
+- "gengar with both hands raised" -> search, pokemon [Gengar], pose [hands_raised].
+- "shiny charizard cards" -> search, text Charizard, rarity_bucket [shiny].
+- "luffy eating" -> search, game onepiece, character [Luffy], activity [eating].
+- "cute lorcana cards" -> search, game lorcana, mood [cute].
+- "mickey with a sword" -> search, game lorcana, character [Mickey], art_text "sword"."""
 
 
 def _num_label(amount: float) -> str:
@@ -158,8 +206,11 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
         add("text", str(card_filter["text"]))
     if card_filter.get("pokemon"):
         add("pokemon", _words(card_filter["pokemon"]))
-    if card_filter.get("pokemon_role") in ROLE_LABELS:
-        add("pokemon_role", ROLE_LABELS[card_filter["pokemon_role"]])
+    if card_filter.get("character"):
+        add("character", ", ".join(str(name).strip() for name in card_filter["character"]))
+    for role_field in ROLE_FIELDS:
+        if card_filter.get(role_field) in ROLE_LABELS:
+            add(role_field, ROLE_LABELS[card_filter[role_field]])
     buckets = card_filter.get("rarity_bucket") or []
     if buckets:
         alt = set(buckets) == ALT_ART_BUCKETS
@@ -167,6 +218,17 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
     for facet in LIST_FILTER_FACETS:
         if card_filter.get(facet):
             add(facet, _words(card_filter[facet]))
+    if card_filter.get("generation"):
+        add("generation", ", ".join(
+            GENERATION_LABELS.get(gen, f"Gen {gen}") for gen in card_filter["generation"]
+        ))
+    if card_filter.get("art_text"):
+        add("art_text", f"“{card_filter['art_text']}”")
+    for flag, label in FLAG_LABELS.items():
+        if card_filter.get(flag):
+            add(flag, label)
+    if card_filter.get("pose"):
+        add("pose", ", ".join(POSE_LABELS.get(p, _words([p])) for p in card_filter["pose"]))
     if card_filter.get("theme"):
         add("theme", THEME_LABELS.get(card_filter["theme"], _words([card_filter["theme"]])))
     if card_filter.get("set"):
@@ -216,9 +278,13 @@ def sanitize_filter(raw: Any) -> dict[str, Any]:
                 del clean[facet]
     if clean.get("theme") and clean["theme"] not in THEME_LABELS:
         del clean["theme"]
-    if any(field in clean for field in ART_FILTER_FIELDS) and (
-        clean.get("game", "pokemon") != "pokemon" or clean.get("product") == "sealed"
-    ):
+    if "art_text" in clean:
+        # Must leave at least one real word for the description match.
+        if len(clean["art_text"]) > ART_TEXT_MAX_CHARS or not art_text_words(clean["art_text"]):
+            del clean["art_text"]
+    # Art tags cover singles only; normalize_card_filter drops per-game fields
+    # (Pokémon-only ones outside Pokémon, character on Pokémon).
+    if clean.get("product") == "sealed":
         for field in ART_FILTER_FIELDS:
             clean.pop(field, None)
     try:

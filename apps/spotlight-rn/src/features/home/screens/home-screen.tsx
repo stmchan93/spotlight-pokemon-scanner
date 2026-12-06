@@ -1,0 +1,210 @@
+import { Bell } from 'iconoir-react-native';
+import { useRouter, type Href } from 'expo-router';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import {
+  PageTabs,
+  SearchEntryPill,
+  glassNavBubbleGlyphSize,
+  glassNavBubbleGlyphStrokeWidth,
+  radii,
+  spacing,
+  useSpotlightTheme,
+  type PageTab,
+} from '@spotlight/design-system';
+
+import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
+import { BadgedBubble } from '@/components/home-header';
+import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { HomeEventsPage } from '@/features/home/pages/events-page';
+import { OverviewPage } from '@/features/home/pages/overview-page';
+import { SocialPage } from '@/features/home/pages/social-page';
+import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
+import { GUEST_HOME_TAB, SEARCH_PUSH_HREF, profileHref, type HomeTab } from '@/lib/home-tab';
+
+const HOME_TABS: readonly PageTab<HomeTab>[] = [
+  { label: 'OVERVIEW', value: 'overview' },
+  { label: 'SOCIAL', value: 'social' },
+  // Figma 7073:24819 labels it SHOW; the value stays `events` for ?tab=events links.
+  { label: 'SHOW', value: 'events' },
+];
+
+// Figma 7118:45358: 20pt flare at the pill's trailing edge.
+const AI_FLARE_SIZE = 20;
+
+export const HOME_SEARCH_LABEL = 'SEARCH CARDS, COLLECTORS';
+
+type HomeScreenProps = {
+  /** `/?tab=overview|social|events`: selected when it changes, then handed back. */
+  requestedTab?: HomeTab | null;
+  onRequestedTabHandled?: () => void;
+};
+
+/**
+ * HOME in the new tab layout (Figma 7104:36581 / 6977:9085 / 7073:24819): the AI search
+ * pill + bell, then OVERVIEW · SOCIAL · SHOW. Guests get SHOW only; the
+ * other tabs, search and the bell ask them to sign in.
+ */
+export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeScreenProps) {
+  const theme = useSpotlightTheme();
+  const router = useRouter();
+  const { isGuest, openLogin } = useGuestGate();
+  const unreadCount = useUnreadNotificationCount();
+  const [tab, setTab] = useState<HomeTab>(isGuest ? GUEST_HOME_TAB : 'overview');
+  // Pages mount on first visit and stay mounted, so switching back keeps scroll and data.
+  const [visited, setVisited] = useState<ReadonlySet<HomeTab>>(() => new Set([tab]));
+
+  const selectTab = useCallback(
+    (next: HomeTab) => {
+      if (isGuest && next !== GUEST_HOME_TAB) {
+        openLogin();
+        return;
+      }
+      setTab(next);
+      setVisited((current) => (current.has(next) ? current : new Set(current).add(next)));
+    },
+    [isGuest, openLogin],
+  );
+
+  // A guest who signs out mid-session falls back to the tab they may see.
+  useEffect(() => {
+    if (isGuest && tab !== GUEST_HOME_TAB) {
+      selectTab(GUEST_HOME_TAB);
+    }
+  }, [isGuest, selectTab, tab]);
+
+  useEffect(() => {
+    if (!requestedTab) {
+      return;
+    }
+    selectTab(requestedTab);
+    onRequestedTabHandled?.();
+  }, [onRequestedTabHandled, requestedTab, selectTab]);
+
+  const openSearch = useCallback(() => {
+    if (isGuest) {
+      openLogin();
+      return;
+    }
+    router.push(SEARCH_PUSH_HREF as Href);
+  }, [isGuest, openLogin, router]);
+
+  const openNotifications = useCallback(() => {
+    if (isGuest) {
+      openLogin();
+      return;
+    }
+    router.push('/notifications' as Href);
+  }, [isGuest, openLogin, router]);
+
+  const openTrending = useCallback(() => {
+    router.push('/trending' as Href);
+  }, [router]);
+  const openCollection = useCallback(() => {
+    router.navigate(profileHref('collection') as Href);
+  }, [router]);
+  const openEvents = useCallback(() => selectTab('events'), [selectTab]);
+
+  const renderPage = (page: HomeTab): ReactNode => {
+    switch (page) {
+      case 'overview':
+        return (
+          <OverviewPage
+            onOpenCollection={openCollection}
+            onViewAllCards={openTrending}
+            onViewAllSealed={openSearch}
+            onViewAllShows={openEvents}
+            testID="home-overview"
+          />
+        );
+      case 'social':
+        return <SocialPage testID="home-social" />;
+      case 'events':
+        return <HomeEventsPage testID="home-events" />;
+    }
+  };
+
+  return (
+    <SafeAreaView edges={['top']} style={[styles.root, { backgroundColor: theme.colors.gray0 }]} testID="home-screen">
+      <View style={[styles.header, { paddingHorizontal: theme.layout.pageGutter }]} testID="home-header">
+        <SearchEntryPill
+          label={HOME_SEARCH_LABEL}
+          onPress={openSearch}
+          style={styles.search}
+          testID="home-search"
+          trailing={<EkalightAiFlare size={AI_FLARE_SIZE} />}
+          variant="ai"
+        />
+        <BadgedBubble
+          accessibilityLabel={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+          badgeColor={theme.colors.dangerStrong}
+          count={isGuest ? 0 : unreadCount}
+          onPress={openNotifications}
+          testID="home-notifications"
+        >
+          <Bell
+            color={theme.colors.gray900}
+            height={glassNavBubbleGlyphSize}
+            strokeWidth={glassNavBubbleGlyphStrokeWidth}
+            width={glassNavBubbleGlyphSize}
+          />
+        </BadgedBubble>
+      </View>
+      {/* Figma 6977:8160: white sheet, 20 top radius, 16 above the tabs; PageTabs draws the 0.5 gray-300 rail. */}
+      <View style={[styles.tabsSheet, { backgroundColor: theme.colors.gray0 }]} testID="home-tabs-sheet">
+        <PageTabs
+          align="gutter-flush"
+          onChange={selectTab}
+          tabs={HOME_TABS}
+          testID="home-tabs"
+          value={tab}
+          variant="underline"
+        />
+      </View>
+      <View style={styles.pages}>
+        {HOME_TABS.map(({ value }) =>
+          visited.has(value) ? (
+            <View
+              key={value}
+              style={[styles.page, value === tab ? null : styles.hidden]}
+              testID={`home-page-${value}`}
+            >
+              {renderPage(value)}
+            </View>
+          ) : null,
+        )}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  hidden: {
+    display: 'none',
+  },
+  page: {
+    flex: 1,
+  },
+  pages: {
+    flex: 1,
+  },
+  root: {
+    flex: 1,
+  },
+  search: {
+    flex: 1,
+  },
+  tabsSheet: {
+    borderCurve: 'continuous',
+    borderTopLeftRadius: radii.xl,
+    borderTopRightRadius: radii.xl,
+    paddingTop: spacing.sm,
+  },
+});

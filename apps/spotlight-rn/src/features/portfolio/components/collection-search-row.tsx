@@ -37,6 +37,8 @@ type CollectionSearchRowProps = {
   totalValueLabel?: string;
   /** Tap on the collection name + chevron. Inert (no picker) when omitted. */
   onPressCollection?: () => void;
+  /** False hides the name / TOTAL line (new layout: the picker sits above the balance, Figma 7104:36196). */
+  showSummary?: boolean;
   /**
    * Optional element rendered at the right edge of the search row, after the
    * icon buttons (e.g. the Select / Done edit-mode toggle).
@@ -56,6 +58,7 @@ export function CollectionSearchRow({
   collectionName = 'Main Collection',
   totalValueLabel,
   onPressCollection,
+  showSummary = true,
   trailingAction,
   testID = 'collection-search-row',
 }: CollectionSearchRowProps) {
@@ -68,27 +71,29 @@ export function CollectionSearchRow({
     <View style={styles.container} testID={testID}>
       {/* Collection summary line, Figma 2749:4749 — the collection picker on the
           left, the running total on the right. */}
-      <View style={styles.summaryRow}>
-        <Pressable
-          accessibilityLabel={`Collection: ${collectionName}`}
-          accessibilityRole="button"
-          disabled={!onPressCollection}
-          hitSlop={8}
-          onPress={onPressCollection}
-          style={styles.collectionPicker}
-          testID={`${testID}-collection`}
-        >
-          <Text numberOfLines={1} style={styles.summaryText}>
-            {collectionName.toUpperCase()}
-          </Text>
-          <NavArrowDown color={colors.gray900} height={24} width={24} />
-        </Pressable>
-        {totalValueLabel ? (
-          <Text style={styles.summaryText} testID={`${testID}-total-value`}>
-            {`Total: ${totalValueLabel}`.toUpperCase()}
-          </Text>
-        ) : null}
-      </View>
+      {showSummary ? (
+        <View style={styles.summaryRow}>
+          <Pressable
+            accessibilityLabel={`Collection: ${collectionName}`}
+            accessibilityRole="button"
+            disabled={!onPressCollection}
+            hitSlop={8}
+            onPress={onPressCollection}
+            style={styles.collectionPicker}
+            testID={`${testID}-collection`}
+          >
+            <Text numberOfLines={1} style={styles.summaryText}>
+              {collectionName.toUpperCase()}
+            </Text>
+            <NavArrowDown color={colors.gray900} height={24} width={24} />
+          </Pressable>
+          {totalValueLabel ? (
+            <Text style={styles.summaryText} testID={`${testID}-total-value`}>
+              {`Total: ${totalValueLabel}`.toUpperCase()}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.row}>
         <View style={styles.searchSlot}>
           <SearchField

@@ -1,0 +1,71 @@
+import { NavArrowRight } from 'iconoir-react-native';
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { Text } from './scaled-text';
+import { useSpotlightTheme } from '../theme';
+import { spacing } from '../tokens';
+
+const CHEVRON_SIZE = 20;
+const CHEVRON_STROKE = 1.5;
+
+type SearchSuggestionRowProps = {
+  /** 32pt wide: a `CardThumbnail size="xs"` or a 32pt `Avatar`. */
+  leading: ReactNode;
+  title: string;
+  /** One line under the title (price, @handle). */
+  subtitle?: string | null;
+  onPress: () => void;
+  accessibilityLabel?: string;
+  testID?: string;
+};
+
+/**
+ * A compact typing-suggestion row (Figma 6986:16991): 32pt leading art, a
+ * Label 14 title over a Regular 12 gray-500 subtitle, and a 20pt chevron.
+ * No fill or padding; the list owns the 20pt row gap.
+ */
+export function SearchSuggestionRow({
+  accessibilityLabel,
+  leading,
+  onPress,
+  subtitle,
+  testID,
+  title,
+}: SearchSuggestionRowProps) {
+  const theme = useSpotlightTheme();
+  return (
+    <Pressable
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
+      testID={testID}
+    >
+      {leading}
+      <View style={styles.text}>
+        <Text numberOfLines={1} style={[theme.typography.label, { color: theme.colors.gray900 }]}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text numberOfLines={1} style={[theme.typography.overline, { color: theme.colors.gray500 }]}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      <NavArrowRight color={theme.colors.gray900} height={CHEVRON_SIZE} strokeWidth={CHEVRON_STROKE} width={CHEVRON_SIZE} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  row: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxs,
+  },
+  text: {
+    flex: 1,
+    gap: spacing.xxxs,
+  },
+});

@@ -82,3 +82,31 @@ export function pickLiveShow(events: readonly SpotlightEvent[], now: Date): Spot
       .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.id.localeCompare(b.id))[0] ?? null
   );
 }
+
+const SALE_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/**
+ * The list row's ticket tag (Figma 6977:9566): `on-sale` (green TIX ON SALE)
+ * once tickets sell, `upcoming` (outlined ON SALE <MON D>) before the on-sale
+ * day, null with no ticket info or after the show. A ticket link alone still
+ * reads as on sale, as before the date existed.
+ */
+export type EventTicketTag = { kind: 'on-sale' } | { kind: 'upcoming'; label: string };
+
+export function eventTicketTag(
+  event: Pick<SpotlightEvent, 'status' | 'ticketUrl' | 'ticketsOnSaleAt' | 'timezone'>,
+  now: Date,
+): EventTicketTag | null {
+  if (event.status === 'past') {
+    return null;
+  }
+  const onSale = event.ticketsOnSaleAt;
+  if (onSale) {
+    if (eventLocalDate(event.timezone, now) >= onSale) {
+      return { kind: 'on-sale' };
+    }
+    const [, month, day] = onSale.split('-').map(Number);
+    return { kind: 'upcoming', label: `ON SALE ${SALE_MONTHS[(month ?? 1) - 1] ?? ''} ${day ?? 1}` };
+  }
+  return event.ticketUrl ? { kind: 'on-sale' } : null;
+}

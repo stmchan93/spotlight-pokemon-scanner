@@ -37,6 +37,7 @@
       },
       "flyer": "ontario-2026-08.jpg",
       "ticketUrl": null,
+      "ticketsOnSaleAt": null,
       "shareUrl": null,
       "featured": true,
       "accentColor": "#FFB000"
@@ -77,6 +78,7 @@
       },
       "flyer": "hawaii-2026-10.jpg",
       "ticketUrl": null,
+      "ticketsOnSaleAt": null,
       "shareUrl": "https://spotlightcardshow.com/honolulu-card-show",
       "featured": true,
       "accentColor": "#FF0F80"
@@ -117,6 +119,7 @@
       },
       "flyer": "seattle-2026-12.jpg",
       "ticketUrl": null,
+      "ticketsOnSaleAt": null,
       "shareUrl": "https://spotlightcardshow.com/seattle-card-show",
       "featured": true,
       "accentColor": "#7519FF"
@@ -157,6 +160,7 @@
       },
       "flyer": "austin-2027-01.jpg",
       "ticketUrl": null,
+      "ticketsOnSaleAt": null,
       "shareUrl": "https://spotlightcardshow.com/austin-card-show",
       "featured": true,
       "accentColor": "#E9622A"

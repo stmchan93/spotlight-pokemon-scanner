@@ -1,0 +1,217 @@
+import { ArrowUpRight } from 'iconoir-react-native';
+import { useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { SkeletonBlock, StateCard, borderWidths, layout, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
+
+import { OverviewCollectionPicker } from '@/features/home/components/overview-collection-picker';
+import { useActiveCollectionLabel } from '@/features/home/hooks/use-active-collection-label';
+import { PortfolioBalanceHeader } from '@/features/portfolio/components/portfolio-balance-header';
+import {
+  PortfolioChartCard,
+  portfolioRangeCaption,
+  portfolioRangeSummaryAfterWarmup,
+  trimPortfolioWarmup,
+  type PortfolioChartActivePoint,
+} from '@/features/portfolio/components/portfolio-chart-card';
+import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
+import { usePortfolioSummaryVisibility } from '@/features/portfolio/use-portfolio-summary-visibility';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
+
+const ARROW_GLYPH = 18;
+
+type OverviewCollectionCardProps = {
+  onOpenCollection: () => void;
+  onScan: () => void;
+  /** The chart's long-press scrub owns the gesture; the page should stop scrolling. */
+  onScrubLockChange?: (locked: boolean) => void;
+  /** Filled with the collection re-read, for the page's pull-to-refresh. */
+  refreshRef?: MutableRefObject<(() => Promise<void>) | null>;
+  testID: string;
+};
+
+/**
+ * Overview's collection card (Figma 7104:36581): a white radius-8 card with a
+ * 1pt gray-100 stroke on a gray-50 band holding the selected collection's balance, change and chart —
+ * the same pieces and data as Profile → Collection. ↗ opens that tab.
+ */
+export function OverviewCollectionCard({
+  onOpenCollection,
+  onScan,
+  onScrubLockChange,
+  refreshRef,
+  testID,
+}: OverviewCollectionCardProps) {
+  const theme = useSpotlightTheme();
+  const collection = useActiveCollectionLabel();
+  const model = usePortfolioScreenModel({ isCollectionScopeResolved: collection.isScopeResolved });
+  const { isHidden, toggle } = usePortfolioSummaryVisibility();
+  const [activePoint, setActivePoint] = useState<PortfolioChartActivePoint | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const [isPickerVisible, setIsPickerVisible] = useState(false);
+  const { reload: reloadCollections } = collection;
+  const openPicker = useCallback(() => {
+    setIsPickerVisible(true);
+    void reloadCollections();
+  }, [reloadCollections]);
+  const { refresh } = model;
+  useEffect(() => {
+    if (refreshRef) {
+      refreshRef.current = refresh;
+    }
+  }, [refresh, refreshRef]);
+
+  const rangePoints = model.dashboard.ranges[model.selectedRange]?.portfolio;
+  const rangeCaption = useMemo(
+    () => portfolioRangeCaption(model.selectedRange, trimPortfolioWarmup(rangePoints ?? [])),
+    [model.selectedRange, rangePoints],
+  );
+  const rangeSummary = useMemo(
+    () => portfolioRangeSummaryAfterWarmup(rangePoints ?? [], model.selectedRangeSummary),
+    [model.selectedRangeSummary, rangePoints],
+  );
+  // Same rule as PortfolioScreen: the inventory fallback counts only when no dashboard is coming.
+  const isTotalKnown = model.hasLoadedDashboard
+    || (model.dashboard.inventoryItems.length > 0 && !model.isLoadingDashboard);
+
+  const isFirstLoad = !model.hasLoadedInventory && !model.hasLoadedDashboard;
+  const failed = isFirstLoad && !model.isLoading && model.loadError !== null;
+  const isEmpty = model.hasLoadedInventory
+    && !model.isLoading
+    && !model.isLoadingDashboard
+    && model.dashboard.inventoryItems.length === 0
+    && model.loadError === null;
+
+  const renderBody = () => {
+    if (failed) {
+      return (
+        <StateCard
+          actionLabel="Retry"
+          message={model.loadError ?? 'Please try again in a moment.'}
+          onActionPress={() => void model.refresh()}
+          testID={`${testID}-error`}
+          title="Couldn't load your collection"
+          variant="field"
+        />
+      );
+    }
+    if (isEmpty) {
+      return (
+        <StateCard
+          actionLabel="Scan a card"
+          actionTestID={`${testID}-empty-scan`}
+          message="Scan your first card to see your collection's value here."
+          onActionPress={onScan}
+          testID={`${testID}-empty`}
+          title="Start your collection"
+          variant="field"
+        />
+      );
+    }
+    if (isFirstLoad && !collection.isScopeResolved) {
+      return (
+        <View style={styles.skeleton} testID={`${testID}-loading`}>
+          <SkeletonBlock height={spacing.sm} radius={radii.xs} width="40%" />
+          <SkeletonBlock height={spacing.xxl} radius={radii.xs} width="60%" />
+          <SkeletonBlock height={spacing.sm} radius={radii.xs} width="30%" />
+        </View>
+      );
+    }
+    return null;
+  };
+
+  const stateBody = renderBody();
+
+  return (
+    <View style={[styles.band, { backgroundColor: theme.colors.gray50 }]} testID={testID}>
+      <View style={[styles.card, { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray100 }]}>
+        {stateBody ? (
+          <View style={styles.statePad}>{stateBody}</View>
+        ) : (
+          <>
+            <View style={styles.balance}>
+              <PortfolioBalanceHeader
+                activeChartPoint={isScrubbing ? activePoint : null}
+                isSummaryHidden={isHidden}
+                isValueKnown={isTotalKnown}
+                label={collection.name}
+                onPressLabel={openPicker}
+                onToggleHidden={toggle}
+                rangeCaption={rangeCaption}
+                rangeSummary={rangeSummary}
+                summary={model.dashboard.summary}
+                testIDPrefix={testID}
+              />
+            </View>
+            <View style={styles.chart}>
+              <PortfolioChartCard
+                chartMode="portfolio"
+                dashboard={model.dashboard}
+                isLoading={(model.isLoadingDashboard && !model.hasLoadedDashboard) || model.isLoadingSelectedRange}
+                onActivePointChange={setActivePoint}
+                onRangeChange={(range) => {
+                  capturePostHogEvent(AnalyticsEvent.collectionChartRangeChanged, { range, surface: 'home_overview' });
+                  model.setSelectedRange(range);
+                }}
+                onScrubLockChange={(locked) => {
+                  setIsScrubbing(locked);
+                  onScrubLockChange?.(locked);
+                }}
+                selectedRange={model.selectedRange}
+              />
+            </View>
+          </>
+        )}
+        <Pressable
+          accessibilityLabel="Open your collection"
+          accessibilityRole="button"
+          hitSlop={spacing.xs}
+          onPress={onOpenCollection}
+          style={({ pressed }) => [styles.arrow, { opacity: pressed ? 0.6 : 1 }]}
+          testID={`${testID}-open`}
+        >
+          <ArrowUpRight color={theme.colors.gray900} height={ARROW_GLYPH} strokeWidth={1.5} width={ARROW_GLYPH} />
+        </Pressable>
+      </View>
+      <OverviewCollectionPicker
+        collection={collection}
+        isSummaryHidden={isHidden}
+        onClose={() => setIsPickerVisible(false)}
+        onTotalsChanged={() => void refresh()}
+        testID={testID}
+        visible={isPickerVisible}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  arrow: {
+    position: 'absolute',
+    right: layout.pageGutter,
+    top: layout.pageGutter,
+  },
+  balance: {
+    paddingTop: layout.pageGutter,
+  },
+  band: {
+    padding: spacing.xxs,
+  },
+  card: {
+    borderCurve: 'continuous',
+    borderRadius: radii.sm,
+    borderWidth: borderWidths.containerRule,
+    overflow: 'hidden',
+  },
+  chart: {
+    marginTop: spacing.lg,
+  },
+  skeleton: {
+    gap: spacing.xxs,
+  },
+  statePad: {
+    padding: layout.pageGutter,
+    paddingRight: layout.pageGutter + spacing.lg,
+  },
+});

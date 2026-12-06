@@ -5,7 +5,8 @@
  *
  * Every property sent with these must be non-identifying (enums, counts,
  * ranks, lanes). The privacy scrubber redacts ids/prices/urls anyway — don't
- * rely on it.
+ * rely on it. Exception: `CATALOG_CARD_ID_EVENTS` keep a public catalog
+ * `card_id` (to rank viewed/opened cards), never a user's data.
  */
 export const AnalyticsEvent = {
   // Watchlist (the "wishlist_*" names were retired in favour of these).
@@ -25,7 +26,17 @@ export const AnalyticsEvent = {
   comingUpEventOpened: 'coming_up_event_opened',
   newsItemOpened: 'news_item_opened',
 
-  // Card page.
+  // Trending (Overview section + Trending screen). tab_changed {direction};
+  // range_changed {window}; game_changed {game | all}; card_opened {card_id,
+  // rank, direction, window}.
+  trendingViewAllTapped: 'trending_view_all_tapped',
+  trendingTabChanged: 'trending_tab_changed',
+  trendingRangeChanged: 'trending_range_changed',
+  trendingGameChanged: 'trending_game_changed',
+  trendingCardOpened: 'trending_card_opened',
+
+  // Card page. card_detail_viewed {card_id, game} — once per card page open.
+  cardDetailViewed: 'card_detail_viewed',
   similarCardsShown: 'similar_cards_shown',
   similarCardOpened: 'similar_card_opened',
   // "Worth grading?" sheet: opened {cardId (scrubbed), game}; result {verdict,
@@ -167,6 +178,8 @@ export const AnalyticsEvent = {
 
   // Events list filters (Events tab + Search EVENTS): {filter: location | date | saved | past, on?}.
   eventsFilterTapped: 'events_filter_tapped',
+  // Show bookmark: {event_id, saved, source: detail | hero | compact | poster}.
+  eventSaveToggled: 'event_save_toggled',
   // LIVE show pill on the main tabs, while a show is running today. Carry `event_id`.
   // shown fires once per show per day.
   liveShowPillShown: 'live_show_pill_shown',
@@ -193,3 +206,9 @@ const SEALED_CARD_ID_PREFIX = 'tcgp-sealed-';
 export function watchlistKindForCardId(cardId: string | null | undefined): WatchlistItemKind {
   return cardId?.startsWith(SEALED_CARD_ID_PREFIX) ? 'sealed' : 'card';
 }
+
+/** Events whose `card_id` (a public catalog id) survives the PostHog scrub. */
+export const CATALOG_CARD_ID_EVENTS: ReadonlySet<string> = new Set([
+  AnalyticsEvent.cardDetailViewed,
+  AnalyticsEvent.trendingCardOpened,
+]);

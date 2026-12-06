@@ -43,6 +43,7 @@ HOT_CARDS_KEYS = {"computedAt", "windowHours", "minDistinctUsers", "eligible", "
 HOT_CARD_KEYS = {
     "cardId", "game", "name", "number", "setName", "imageUrl", "distinctUsers",
     "baselineRatio", "priceNow", "changePercent7d", "currencyCode",
+    "priceKind", "condition", "grader", "grade",
 }
 SET_SPOTLIGHT_KEYS = {"computedAt", "set", "topByPrice", "topMovers", "topPsa10", "callout", "videos", "news"}
 NEWS_ITEM_KEYS = {

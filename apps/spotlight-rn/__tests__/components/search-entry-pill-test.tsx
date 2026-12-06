@@ -1,4 +1,4 @@
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { screen } from '@testing-library/react-native';
 
 import { SearchEntryPill, colors, radii } from '@spotlight/design-system';
@@ -77,5 +77,12 @@ describe('SearchEntryPill', () => {
     const node = screen.getByTestId('pill');
     expect(node.props.accessibilityRole).toBe('button');
     expect(node.props.accessibilityLabel).toBe('Search Cards');
+  });
+
+  it('renders a trailing item after the label', () => {
+    renderWithProviders(
+      <SearchEntryPill label="Search" testID="pill" trailing={<View testID="pill-flare" />} variant="ai" />,
+    );
+    expect(screen.getByTestId('pill-flare')).toBeTruthy();
   });
 });

@@ -62,6 +62,7 @@ import {
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 
 const GRID_TEST_ID = 'public-profile-collection-grid';
 // The pager mounts every page at once, so the Wishlist grid needs its own
@@ -75,7 +76,7 @@ const COLLECTION_PAGE_SIZE = 200;
 // Collection, Wishlist ("what they're hunting"), and Activity are live; For Sale
 // is still the gated "Coming soon" state. Wishlist is public by the same rule
 // Collection already follows — any signed-in visitor may read it.
-type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity';
+type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity' | 'masterset' | 'events';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'wishlist', label: 'Watchlist' },
@@ -91,6 +92,14 @@ const PROFILE_TABS = ALL_PROFILE_TABS.filter(
 // Left→right order the horizontal page swipe walks. Derived from PROFILE_TABS so
 // the two can never disagree about which tab is "next".
 const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
+// New tab layout: same four tabs as your own Profile. POST is the Activity list.
+const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
+  { value: 'collection', label: 'Collection' },
+  { value: 'activity', label: 'Post' },
+  { value: 'masterset', label: 'Master Set' },
+  { value: 'events', label: 'Events' },
+];
+const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
 
 /** Has the profile row itself resolved? */
 type ProfileStatus = 'loading' | 'ready' | 'not-found';
@@ -192,12 +201,15 @@ export function PublicProfileScreen({
   // Backend proxy base + bearer for the authed post-media images (Phase 3a).
   const accessToken = auth.accessToken;
   const apiBaseUrl = resolveRepositoryBaseUrl();
+  const newTabLayout = isNewTabLayoutEnabled();
+  const profileTabs = newTabLayout ? NEW_LAYOUT_PROFILE_TABS : PROFILE_TABS;
+  const profileTabOrder = newTabLayout ? NEW_LAYOUT_PROFILE_TAB_ORDER : PROFILE_TAB_ORDER;
 
   // A deep link may name the opening tab. Fall back to Collection when it names
   // one that isn't currently offered — `PROFILE_TABS` filters out gated tabs, and
   // landing on a page with no tab in the bar would strand the visitor.
   const [activeTab, setActiveTab] = useState<ProfileTab>(
-    initialTab && PROFILE_TAB_ORDER.includes(initialTab) ? initialTab : 'collection',
+    initialTab && profileTabOrder.includes(initialTab) ? initialTab : 'collection',
   );
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('loading');
@@ -223,6 +235,8 @@ export function PublicProfileScreen({
   const wishlistScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
   const forSaleScrollRef = useRef<ScrollView>(null);
   const activityScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
+  const masterSetScrollRef = useRef<ScrollView>(null);
+  const eventsScrollRef = useRef<ScrollView>(null);
   const pageScrollRefs = useMemo<
     Partial<Record<ProfileTab, { readonly current: CollapsibleScrollTarget | null }>>
   >(
@@ -231,6 +245,8 @@ export function PublicProfileScreen({
       wishlist: wishlistScrollRef,
       forsale: forSaleScrollRef,
       activity: activityScrollRef,
+      masterset: masterSetScrollRef,
+      events: eventsScrollRef,
     }),
     [],
   );
@@ -900,7 +916,7 @@ export function PublicProfileScreen({
       <PageTabs
         labelSize="caption"
         onChange={setActiveTab}
-        tabs={PROFILE_TABS}
+        tabs={profileTabs}
         testID={`${testID}-tabs`}
         uppercase
         value={activeTab}
@@ -1066,6 +1082,36 @@ export function PublicProfileScreen({
       );
     }
 
+    // New tab layout. No public source for someone's master sets or saved
+    // shows yet, so both are honest empty states.
+    if (tab === 'masterset' || tab === 'events') {
+      const isMasterSet = tab === 'masterset';
+      return (
+        <AnimatedScrollView
+          ref={isMasterSet ? masterSetScrollRef : eventsScrollRef}
+          contentContainerStyle={contentContainerStyle}
+          onScroll={page.onScroll}
+          scrollEventThrottle={page.scrollEventThrottle}
+          scrollToOverflowEnabled={page.scrollToOverflowEnabled}
+          testID={`${testID}-${tab}-page`}
+        >
+          <View style={[styles.newTabEmpty, { paddingHorizontal: theme.layout.pageGutter }]}>
+            <StateCard
+              message={
+                isMasterSet
+                  ? "This collector's master sets aren't shared yet."
+                  : "This collector's saved shows aren't shared yet."
+              }
+              style={styles.stateCard}
+              testID={`${testID}-${tab}-empty`}
+              title={isMasterSet ? 'No master sets' : 'No saved shows'}
+              variant="field"
+            />
+          </View>
+        </AnimatedScrollView>
+      );
+    }
+
     if (tab === 'wishlist') {
       return (
         <AnimatedFlatList
@@ -1161,7 +1207,7 @@ export function PublicProfileScreen({
       <CollapsibleTabPager
         header={pagerHeader}
         onChange={setActiveTab}
-        order={PROFILE_TAB_ORDER}
+        order={profileTabOrder}
         pageRefs={pageScrollRefs}
         renderPage={renderProfilePage}
         tabBar={pagerTabBar}
@@ -1231,6 +1277,10 @@ const styles = StyleSheet.create({
   },
   footerSpinner: {
     paddingVertical: 20,
+  },
+  // Same 24 below the tab bar as the Collection page's own header.
+  newTabEmpty: {
+    paddingTop: spacing.xs,
   },
   messageToast: {
     position: 'absolute',

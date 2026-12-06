@@ -1,5 +1,5 @@
-import { StyleSheet, View } from 'react-native';
-import { Eye, EyeClosed } from 'iconoir-react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Eye, EyeClosed, NavArrowDown } from 'iconoir-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import type { PortfolioRangeSummary, PortfolioSummary } from '@spotlight/api-client';
@@ -8,6 +8,7 @@ import {
   RollingNumberText,
   Text,
   colors,
+  spacing,
   textStyles,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -51,6 +52,8 @@ type PortfolioBalanceHeaderProps = {
   isValueKnown?: boolean;
   /** Eyebrow over the balance — the active collection's name (Figma 5938:16783). */
   label?: string;
+  /** Makes the eyebrow a picker: label + 16pt ⌄ (Figma 7104:36581 / 7104:36196). */
+  onPressLabel?: () => void;
   onToggleHidden: () => void;
   testIDPrefix?: string;
 };
@@ -76,6 +79,7 @@ export function PortfolioBalanceHeader({
   isSummaryHidden,
   isValueKnown = true,
   label = 'Portfolio',
+  onPressLabel,
   onToggleHidden,
   testIDPrefix = 'portfolio',
 }: PortfolioBalanceHeaderProps) {
@@ -128,9 +132,25 @@ export function PortfolioBalanceHeader({
       testID={`${testIDPrefix}-balance-header`}
     >
       <View style={styles.topGroup}>
-        <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
-          {label.toUpperCase()}
-        </Text>
+        {onPressLabel ? (
+          <Pressable
+            accessibilityLabel={`${label}, choose collection`}
+            accessibilityRole="button"
+            hitSlop={spacing.xxs}
+            onPress={onPressLabel}
+            style={({ pressed }) => [styles.labelRow, { opacity: pressed ? 0.6 : 1 }]}
+            testID={`${testIDPrefix}-balance-label-picker`}
+          >
+            <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
+              {label.toUpperCase()}
+            </Text>
+            <NavArrowDown color={colors.gray600} height={LABEL_CHEVRON} width={LABEL_CHEVRON} />
+          </Pressable>
+        ) : (
+          <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
+            {label.toUpperCase()}
+          </Text>
+        )}
         <View style={styles.valueRow}>
           <RollingNumberText
             style={[styles.value, { color: theme.colors.gray900 }]}
@@ -207,18 +227,27 @@ function ChangeDirectionIcon({
   );
 }
 
+const LABEL_CHEVRON = 16;
+
 const styles = StyleSheet.create({
   // Figma 6502:7705: the change line sits 4 under the value row.
   block: {
     gap: 4,
   },
+  // Figma 7104:36196: eyebrow / value / delta in one column, gap 4.
   topGroup: {
-    gap: 2,
+    gap: 4,
   },
-  // Figma 5938:18043 draws this raw Light 12.
+  // Figma 7104:36581 / 7104:36196: Medium 12 gray-600.
   portfolioLabel: {
-    ...textStyles.overlineLight,
+    ...textStyles.overlineMedium,
     color: colors.gray600,
+    flexShrink: 1,
+  },
+  labelRow: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
   },
   valueRow: {
     alignItems: 'center',

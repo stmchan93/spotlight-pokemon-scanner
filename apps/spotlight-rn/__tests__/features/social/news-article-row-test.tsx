@@ -144,6 +144,21 @@ describe('NewsArticleRow', () => {
     expect(style('rest-title')).toMatchObject({ fontSize: 15 });
   });
 
+  it('Home feed text rows (Figma 6977:9402): Medium 13 source, Medium 14 title, 2 lines', () => {
+    renderWithProviders(<NewsArticleRow homeFeed item={article({ id: 'h', imageUrl: null })} testID="home" />);
+
+    const node = (id: string) => screen.getByTestId(id);
+    expect(StyleSheet.flatten(node('home-source').props.style)).toMatchObject({
+      fontFamily: textStyles.captionMedium.fontFamily,
+      fontSize: 13,
+    });
+    expect(StyleSheet.flatten(node('home-title').props.style)).toMatchObject({
+      fontFamily: textStyles.label.fontFamily,
+      fontSize: 14,
+    });
+    expect(node('home-title').props.numberOfLines).toBe(2);
+  });
+
   it('shows a play badge on videos and no image frame without an image', () => {
     renderWithProviders(
       <>

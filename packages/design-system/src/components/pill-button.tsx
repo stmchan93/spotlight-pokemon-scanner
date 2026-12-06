@@ -49,9 +49,10 @@ type PillButtonProps = {
   /**
    * Label role for the 'filter' / 'filled' chips. 'label' (default) is Label 14;
    * 'caption' is Caption 13 Regular — the Figma "Secondary" filter chip
-   * (5938:16830) on Collection / Wishlist / Insights.
+   * (5938:16830) on Collection / Wishlist / Insights. 'overline' is Regular
+   * 12, the Search filter sheet's chips (Figma 6808:13145).
    */
-  labelRole?: 'label' | 'caption';
+  labelRole?: 'label' | 'caption' | 'overline';
   /**
    * Renders the label in capitals (Figma filter chips read ALL / LIKES / A-Z).
    * Applied to the string, not via `textTransform`: iOS measures the line box
@@ -61,8 +62,10 @@ type PillButtonProps = {
   /**
    * 'filter' / 'filled' / 'secondary' chips only. 'md' (default) pads 16 a
    * side; 'sm' pads 12, the filter sheet's option chips (Figma 6808:13342).
+   * 'xs' = 'sm' with 7 vertical padding and no 32 min height (~29pt; Search
+   * filter sheet, Figma 6808:13145).
    */
-  size?: 'md' | 'sm';
+  size?: 'md' | 'sm' | 'xs';
   /**
    * 'filter' chips only: the inactive stroke. 'subtle' (default) is gray-200;
    * 'strong' is gray-900, a black outline on white (the Watchlist chip row).
@@ -103,14 +106,21 @@ export function PillButton({
         : tone === 'brand'
           ? styles.brandContainer
           : styles.container;
-  const sizeStyle = isFilterChip && size === 'sm'
-    ? (tone === 'filter' ? styles.filterSmall : styles.borderlessSmall)
+  const sizeStyle = isFilterChip && size !== 'md'
+    ? [
+        tone === 'filter' ? styles.filterSmall : styles.borderlessSmall,
+        size === 'xs' ? (tone === 'filter' ? styles.filterXs : styles.borderlessXs) : null,
+      ]
     : null;
 
   // Figma: chips are Label 14, the compact option chip Caption-medium 13,
   // everything else Body-medium 14.
   const labelStyle = isFilterChip
-    ? (labelRole === 'caption' ? theme.typography.caption : theme.typography.label)
+    ? (labelRole === 'caption'
+        ? theme.typography.caption
+        : labelRole === 'overline'
+          ? theme.typography.overline
+          : theme.typography.label)
     : tone === 'option'
       ? theme.typography.captionMedium
       : tone === 'brand'
@@ -192,6 +202,9 @@ export function PillButton({
   );
 }
 
+// Off the spacing scale: Figma's xs chip pads 7 (12/16 Regular label → ~30pt).
+const CHIP_XS_PADDING_VERTICAL = 7;
+
 const styles = StyleSheet.create({
   container: {
     alignItems: 'center',
@@ -228,6 +241,15 @@ const styles = StyleSheet.create({
   },
   filterSmall: {
     paddingHorizontal: spacing.xs - borderWidths.containerRule,
+  },
+  // Figma 6808:13145: 12/7 padding, height from the label alone.
+  borderlessXs: {
+    minHeight: 0,
+    paddingVertical: CHIP_XS_PADDING_VERTICAL,
+  },
+  filterXs: {
+    minHeight: 0,
+    paddingVertical: CHIP_XS_PADDING_VERTICAL - borderWidths.containerRule,
   },
   label: {
     textAlign: 'center',

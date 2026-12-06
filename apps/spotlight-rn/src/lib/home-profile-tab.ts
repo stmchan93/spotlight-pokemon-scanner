@@ -14,7 +14,8 @@
  */
 export const HOME_PROFILE_TAB_PARAM = 'tab';
 
-export const HOME_PROFILE_TABS = ['collection', 'masterset', 'watchlist', 'market'] as const;
+// `post` and `events` exist only in the new tab layout (Profile tabs); old layout ignores them.
+export const HOME_PROFILE_TABS = ['collection', 'masterset', 'watchlist', 'market', 'post', 'events'] as const;
 
 export type HomeProfileTabParam = (typeof HOME_PROFILE_TABS)[number];
 

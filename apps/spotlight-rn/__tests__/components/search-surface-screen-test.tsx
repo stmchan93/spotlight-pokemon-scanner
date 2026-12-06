@@ -7,7 +7,6 @@ import { TabPagerPageContext, type TabPagerPageApi } from '@/components/tab-page
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
 import { DEFAULT_SEARCH_FILTERS, resetSessionSearchFilters, setSessionSearchFilters } from '@/features/catalog/search-filters';
 import { SearchSurface } from '@/features/catalog/search-surface';
-import { resetSavedEventsForTests, toggleSavedEvent } from '@/features/events/saved-events-store';
 import { searchUsers } from '@/features/profile/profile-service';
 import * as authProvider from '@/providers/auth-provider';
 
@@ -85,6 +84,22 @@ function mockCatalog({ sealed = [] as CatalogSearchResult[] } = {}) {
   return { logSearchEvent, searchPage };
 }
 
+function liveCard(id: string, name: string): CatalogSearchResult {
+  return { ...sealedProduct(id, name), cardNumber: '193/162', marketPrice: 1200, productKind: undefined, setName: 'Perfect Order' };
+}
+
+const COLLECTOR = {
+  userID: '44444444-4444-4444-8444-444444444444',
+  displayName: 'Gengar Collector',
+  handle: 'gengarfan',
+  avatarURL: null,
+  labelerEnabled: false,
+  adminEnabled: false,
+  followerCount: 0,
+  followingCount: 0,
+  reputation: 0,
+};
+
 async function submit(query: string) {
   const field = await screen.findByTestId('search-field');
   fireEvent(field, 'focus');
@@ -120,7 +135,7 @@ describe('Search', () => {
     // Figma 6769:10710: SCAN top-left, the filter button beside it on the toolbar.
     expect(screen.queryByTestId('search-scan')).toBeNull();
     expect(StyleSheet.flatten(screen.getByTestId('search-field-gap').props.style).height).toBe(8);
-    expect(screen.getByTestId('search-field').props.placeholder).toBe('SEARCH CARDS, PEOPLE, SHOWS');
+    expect(screen.getByTestId('search-field').props.placeholder).toBe('SEARCH CARDS, COLLECTORS');
     expect(screen.getByTestId('search-filter')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('event-card-future-show'));
@@ -151,8 +166,8 @@ describe('Search', () => {
       .getAllByTestId(/^search-(shows|cards|sealed)$/)
       .map((node) => node.props.testID);
     expect(order).toEqual(['search-shows', 'search-cards', 'search-sealed']);
-    // Figma 6876:2868: the 40pt square filter button, in the field's row.
-    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(40);
+    // Figma 7037:20617: the 44pt glass filter bubble, in the field's row.
+    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(44);
   });
 
   // Prod, 2026-12-02: one hot card (Darkness Energy) drew one tile and a blank.
@@ -175,24 +190,25 @@ describe('Search', () => {
     expect(screen.queryByTestId('search-hot-sm1-170')).toBeNull();
   });
 
-  it('a submit shows CARDS | SEALED | COLLECTORS | EVENTS, searches ALL games, logs it and saves it to RECENT', async () => {
+  it('a submit shows ALL | SINGLES | SEALED | COLLECTORS, searches ALL games, logs it and saves it to RECENT', async () => {
     const { logSearchEvent, searchPage } = mockCatalog();
     renderWithProviders(<SearchSurface mode="tab" />);
 
     await submit('gengar');
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
-    // Figma 6771:12533: the underline tab rail in this order, no FOR YOU.
+    // Figma 7021:18626 tab set on the underline rail; EVENTS left Search (owner, 2026-12-05).
     const tabOrder = within(screen.getByTestId('search-tabs'))
       .getAllByTestId(/^search-tabs-tab-[a-z]+$/)
       .map((node) => node.props.testID);
-    expect(tabOrder).toEqual(['search-tabs-tab-cards', 'search-tabs-tab-sealed', 'search-tabs-tab-people', 'search-tabs-tab-events']);
-    for (const label of ['CARDS', 'SEALED', 'COLLECTORS', 'EVENTS']) {
-      expect(screen.getByText(label)).toBeTruthy();
+    expect(tabOrder).toEqual(['search-tabs-tab-all', 'search-tabs-tab-cards', 'search-tabs-tab-sealed', 'search-tabs-tab-people']);
+    for (const label of ['ALL', 'SINGLES', 'SEALED', 'COLLECTORS']) {
+      expect(within(screen.getByTestId('search-tabs')).getByText(label)).toBeTruthy();
     }
+    expect(screen.queryByText('EVENTS')).toBeNull();
     expect(screen.queryByText('FOR YOU')).toBeNull();
     expect(screen.getByTestId('search-tabs-rail')).toBeTruthy();
-    expect(screen.getByTestId('search-tabs-tab-cards').props.accessibilityState).toMatchObject({ selected: true });
-    expect(StyleSheet.flatten(screen.getByTestId('search-tabs-tab-cards-underline').props.style).backgroundColor).not.toBe('transparent');
+    expect(screen.getByTestId('search-tabs-tab-all').props.accessibilityState).toMatchObject({ selected: true });
+    expect(StyleSheet.flatten(screen.getByTestId('search-tabs-tab-all-underline').props.style).backgroundColor).not.toBe('transparent');
     expect(StyleSheet.flatten(screen.getByTestId('search-tabs-tab-sealed-underline').props.style).backgroundColor).toBe('transparent');
     await waitFor(() =>
       expect(searchPage).toHaveBeenCalledWith('gengar', expect.any(Number), 0, expect.objectContaining({ game: 'all' })),
@@ -256,8 +272,13 @@ describe('Search', () => {
     );
   });
 
-  it('focusing the field lists suggestions; tapping one submits it', async () => {
-    const { logSearchEvent } = mockCatalog();
+  it('typing lists card rows, a rule, then collector rows; a card row opens the card', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async (_query, _limit, _offset, options) => ({
+      cards: options?.kind === 'sealed' ? [] : [liveCard('gengar-193', 'Gengar')],
+      hasMore: false,
+    }));
+    (searchUsers as jest.Mock).mockResolvedValue([COLLECTOR]);
     renderWithProviders(<SearchSurface mode="tab" />);
 
     const field = await screen.findByTestId('search-field');
@@ -265,31 +286,75 @@ describe('Search', () => {
     expect(screen.getByTestId('search-suggestions')).toBeTruthy();
     expect(screen.queryByTestId('search-landing')).toBeNull();
 
-    fireEvent.changeText(field, 'mega');
-    const suggestion = await screen.findByTestId('search-suggestion-mega charizard');
+    fireEvent.changeText(field, 'gen');
+    const card = await screen.findByTestId('search-suggestion-card-gengar-193', {}, WAIT);
+    expect(within(card).getByText('Gengar · 193/162 · Perfect Order')).toBeTruthy();
+    expect(within(card).getByText('$1,200.00')).toBeTruthy();
+    const person = await screen.findByTestId(`search-suggestion-person-${COLLECTOR.userID}`, {}, WAIT);
+    expect(within(person).getByText('@gengarfan')).toBeTruthy();
+    expect(screen.getByTestId('search-suggestion-rule')).toBeTruthy();
+    // Design order: cards, then the rule, then collectors.
+    const rows = within(screen.getByTestId('search-suggestions'))
+      .getAllByTestId(/^search-suggestion-(card|person|rule)/)
+      .map((node) => node.props.testID.replace(/-[^-]+$/, '').replace(/-[0-9a-f-]+$/, ''));
+    expect(rows[0]).toMatch(/card/);
+    expect(rows[rows.length - 1]).toMatch(/person/);
+
+    // A tap that blurs the field first (device order) still lands.
+    fireEvent(field, 'blur');
     await act(async () => {
-      fireEvent.press(suggestion);
+      fireEvent.press(screen.getByTestId('search-suggestion-card-gengar-193'));
     });
-    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
-    expect(screen.getByTestId('search-field').props.value).toBe('mega charizard');
-    expect(logSearchEvent).toHaveBeenCalledWith('mega charizard', null);
+    expect(mockPush).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pathname: '/cards/[cardId]', params: expect.objectContaining({ cardId: 'gengar-193' }) }),
+    );
   });
 
-  it('a suggestion tap still fills the field when the tap blurs it first (device order)', async () => {
-    mockCatalog();
+  it('a collector row opens the profile; the rail narrows suggestions', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async (_query, _limit, _offset, options) => ({
+      cards: options?.kind === 'sealed' ? [sealedProduct('etb-1', 'Gengar ETB')] : [liveCard('gengar-193', 'Gengar')],
+      hasMore: false,
+    }));
+    (searchUsers as jest.Mock).mockResolvedValue([COLLECTOR]);
     renderWithProviders(<SearchSurface mode="tab" />);
 
     const field = await screen.findByTestId('search-field');
     fireEvent(field, 'focus');
-    fireEvent.changeText(field, 'mega');
-    const suggestion = await screen.findByTestId('search-suggestion-mega charizard');
-    fireEvent(field, 'blur');
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('search-suggestion-mega charizard'));
+    fireEvent.changeText(field, 'gen');
+    await screen.findByTestId(`search-suggestion-person-${COLLECTOR.userID}`, {}, WAIT);
+
+    fireEvent.press(screen.getByTestId('search-rail-tab-cards'));
+    expect(await screen.findByTestId('search-suggestion-card-gengar-193', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId(`search-suggestion-person-${COLLECTOR.userID}`)).toBeNull();
+
+    fireEvent.press(screen.getByTestId('search-rail-tab-sealed'));
+    expect(await screen.findByTestId('search-suggestion-card-etb-1', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId('search-suggestion-card-gengar-193')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('search-rail-tab-people'));
+    const person = await screen.findByTestId(`search-suggestion-person-${COLLECTOR.userID}`, {}, WAIT);
+    expect(screen.queryByTestId('search-suggestion-card-etb-1')).toBeNull();
+    fireEvent.press(person);
+    expect(mockPush).toHaveBeenLastCalledWith({
+      pathname: '/u/[handle]',
+      params: { handle: 'gengarfan', userId: COLLECTOR.userID },
     });
-    expect(suggestion).toBeTruthy();
+  });
+
+  it('the rail picked while typing carries into RESULTS', async () => {
+    mockCatalog();
+    renderWithProviders(<SearchSurface mode="tab" />);
+    const field = await screen.findByTestId('search-field');
+    fireEvent(field, 'focus');
+    fireEvent.press(screen.getByTestId('search-rail-tab-people'));
+    fireEvent.changeText(field, 'gen');
+    await act(async () => {
+      fireEvent(field, 'submitEditing');
+    });
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
-    expect(screen.getByTestId('search-field').props.value).toBe('mega charizard');
+    expect(screen.getByTestId('search-tabs-tab-people').props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByTestId('search-people')).toBeTruthy();
   });
 
   it('the filter sheet\'s POKEMON re-runs the current search for Pokémon only', async () => {
@@ -348,7 +413,7 @@ describe('Search', () => {
     });
     expect(screen.getByLabelText('Filters, 4 on')).toBeTruthy();
     expect(screen.getByTestId('search-filter-badge')).toBeTruthy();
-    // Figma 6813:15715: filters on = the black square.
+    // Figma 6813:15715: filters on = the dark bubble.
     expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style)).toMatchObject({
       backgroundColor: '#1A1A1A',
     });
@@ -459,76 +524,53 @@ describe('Search', () => {
     expect(await screen.findByTestId('search-cards-empty', {}, WAIT)).toBeTruthy();
   });
 
-  it('focused: a back chevron with RECENT and TRENDING only; typing adds suggestion rows above them', async () => {
+  it('focused (Figma 7021:18626): back bubble, AI field with flare, filter bubble and the text rail; no RECENT or TRENDING', async () => {
     mockCatalog();
     act(() => addRecentSearch('anonymous', 'gengar psa 10'));
     renderWithProviders(<SearchSurface mode="tab" />);
     expect(await screen.findByText('UPCOMING SHOWS')).toBeTruthy();
     expect(screen.queryByTestId('search-back')).toBeNull();
+    // The landing keeps RECENT and TRENDING.
+    expect(screen.getByTestId('search-recent-gengar psa 10')).toBeTruthy();
 
     const field = screen.getByTestId('search-field');
     fireEvent(field, 'focus');
     expect(screen.getByTestId('search-back')).toBeTruthy();
-    expect(screen.getByTestId('search-recent-gengar psa 10')).toBeTruthy();
-    expect(await screen.findByTestId('search-trending-umbreon')).toBeTruthy();
+    expect(screen.getByTestId('search-filter')).toBeTruthy();
+    expect(screen.getByTestId('search-field-flare')).toBeTruthy();
+    expect(screen.queryByTestId('search-recent')).toBeNull();
+    expect(screen.queryByTestId('search-trending')).toBeNull();
     expect(screen.queryByText('UPCOMING SHOWS')).toBeNull();
-    expect(screen.queryByTestId('search-suggestion-gengar psa 10')).toBeNull();
 
-    fireEvent.changeText(field, 'gen');
-    expect(await screen.findByTestId('search-suggestion-gengar psa 10')).toBeTruthy();
-    // RECENT and TRENDING stay under the suggestions.
-    expect(screen.getByTestId('search-recent')).toBeTruthy();
-    expect(screen.getByTestId('search-trending')).toBeTruthy();
+    const rail = screen.getByTestId('search-rail');
+    const tabs = within(rail).getAllByTestId(/^search-rail-tab-[a-z]+$/).map((node) => node.props.testID);
+    expect(tabs).toEqual(['search-rail-tab-all', 'search-rail-tab-cards', 'search-rail-tab-sealed', 'search-rail-tab-people']);
+    expect(screen.queryByTestId('search-rail-rail')).toBeNull();
+    expect(screen.queryByTestId('search-rail-tab-all-underline')).toBeNull();
+    // Active SemiBold 14 gray-900, inactive Medium 14 gray-500.
+    const active = StyleSheet.flatten(within(rail).getByText('ALL').props.style);
+    const inactive = StyleSheet.flatten(within(rail).getByText('SINGLES').props.style);
+    expect(active).toMatchObject({ fontFamily: 'SpotlightBodySemiBold', fontSize: 14, color: '#1A1A1A' });
+    expect(inactive).toMatchObject({ fontFamily: 'SpotlightBodyMedium', fontSize: 14, color: '#A0A0A0' });
 
     fireEvent.press(screen.getByTestId('search-back'));
     expect(await screen.findByText('UPCOMING SHOWS')).toBeTruthy();
     expect(screen.getByTestId('search-field').props.value).toBe('');
   });
 
-  // Recent and trending are the same white outlined pill (12 / 8 from the edge,
-  // stroke inside, Medium 14); section titles SemiBold 15, CLEAR Medium 13;
-  // suggestions are 15, 20 apart; FOCUSED spaces its lists 40 apart, TYPING 24.
-  // (Owner kept the pre-Figma-pass text sizes, 2026-11-29.)
-  it('focused / typing metrics follow the frames', async () => {
+  it('header metrics: 16 between back, field and filter; rows 20 apart, 24 under the rail', async () => {
     mockCatalog();
-    act(() => addRecentSearch('anonymous', 'gengar psa 10'));
     renderWithProviders(<SearchSurface mode="tab" />);
     const field = await screen.findByTestId('search-field');
     fireEvent(field, 'focus');
-
-    const trending = await screen.findByTestId('search-trending-umbreon');
-    for (const chip of [screen.getByTestId('search-recent-gengar psa 10'), trending]) {
-      const style = StyleSheet.flatten(chip.props.style);
-      expect(style).toMatchObject({ backgroundColor: '#FFFFFF', borderWidth: 1, paddingHorizontal: 11, paddingVertical: 7 });
-    }
-    expect(StyleSheet.flatten(within(trending).getByText('umbreon').props.style)).toMatchObject({
-      fontFamily: 'SpotlightBodyMedium',
-      fontSize: 14,
+    expect(StyleSheet.flatten(screen.getByTestId('search-search-row').props.style).gap).toBe(16);
+    expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle)).toMatchObject({
+      gap: 20,
+      paddingTop: 24,
     });
-    for (const title of ['RECENT SEARCHES', 'TRENDING SEARCHES']) {
-      expect(StyleSheet.flatten(screen.getByText(title).props.style)).toMatchObject({
-        fontFamily: 'SpotlightBodySemiBold',
-        fontSize: 15,
-      });
-    }
-    expect(StyleSheet.flatten(screen.getByText('CLEAR').props.style)).toMatchObject({
-      fontFamily: 'SpotlightBodyMedium',
-      fontSize: 13,
-    });
-    expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle).gap).toBe(40);
-
-    fireEvent.changeText(field, 'gen');
-    const suggestion = await screen.findByTestId('search-suggestion-gengar psa 10');
-    expect(StyleSheet.flatten(within(suggestion).getByText('gengar psa 10').props.style).fontSize).toBe(15);
-    let suggestionList = suggestion.parent;
-    while (suggestionList && (suggestionList.props.testID === suggestion.props.testID || StyleSheet.flatten(suggestionList.props.style)?.gap === undefined)) {
-      suggestionList = suggestionList.parent;
-    }
-    expect(StyleSheet.flatten(suggestionList?.props.style).gap).toBe(20);
-    expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle).gap).toBe(24);
   });
 
-  it('SEALED searches sealed product for the query; COLLECTORS searches people; EVENTS matches shows', async () => {
+  it('SEALED searches sealed product for the query; COLLECTORS searches people', async () => {
     const { searchPage } = mockCatalog({ sealed: [sealedProduct('etb-1', 'Reno ETB')] });
     (searchUsers as jest.Mock).mockResolvedValue([
       {
@@ -559,11 +601,16 @@ describe('Search', () => {
     });
     expect(await screen.findByText('Reno Collector', {}, WAIT)).toBeTruthy();
     expect(searchUsers).toHaveBeenCalledWith('reno');
+  });
 
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('search-tabs-tab-events'));
-    });
-    expect(await screen.findByTestId('event-card-future-show')).toBeTruthy();
+  it('ALL previews matching collectors over the cards; VIEW ALL opens COLLECTORS', async () => {
+    mockCatalog();
+    (searchUsers as jest.Mock).mockResolvedValue([COLLECTOR]);
+    renderWithProviders(<SearchSurface mode="tab" />);
+    await submit('gengar');
+    expect(await screen.findByTestId(`search-all-person-${COLLECTOR.userID}`, {}, WAIT)).toBeTruthy();
+    fireEvent.press(screen.getByTestId('search-all-people-header-view-all'));
+    expect(screen.getByTestId('search-tabs-tab-people').props.accessibilityState).toMatchObject({ selected: true });
   });
 
   it('a natural query submitted runs smart search at once: chips and its results replace the plain ones', async () => {
@@ -639,161 +686,6 @@ describe('Search', () => {
   });
 });
 
-describe('Search EVENTS: SAVED and PAST EVENTS chips', () => {
-  const PAST_SHOW = makeEvent({
-    id: 'past-show',
-    shortTitle: 'Spotlight Reno Classic',
-    city: 'Reno, NV',
-    startDate: '2020-03-01',
-    endDate: '2020-03-02',
-    status: 'past',
-  });
-  const OTHER_SHOW = makeEvent({ id: 'other-show', shortTitle: 'Spotlight Reno Fall', city: 'Reno, NV', startDate: '2099-09-01', endDate: '2099-09-02' });
-
-  const shownIds = () =>
-    ['future-show', 'other-show', 'past-show'].filter((id) => screen.queryByTestId(`event-card-${id}`) != null);
-  // Rows have no heart (Figma 6813:14257): a show is saved from its detail page, i.e. the shared store.
-  const saveShow = (id: string) => act(() => toggleSavedEvent('anonymous', id));
-
-  async function openEvents() {
-    mockCatalog();
-    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({
-      items: [SHOW, OTHER_SHOW, PAST_SHOW],
-    });
-    renderWithProviders(<SearchSurface initialQuery="reno" initialTab="events" mode="tab" />);
-    await screen.findByTestId('event-card-past-show', {}, WAIT);
-  }
-
-  beforeEach(() => {
-    (searchUsers as jest.Mock).mockResolvedValue([]);
-    resetSavedEventsForTests();
-  });
-
-  afterEach(() => {
-    act(() => resetSessionSearchFilters());
-    jest.restoreAllMocks();
-    jest.clearAllMocks();
-  });
-
-  it('both off keeps every match, upcoming first (the old behavior)', async () => {
-    await openEvents();
-    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
-    const order = screen
-      .getAllByTestId(/^event-card-(future|other|past)-show$/)
-      .map((node) => node.props.testID);
-    expect(order).toEqual(['event-card-future-show', 'event-card-other-show', 'event-card-past-show']);
-    expect(screen.getByTestId('search-events-filter-saved')).toBeTruthy();
-    expect(screen.getByTestId('search-events-filter-past')).toBeTruthy();
-  });
-
-  it('PAST EVENTS keeps past shows only; toggling off restores', async () => {
-    await openEvents();
-    fireEvent.press(screen.getByTestId('search-events-filter-past'));
-    expect(shownIds()).toEqual(['past-show']);
-    fireEvent.press(screen.getByTestId('search-events-filter-past'));
-    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
-  });
-
-  it('SAVED keeps saved shows; empty until one is saved', async () => {
-    await openEvents();
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    expect(shownIds()).toEqual([]);
-    expect(screen.getByTestId('search-events-saved-empty')).toBeTruthy();
-
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    saveShow('other-show');
-    saveShow('past-show');
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    expect(shownIds()).toEqual(['other-show', 'past-show']);
-
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
-  });
-
-  it('both on = saved past shows, with its own empty state', async () => {
-    await openEvents();
-    saveShow('future-show');
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    fireEvent.press(screen.getByTestId('search-events-filter-past'));
-    expect(shownIds()).toEqual([]);
-    expect(screen.getByTestId('search-events-saved-past-empty')).toBeTruthy();
-
-    // SAVED off, PAST on: save the past show, then SAVED back on.
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    expect(shownIds()).toEqual(['past-show']);
-    saveShow('past-show');
-    fireEvent.press(screen.getByTestId('search-events-filter-saved'));
-    expect(shownIds()).toEqual(['past-show']);
-  });
-
-  it('PAST EVENTS with nothing past shows its empty state', async () => {
-    mockCatalog();
-    renderWithProviders(<SearchSurface initialQuery="reno" initialTab="events" mode="tab" />);
-    await screen.findByTestId('event-card-future-show', {}, WAIT);
-    fireEvent.press(screen.getByTestId('search-events-filter-past'));
-    expect(screen.getByTestId('search-events-past-empty')).toBeTruthy();
-  });
-
-  it('chips run LOCATION, DATE, SAVED, PAST EVENTS as white gray-200 chips; rows have no heart', async () => {
-    await openEvents();
-    const chips = within(screen.getByTestId('search-events-filters'))
-      .getAllByTestId(/^search-events-filter-[a-z]+$/)
-      .map((node) => node.props.testID);
-    expect(chips).toEqual([
-      'search-events-filter-location',
-      'search-events-filter-date',
-      'search-events-filter-saved',
-      'search-events-filter-past',
-    ]);
-    const chip = StyleSheet.flatten(screen.getByTestId('search-events-filter-saved').props.style);
-    expect(chip).toMatchObject({ backgroundColor: '#FFFFFF', borderColor: '#E8E8E8', borderRadius: 8 });
-    expect(screen.getByText('LOCATION')).toBeTruthy();
-    expect(screen.getByText('DATE')).toBeTruthy();
-    expect(screen.queryByTestId('event-card-future-show-save')).toBeNull();
-  });
-
-  it('LOCATION and DATE narrow the matches, like the Events page', async () => {
-    mockCatalog();
-    const TEXAS = makeEvent({ id: 'texas-show', shortTitle: 'Spotlight Reno Texas', city: 'Austin, TX', startDate: '2099-05-01', endDate: '2099-05-02' });
-    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({
-      items: [SHOW, OTHER_SHOW, PAST_SHOW, TEXAS],
-    });
-    renderWithProviders(<SearchSurface initialQuery="reno" initialTab="events" mode="tab" />);
-    await screen.findByTestId('event-card-texas-show', {}, WAIT);
-    const ids = () => screen.getAllByTestId(/^event-card-[a-z]+-show$/).map((node) => node.props.testID);
-
-    // Default location is all: no device location.
-    expect(screen.getByLabelText('Location, Location')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('search-events-filter-location'));
-    expect(screen.getByTestId('search-events-location-sheet-option-all')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('search-events-location-sheet-option-TX'));
-    expect(ids()).toEqual(['event-card-texas-show']);
-    expect(screen.getByTestId('search-events-filter-location').props.accessibilityState).toMatchObject({ selected: true });
-
-    fireEvent.press(screen.getByTestId('search-events-filter-location'));
-    fireEvent.press(screen.getByTestId('search-events-location-sheet-option-NV'));
-    expect(ids()).toEqual(['event-card-future-show', 'event-card-other-show', 'event-card-past-show']);
-
-    fireEvent.press(screen.getByTestId('search-events-filter-date'));
-    fireEvent.press(screen.getByTestId('search-events-date-sheet-option-2099-09-01'));
-    expect(ids()).toEqual(['event-card-other-show']);
-    expect(screen.getByTestId('search-events-filter-date').props.accessibilityState).toMatchObject({ selected: true });
-  });
-
-  it('guests get LOCATION and DATE only', async () => {
-    const realUseAuth = authProvider.useAuth;
-    jest.spyOn(authProvider, 'useAuth').mockImplementation(() => ({ ...realUseAuth(), currentUser: null, isGuest: true }));
-    await openEvents();
-    expect(screen.getByTestId('search-events-filter-location')).toBeTruthy();
-    expect(screen.getByTestId('search-events-filter-date')).toBeTruthy();
-    expect(screen.queryByTestId('search-events-filter-saved')).toBeNull();
-    expect(screen.queryByTestId('search-events-filter-past')).toBeNull();
-    expect(shownIds()).toEqual(['future-show', 'other-show', 'past-show']);
-  });
-});
-
-// Owner, 2026-11-29: a landing VIEW ALL never leaves Search. It opens RESULTS
-// as an empty-query browse on the matching chip, its sort a normal applied chip.
 describe('Search landing VIEW ALL', () => {
   const HOT = {
     computedAt: '2026-11-29T00:00:00Z',
@@ -828,7 +720,7 @@ describe('Search landing VIEW ALL', () => {
   });
 
   const selectedTab = () =>
-    ['cards', 'people', 'events', 'sealed'].filter(
+    ['all', 'cards', 'people', 'sealed'].filter(
       (tab) => screen.getByTestId(`search-tabs-tab-${tab}`).props.accessibilityState?.selected,
     );
 
@@ -977,25 +869,12 @@ describe('Search landing VIEW ALL', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('UPCOMING SHOWS → EVENTS with SAVED / PAST EVENTS: upcoming shows only until PAST EVENTS', async () => {
+  it('UPCOMING SHOWS VIEW ALL opens All Shows (EVENTS left Search)', async () => {
     mockCatalog();
-    const past = makeEvent({ id: 'past-show', shortTitle: 'Old Reno', city: 'Reno, NV', startDate: '2020-03-01', endDate: '2020-03-02', status: 'past' });
-    jest.spyOn(MockSpotlightRepository.prototype, 'fetchSpotlightEvents').mockResolvedValue({ items: [SHOW, past] });
     renderWithProviders(<SearchSurface mode="tab" />);
-
     fireEvent.press(await screen.findByTestId('search-shows-header-view-all', {}, WAIT));
-    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
-    expect(selectedTab()).toEqual(['events']);
-    expect(screen.getByTestId('event-card-future-show')).toBeTruthy();
-    expect(screen.queryByTestId('event-card-past-show')).toBeNull();
-    expect(screen.queryByTestId('search-applied-filters')).toBeNull();
-    fireEvent.press(screen.getByTestId('search-events-filter-past'));
-    expect(screen.getByTestId('event-card-past-show')).toBeTruthy();
-    expect(screen.queryByTestId('event-card-future-show')).toBeNull();
-    expect(mockPush).not.toHaveBeenCalled();
-
-    fireEvent.press(screen.getByTestId('search-back'));
-    expect(await screen.findByTestId('search-landing')).toBeTruthy();
+    expect(mockPush).toHaveBeenLastCalledWith('/events');
+    expect(screen.queryByTestId('search-tabs')).toBeNull();
   });
 });
 
@@ -1110,7 +989,7 @@ describe('Search in the tab pager', () => {
   });
 
   it('the field and a VIEW ALL browse stand the strip down; back frees it again', async () => {
-    mockCatalog();
+    mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
     renderInPager();
     const field = await screen.findByTestId('search-field', {}, WAIT);
 
@@ -1120,7 +999,7 @@ describe('Search in the tab pager', () => {
     expect(await screen.findByTestId('search-landing')).toBeTruthy();
     expect(stripLocked()).toBe(false);
 
-    fireEvent.press(await screen.findByTestId('search-shows-header-view-all', {}, WAIT));
+    fireEvent.press(await screen.findByTestId('search-sealed-header-view-all', {}, WAIT));
     expect(await screen.findByTestId('search-tabs')).toBeTruthy();
     expect(stripLocked()).toBe(true);
     fireEvent.press(screen.getByTestId('search-back'));

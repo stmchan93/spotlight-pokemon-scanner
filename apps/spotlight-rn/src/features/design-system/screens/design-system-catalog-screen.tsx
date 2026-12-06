@@ -9,6 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Button,
   CardRailTile,
+  CenteredToolbar,
   colors,
   DeltaPill,
   EmptyStatePrompt,
@@ -40,6 +41,8 @@ import {
   SearchEntryPill,
   SearchField,
   SegmentedControl,
+  SectionBand,
+  SectionEyebrowHeader,
   SectionHeader,
   SheetHeader,
   spacing,
@@ -464,6 +467,20 @@ export function DesignSystemCatalogScreen({
               onPress={() => {}}
               subtitle="Shared section header with count, action, and expansion affordance."
               title="Inventory"
+            />
+
+            <SectionEyebrowHeader
+              actionLabel="View all"
+              onActionPress={() => {}}
+              testID="catalog-section-eyebrow"
+              title="Upcoming"
+            />
+            <SectionBand testID="catalog-section-band" />
+            <CenteredToolbar
+              leading={<ChromeBackButton onPress={() => {}} />}
+              subtitle="6 results"
+              testID="catalog-centered-toolbar"
+              title="All shows"
             />
 
             {/*

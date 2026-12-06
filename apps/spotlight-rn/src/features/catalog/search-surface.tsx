@@ -47,6 +47,7 @@ export function SearchSurface({
       onOpenEvent={(event) => {
         router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never);
       }}
+      onViewAllShows={() => router.push('/events' as never)}
       onOpenHolding={(_profile, entry) => {
         // Someone else's copy: a display-only preview, never their entry id —
         // that would open the card page as an UPDATE of their row.

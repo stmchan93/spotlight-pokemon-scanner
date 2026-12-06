@@ -168,6 +168,10 @@ function parseHotCard(raw: Raw): HotCard {
     priceNow: numOrNull(raw.priceNow),
     changePercent7d: numOrNull(raw.changePercent7d),
     currencyCode: str(raw.currencyCode) ?? 'USD',
+    priceKind: raw.priceKind === 'raw' || raw.priceKind === 'slab' ? raw.priceKind : null,
+    condition: str(raw.condition),
+    grader: str(raw.grader),
+    grade: str(raw.grade),
   };
 }
 

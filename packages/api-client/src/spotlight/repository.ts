@@ -57,6 +57,7 @@ import {
   parseMarketSetPerformancePayload,
   parseMarketSetSearchPayload,
 } from './market-analytics-wire';
+import { mockTrendingCardsPayload, normalizeTrendingCardsParams, parseTrendingCardsPayload } from './trending-cards-wire';
 import {
   mockCardGradingAnalysis,
   mockCardGradingAnalysisOnlyAt10,
@@ -225,6 +226,8 @@ import type {
   TopMovers,
   TopMoversGame,
   TopMoverItem,
+  TrendingCardsParams,
+  TrendingCardsPayload,
   CardPricePosition,
   CardPricePositionQuery,
   CardGradingAnalysis,
@@ -330,6 +333,8 @@ import type {
 /** Catalog search load result augmented with the pagination `hasMore` flag. */
 export type CatalogSearchLoadResult = SpotlightRepositoryLoadResult<CatalogSearchResult[]> & {
   hasMore: boolean;
+  /** Every match across pages, when the server counts it (sealed search). */
+  total?: number;
   /** The server's price index is still building: filtered results are not ready yet. */
   priceIndexPending?: boolean;
 };
@@ -338,6 +343,8 @@ export type CatalogSearchLoadResult = SpotlightRepositoryLoadResult<CatalogSearc
 export type CatalogSearchPage = {
   cards: CatalogSearchResult[];
   hasMore: boolean;
+  /** Every match across pages (sealed search: the SEALED count). Absent on older backends. */
+  total?: number;
   /**
    * True while the server builds its first price index: a filtered search
    * comes back empty and should be retried, not read as "no results".
@@ -677,6 +684,12 @@ export interface SpotlightRepository {
    * last-good cache instead of flashing an empty rail.
    */
   getTopMovers(windowDays?: number): Promise<TopMovers>;
+  /**
+   * Biggest raw NM risers/fallers over a window (USD, >= $20). Defaults:
+   * rising, 7d, pokemon, limit 50. THROWS on transport/HTTP failure (the
+   * getTopMovers contract).
+   */
+  getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload>;
   /*
     Market Analytics tab (docs/market-analytics-2026-11-23.md).
     getMarketAnalytics THROWS on transport/HTTP failure (keep a last-good
@@ -1400,6 +1413,7 @@ type PostMediaUploadResponseDTO = {
 type SearchResultsDTO = {
   results: CardCandidateDTO[];
   hasMore?: boolean;
+  total?: number;
   priceIndexPending?: boolean;
 };
 
@@ -2113,6 +2127,7 @@ function mapCollection(value: unknown): Collection | null {
     totalValue: normalizeNumber(value.totalValue) ?? 0,
     isDefault: normalizeBoolean(value.isDefault) ?? false,
     hidden: normalizeBoolean(value.hidden) ?? false,
+    coverImageUrl: normalizeString(value.coverImageUrl) ?? null,
   };
 }
 
@@ -4642,6 +4657,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
         totalValue,
         isDefault: true,
         hidden: false,
+        coverImageUrl: null,
       },
       ...this.createdCollections,
     ];
@@ -4666,6 +4682,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       totalValue: 0,
       isDefault: false,
       hidden: false,
+      coverImageUrl: null,
     };
     this.createdCollections.push(collection);
     return collection;
@@ -4811,6 +4828,10 @@ export class MockSpotlightRepository implements SpotlightRepository {
       asOfDate: null,
       games: [...games.entries()].map(([game, items]): TopMoversGame => ({ game, items })),
     };
+  }
+
+  async getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload> {
+    return mockTrendingCardsPayload(params);
   }
 
   // Market Analytics: the fixed Pokémon payload, relabelled for the query.
@@ -5270,6 +5291,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
     return {
       ...buildLoadResult(results.length > 0 ? 'success' : 'empty', results),
       hasMore: matched.length > start + limit,
+      ...(sealed ? { total: matched.length } : {}),
     };
   }
 
@@ -5280,7 +5302,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
 
   async searchCatalogCardsPage(query: string, limit = 20, offset = 0, options?: CatalogSearchOptions): Promise<CatalogSearchPage> {
     const result = await this.loadCatalogCards(query, limit, offset, options);
-    return { cards: result.data ?? [], hasMore: result.hasMore };
+    return { cards: result.data ?? [], hasMore: result.hasMore, ...(result.total != null ? { total: result.total } : {}) };
   }
 
   async matchScannerCapture(payload: ScannerCapturePayload, _options?: ScannerMatchOptions) {
@@ -7571,6 +7593,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
 
     const hasMore = Boolean(searchResponse.data?.hasMore);
     const priceIndexPending = searchResponse.data?.priceIndexPending === true;
+    const total = searchResponse.data?.total;
 
     const inventoryEntries = inventoryResult.data ?? [];
     const rawResults = Array.isArray(searchResponse.data?.results) ? searchResponse.data.results : [];
@@ -7580,6 +7603,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       ...buildLoadResult(results.length > 0 ? 'success' : 'empty', results),
       hasMore,
       ...(priceIndexPending ? { priceIndexPending } : {}),
+      ...(typeof total === 'number' && Number.isFinite(total) ? { total } : {}),
     };
   }
 
@@ -7677,6 +7701,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       cards: result.data ?? [],
       hasMore: result.hasMore,
       ...(result.priceIndexPending ? { priceIndexPending: true } : {}),
+      ...(result.total != null ? { total: result.total } : {}),
     };
   }
 
@@ -10059,6 +10084,24 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       asOfDate: str(raw.asOfDate),
       games,
     };
+  }
+
+  // Trending cards list; same read path and throw-on-failure as getTopMovers.
+  async getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload> {
+    const query = normalizeTrendingCardsParams(params);
+    const search = new URLSearchParams({
+      direction: query.direction,
+      window: query.window,
+      game: query.game,
+      limit: String(query.limit),
+    });
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/market/trending?${search.toString()}`,
+    );
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('trending cards read failed');
+    }
+    return parseTrendingCardsPayload(response.data, query);
   }
 
   async getMarketAnalytics(query: MarketAnalyticsQuery): Promise<MarketAnalytics> {

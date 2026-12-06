@@ -26,6 +26,12 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
 }));
 
+// The `new_tab_layout` switch; off unless a test turns it on.
+let mockNewTabLayout = false;
+jest.mock('@/lib/new-tab-layout', () => ({
+  isNewTabLayoutEnabled: () => mockNewTabLayout,
+}));
+
 jest.mock('@/features/social/dm-service', () => ({
   findOrCreateDm: jest.fn(),
 }));
@@ -145,6 +151,7 @@ function renderPublicProfile(
 describe('PublicProfileScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNewTabLayout = false;
     (fetchProfileByHandle as jest.Mock).mockResolvedValue(profile);
     (fetchProfileById as jest.Mock).mockResolvedValue(null);
     (isFollowing as jest.Mock).mockResolvedValue(false);
@@ -152,6 +159,58 @@ describe('PublicProfileScreen', () => {
     (unfollowUser as jest.Mock).mockResolvedValue(true);
     (fetchAuthorActivity as jest.Mock).mockResolvedValue([]);
     (findOrCreateDm as jest.Mock).mockResolvedValue('conversation-1');
+  });
+
+  describe('tabs by layout', () => {
+    it('keeps Collection · Watchlist · Activity with the switch off', async () => {
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
+      expect(screen.getByTestId('public-profile-tabs-tab-wishlist')).toBeTruthy();
+      expect(screen.getByTestId('public-profile-tabs-tab-activity')).toBeTruthy();
+      expect(screen.queryByTestId('public-profile-tabs-tab-masterset')).toBeNull();
+      expect(screen.queryByTestId('public-profile-tabs-tab-events')).toBeNull();
+    });
+
+    it('shows Collection · Post · Master Set · Events with the switch on', async () => {
+      mockNewTabLayout = true;
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
+      expect(screen.getByTestId('public-profile-tabs-tab-activity')).toHaveTextContent('POST');
+      expect(screen.getByTestId('public-profile-tabs-tab-masterset')).toHaveTextContent('MASTER SET');
+      expect(screen.getByTestId('public-profile-tabs-tab-events')).toHaveTextContent('EVENTS');
+      expect(screen.queryByTestId('public-profile-tabs-tab-wishlist')).toBeNull();
+      expect(screen.queryByTestId('public-profile-tabs-tab-forsale')).toBeNull();
+    });
+
+    it('opens a ?tab=wishlist link on Collection with the switch on', async () => {
+      mockNewTabLayout = true;
+      renderPublicProfile({ initialTab: 'wishlist' });
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-tabs-tab-collection').props.accessibilityState).toEqual(
+        expect.objectContaining({ selected: true }),
+      );
+    });
+
+    it('draws empty states for Master Set and Events, and their posts under Post', async () => {
+      mockNewTabLayout = true;
+      (fetchAuthorActivity as jest.Mock).mockResolvedValue(
+        authored(buildPost({ id: 'post-1', body: 'Pulled a Charizard' })),
+      );
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-masterset-empty')).toBeTruthy();
+      expect(screen.getByText('No saved shows')).toBeTruthy();
+
+      fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
+      await waitFor(() => expect(screen.getByText('Pulled a Charizard')).toBeTruthy());
+      expect(fetchAuthorActivity).toHaveBeenCalledWith('user-1');
+    });
   });
 
   it('shows a loading state before the profile resolves', () => {

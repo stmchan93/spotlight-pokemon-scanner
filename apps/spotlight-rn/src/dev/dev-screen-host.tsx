@@ -301,8 +301,6 @@ const devScreens: Record<string, () => ReactElement> = {
   'search-results-filtered': () => <DevSearchScreen filters={DEV_SEARCH_FILTERS_APPLIED} initialQuery={DEV_SEARCH_QUERY} />,
   'search-results-sealed': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} initialTab="sealed" />,
   'search-results-collectors': () => <DevSearchScreen initialQuery={DEV_COLLECTORS_QUERY} initialTab="people" />,
-  // EVENTS results (Figma 6813:14257): LOCATION / DATE / SAVED / PAST EVENTS over the gray-50 row band.
-  'search-results-events': () => <DevSearchScreen initialQuery="Spotlight" initialTab="events" />,
   'search-people': () => (
     <ExpansionBrowserScreen
       initialSearchTab="people"

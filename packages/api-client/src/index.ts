@@ -9,6 +9,7 @@ export * from './spotlight/smart-search-wire';
 export * from './spotlight/assistant-mock-data';
 export * from './spotlight/market-analytics-mock-data';
 export * from './spotlight/market-analytics-wire';
+export * from './spotlight/trending-cards-wire';
 export * from './spotlight/grading-analysis-mock-data';
 export * from './spotlight/grading-analysis-wire';
 export * from './spotlight/grading-plan-mock-data';

@@ -16,9 +16,8 @@ function renderHero(props: Partial<React.ComponentProps<typeof CardDetailHero>> 
       <SpotlightThemeProvider>
         <CardDetailHero
           imageUrl="https://cdn.spotlight.test/card.png"
-          isFavorite={false}
           name="Treecko"
-          onToggleFavorite={jest.fn()}
+          onPressAddTo={jest.fn()}
           testID="hero"
           {...props}
         />
@@ -28,22 +27,22 @@ function renderHero(props: Partial<React.ComponentProps<typeof CardDetailHero>> 
 }
 
 describe('CardDetailHero', () => {
-  it('renders the hero with a favorite toggle', () => {
+  it('renders the grid-plus ADD TO button', () => {
     renderHero();
     expect(screen.getByTestId('hero')).toBeTruthy();
-    const favorite = screen.getByTestId('hero-favorite');
-    expect(favorite.props.accessibilityLabel).toBe('Add to watchlist');
+    expect(screen.getByTestId('hero-add-to').props.accessibilityLabel).toBe('Add to collection or watchlist');
+    expect(screen.queryByTestId('hero-favorite')).toBeNull();
   });
 
-  it('reflects the favorited state in the accessibility label', () => {
-    renderHero({ isFavorite: true });
-    expect(screen.getByTestId('hero-favorite').props.accessibilityLabel).toBe('Remove from watchlist');
+  it('hides the button when no handler is given', () => {
+    renderHero({ onPressAddTo: undefined });
+    expect(screen.queryByTestId('hero-add-to')).toBeNull();
   });
 
-  it('invokes onToggleFavorite when the heart is pressed', () => {
-    const onToggleFavorite = jest.fn();
-    renderHero({ onToggleFavorite });
-    fireEvent.press(screen.getByTestId('hero-favorite'));
-    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+  it('invokes onPressAddTo when pressed', () => {
+    const onPressAddTo = jest.fn();
+    renderHero({ onPressAddTo });
+    fireEvent.press(screen.getByTestId('hero-add-to'));
+    expect(onPressAddTo).toHaveBeenCalledTimes(1);
   });
 });

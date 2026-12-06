@@ -437,9 +437,9 @@ describe('GradingPlanScreen', () => {
     expect(await screen.findByTestId('grading-plan-chip')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 4');
     expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 2');
-    // Only Grade and Sell raw get chips.
+    // Grade, Sell raw and Not worth it get chips; Hold does not.
     expect(screen.queryByTestId('grading-plan-chip-hold')).toBeNull();
-    expect(screen.queryByTestId('grading-plan-chip-skip')).toBeNull();
+    expect(screen.getByTestId('grading-plan-chip-skip')).toHaveTextContent('NOT WORTH IT 2');
     expect(screen.getByTestId('grading-plan-chip-grade').props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.queryByTestId('grading-plan-start-with')).toBeNull();
     expect(screen.queryByTestId('grading-plan-review')).toBeNull();
@@ -550,10 +550,11 @@ describe('GradingPlanScreen', () => {
       }),
     });
     renderPlan(repository);
-    expect(await screen.findByText('Nothing worth grading right now. We checked 87 cards.')).toBeTruthy();
+    expect(await screen.findByText('Nothing worth grading right now')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-checked-count')).toHaveTextContent('87 cards checked');
     expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 0');
-    expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
+    // No GRADE rows: it opens on the first tab that has cards.
+    expect(screen.getByTestId('grading-plan-chip-sell_raw').props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
   });
 

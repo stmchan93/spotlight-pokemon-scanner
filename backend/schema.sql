@@ -1025,6 +1025,39 @@ CREATE TABLE IF NOT EXISTS art_themes (
     PRIMARY KEY (theme, facet, value)
 );
 
+-- p2-describe pass (tools/tag_card_art.py --prompt p2-describe): per art group,
+-- a short factual description + one row per notable subject. Never touches the
+-- p1 tables. multiple_forms = model flag OR two subjects of one species in
+-- different forms/shininess; shiny_in_art = a NON-main subject flagged shiny.
+-- Same DDL as art_search.DESCRIBE_TABLES_SQL; reads tolerate it being absent.
+CREATE TABLE IF NOT EXISTS card_art_descriptions (
+    art_group_id TEXT PRIMARY KEY REFERENCES card_art_groups(art_group_id),
+    description TEXT,
+    same_species_multiple_forms INTEGER NOT NULL DEFAULT 0,
+    multiple_forms INTEGER NOT NULL DEFAULT 0,
+    shiny_in_art INTEGER NOT NULL DEFAULT 0,
+    subjects_json TEXT NOT NULL DEFAULT '[]',
+    tagger_model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    described_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS card_art_subjects (
+    art_group_id TEXT NOT NULL REFERENCES card_art_groups(art_group_id),
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,               -- pokemon | person | other
+    dex INTEGER,                      -- resolved national dex, NULL if unresolved
+    role TEXT NOT NULL,               -- main | secondary | background | cameo
+    shiny TEXT NOT NULL,              -- true | false | unknown
+    form TEXT,
+    pose TEXT,
+    holding_doing TEXT,
+    PRIMARY KEY (art_group_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_art_subjects_dex ON card_art_subjects(dex, art_group_id);
+
 -- In-app AI chat ("Ask Ekalight", mcp_server/assistant). Owner-scoped; the
 -- MCP process also creates these at startup. Account deletion clears all of them.
 CREATE TABLE IF NOT EXISTS assistant_threads (

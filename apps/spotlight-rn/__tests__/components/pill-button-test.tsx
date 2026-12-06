@@ -105,4 +105,11 @@ describe('PillButton', () => {
     fireEvent.press(pill);
     expect(onPress).toHaveBeenCalledTimes(1);
   });
+
+  it('xs + overline: Regular 12 label, 7pt vertical padding, no 32 min height (Figma 6808:13145)', () => {
+    renderPill(<PillButton label="Newest" labelRole="overline" size="xs" testID="pill-xs" tone="secondary" />);
+    const style = flattenPressableStyle(screen.getByTestId('pill-xs').props.style);
+    expect(style).toMatchObject({ minHeight: 0, paddingHorizontal: 12, paddingVertical: 7 });
+    expect(StyleSheet.flatten(screen.getByText('Newest').props.style).fontSize).toBe(12);
+  });
 });

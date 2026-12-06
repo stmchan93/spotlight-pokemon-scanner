@@ -9,7 +9,7 @@ import Animated, {
 import { Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
-import { WatchToggle } from '@/components/heart-toggle';
+import { GridPlus } from 'iconoir-react-native';
 
 type CardDetailHeroProps = {
   imageUrl: string | null;
@@ -20,9 +20,8 @@ type CardDetailHeroProps = {
    */
   imageUnavailable?: boolean;
   name: string;
-  isFavorite: boolean;
-  /** Omit to hide the watch toggle. */
-  onToggleFavorite?: () => void;
+  /** Opens the ADD TO sheet (collections + watch). Omit to hide the button. */
+  onPressAddTo?: () => void;
   /**
    * `card` frames portrait 5:7 art; `product` frames a sealed product shot
    * (square-ish, any aspect) contain-fit on a white square tile.
@@ -47,8 +46,7 @@ export function CardDetailHero({
   imageUrl,
   imageUnavailable = false,
   name,
-  isFavorite,
-  onToggleFavorite,
+  onPressAddTo,
   variant = 'card',
   testID,
 }: CardDetailHeroProps) {
@@ -145,30 +143,23 @@ export function CardDetailHero({
         </Animated.View>
       </GestureDetector>
 
-      {onToggleFavorite ? (
+      {onPressAddTo ? (
+        // Figma 6977:10549 — grid-plus replaced the watch heart; watching moved into the sheet.
         <Pressable
-          accessibilityLabel={isFavorite ? 'Remove from watchlist' : 'Add to watchlist'}
+          accessibilityLabel="Add to collection or watchlist"
           accessibilityRole="button"
-          accessibilityState={{ selected: isFavorite }}
           hitSlop={8}
-          onPress={onToggleFavorite}
+          onPress={onPressAddTo}
           style={({ pressed }) => [
-            styles.favorite,
+            styles.addTo,
             {
               backgroundColor: theme.colors.canvasElevated,
               opacity: pressed ? 0.82 : 1,
             },
           ]}
-          testID={testID ? `${testID}-favorite` : undefined}
+          testID={testID ? `${testID}-add-to` : undefined}
         >
-          <WatchToggle
-            bounce="lively"
-            burst
-            filled={isFavorite}
-            fill={theme.colors.brandStrong}
-            size={20}
-            stroke={theme.colors.gray600}
-          />
+          <GridPlus color={theme.colors.purple500} height={20} width={20} />
         </Pressable>
       ) : null}
     </View>
@@ -176,12 +167,12 @@ export function CardDetailHero({
 }
 
 const styles = StyleSheet.create({
-  favorite: {
+  addTo: {
     alignItems: 'center',
     borderCurve: 'continuous',
     borderRadius: 999,
     // 36×36 to match the header's share/back IconButtons (size 36) — same right
-    // inset (16) + same size keeps the toggle on the same vertical axis as share.
+    // inset (16) + same size keeps the button on the same vertical axis as share.
     height: 36,
     justifyContent: 'center',
     position: 'absolute',

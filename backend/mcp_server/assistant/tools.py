@@ -142,7 +142,8 @@ _FILTER_SCHEMA: dict[str, Any] = {
     "type": "object",
     "description": (
         "All fields optional; combined with AND. Give at least one of text/set/artist/rarity_bucket/game "
-        "or an art filter (a price sort may use just {game})."
+        "or an art filter (a price sort may use just {game}). Art filters (scene, mood, activity, art_text, ...) "
+        "work for every game via filter.game."
     ),
     "properties": {
         "text": {"type": "string", "description": "Card name search (case-insensitive), optionally with set or number, e.g. 'charizard ex'."},
@@ -165,15 +166,23 @@ _FILTER_SCHEMA: dict[str, Any] = {
         },
         "price_min_usd": {"type": "number"},
         "price_max_usd": {"type": "number"},
-        "pokemon": {"type": "array", "items": {"type": "string"}, "description": "Pokémon shown in the artwork (art search, incl. cameos); for card names use text."},
+        "pokemon": {"type": "array", "items": {"type": "string"}, "description": "Pokémon shown in the artwork (art search, incl. cameos); for card names use text. Pokémon only."},
         "pokemon_role": {"type": "string", "enum": ["any", "main", "background_or_cameo"]},
+        "character": {"type": "array", "items": {"type": "string"}, "description": "One Piece / Lorcana / Gundam / Riftbound characters shown in the artwork, e.g. ['Luffy'] (set game too). Not for Pokémon."},
+        "character_role": {"type": "string", "enum": ["any", "main", "background_or_cameo"]},
         "scene": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
         "weather_time": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
         "activity": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
+        "objects": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
+        "generation": {"type": "array", "items": {"type": "integer"}, "description": "Generation of the main Pokémon in the art (Kanto = 1 ... Paldea = 9). Pokémon only."},
+        "art_text": {"type": "string", "description": "Short visual phrase matched against each artwork's description, for details no art facet covers, e.g. 'green leaf', 'rainbow'. All words must appear."},
         "mood": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
         "art_style": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
         "palette": {"type": "array", "items": {"type": "string"}, "description": "Art facet; values from list_facets."},
         "theme": {"type": "string", "description": "Curated theme id from list_facets.themes."},
+        "shiny_in_art": {"type": "boolean", "description": "true = a shiny-colored Pokémon appears in the art besides the main subject (background, cameo, plush). Shiny main Pokémon = rarity_bucket shiny. Pokémon only."},
+        "multiple_forms": {"type": "boolean", "description": "true = the art shows one Pokémon species in different forms (regional, Mega, male/female, shiny + normal). Pokémon only."},
+        "pose": {"type": "array", "items": {"type": "string", "enum": ["hands_raised"]}, "description": "Pose of a Pokémon (or other games' character) in the art. hands_raised = both hands/arms/claws raised or reaching toward the viewer (\"nu-metal hands\"); not one raised hand."},
     },
     "additionalProperties": False,
 }

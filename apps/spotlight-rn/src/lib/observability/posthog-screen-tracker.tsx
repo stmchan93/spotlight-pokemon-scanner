@@ -78,6 +78,14 @@ export function resolveScreenName(pathname: string) {
     return 'event_detail';
   }
 
+  if (pathname === '/shows') {
+    return 'all_shows';
+  }
+
+  if (isPathOrChild(pathname, '/trending')) {
+    return 'trending';
+  }
+
   if (isPathOrChild(pathname, '/calendar')) {
     return 'calendar';
   }

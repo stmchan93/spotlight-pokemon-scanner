@@ -51,9 +51,20 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.getByTestId(`${ID}-rarity-chip-sir`)).toBeTruthy();
     expect(screen.queryByText(/sealed/i)).toBeNull();
     expect(isSelected(`${ID}-condition-all`)).toBe(true);
-    expect(isSelected(`${ID}-language-all`)).toBe(true);
+    expect(isSelected(`${ID}-language-en`)).toBe(false);
+    expect(isSelected(`${ID}-language-ja`)).toBe(false);
     // Nothing changed yet: CONFIRM is off.
     expect(isDisabled(`${ID}-confirm`)).toBe(true);
+  });
+
+  it('titles sections in Caption-medium 13 and draws option chips at Regular 12 with no 32 min height (Figma 6808:13145)', () => {
+    renderSheet();
+    const title = StyleSheet.flatten(screen.getByText('SORT BY').props.style);
+    expect(title.fontSize).toBe(typography.captionMedium.fontSize);
+    expect(title.fontFamily).toBe(typography.captionMedium.fontFamily);
+    const label = StyleSheet.flatten(within(screen.getByTestId(`${ID}-sort-newest`)).getByText('NEWEST').props.style);
+    expect(label.fontSize).toBe(typography.overline.fontSize);
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-sort-newest`).props.style).minHeight).toBe(0);
   });
 
   it('draws the muted CONDITION toggle labels at 13: SemiBold selected, Regular unselected (Figma 6876:4274)', () => {
@@ -99,8 +110,8 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.queryByTestId(`${ID}-conditions`)).toBeNull();
     press('condition-ungraded');
     for (const label of ['SELECT ALL', 'NEAR MINT', 'LIGHTLY PLAYED', 'MODERATELY PLAYED', 'HEAVILY PLAYED', 'DAMAGED']) {
-      // Checklist labels are Chat-body 15, 16 under the segmented control (8 group gap + 8).
-      expect(StyleSheet.flatten(screen.getByText(label).props.style).fontSize).toBe(15);
+      // Checklist labels are Caption 13 (Figma 6808:13146), 16 under the segmented control (8 group gap + 8).
+      expect(StyleSheet.flatten(screen.getByText(label).props.style).fontSize).toBe(13);
     }
     expect(StyleSheet.flatten(screen.getByTestId(`${ID}-conditions`).props.style).marginTop).toBe(8);
     press('condition-NM');
@@ -155,17 +166,17 @@ describe('CatalogSearchFilterSheet', () => {
     expect(onApply).toHaveBeenCalledWith({ ...DEFAULT_SEARCH_FILTERS, condition: 'graded', grades: { PSA: ['10', '9.5'] } });
   });
 
-  it('LANGUAGE is single-select: ALL · ENGLISH · JAPANESE, ALL applies no language', () => {
+  it('LANGUAGE is two single-select chips (Figma 6808:13146); tapping the selected one clears it', () => {
     const { onApply, rerender, element } = renderSheet();
     press('language-ja');
     expect(isSelected(`${ID}-language-ja`)).toBe(true);
-    expect(isSelected(`${ID}-language-all`)).toBe(false);
+    expect(isSelected(`${ID}-language-en`)).toBe(false);
     press('confirm');
     expect(onApply).toHaveBeenLastCalledWith({ ...DEFAULT_SEARCH_FILTERS, language: 'ja' });
 
     rerender(element({ active: { ...DEFAULT_SEARCH_FILTERS, language: 'en' }, visible: true }));
     expect(isSelected(`${ID}-language-en`)).toBe(true);
-    press('language-all');
+    press('language-en');
     press('confirm');
     expect(onApply).toHaveBeenLastCalledWith(DEFAULT_SEARCH_FILTERS);
   });

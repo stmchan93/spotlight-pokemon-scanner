@@ -29,10 +29,11 @@ import {
 import { ALL_COLLECTIONS_ID, type Collection } from '@spotlight/api-client';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { CollectionNameForm, isCreatableCollectionName } from '@/features/portfolio/components/collection-name-form';
 import { HIDDEN_VALUE_MASK } from '@/features/portfolio/components/portfolio-formatting';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
-import { Text, TextField, colors, radii, textStyles } from '@spotlight/design-system';
+import { Text, colors, radii, textStyles } from '@spotlight/design-system';
 
 /** Figma 3377:3089 — every collection row is 57pt with a 0.5pt rule beneath. */
 const ROW_HEIGHT = 57;
@@ -44,8 +45,6 @@ const CLOSE_ANIMATION_MS = 220;
 /** Drag distance past which releasing dismisses instead of springing back. */
 const DISMISS_DRAG_DISTANCE = 80;
 const DISMISS_DRAG_VELOCITY = 0.5;
-/** Mirrors the backend cap so the field can't accept a name the server truncates. */
-const NAME_MAX_LENGTH = 60;
 
 /** Grabber height (Figma 3357:8970). */
 const HANDLE_HEIGHT = 4;
@@ -306,7 +305,7 @@ export function CollectionPickerSheet({
   );
 
   const trimmedName = draftName.trim();
-  const canCreate = trimmedName.length > 0 && !creating;
+  const canCreate = isCreatableCollectionName(draftName) && !creating;
 
   const handleCreate = useCallback(() => {
     if (!canCreate) {
@@ -628,32 +627,17 @@ export function CollectionPickerSheet({
               )}
             </ScrollView>
           ) : (
-            <View style={styles.form}>
-              <TextField
-                autoCapitalize="words"
-                autoCorrect={false}
-                maxLength={NAME_MAX_LENGTH}
-                onChangeText={(value) => {
-                  setDraftName(value);
-                  setCreateError(null);
-                }}
-                onSubmitEditing={handleCreate}
-                placeholder="Enter Portfolio Name"
-                // Figma 3368:2573 places the placeholder at gray/400, lighter
-                // than the default secondary text.
-                placeholderTextColor={colors.gray400}
-                ref={inputRef}
-                returnKeyType="done"
-                testID={`${testID}-name-input`}
-                value={draftName}
-                variant="underline"
-              />
-              {createError ? (
-                <Text style={styles.error} testID={`${testID}-error`}>
-                  {createError}
-                </Text>
-              ) : null}
-            </View>
+            <CollectionNameForm
+              error={createError}
+              onChangeText={(value) => {
+                setDraftName(value);
+                setCreateError(null);
+              }}
+              onSubmit={handleCreate}
+              ref={inputRef}
+              testID={testID}
+              value={draftName}
+            />
           )}
         </Animated.View>
       </View>
@@ -672,18 +656,6 @@ const styles = StyleSheet.create({
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.4)',
-  },
-  error: {
-    ...textStyles.caption,
-    color: colors.red500,
-  },
-  form: {
-    gap: 8,
-    paddingHorizontal: 16,
-    // The naming step is deliberately roomier than the list: the input gets the
-    // whole surface rather than sitting tight under the header (Figma 3357:9430
-    // gives it a 48pt field and open space below).
-    paddingBottom: 24,
   },
   handle: {
     alignSelf: 'center',
