@@ -1,11 +1,18 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
-import { DEFAULT_CARD_GAME, type CardGame, type CatalogSearchResult, type SpotlightEvent } from '@spotlight/api-client';
+import {
+  DEFAULT_CARD_GAME,
+  type CardGame,
+  type CatalogSearchResult,
+  type ForYouMode,
+  type SpotlightEvent,
+} from '@spotlight/api-client';
 import {
   InventoryCardTile,
   SkeletonBlock,
+  Text,
   cardGrid,
   layout,
   radii,
@@ -24,6 +31,17 @@ import { singlesSourceSets } from '@/features/catalog/search-landing';
 import { sortNewestFirst } from '@/features/catalog/set-progress';
 import { EventListCard } from '@/features/events/components/event-list-card';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
+import { ForYouModeChips } from '@/features/for-you/components/for-you-mode-chips';
+import { ForYouTile } from '@/features/for-you/components/for-you-tile';
+import {
+  trackForYouCardOpened,
+  trackForYouModeChanged,
+  trackForYouViewAllTapped,
+  trackForYouViewed,
+} from '@/features/for-you/for-you-analytics';
+import { DEFAULT_FOR_YOU_MODE, displayableForYouCards, forYouEmptyCopy } from '@/features/for-you/for-you-model';
+import { useForYouCardActions } from '@/features/for-you/use-for-you-card-actions';
+import { useForYouCards } from '@/features/for-you/use-for-you-cards';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
 import { useOverviewSealed } from '@/features/home/hooks/use-overview-sealed';
 import { OVERVIEW_TILE_COUNT, hotCardQuality, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
@@ -53,6 +71,8 @@ export type OverviewPageProps = {
   onOpenCollection?: () => void;
   /** TRENDING VIEW ALL. Default: the Trending screen. */
   onViewAllCards?: () => void;
+  /** FOR YOU VIEW ALL. Default: the For You screen. */
+  onViewAllForYou?: () => void;
   /** SEALED VIEW ALL. Default: the Search screen. */
   onViewAllSealed?: () => void;
   /** UPCOMING SHOWS VIEW ALL. Default: `/events` (redirects to Home → Events). */
@@ -61,13 +81,14 @@ export type OverviewPageProps = {
 
 /**
  * Home → OVERVIEW (Figma 7104:36581): the selected collection's card on a
- * gray-50 band, then TRENDING CARDS, SEALED (with the all-games total) and
- * UPCOMING SHOWS. The Home container owns the header, search pill and tabs.
+ * gray-50 band, then FOR YOU (signed in with a collection; otherwise TRENDING
+ * CARDS), SEALED (with the all-games total) and UPCOMING SHOWS. The Home container owns the header, search pill and tabs.
  */
 export function OverviewPage({
   testID = 'home-overview',
   onOpenCollection,
   onViewAllCards,
+  onViewAllForYou,
   onViewAllSealed,
   onViewAllShows,
 }: OverviewPageProps) {
@@ -79,6 +100,42 @@ export function OverviewPage({
   const [scrollLocked, setScrollLocked] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const collectionRefreshRef = useRef<(() => Promise<void>) | null>(null);
+
+  // FOR YOU replaces TRENDING CARDS once the ALL list comes back non-empty;
+  // guests, empty collections, the flag off and errors keep TRENDING CARDS.
+  const [forYouMode, setForYouMode] = useState<ForYouMode>(DEFAULT_FOR_YOU_MODE);
+  const [forYouEligible, setForYouEligible] = useState<boolean | null>(null);
+  const forYou = useForYouCards(forYouMode, OVERVIEW_TILE_COUNT);
+  const forYouCards = displayableForYouCards(forYou.data?.items).slice(0, OVERVIEW_TILE_COUNT);
+  useEffect(() => {
+    if (forYouEligible === null && forYouMode === 'all') {
+      if (forYou.data) {
+        setForYouEligible(forYouCards.length > 0);
+      } else if (forYou.status === 'error') {
+        setForYouEligible(false);
+      }
+    }
+  }, [forYou.data, forYou.status, forYouCards.length, forYouEligible, forYouMode]);
+  const viewedRef = useRef(false);
+  useEffect(() => {
+    if (forYouEligible && !viewedRef.current && forYou.data) {
+      viewedRef.current = true;
+      trackForYouViewed('home', forYouMode, forYouCards.length);
+    }
+  }, [forYou.data, forYouCards.length, forYouEligible, forYouMode]);
+  const forYouActions = useForYouCardActions({
+    surface: 'home',
+    mode: forYouMode,
+    onDismissed: forYou.removeCard,
+    testID: `${testID}-for-you`,
+  });
+  const changeForYouMode = useCallback((next: ForYouMode) => {
+    if (next === forYouMode) {
+      return;
+    }
+    setForYouMode(next);
+    trackForYouModeChanged('home', next);
+  }, [forYouMode]);
 
   // This week's top risers; empty or failed falls back to hot cards, then singles.
   const trendingRead = useTrendingCards(OVERVIEW_TRENDING_QUERY);
@@ -147,14 +204,28 @@ export function OverviewPage({
       router.push('/trending' as never);
     }
   };
+  const viewAllForYou = () => {
+    trackForYouViewAllTapped();
+    if (onViewAllForYou) {
+      onViewAllForYou();
+    } else {
+      router.push('/for-you' as never);
+    }
+  };
   const viewAllSealed = onViewAllSealed ?? (() => router.push('/search' as never));
   const viewAllShows = onViewAllShows ?? (() => router.push('/events' as never));
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([collectionRefreshRef.current?.(), trendingRead.refresh(), hot.refresh(), refreshEvents()]);
+    await Promise.all([
+      collectionRefreshRef.current?.(),
+      forYou.refresh(),
+      trendingRead.refresh(),
+      hot.refresh(),
+      refreshEvents(),
+    ]);
     setRefreshing(false);
-  }, [hot, refreshEvents, trendingRead]);
+  }, [forYou, hot, refreshEvents, trendingRead]);
 
   const renderCardGrid = <T,>(items: readonly T[], key: (item: T) => string, tile: (item: T) => ReactNode) => (
     <CardTileGrid items={items} keyExtractor={key} renderTile={(item) => tile(item)} />
@@ -248,120 +319,171 @@ export function OverviewPage({
 
   const trending = renderTrending();
 
-  return (
-    <ScrollView
-      // The Home header sits above this page and owns the safe area.
-      contentInsetAdjustmentBehavior="never"
-      contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}
-      refreshControl={
-        <RefreshControl
-          onRefresh={handleRefresh}
-          refreshing={refreshing}
-          testID={`${testID}-refresh`}
-          tintColor={theme.colors.gray400}
+  const skeletonGrid = (loadingTestID: string) => (
+    <View style={[styles.skeletonGrid, styles.gutter]} testID={loadingTestID}>
+      {[0, 1, 2, 3].map((key) => (
+        <SkeletonBlock height={TILE_SKELETON_HEIGHT} key={key} radius={radii.xs} style={styles.skeletonCell} />
+      ))}
+    </View>
+  );
+
+  const renderForYouBody = () => {
+    if (forYouCards.length > 0) {
+      return renderCardGrid(forYouCards, (card) => card.cardId, (card) => (
+        <ForYouTile
+          card={card}
+          onLongPress={() => forYouActions.openMenu(card, card.rank)}
+          onPress={() => {
+            trackForYouCardOpened('home', forYouMode, card.rank);
+            openCardId(card.cardId, card.imageUrl);
+          }}
+          testID={`${testID}-for-you-${card.cardId}`}
         />
-      }
-      scrollEnabled={!scrollLocked}
-      showsVerticalScrollIndicator={false}
-      style={{ backgroundColor: theme.colors.gray0 }}
-      testID={`${testID}-scroll`}
-    >
-      <OverviewCollectionCard
-        onOpenCollection={openCollection}
-        onScan={() => router.push('/scan' as never)}
-        onScrubLockChange={setScrollLocked}
-        refreshRef={collectionRefreshRef}
-        testID={`${testID}-collection`}
-      />
+      ));
+    }
+    if (forYou.status === 'loading') {
+      return skeletonGrid(`${testID}-for-you-loading`);
+    }
+    return (
+      <Text style={[theme.typography.caption, styles.gutter, { color: theme.colors.gray500 }]} testID={`${testID}-for-you-empty`}>
+        {forYouEmptyCopy(forYouMode)}
+      </Text>
+    );
+  };
 
-      <View style={styles.sections}>
-        {trending || cardsLoading ? (
-          <View style={styles.section} testID={`${testID}-trending`}>
-            <View style={styles.gutter}>
-              <SearchSectionHeader
-                onViewAll={viewAllCards}
-                testID={`${testID}-trending-header`}
-                title="TRENDING CARDS"
-                variant="home"
-              />
-            </View>
-            {trending ?? (
-              <View style={[styles.skeletonGrid, styles.gutter]} testID={`${testID}-trending-loading`}>
-                {[0, 1, 2, 3].map((key) => (
-                  <SkeletonBlock height={TILE_SKELETON_HEIGHT} key={key} radius={radii.xs} style={styles.skeletonCell} />
-                ))}
+  return (
+    <View style={styles.root}>
+      <ScrollView
+        // The Home header sits above this page and owns the safe area.
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}
+        refreshControl={
+          <RefreshControl
+            onRefresh={handleRefresh}
+            refreshing={refreshing}
+            testID={`${testID}-refresh`}
+            tintColor={theme.colors.gray400}
+          />
+        }
+        scrollEnabled={!scrollLocked}
+        showsVerticalScrollIndicator={false}
+        style={{ backgroundColor: theme.colors.gray0 }}
+        testID={`${testID}-scroll`}
+      >
+        <OverviewCollectionCard
+          onOpenCollection={openCollection}
+          onScan={() => router.push('/scan' as never)}
+          onScrubLockChange={setScrollLocked}
+          refreshRef={collectionRefreshRef}
+          testID={`${testID}-collection`}
+        />
+
+        <View style={styles.sections}>
+          {forYouEligible === null ? (
+            // Deciding FOR YOU vs TRENDING: tiles only, no title to swap.
+            <View style={styles.section}>{skeletonGrid(`${testID}-cards-pending`)}</View>
+          ) : forYouEligible ? (
+            <View style={styles.section} testID={`${testID}-for-you`}>
+              <View style={[styles.gutter, styles.forYouHeader]}>
+                <SearchSectionHeader
+                  onViewAll={viewAllForYou}
+                  testID={`${testID}-for-you-header`}
+                  title="FOR YOU"
+                  variant="home"
+                />
+                <ForYouModeChips onChange={changeForYouMode} testID={`${testID}-for-you-chips`} value={forYouMode} />
               </View>
-            )}
-          </View>
-        ) : null}
-
-        {sealed.results.length > 0 || sealed.isLoading ? (
-          <View style={[styles.section, styles.gutter]} testID={`${testID}-sealed`}>
-            <SearchSectionHeader
-              countLabel={sealedCountLabel(sealed.total)}
-              onViewAll={viewAllSealed}
-              testID={`${testID}-sealed-header`}
-              title="SEALED"
-              variant="home"
-            />
-            <View style={styles.sealedGrid}>
-              {sealed.results.length > 0
-                ? sealed.results.map((result) => (
-                    <View key={result.id} style={styles.sealedCell} testID={`${testID}-sealed-tile-${result.id}`}>
-                      <SearchRailTile
-                        onPress={() => openResult(result)}
-                        placement="grid"
-                        result={result}
-                        testID={`${testID}-sealed-tile-smoke-${result.cardId}`}
-                      />
-                    </View>
-                  ))
-                : [0, 1, 2, 3].map((key) => (
-                    <SkeletonBlock
-                      height={SEALED_SKELETON_HEIGHT}
-                      key={key}
-                      radius={radii.sm}
-                      style={styles.sealedCell}
-                      testID={key === 0 ? `${testID}-sealed-loading` : undefined}
-                    />
-                  ))}
+              {renderForYouBody()}
             </View>
-          </View>
-        ) : null}
+          ) : trending || cardsLoading ? (
+            <View style={styles.section} testID={`${testID}-trending`}>
+              <View style={styles.gutter}>
+                <SearchSectionHeader
+                  onViewAll={viewAllCards}
+                  testID={`${testID}-trending-header`}
+                  title="TRENDING CARDS"
+                  variant="home"
+                />
+              </View>
+              {trending ?? skeletonGrid(`${testID}-trending-loading`)}
+            </View>
+          ) : null}
 
-        {/* No upcoming shows: the section hides. */}
-        {shows.length > 0 ? (
-          <View style={styles.section} testID={`${testID}-shows`}>
-            <View style={styles.gutter}>
+          {sealed.results.length > 0 || sealed.isLoading ? (
+            <View style={[styles.section, styles.gutter]} testID={`${testID}-sealed`}>
               <SearchSectionHeader
-                onViewAll={viewAllShows}
-                testID={`${testID}-shows-header`}
-                title="UPCOMING SHOWS"
+                countLabel={sealedCountLabel(sealed.total)}
+                onViewAll={viewAllSealed}
+                testID={`${testID}-sealed-header`}
+                title="SEALED"
                 variant="home"
               />
+              <View style={styles.sealedGrid}>
+                {sealed.results.length > 0
+                  ? sealed.results.map((result) => (
+                      <View key={result.id} style={styles.sealedCell} testID={`${testID}-sealed-tile-${result.id}`}>
+                        <SearchRailTile
+                          onPress={() => openResult(result)}
+                          placement="grid"
+                          result={result}
+                          testID={`${testID}-sealed-tile-smoke-${result.cardId}`}
+                        />
+                      </View>
+                    ))
+                  : [0, 1, 2, 3].map((key) => (
+                      <SkeletonBlock
+                        height={SEALED_SKELETON_HEIGHT}
+                        key={key}
+                        radius={radii.sm}
+                        style={styles.sealedCell}
+                        testID={key === 0 ? `${testID}-sealed-loading` : undefined}
+                      />
+                    ))}
+              </View>
             </View>
-            <ScrollView
-              contentContainerStyle={styles.eventRail}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              testID={`${testID}-shows-rail`}
-            >
-              {shows.map((event) => (
-                <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
-                  <EventListCard event={event} onPress={() => openEvent(event)} variant="rail" />
-                </View>
-              ))}
-            </ScrollView>
-          </View>
-        ) : null}
-      </View>
-    </ScrollView>
+          ) : null}
+
+          {/* No upcoming shows: the section hides. */}
+          {shows.length > 0 ? (
+            <View style={styles.section} testID={`${testID}-shows`}>
+              <View style={styles.gutter}>
+                <SearchSectionHeader
+                  onViewAll={viewAllShows}
+                  testID={`${testID}-shows-header`}
+                  title="UPCOMING SHOWS"
+                  variant="home"
+                />
+              </View>
+              <ScrollView
+                contentContainerStyle={styles.eventRail}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                testID={`${testID}-shows-rail`}
+              >
+                {shows.map((event) => (
+                  <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
+                    <EventListCard event={event} onPress={() => openEvent(event)} variant="rail" />
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
+      {forYouActions.overlay}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
+  },
+  forYouHeader: {
+    gap: spacing.xxs,
+  },
+  root: {
+    flex: 1,
   },
   eventRail: {
     gap: spacing.xs,

@@ -185,6 +185,7 @@ from market_movers import (
 )
 import market_trending
 import price_lows
+import for_you
 from price_insight import compute_price_insight
 import market_analytics
 import price_quality
@@ -2344,6 +2345,8 @@ EXPANSION_TOTALS_CACHE_TTL_SECONDS = 2 * 60 * 60
 EXPANSION_SEALED_CACHE_TTL_SECONDS = 15 * 60
 # PDP "More like this" (similar_cards.py; rows written by run_similar_cards_vm.sh).
 SIMILAR_CARDS_ENABLED_ENV = "SIMILAR_CARDS_ENABLED"
+# Home "For you" (for_you.py; nightly rows from run_for_you_vm.sh). Off → 404.
+FOR_YOU_ENABLED_ENV = for_you.FLAG_ENV
 
 
 def _market_movers_window_days() -> int:
@@ -2725,6 +2728,8 @@ class SpotlightScanService:
             # Small result tables for the feed jobs; no big-table indexes here.
             meta_pulse.ensure_schema(bootstrap_connection)
             price_lows.ensure_schema(bootstrap_connection)
+            # Home "For you": three small per-user tables, empty at birth.
+            for_you.ensure_schema(bootstrap_connection)
             hot_cards.ensure_schema(bootstrap_connection)
             spotlight_events_admin.ensure_schema(bootstrap_connection)
             spotlight_event_vendors_admin.ensure_schema(bootstrap_connection)
@@ -26587,6 +26592,22 @@ class SpotlightScanService:
             limit=watchlist_suggestions.DEFAULT_LIMIT if limit is None else limit,
         )
 
+    def for_you_suggestions(self, *, mode: str, limit: Any = None, cursor: Any = None) -> dict[str, Any]:
+        """Home "For you" for the caller only; DB reads, inline rebuild when stale."""
+        identity = self._current_request_identity()
+        return for_you.build_payload(
+            self.connection,
+            identity.user_id,
+            mode=mode,
+            limit=for_you.DEFAULT_LIMIT if limit is None else limit,
+            cursor=cursor,
+            is_guest=bool(getattr(identity, "is_anonymous", False)),
+        )
+
+    def for_you_dismiss(self, card_id: str) -> dict[str, Any]:
+        """"Not interested" on one suggestion, for the caller only."""
+        return for_you.dismiss(self.connection, self._current_owner_user_id(), card_id)
+
     def market_set_spotlight(self, *, set_id: str | None) -> dict[str, Any] | None:
         """This week's pick (set_id None) or any set. None → unknown set / no pick.
 
@@ -29566,6 +29587,31 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             self._write_json(HTTPStatus.OK, self.service.unmatched_scans(limit=limit))
             return
 
+        if parsed.path == "/api/v1/me/for-you":
+            if not _env_flag(FOR_YOU_ENABLED_ENV):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
+                return
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            mode = for_you.normalize_mode(query.get("mode", ["all"])[0])
+            if mode is None:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "mode must be all, dipping or rising"})
+                return
+            try:
+                with self.service.request_identity_context(identity):
+                    payload = self.service.for_you_suggestions(
+                        mode=mode,
+                        limit=query.get("limit", [None])[0],
+                        cursor=query.get("cursor", [None])[0],
+                    )
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"For you failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
         if parsed.path == "/api/v1/watchlist/suggestions":
             identity = self._require_request_identity()
             if identity is None:
@@ -31412,6 +31458,28 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
 
         # Ekalight Pro: entitlements refresh, RevenueCat webhook, ops grant/flag routes.
         if pro_entitlements.handle_http(self, "POST", parsed):
+            return
+
+        if parsed.path == "/api/v1/me/for-you/dismiss":
+            if not _env_flag(FOR_YOU_ENABLED_ENV):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
+                return
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            body = self._read_json_body()  # `{ "cardId" }`
+            card_id = str(body.get("cardId") or "").strip() if isinstance(body, dict) else ""
+            if not card_id:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "cardId is required"})
+                return
+            try:
+                with self.service.request_identity_context(identity):
+                    payload = self.service.for_you_dismiss(card_id)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Dismiss failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
             return
 
         if parsed.path == "/api/v1/collection/grading-plan/jobs":

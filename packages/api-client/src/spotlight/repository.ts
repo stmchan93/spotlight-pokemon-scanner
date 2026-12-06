@@ -59,6 +59,14 @@ import {
 } from './market-analytics-wire';
 import { mockTrendingCardsPayload, normalizeTrendingCardsParams, parseTrendingCardsPayload } from './trending-cards-wire';
 import {
+  disabledForYouPayload,
+  mockForYouPayload,
+  normalizeForYouParams,
+  parseForYouPayload,
+  type ForYouParams,
+  type ForYouPayload,
+} from './for-you-wire';
+import {
   mockCardGradingAnalysis,
   mockCardGradingAnalysisOnlyAt10,
 } from './grading-analysis-mock-data';
@@ -690,6 +698,13 @@ export interface SpotlightRepository {
    * getTopMovers contract).
    */
   getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload>;
+  /**
+   * Home "For you": the caller's ranked suggestions (GET /api/v1/me/for-you).
+   * Server flag off (404) resolves `enabled: false`; other failures THROW.
+   */
+  getForYouCards(params?: ForYouParams): Promise<ForYouPayload>;
+  /** "Not interested" on one suggestion. THROWS on failure. */
+  dismissForYouCard(cardId: string): Promise<void>;
   /*
     Market Analytics tab (docs/market-analytics-2026-11-23.md).
     getMarketAnalytics THROWS on transport/HTTP failure (keep a last-good
@@ -4832,6 +4847,19 @@ export class MockSpotlightRepository implements SpotlightRepository {
 
   async getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload> {
     return mockTrendingCardsPayload(params);
+  }
+
+  private forYouDismissed = new Set<string>();
+
+  async getForYouCards(params?: ForYouParams): Promise<ForYouPayload> {
+    if (this.inventoryEntries.length === 0) {
+      return { ...mockForYouPayload(params), reason: 'empty_collection', total: 0, items: [], nextCursor: null };
+    }
+    return mockForYouPayload(params, this.forYouDismissed);
+  }
+
+  async dismissForYouCard(cardId: string): Promise<void> {
+    this.forYouDismissed.add(cardId);
   }
 
   // Market Analytics: the fixed Pokémon payload, relabelled for the query.
@@ -10084,6 +10112,31 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       asOfDate: str(raw.asOfDate),
       games,
     };
+  }
+
+  async getForYouCards(params?: ForYouParams): Promise<ForYouPayload> {
+    const query = normalizeForYouParams(params);
+    const search = new URLSearchParams({ mode: query.mode, limit: String(query.limit) });
+    if (query.cursor) {
+      search.set('cursor', query.cursor);
+    }
+    const response = await this.requestJsonRead<unknown>(`${this.baseUrl}/api/v1/me/for-you?${search.toString()}`);
+    // Server flag off answers 404 {"error": "disabled"}: the client falls back.
+    if (response.kind === 'not_found' || (response.kind === 'error' && response.error.status === 404)) {
+      return disabledForYouPayload(query.mode);
+    }
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('for you read failed');
+    }
+    return parseForYouPayload(response.data, query.mode);
+  }
+
+  async dismissForYouCard(cardId: string): Promise<void> {
+    await this.requestJsonOrThrow<unknown>(`${this.baseUrl}/api/v1/me/for-you/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cardId }),
+    });
   }
 
   // Trending cards list; same read path and throw-on-failure as getTopMovers.

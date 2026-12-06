@@ -35,6 +35,17 @@ export const AnalyticsEvent = {
   trendingGameChanged: 'trending_game_changed',
   trendingCardOpened: 'trending_card_opened',
 
+  // Home "For you" (docs/for-you-card-suggestions-plan-2026-12-06.md). Props are
+  // non-identifying: surface (home | all), mode (dipping | rising | all), rank,
+  // count. viewed {surface, mode, count}; card_opened / watched / dismissed
+  // {surface, mode, rank}; mode_changed {surface, mode}.
+  forYouViewed: 'for_you_viewed',
+  forYouCardOpened: 'for_you_card_opened',
+  forYouWatched: 'for_you_watched',
+  forYouDismissed: 'for_you_dismissed',
+  forYouModeChanged: 'for_you_mode_changed',
+  forYouViewAllTapped: 'for_you_view_all_tapped',
+
   // Card page. card_detail_viewed {card_id, game} — once per card page open.
   cardDetailViewed: 'card_detail_viewed',
   similarCardsShown: 'similar_cards_shown',

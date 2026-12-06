@@ -93,6 +93,7 @@ class FeedJobCronTests(unittest.TestCase):
                                "MARKET_ALERTS_ENABLED"),
         "SIMILAR_CARDS_LINE": ("40 7 * * * ", "run_similar_cards_vm.sh", "$SIMILAR_CARDS_LOG_FILE",
                                "SIMILAR_CARDS_ENABLED"),
+        "FOR_YOU_LINE": ("15 12 * * * ", "run_for_you_vm.sh", "$FOR_YOU_LOG_FILE", "FOR_YOU_ENABLED"),
     }
 
     def setUp(self) -> None:

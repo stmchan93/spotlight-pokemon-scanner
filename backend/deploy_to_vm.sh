@@ -337,6 +337,7 @@ HOT_CARDS_LOG_FILE="$LOG_DIR/hot_cards.log"
 SET_SPOTLIGHT_LOG_FILE="$LOG_DIR/set_spotlight.log"
 NEWS_FEED_LOG_FILE="$LOG_DIR/news_feed.log"
 SIMILAR_CARDS_LOG_FILE="$LOG_DIR/similar_cards.log"
+FOR_YOU_LOG_FILE="$LOG_DIR/for_you.log"
 MARKET_ALERTS_LOG_FILE="$LOG_DIR/market_alerts.log"
 BOOTH_RECAPS_LOG_FILE="$LOG_DIR/booth_recaps.log"
 TORCH_CPU_INDEX_URL="${SPOTLIGHT_VM_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}"
@@ -541,7 +542,8 @@ chmod +x \
   "$SCRIPT_DIR/run_news_feed_vm.sh" \
   "$SCRIPT_DIR/run_market_alerts_vm.sh" \
   "$SCRIPT_DIR/run_booth_recaps_vm.sh" \
-  "$SCRIPT_DIR/run_similar_cards_vm.sh"
+  "$SCRIPT_DIR/run_similar_cards_vm.sh" \
+  "$SCRIPT_DIR/run_for_you_vm.sh"
 
 sudo tee "$SERVICE_PATH" >/dev/null <<EOF
 [Unit]
@@ -664,6 +666,11 @@ MARKET_ALERTS_LINE="3 * * * * cd $REPO_ROOT && $SCRIPT_DIR/run_market_alerts_vm.
 # (reads the on-disk visual indexes), so both envs; no-op unless
 # SIMILAR_CARDS_ENABLED is truthy.
 SIMILAR_CARDS_LINE="40 7 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_similar_cards_vm.sh >> $SIMILAR_CARDS_LOG_FILE 2>&1"
+# Home "For you" suggestions — daily at 12:15 UTC (04:15 PST / 05:15 PDT), after
+# the 3 AM PT price sync, for owners active in 30 days. DB-only (no credits),
+# so both envs; no-op unless FOR_YOU_ENABLED is truthy. :15 is clear of the
+# :05/:35 TCGCSV, :17 news, :41 hot-cards and :50 deal-scan minutes.
+FOR_YOU_LINE="15 12 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_for_you_vm.sh >> $FOR_YOU_LOG_FILE 2>&1"
 # Post-show booth recaps — daily at 18:20 UTC (10:20 PT / 8:20 HST), the morning
 # after a show in both show timezones. Supabase-only and idempotent (the SQL
 # dedupes per claimer + show), so both envs; no-op without the service-role key.
@@ -725,6 +732,7 @@ PY
   echo "$NEWS_FEED_LINE"
   echo "$MARKET_ALERTS_LINE"
   echo "$SIMILAR_CARDS_LINE"
+  echo "$FOR_YOU_LINE"
   echo "$BOOTH_RECAPS_LINE"
   echo "$CRON_END"
 } | crontab -

@@ -1231,3 +1231,43 @@ CREATE TABLE IF NOT EXISTS price_highs_runs (
     stored_count INTEGER NOT NULL,
     elapsed_ms REAL NOT NULL
 );
+
+-- Home "For you" suggestions (for_you.py; docs/for-you-card-suggestions-plan-2026-12-06.md).
+-- Per-owner rows rebuilt nightly by run_for_you_vm.sh and inline when the owner's
+-- collection/watchlist changed; feedback = shown days + "Not interested".
+-- DDL mirrors for_you.ensure_schema.
+CREATE TABLE IF NOT EXISTS user_card_suggestions (
+    owner_user_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    fit_score REAL NOT NULL,
+    base_fit REAL NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    price_usd REAL NOT NULL,
+    avg_30d_usd REAL,
+    move_30d_pct REAL,
+    move_7d_pct REAL,
+    history_days INTEGER NOT NULL DEFAULT 0,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (owner_user_id, card_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_card_suggestions_rank ON user_card_suggestions(owner_user_id, rank);
+CREATE TABLE IF NOT EXISTS user_card_suggestion_state (
+    owner_user_id TEXT PRIMARY KEY,
+    computed_at TEXT NOT NULL,
+    inputs_signature TEXT NOT NULL,
+    reason TEXT,
+    candidate_count INTEGER NOT NULL DEFAULT 0,
+    stored_count INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms REAL NOT NULL DEFAULT 0,
+    fast INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_card_suggestion_feedback (
+    owner_user_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    shown_days INTEGER NOT NULL DEFAULT 0,
+    first_shown_at TEXT,
+    last_shown_on TEXT,
+    dismissed_at TEXT,
+    PRIMARY KEY (owner_user_id, card_id)
+);

@@ -1,8 +1,10 @@
-import { fireEvent, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 
 import {
   MockSpotlightRepository,
   type CatalogSearchResult,
+  type ForYouCard,
+  type ForYouPayload,
   type HotCard,
   type PortfolioDashboard,
   type TrendingCard,
@@ -78,6 +80,31 @@ function mockTrending(items: TrendingCard[] | Error) {
     });
 }
 
+function forYouCard(id: string, rank: number, changePercent30d: number | null): ForYouCard {
+  return {
+    rank, cardId: id, game: 'pokemon', name: `Pick ${id}`, number: '1', setName: 'Base Set', imageUrl: null,
+    priceNow: 42, currencyCode: 'USD', changePercent30d, changePercent7d: null, averagePrice30d: null,
+  };
+}
+
+function forYouPayload(items: ForYouCard[], overrides: Partial<ForYouPayload> = {}): ForYouPayload {
+  return {
+    enabled: true, mode: 'all', reason: items.length ? null : 'no_suggestions', computedAt: null,
+    total: items.length, items, nextCursor: null, ...overrides,
+  };
+}
+
+/** Default: no suggestions (empty collection), so TRENDING CARDS shows. */
+function mockForYou(impl: (mode: string) => ForYouPayload | Error = () => forYouPayload([], { reason: 'empty_collection' })) {
+  return jest.spyOn(MockSpotlightRepository.prototype, 'getForYouCards').mockImplementation(async (params) => {
+    const result = impl(params?.mode ?? 'all');
+    if (result instanceof Error) {
+      throw result;
+    }
+    return result;
+  });
+}
+
 function sealedProduct(id: string, name: string): CatalogSearchResult {
   return {
     cardId: id, cardNumber: '', currencyCode: 'USD', id, imageUrl: '', marketPrice: 700.5,
@@ -105,7 +132,8 @@ function mockFeeds({
   jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([]);
   // Hot-card tests run the fallback: no trending list.
   const trending = mockTrending([]);
-  return { searchPage, trending };
+  const forYou = mockForYou();
+  return { searchPage, trending, forYou };
 }
 
 describe('OverviewPage', () => {
@@ -177,6 +205,70 @@ describe('OverviewPage', () => {
     fireEvent.press(screen.getByTestId('home-overview-trend-t2'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 't2' } });
     expect(mockCapture).toHaveBeenCalledWith('trending_card_opened', { card_id: 't2', rank: 2, direction: 'rising', window: '7d' });
+  });
+
+  it('FOR YOU replaces TRENDING CARDS: tiles show price + move, chips re-sort, VIEW ALL opens /for-you', async () => {
+    const { forYou } = mockFeeds();
+    forYou.mockImplementation(async (params) => (params?.mode === 'dipping'
+      ? forYouPayload([forYouCard('d1', 1, -18)], { mode: 'dipping' })
+      : params?.mode === 'rising'
+        ? forYouPayload([], { mode: 'rising' })
+        : forYouPayload([forYouCard('f1', 1, -18.2), forYouCard('f2', 2, null), forYouCard('f3', 3, 6), forYouCard('f4', 4, 12), forYouCard('f5', 5, 1)])));
+    renderWithProviders(<OverviewPage />);
+
+    expect(await screen.findByTestId('home-overview-for-you-f1', {}, WAIT)).toBeTruthy();
+    expect(forYou).toHaveBeenCalledWith({ mode: 'all', limit: 4 });
+    expect(screen.getByText('FOR YOU')).toBeTruthy();
+    expect(screen.queryByText('TRENDING CARDS')).toBeNull();
+    expect(screen.queryByTestId('home-overview-for-you-f5')).toBeNull();
+    expect(screen.getByTestId('home-overview-for-you-f1-price')).toHaveTextContent('$42.00');
+    expect(screen.getByTestId('home-overview-for-you-f1-trend-arrow-down')).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-for-you-f2-trend')).toBeNull();
+    expect(mockCapture).toHaveBeenCalledWith('for_you_viewed', { surface: 'home', mode: 'all', count: 4 });
+
+    fireEvent.press(screen.getByTestId('home-overview-for-you-f3'));
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 'f3' } });
+    expect(mockCapture).toHaveBeenCalledWith('for_you_card_opened', { surface: 'home', mode: 'all', rank: 3 });
+
+    fireEvent.press(screen.getByTestId('home-overview-for-you-chips-dipping'));
+    expect(await screen.findByTestId('home-overview-for-you-d1', {}, WAIT)).toBeTruthy();
+    expect(mockCapture).toHaveBeenCalledWith('for_you_mode_changed', { surface: 'home', mode: 'dipping' });
+    fireEvent.press(screen.getByTestId('home-overview-for-you-chips-rising'));
+    expect(await screen.findByTestId('home-overview-for-you-empty', {}, WAIT)).toHaveTextContent('Nothing rising this month right now.');
+    // An empty chip keeps the FOR YOU section (no fallback mid-session).
+    expect(screen.getByText('FOR YOU')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('home-overview-for-you-header-view-all'));
+    expect(mockPush).toHaveBeenLastCalledWith('/for-you');
+    expect(mockCapture).toHaveBeenCalledWith('for_you_view_all_tapped');
+  });
+
+  it('FOR YOU long-press: Not interested drops the tile and calls dismiss', async () => {
+    const { forYou } = mockFeeds();
+    forYou.mockImplementation(async () => forYouPayload([forYouCard('f1', 1, -5), forYouCard('f2', 2, 3)]));
+    const dismiss = jest.spyOn(MockSpotlightRepository.prototype, 'dismissForYouCard').mockResolvedValue();
+    renderWithProviders(<OverviewPage />);
+
+    const tile = await screen.findByTestId('home-overview-for-you-f1', {}, WAIT);
+    await act(async () => {
+      fireEvent(tile, 'longPress');
+    });
+    expect(screen.getByTestId('home-overview-for-you-actions-watch')).toBeTruthy();
+    fireEvent.press(await screen.findByTestId('home-overview-for-you-actions-not-interested'));
+    expect(dismiss).toHaveBeenCalledWith('f1');
+    expect(mockCapture).toHaveBeenCalledWith('for_you_dismissed', { surface: 'home', mode: 'all', rank: 1 });
+    await waitFor(() => expect(screen.queryByTestId('home-overview-for-you-f1')).not.toBeOnTheScreen(), WAIT);
+    expect(screen.getByTestId('home-overview-for-you-f2')).toBeTruthy();
+  });
+
+  it('FOR YOU failing or disabled keeps TRENDING CARDS', async () => {
+    const { trending, forYou } = mockFeeds();
+    forYou.mockImplementation(async () => { throw new Error('down'); });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    trending.mockResolvedValue({ computedAt: '', window: '7d', direction: 'rising', game: 'pokemon', items: [trendingCard('t1', 18.4)] });
+    renderWithProviders(<OverviewPage />);
+    expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByText('FOR YOU')).toBeNull();
   });
 
   it('trending fails: falls back to hot cards', async () => {
