@@ -53,6 +53,7 @@ export * from './components/screen-header';
 export * from './components/scroll-to-top-button';
 export * from './components/search-entry-pill';
 export * from './components/search-field';
+export * from './components/use-rotating-placeholder';
 export * from './components/search-suggestion-row';
 export * from './components/section-band';
 export * from './components/section-eyebrow-header';

@@ -55,6 +55,11 @@ import { PageSwipeGuard } from '@/components/page-tab-pager';
 import { useInPageBack } from '@/components/tab-pager/in-page-back';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
+import {
+  AI_SEARCH_ACCESSIBILITY_LABEL,
+  AI_SEARCH_HINTS,
+  AI_SEARCH_PLACEHOLDER,
+} from '@/features/catalog/ai-search-copy';
 import { AskEkalightRow } from '@/features/catalog/components/ask-ekalight-row';
 import { CatalogResultsGrid, resultsSpanMultipleGames } from '@/features/catalog/components/catalog-results-grid';
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
@@ -108,7 +113,6 @@ const RESULTS_TABS: { label: string; value: SearchResultsTab }[] = [
   { label: 'Collectors', value: 'people' },
 ];
 
-const PLACEHOLDER = 'Search cards, collectors';
 const LANDING_TILE_COUNT = 4;
 /** TYPING rows per kind: ALL mixes both, a single tab shows more of one. */
 const SUGGESTION_LIMIT = 8;
@@ -470,6 +474,7 @@ export function SearchScreen({
           <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
         ) : null}
         <SearchField
+          accessibilityLabel={AI_SEARCH_ACCESSIBILITY_LABEL}
           containerStyle={styles.field}
           // A tap on a suggestion blurs the field first; with text typed, keep the
           // list up so the tap lands and fills the field (back / commit leave it).
@@ -482,7 +487,8 @@ export function SearchScreen({
           onFocus={() => setFocused(true)}
           autoFocus={initialFocusText != null}
           onSubmitEditing={() => commit(text, 'typed')}
-          placeholder={PLACEHOLDER}
+          placeholder={AI_SEARCH_PLACEHOLDER}
+          placeholderHints={AI_SEARCH_HINTS}
           ref={fieldRef}
           returnKeyType="search"
           testID={`${testID}-field`}
@@ -505,7 +511,6 @@ export function SearchScreen({
               </View>
             </View>
           }
-          uppercasePlaceholder
           value={text}
           variant="ai"
         />

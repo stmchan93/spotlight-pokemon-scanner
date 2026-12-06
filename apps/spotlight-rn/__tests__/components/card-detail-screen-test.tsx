@@ -1785,7 +1785,13 @@ describe('CardDetailScreen', () => {
       const input = await screen.findByTestId('detail-add-to-sheet-name-input');
       expect(screen.queryByTestId('detail-add-to-sheet-name-input-floating-label')).toBeNull();
       fireEvent.changeText(input, 'Gengar Gengar');
-      expect(screen.getByTestId('detail-add-to-sheet-name-input-floating-label')).toHaveTextContent('NAME');
+      const floatingLabel = screen.getByTestId('detail-add-to-sheet-name-input-floating-label');
+      expect(floatingLabel).toHaveTextContent('NAME');
+      // Owner 2026-12-06: field eyebrows use the Regular 12 overline, not Figma's Medium 11.
+      expect(StyleSheet.flatten(floatingLabel.props.style)).toMatchObject({
+        fontFamily: 'SpotlightBodyRegular',
+        fontSize: 12,
+      });
       fireEvent.press(screen.getByTestId('detail-add-to-sheet-create'));
 
       await waitFor(() => expect(screen.getByTestId('detail-add-to-sheet-row-col-new-added')).toBeTruthy());

@@ -16,6 +16,7 @@ import { MAX_FONT_SIZE_MULTIPLIER, radii, textStyles } from '../tokens';
 import { usePlaceholderTypography } from './use-placeholder-typography';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
 import { GradientRing } from './gradient-ring';
+import { useRotatingPlaceholder } from './use-rotating-placeholder';
 
 export type SearchFieldSize = 'default' | 'compact' | 'collection';
 
@@ -63,6 +64,12 @@ type SearchFieldProps = Omit<TextInputProps, 'style'> & {
    * would uppercase the value too, so the string itself is transformed.
    */
   uppercasePlaceholder?: boolean;
+  /**
+   * Example queries that take turns with `placeholder` every few seconds while
+   * the field is empty and unfocused (the AI search field). Static placeholder
+   * under Reduce Motion. Give the input a fixed `accessibilityLabel`.
+   */
+  placeholderHints?: readonly string[];
 };
 
 export const SearchField = forwardRef<TextInput, SearchFieldProps>(function SearchField({
@@ -73,6 +80,7 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
   trailing,
   placeholderTextColor,
   placeholder,
+  placeholderHints,
   size = 'default',
   surface = 'default',
   uppercasePlaceholder = false,
@@ -87,6 +95,10 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
   const isMuted = surface === 'muted' && !isAi;
   const [ringWidth, setRingWidth] = useState(0);
   const isMultiline = Boolean(inputProps.multiline);
+  const [isFocused, setIsFocused] = useState(false);
+  const { onBlur, onFocus } = inputProps;
+  const hasValue = Boolean(inputProps.value);
+  const shownPlaceholder = useRotatingPlaceholder(placeholder, placeholderHints, !isFocused && !hasValue);
 
   const hasGlass = isAi && Platform.OS === 'ios' && isLiquidGlassAvailable();
   const containerThemeStyle: ViewStyle | ViewStyle[] = isAi
@@ -173,7 +185,7 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
       <TextInput
         ref={ref}
         maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
-        placeholder={uppercasePlaceholder ? placeholder?.toUpperCase() : placeholder}
+        placeholder={uppercasePlaceholder ? shownPlaceholder?.toUpperCase() : shownPlaceholder}
         placeholderTextColor={placeholderColor}
         style={[
           inputTextStyle,
@@ -184,7 +196,15 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
           inputStyle,
         ]}
         {...inputProps}
+        onBlur={(event) => {
+          setIsFocused(false);
+          onBlur?.(event);
+        }}
         onChangeText={onChangeText}
+        onFocus={(event) => {
+          setIsFocused(true);
+          onFocus?.(event);
+        }}
       />
       {trailing}
     </View>

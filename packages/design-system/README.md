@@ -155,8 +155,8 @@ Current API concepts:
 - `uppercase` — sets the label in capitals. Figma's full-width form CTAs ("Continue", "Sign Up")
   are mixed case; its compact actions (ADD, POST, FOLLOW, CANCEL / SAVE, UNBLOCK) are uppercase.
   Off by default; opt in per call site.
-- `disabled` — filled variants (`primary` / `dark` / `accent` / `destructive`) collapse to the disabled token: a flat `gray400` (#BEBEBE) fill, white label, **no border** (Figma 3147:10840). Light/bordered variants keep a subtle premixed-alpha fade. (Borders are drawn transparent rather than as a translucent same-color ring, which used to composite into a dark outline.)
-- `disabledAppearance` — `flat` (default, the gray/400 token above) or `faded`: a filled variant keeps its own
+- `disabled` — filled variants (`primary` / `dark` / `accent` / `destructive`) collapse to the disabled look: a flat `gray200` (#E8E8E8) fill, `gray500` (#A0A0A0) label, **no border** (as drawn in the 6986:16373 redesign; owner 2026-12-06, replacing the old gray400 / white look). Use this for every disabled CTA instead of a local style. Light/bordered variants keep a subtle premixed-alpha fade. (Borders are drawn transparent rather than as a translucent same-color ring, which used to composite into a dark outline.)
+- `disabledAppearance` — `flat` (default, the gray/200 + gray/500 look above) or `faded`: a filled variant keeps its own
   fill and label at 45% opacity. Use `faded` only for a CTA that is "coming soon" rather than unmet (paywall preview).
 
 PDP usage: `<Button variant="outline" shape="rounded" labelStyleVariant="label" … />` and
@@ -208,6 +208,20 @@ Current API concepts:
   (`searchFieldAiHeight`) glass pill, 1pt Ekalight AI `GradientRing`, 20pt
   glyph, 10 insets, 8 gaps, Label 14 text. Overrides `size` / `surface`; the
   screen passes the flare (and a clear button) as `trailing`.
+- `placeholderHints`: example queries that take turns with `placeholder`
+  (every `ROTATING_PLACEHOLDER_INTERVAL_MS`, 3.5s) while the field is empty and
+  unfocused. Reduce Motion keeps the static placeholder. Give the input a fixed
+  `accessibilityLabel`. Search passes "Search or ask anything…" plus
+  "Try “…”" hints (owner 2026-12-06).
+
+### useRotatingPlaceholder / useSystemReduceMotion
+
+File: `src/components/use-rotating-placeholder.ts`
+
+`useRotatingPlaceholder(placeholder, hints, active)` returns the placeholder,
+then each hint in turn, while `active` and Reduce Motion is off. It backs
+`SearchField placeholderHints` and `SearchEntryPill hints`.
+`useSystemReduceMotion()` tracks the OS setting (also used by `AnimatedPopover`).
 
 ### GradientRing
 
@@ -246,6 +260,9 @@ Current API concepts:
   label in `gray500`, 10pt insets with 8 between glyph and label
 - `trailing`: optional node pinned to the trailing edge (the label flexes to
   push it there) — Home passes the 20pt `EkalightAiFlare` (Figma 7118:45358)
+- `hints`: example queries that take turns with `label` every 3.5s (static
+  under Reduce Motion). Pass a fixed `accessibilityLabel` with it. Home uses
+  "Search or ask anything…" + "Try “…”" hints, label "Search or ask anything"
 - label role: `typography.body` (Figma Body, Regular 14) in `gray600`, left-aligned
 - `leading?: ReactNode` — optional badge at the leading edge (the app mark in the
   feed top bar). In flow, not absolute: badge and label are ONE group starting

@@ -29,7 +29,6 @@ import { CardTileGridCell, cardTileGridStyles } from '@/components/card-tile-gri
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import { formatResultsCount } from '@/features/events/show-sections';
 import type { GameFilter } from '@/features/market/components/game-filter-chips';
-import { TrendChangeBadge } from '@/features/market/components/trend-change-badge';
 import { TrendingFilterSheet } from '@/features/market/components/trending-filter-sheet';
 import {
   trackTrendingCardOpened,
@@ -128,7 +127,8 @@ export function TrendingScreen({ onBack, onOpenCard, testID = 'trending' }: Tren
     onOpenCard(card);
   }, [direction, onOpenCard, window]);
 
-  // Same tile as Overview's TRENDING CARDS: price + the window's badge, no condition or quantity.
+  // Same tile as Overview's TRENDING CARDS: price only — Figma 7037:20029 drops
+  // the trend % badge (owner 2026-12-06); no condition or quantity.
   const renderItem = useCallback(({ index, item }: { index: number; item: GridSlot }) => {
     if (!item) {
       return <View style={cardTileGridStyles.spacer} />;
@@ -139,7 +139,6 @@ export function TrendingScreen({ onBack, onOpenCard, testID = 'trending' }: Tren
           artAspect="grid"
           bordered={false}
           cardNumber={item.number}
-          footer={<TrendChangeBadge changePercent={item.changePercent} testID={`${testID}-tile-${item.cardId}-change`} />}
           imageUrl={item.imageUrl}
           isFavorite={false}
           kind="raw"

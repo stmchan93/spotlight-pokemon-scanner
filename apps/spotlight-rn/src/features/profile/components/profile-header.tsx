@@ -78,7 +78,8 @@ type ProfileHeaderProps = {
 // tall as what is in it and every optional row (bio, social link, action row)
 // pays for itself only when present. This survives as the FLOOR, so a sparse
 // profile still gets a cover worth looking at rather than a letterbox.
-const MIN_CONTENT_HEIGHT = 258;
+// 253 puts the floor's sheet top at Figma 7104:36196's y296 on a 59pt inset.
+const MIN_CONTENT_HEIGHT = 253;
 const DEFAULT_AVATAR_TOP = 66;
 const AVATAR_SIZE = 80;
 const AVATAR_EDIT_BADGE_SIZE = 24;
@@ -118,9 +119,10 @@ export function profileHeaderSheetTop(insetsTop: number): number {
  * Measured to what the user SEES: the sheet lip is drawn over the block's last
  * `SHEET_LIP_HEIGHT`, so the padding has to clear the lip before any of it
  * counts. Used only when there is no action row — that row brings its own
- * Figma-specified spacing (4157:74906).
+ * Figma-specified spacing (4157:74906). 16 per Figma 7104:36196 (bio ends
+ * y280, sheet at y296; owner 2026-12-06).
  */
-const CONTENT_BOTTOM_GAP = 24;
+const CONTENT_BOTTOM_GAP = 16;
 
 const COVER_TRANSITION_MS = 180;
 

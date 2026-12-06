@@ -5,6 +5,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { Text } from './scaled-text';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
+import { useRotatingPlaceholder } from './use-rotating-placeholder';
 import { useSpotlightTheme } from '../theme';
 import { gradients } from '../tokens';
 
@@ -14,6 +15,12 @@ type SearchEntryPillProps = {
   onPress?: () => void;
   /** Defaults to `label`. */
   accessibilityLabel?: string;
+  /**
+   * Example queries that take turns with `label` every few seconds (the AI
+   * search pill). Static `label` under Reduce Motion. Pair with a fixed
+   * `accessibilityLabel` so VoiceOver doesn't read the rotation.
+   */
+  hints?: readonly string[];
   /**
    * Optional badge at the leading edge (the app mark in the feed top bar). It
    * is an in-flow row item, so badge and label read as ONE left-aligned group
@@ -83,6 +90,7 @@ export function SearchEntryPill({
   label,
   onPress,
   accessibilityLabel,
+  hints,
   leading,
   trailing,
   variant = 'solid',
@@ -97,6 +105,7 @@ export function SearchEntryPill({
   const hasGlass = glass && isLiquidGlassAvailable();
   // The gradient ring is an SVG stroke, so it needs the pill's measured width.
   const [width, setWidth] = useState(0);
+  const shownLabel = useRotatingPlaceholder(label, hints, true) ?? label;
   const onLayout = ai ? (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width) : undefined;
 
   const shell = ai
@@ -154,7 +163,7 @@ export function SearchEntryPill({
           { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },
         ]}
       >
-        {label}
+        {shownLabel}
       </Text>
       {trailing ? <View style={styles.leading}>{trailing}</View> : null}
     </Pressable>

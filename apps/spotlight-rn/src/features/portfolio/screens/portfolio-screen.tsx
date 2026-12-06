@@ -182,8 +182,9 @@ const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
 const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'post', label: 'Post' },
-  // Figma 7104:36196 labels; values stay for /profile?tab= links.
-  { value: 'masterset', label: 'Masterset' },
+  // Figma 7104:36196 labels, but MASTER SET stays two words (owner 2026-12-06);
+  // values stay for /profile?tab= links.
+  { value: 'masterset', label: 'Master Set' },
   { value: 'events', label: 'Show' },
 ];
 const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);

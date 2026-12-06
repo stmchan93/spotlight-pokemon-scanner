@@ -186,7 +186,7 @@ describe('PortfolioScreen × new_tab_layout', () => {
       expect(push).toHaveBeenCalledWith('/notifications');
     });
 
-    it('tabs COLLECTION · POST · MASTERSET · SHOW', async () => {
+    it('tabs COLLECTION · POST · MASTER SET · SHOW', async () => {
       renderScreen();
       await screen.findByTestId('portfolio-header-title');
 
@@ -195,7 +195,7 @@ describe('PortfolioScreen × new_tab_layout', () => {
         within(row).getByTestId(`portfolio-profile-tabs-tab-${value}`));
       expect(labels[0]).toHaveTextContent('COLLECTION');
       expect(labels[1]).toHaveTextContent('POST');
-      expect(labels[2]).toHaveTextContent('MASTERSET');
+      expect(labels[2]).toHaveTextContent('MASTER SET');
       expect(labels[3]).toHaveTextContent('SHOW');
     });
 

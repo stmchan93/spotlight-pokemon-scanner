@@ -54,7 +54,7 @@ describe('ProfileHeader', () => {
       there is no negative-margin pull-up — that double-compensated and dragged
       the avatar into the toolbar.
 
-      258 is a FLOOR now, not a fixed height. It used to be fixed, with the
+      253 is a FLOOR now, not a fixed height. It used to be fixed, with the
       content absolutely filling it, which meant a profile with no bio still
       reserved the bio's lines and left a band of bare cover above the tab bar.
       The content sizes the block now; this keeps a sparse profile from
@@ -66,25 +66,24 @@ describe('ProfileHeader', () => {
     const photoBlock = StyleSheet.flatten(screen.getByTestId('profile-header').props.style);
     expect(photoBlock.marginTop).toBeUndefined();
     expect(photoBlock.height).toBeUndefined();
-    expect(photoBlock.minHeight).toBe(258 + (PROFILE_SHEET_OVERLAP - 16) + 59);
+    expect(photoBlock.minHeight).toBe(253 + (PROFILE_SHEET_OVERLAP - 16) + 59);
     withPhoto.unmount();
 
     renderHeader(<ProfileHeader displayName="Ash" initials="AK" />);
     const block = StyleSheet.flatten(screen.getByTestId('profile-header').props.style);
     expect(block.marginTop).toBeUndefined();
     expect(block.height).toBeUndefined();
-    expect(block.minHeight).toBe(258 + (PROFILE_SHEET_OVERLAP - 16) + 59);
+    expect(block.minHeight).toBe(253 + (PROFILE_SHEET_OVERLAP - 16) + 59);
   });
 
-  it('holds the tab bar 24pt off the stats row when there is no bio', () => {
+  it('holds the tab bar 16pt off the last header row when there is no action row', () => {
     /*
-      The ask, in the owner's friend's words (2026-09-11): with no bio the
-      Collection/Activity bar should "hug the top" with 24pt between it and the
-      Fame/Followers/Following row, instead of an awkward gap.
+      Figma 7104:36196 puts the bio's last line at y280 and the sheet at y296:
+      16pt (owner 2026-12-06, overriding the 24pt ask from 2026-09-11).
 
-      The padding is 24 PLUS the sheet overlap, because the tab bar's rounded
+      The padding is 16 PLUS the sheet overlap, because the tab bar's rounded
       white band is drawn OVER the block's last PROFILE_SHEET_OVERLAP pt — pad
-      only 24 and the sheet eats it and the stats row sits flush against the
+      only 16 and the sheet eats it and the stats row sits flush against the
       labels.
     */
     renderHeader(<ProfileHeader displayName="Ash" initials="AK" />);
@@ -92,7 +91,7 @@ describe('ProfileHeader', () => {
     const content = StyleSheet.flatten(
       screen.getByTestId('profile-header-content').props.style,
     ) as { paddingBottom?: number };
-    expect(content.paddingBottom).toBe(PROFILE_SHEET_OVERLAP + 24);
+    expect(content.paddingBottom).toBe(PROFILE_SHEET_OVERLAP + 16);
   });
 
   it('tucks the cover under the sheet deep enough for its 20pt continuous corners', () => {
@@ -104,8 +103,8 @@ describe('ProfileHeader', () => {
       top (shared with Events) stays where the design puts it.
     */
     expect(PROFILE_SHEET_OVERLAP).toBeGreaterThanOrEqual(Math.ceil(20 * 1.528));
-    // Figma 6502:7657: the sheet's top edge sits at y=301 on a 59pt inset.
-    expect(profileHeaderSheetTop(59)).toBe(301);
+    // Figma 7104:36196: the sheet's top edge sits at y=296 on a 59pt inset.
+    expect(profileHeaderSheetTop(59)).toBe(296);
   });
 
   it('lets the action row own the bottom gap when there is one', () => {

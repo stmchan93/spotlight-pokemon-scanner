@@ -27,7 +27,6 @@ import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
 import { useOverviewSealed } from '@/features/home/hooks/use-overview-sealed';
 import { OVERVIEW_TILE_COUNT, hotCardQuality, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
-import { TrendChangeBadge } from '@/features/market/components/trend-change-badge';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
 import { displayableTrendingCards } from '@/features/market/trending-model';
 import { useTrendingCards } from '@/features/market/use-trending-cards';
@@ -163,13 +162,12 @@ export function OverviewPage({
 
   const renderTrending = () => {
     if (showTrendingCards) {
-      // One price, one period: no condition line, just price + the 7d badge.
+      // Figma 7104:36581: price only, no trend % badge (owner 2026-12-06).
       return renderCardGrid(trendingCards, (card) => card.cardId, (card) => (
         <InventoryCardTile
           artAspect="grid"
           bordered={false}
           cardNumber={card.number}
-          footer={<TrendChangeBadge changePercent={card.changePercent} testID={`${testID}-trend-${card.cardId}-badge`} />}
           imageUrl={card.imageUrl}
           isFavorite={false}
           kind="raw"

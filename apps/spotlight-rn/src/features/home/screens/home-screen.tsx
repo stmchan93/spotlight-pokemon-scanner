@@ -18,6 +18,11 @@ import {
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
 import { BadgedBubble } from '@/components/home-header';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import {
+  AI_SEARCH_ACCESSIBILITY_LABEL,
+  AI_SEARCH_HINTS,
+  AI_SEARCH_PLACEHOLDER,
+} from '@/features/catalog/ai-search-copy';
 import { HomeEventsPage } from '@/features/home/pages/events-page';
 import { OverviewPage } from '@/features/home/pages/overview-page';
 import { SocialPage } from '@/features/home/pages/social-page';
@@ -34,7 +39,7 @@ const HOME_TABS: readonly PageTab<HomeTab>[] = [
 // Figma 7118:45358: 20pt flare at the pill's trailing edge.
 const AI_FLARE_SIZE = 20;
 
-export const HOME_SEARCH_LABEL = 'SEARCH CARDS, COLLECTORS';
+export const HOME_SEARCH_LABEL = AI_SEARCH_PLACEHOLDER;
 
 type HomeScreenProps = {
   /** `/?tab=overview|social|events`: selected when it changes, then handed back. */
@@ -130,6 +135,8 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
     <SafeAreaView edges={['top']} style={[styles.root, { backgroundColor: theme.colors.gray0 }]} testID="home-screen">
       <View style={[styles.header, { paddingHorizontal: theme.layout.pageGutter }]} testID="home-header">
         <SearchEntryPill
+          accessibilityLabel={AI_SEARCH_ACCESSIBILITY_LABEL}
+          hints={AI_SEARCH_HINTS}
           label={HOME_SEARCH_LABEL}
           onPress={openSearch}
           style={styles.search}

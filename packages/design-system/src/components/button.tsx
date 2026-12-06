@@ -20,8 +20,8 @@ type ButtonProps = {
   contentStyle?: StyleProp<ViewStyle>;
   disabled?: boolean;
   /**
-   * How a disabled filled CTA looks. `flat` (default) = the gray/400 disabled
-   * token. `faded` keeps the variant's own fill at reduced opacity, for a CTA
+   * How a disabled filled CTA looks. `flat` (default) = the gray/200 fill with
+   * a gray/500 label. `faded` keeps the variant's own fill at reduced opacity, for a CTA
    * that is visibly "coming soon" rather than unmet (paywall preview).
    */
   disabledAppearance?: 'flat' | 'faded';
@@ -155,8 +155,8 @@ export function Button({
             textColor: theme.colors.gray0,
           };
 
-  // Disabled appearance. Filled CTAs collapse to the design-system disabled
-  // token — a flat gray/400 pill, white label, NO border (Figma 3147:10840).
+  // Disabled appearance. Filled CTAs collapse to a flat gray/200 fill with a
+  // gray/500 label, NO border (as drawn in the redesign; owner 2026-12-06).
   // Besides matching the spec, this fixes the dark "outline" the old path drew:
   // a translucent border over a translucent fill composites to a darker edge.
   // Light / bordered variants keep their subtle premixed alpha fade instead.
@@ -168,9 +168,9 @@ export function Button({
       ? colors
       : isFilledVariant
         ? {
-            backgroundColor: theme.colors.gray400,
+            backgroundColor: theme.colors.gray200,
             borderColor: 'transparent',
-            textColor: theme.colors.gray0,
+            textColor: theme.colors.gray500,
           }
         : {
             backgroundColor: withDisabledAlpha(colors.backgroundColor),

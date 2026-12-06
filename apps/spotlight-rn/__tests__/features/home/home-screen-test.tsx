@@ -1,5 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { HOME_SEARCH_LABEL, HomeScreen } from '@/features/home/screens/home-screen';
 
@@ -59,7 +59,8 @@ describe('HomeScreen (new tab layout)', () => {
   it('draws the AI search pill and opens the existing Search screen', () => {
     renderWithProviders(<HomeScreen />);
     expect(screen.getByText(HOME_SEARCH_LABEL)).toBeTruthy();
-    expect(HOME_SEARCH_LABEL).toBe('SEARCH CARDS, COLLECTORS');
+    expect(HOME_SEARCH_LABEL).toBe('Search or ask anything…');
+    expect(screen.getByTestId('home-search').props.accessibilityLabel).toBe('Search or ask anything');
     // The gradient ring is drawn once the pill has a width.
     act(() => {
       fireEvent(screen.getByTestId('home-search'), 'layout', { nativeEvent: { layout: { width: 301, height: 44 } } });
@@ -67,6 +68,38 @@ describe('HomeScreen (new tab layout)', () => {
     expect(screen.getByTestId('home-search-ai-ring')).toBeTruthy();
     fireEvent.press(screen.getByTestId('home-search'));
     expect(mockPush).toHaveBeenCalledWith('/catalog/search');
+  });
+
+  describe('AI pill example hints (owner 2026-12-06)', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    it('cycles example queries every few seconds, keeping a fixed screen-reader label', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(false);
+      renderWithProviders(<HomeScreen />);
+      await act(async () => {});
+      expect(screen.getByText('Search or ask anything…')).toBeTruthy();
+
+      act(() => jest.advanceTimersByTime(3500));
+      expect(screen.getByText('Try “cute Eevee cards under $20”')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(3500));
+      expect(screen.getByText('Try “Pokémon eating food”')).toBeTruthy();
+      expect(screen.getByTestId('home-search').props.accessibilityLabel).toBe('Search or ask anything');
+    });
+
+    it('holds the static placeholder under Reduce Motion', async () => {
+      jest.useFakeTimers();
+      jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true);
+      renderWithProviders(<HomeScreen />);
+      await act(async () => {});
+
+      act(() => jest.advanceTimersByTime(3500 * 3));
+      expect(screen.getByText('Search or ask anything…')).toBeTruthy();
+      expect(screen.queryByText(/^Try /)).toBeNull();
+    });
   });
 
   it('badges the bell with the unread count and opens Notifications', () => {

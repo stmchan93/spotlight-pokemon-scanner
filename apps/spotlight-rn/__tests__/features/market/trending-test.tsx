@@ -103,8 +103,9 @@ describe('TrendingScreen', () => {
     expect(screen.getByTestId('trending-header-title')).toHaveTextContent('TRENDING CARDS');
     // Count = the cards returned (the endpoint has no total).
     expect(screen.getByTestId('trending-header-subtitle')).toHaveTextContent('3 RESULTS');
-    expect(screen.getByTestId('trending-tile-a-change')).toHaveTextContent('▲ 18%');
-    expect(screen.getByTestId('trending-tile-b-change')).toHaveTextContent('▲ 10%');
+    // Figma 7037:20029: no trend % badge on the tiles (owner 2026-12-06).
+    expect(screen.queryByTestId('trending-tile-a-change')).toBeNull();
+    expect(screen.queryByText('▲ 18%')).toBeNull();
     expect(screen.getByTestId('trending-tile-c')).toHaveTextContent(/\$120/);
     // No ranks, tabs or chips on the page; defaults show no filter badge.
     expect(screen.queryByTestId('trending-tabs')).toBeNull();

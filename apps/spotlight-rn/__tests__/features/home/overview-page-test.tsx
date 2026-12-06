@@ -152,7 +152,7 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/scan');
   });
 
-  it('TRENDING CARDS: top 4 pokemon 7d risers with price + one badge; VIEW ALL opens Trending', async () => {
+  it('TRENDING CARDS: top 4 pokemon 7d risers with price and no % badge; VIEW ALL opens Trending', async () => {
     const { trending } = mockFeeds();
     trending.mockResolvedValue({
       computedAt: '', window: '7d', direction: 'rising', game: 'pokemon',
@@ -163,7 +163,8 @@ describe('OverviewPage', () => {
     expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
     expect(trending).toHaveBeenCalledWith({ direction: 'rising', window: '7d', game: 'pokemon', limit: 4 });
     expect(screen.queryByTestId('home-overview-trend-t5')).toBeNull();
-    expect(screen.getByTestId('home-overview-trend-t1-badge')).toHaveTextContent('\u25B2 18%');
+    // Figma 7104:36581: no trend % badge (owner 2026-12-06).
+    expect(screen.queryByTestId('home-overview-trend-t1-badge')).toBeNull();
     expect(screen.queryByTestId('home-overview-trend-t1-quality')).toBeNull();
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveTextContent('$120.00');
     expect(screen.queryByTestId('home-overview-hot-a')).toBeNull();
