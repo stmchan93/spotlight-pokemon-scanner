@@ -414,10 +414,8 @@ describe('Search', () => {
     });
     expect(screen.getByLabelText('Filters, 4 on')).toBeTruthy();
     expect(screen.getByTestId('search-filter-badge')).toBeTruthy();
-    // Figma 6813:15715: filters on = the dark bubble.
-    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style)).toMatchObject({
-      backgroundColor: '#1A1A1A',
-    });
+    // Figma 7037:20326: the glass bubble stays light with filters on; only the badge marks them.
+    expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).backgroundColor).not.toBe('#1A1A1A');
 
     fireEvent.press(screen.getByTestId('search-applied-filters-price'));
     await waitFor(() =>

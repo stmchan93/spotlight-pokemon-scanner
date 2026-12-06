@@ -32,7 +32,6 @@ import {
   CardThumbnail,
   CountBadge,
   GlassNavBubble,
-  IconButton,
   InlineLoader,
   InventoryCardTile,
   PageTabs,
@@ -43,7 +42,7 @@ import {
   borderWidths,
   cardGrid,
   glassNavBubbleGlyphSize,
-  glassNavBubbleSizes,
+  glassNavBubbleGlyphStrokeWidth,
   layout,
   radii,
   spacing,
@@ -125,7 +124,6 @@ const EVENT_CARD_WIDTH = 316;
 /** Figma 7021:18626: the 20pt flare at the field's trailing edge. */
 const FLARE_GLYPH = 20;
 /** Figma 6876:2869: the filter-list strokes are 1.25 (2 at the 24pt bubble glyph). */
-const FILTER_GLYPH_STROKE = 1.5;
 const CHIP_GLYPH = 16;
 const SUGGESTION_AVATAR = 32;
 /** The count badge overhangs the filter button's top-right corner by 6 (Figma 6813:15745). */
@@ -528,32 +526,20 @@ export function SearchScreen({
         />
         {/* Figma 7037:20617: the 44pt glass filter bubble, shown while typing too. */}
         <View>
-          {filterCount ? (
-            // Filters on: a dark 44pt circle with a white glyph + count (Figma 6813:15715 look, new size).
-            <IconButton
-              accessibilityLabel={`Filters, ${filterCount} on`}
-              onPress={openFilters}
-              size={glassNavBubbleSizes.medium}
-              testID={`${testID}-filter`}
-              variant="dark"
-            >
-              <FilterList
-                color={theme.colors.gray0}
-                height={glassNavBubbleGlyphSize}
-                strokeWidth={FILTER_GLYPH_STROKE}
-                width={glassNavBubbleGlyphSize}
-              />
-            </IconButton>
-          ) : (
-            <GlassNavBubble accessibilityLabel="Filters" onPress={openFilters} size="medium" testID={`${testID}-filter`}>
-              <FilterList
-                color={theme.colors.gray900}
-                height={glassNavBubbleGlyphSize}
-                strokeWidth={FILTER_GLYPH_STROKE}
-                width={glassNavBubbleGlyphSize}
-              />
-            </GlassNavBubble>
-          )}
+          {/* Always the glass bubble (Figma 7037:20326); the count badge alone marks filters on. */}
+          <GlassNavBubble
+            accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
+            onPress={openFilters}
+            size="medium"
+            testID={`${testID}-filter`}
+          >
+            <FilterList
+              color={theme.colors.gray900}
+              height={glassNavBubbleGlyphSize}
+              strokeWidth={glassNavBubbleGlyphStrokeWidth}
+              width={glassNavBubbleGlyphSize}
+            />
+          </GlassNavBubble>
           <CountBadge count={filterCount} style={styles.filterBadge} testID={`${testID}-filter-badge`} />
         </View>
         {showLiveChip ? <LiveShowChip pill={liveShowPill} testID={`${testID}-live-show-chip`} /> : null}
