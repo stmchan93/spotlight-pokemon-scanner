@@ -196,7 +196,7 @@ describe('PortfolioScreen × new_tab_layout', () => {
       expect(labels[0]).toHaveTextContent('COLLECTION');
       expect(labels[1]).toHaveTextContent('POST');
       expect(labels[2]).toHaveTextContent('MASTER SET');
-      expect(labels[3]).toHaveTextContent('SHOW');
+      expect(labels[3]).toHaveTextContent('CARD SHOWS');
     });
 
     it('moves the collection picker to the balance eyebrow (Figma 7104:36196)', async () => {

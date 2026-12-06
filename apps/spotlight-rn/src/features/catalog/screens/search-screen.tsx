@@ -1,6 +1,7 @@
 import { FilterList, GraphUp } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  InteractionManager,
   Keyboard,
   Pressable,
   ScrollView,
@@ -227,10 +228,21 @@ export function SearchScreen({
   const auth = useAuth();
   const viewerId = auth.currentUser?.id ?? null;
   const fieldRef = useRef<TextInput>(null);
+  // Opening the search sheet means "I want to type": land with the cursor in the field.
+  const focusOnOpen = initialFocusText != null || (mode === 'sheet' && !initialQuery.trim());
 
   const [text, setText] = useState(initialFocusText ?? initialQuery);
   const [submitted, setSubmitted] = useState(initialQuery.trim());
-  const [focused, setFocused] = useState(initialFocusText != null);
+  const [focused, setFocused] = useState(focusOnOpen);
+  // autoFocus can lose the race with the sheet's slide-in on iOS; refocus once it settles.
+  useEffect(() => {
+    if (!focusOnOpen) {
+      return;
+    }
+    const task = InteractionManager.runAfterInteractions(() => fieldRef.current?.focus());
+    return () => task.cancel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
   const [tab, setTab] = useState<SearchResultsTab>(initialTab);
   // How the current query was submitted, for catalog_search_performed; `initial` = handed in.
   const submitSourceRef = useRef<SearchSubmitSource>('initial');
@@ -485,7 +497,7 @@ export function SearchScreen({
           }}
           onChangeText={setText}
           onFocus={() => setFocused(true)}
-          autoFocus={initialFocusText != null}
+          autoFocus={focusOnOpen}
           onSubmitEditing={() => commit(text, 'typed')}
           placeholder={AI_SEARCH_PLACEHOLDER}
           placeholderHints={AI_SEARCH_HINTS}

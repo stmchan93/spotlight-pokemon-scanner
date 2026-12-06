@@ -33,7 +33,7 @@ const HOME_TABS: readonly PageTab<HomeTab>[] = [
   { label: 'OVERVIEW', value: 'overview' },
   { label: 'SOCIAL', value: 'social' },
   // Figma 7073:24819 labels it SHOW; the value stays `events` for ?tab=events links.
-  { label: 'SHOW', value: 'events' },
+  { label: 'CARD SHOWS', value: 'events' },
 ];
 
 // Figma 7118:45358: 20pt flare at the pill's trailing edge.

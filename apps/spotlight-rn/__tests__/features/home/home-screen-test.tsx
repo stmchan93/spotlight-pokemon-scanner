@@ -113,7 +113,7 @@ describe('HomeScreen (new tab layout)', () => {
   it('opens on OVERVIEW and switches between OVERVIEW · SOCIAL · SHOW', () => {
     renderWithProviders(<HomeScreen />);
     // Label SHOW, value still `events` (Figma 7073:24819).
-    expect(screen.getByTestId('home-tabs-tab-events')).toHaveTextContent('SHOW');
+    expect(screen.getByTestId('home-tabs-tab-events')).toHaveTextContent('CARD SHOWS');
     expect(screen.getByTestId('home-tabs-tab-overview').props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId('page-overview')).toBeTruthy();
     // Lazy: unvisited pages are not mounted.

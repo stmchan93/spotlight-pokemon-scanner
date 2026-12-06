@@ -185,7 +185,7 @@ const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   // Figma 7104:36196 labels, but MASTER SET stays two words (owner 2026-12-06);
   // values stay for /profile?tab= links.
   { value: 'masterset', label: 'Master Set' },
-  { value: 'events', label: 'Show' },
+  { value: 'events', label: 'Card Shows' },
 ];
 const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
 const EMPTY_FAVORITES: CardFavoriteEntry[] = [];
