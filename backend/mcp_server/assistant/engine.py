@@ -797,7 +797,9 @@ ATTACHED_CARDS_MULTI_HEADER = (
     "(best matches; the user did not review them) as:"
 )
 ATTACHED_CARDS_MULTI_RULE = (
-    '"These", "them" and "the cards" mean the attached cards.'
+    '"These", "them" and "the cards" mean the attached cards. Asked what they are or what they\'re worth: '
+    'the total first, then one "- " bullet for EVERY attached card (not just 3), most valuable first: '
+    '"- **Flareon-GX** (SM Black Star Promos SM171): **$15.18**". Then call show_cards with all of their ids.'
 )
 
 
@@ -1098,8 +1100,10 @@ class AssistantEngine:
         deadline: float | None = None,
         thread_refs: list[dict[str, Any]] | None = None,
         tray_rows: list[dict[str, Any]] | None = None,
+        photo_card_count: int = 0,
     ) -> TurnResult:
-        """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now."""
+        """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now.
+        `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each."""
         started = time.monotonic()
         if deadline is None:
             deadline = started + self.config.turn_deadline_seconds
@@ -1320,9 +1324,11 @@ class AssistantEngine:
                 keep_language=bool(language_pairs) or bool(ask_which) or asks_to_choose(text)
                 or bool(_TAP_TO_PICK.search(text)),
             )
-            result.word_limit = length_guard.limit_for(question, looked_up, no_data=no_data, art_search=art_search)
+            result.word_limit = length_guard.limit_for(
+                question, looked_up, no_data=no_data, art_search=art_search, photo_cards=photo_card_count
+            )
             result.sentence_limit = length_guard.sentence_limit_for(
-                question, looked_up, no_data=no_data, art_search=art_search
+                question, looked_up, no_data=no_data, art_search=art_search, photo_cards=photo_card_count
             )
             # The disclaimer goes in BEFORE the guard (whose trim keeps the 'not a prediction' line), so the
             # final text is within the limit; the appended choice question still reserves its words.

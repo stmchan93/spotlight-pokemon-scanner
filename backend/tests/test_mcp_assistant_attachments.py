@@ -91,3 +91,16 @@ class AttachedCardsTests(AssistantCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+class PhotoLengthLimitTests(unittest.TestCase):
+    def test_several_photo_cards_lift_the_no_tools_cap(self):
+        from mcp_server.assistant import length_guard
+
+        question = "how much are these worth and which cards are they"
+        self.assertEqual(length_guard.limit_for(question, []), 40)
+        self.assertEqual(length_guard.sentence_limit_for(question, []), 2)
+        self.assertEqual(length_guard.limit_for(question, [], photo_cards=9), 30 + 20 * 9)
+        self.assertIsNone(length_guard.sentence_limit_for(question, [], photo_cards=9))
+        # One card keeps the ordinary caps.
+        self.assertEqual(length_guard.limit_for(question, [], photo_cards=1), 40)

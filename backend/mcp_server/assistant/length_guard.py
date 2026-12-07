@@ -28,6 +28,14 @@ WORD_LIMITS: dict[str, int] = {
     "narrowing": 40,
 }
 SENTENCE_LIMITS: dict[str, int] = {"narrowing": 2, "refusal": 2, "art_search": 2}
+# A photo of several cards: a takeaway plus one short bullet per card (owner 2026-12-07:
+# a 9-card binder page was cut to one bullet by the 40-word no-tools cap).
+PHOTO_BASE_WORDS = 30
+PHOTO_WORDS_PER_CARD = 20
+
+
+def photo_word_limit(photo_cards: int) -> int:
+    return PHOTO_BASE_WORDS + PHOTO_WORDS_PER_CARD * photo_cards
 REWRITE_MAX_TOKENS = 1024  # room for adaptive thinking at low effort
 REWRITE_INSTRUCTION = (
     "Rewrite to at most {limit} words{sentences}. Keep every number, card name, set, date and the 'not a prediction' "
@@ -150,14 +158,19 @@ def turn_kind(
 
 
 def limit_for(
-    question: str, tools_used: list[str] | set[str], *, no_data: bool = False, art_search: bool = False
+    question: str, tools_used: list[str] | set[str], *, no_data: bool = False, art_search: bool = False,
+    photo_cards: int = 0,
 ) -> int:
-    return WORD_LIMITS[turn_kind(question, tools_used, no_data=no_data, art_search=art_search)]
+    limit = WORD_LIMITS[turn_kind(question, tools_used, no_data=no_data, art_search=art_search)]
+    return max(limit, photo_word_limit(photo_cards)) if photo_cards > 1 else limit
 
 
 def sentence_limit_for(
-    question: str, tools_used: list[str] | set[str], *, no_data: bool = False, art_search: bool = False
+    question: str, tools_used: list[str] | set[str], *, no_data: bool = False, art_search: bool = False,
+    photo_cards: int = 0,
 ) -> int | None:
+    if photo_cards > 1:
+        return None  # one bullet per card in the photo
     kind = turn_kind(question, tools_used, no_data=no_data, art_search=art_search)
     if kind != "explanation" and is_narrowing_question(question):
         kind = "narrowing"  # an empty narrowed result is still a short reply

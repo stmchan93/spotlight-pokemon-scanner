@@ -379,6 +379,7 @@ class AssistantService:
                     deadline=deadline,
                     thread_refs=thread_refs,
                     tray_rows=tray_rows,
+                    photo_card_count=len(attached_ids),
                 ),
                 timeout=max(1.0, deadline + TURN_HARD_GRACE_SECONDS - time.monotonic()),
             )
