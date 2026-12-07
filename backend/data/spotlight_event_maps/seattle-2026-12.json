@@ -3966,6 +3966,18 @@
    "instagram": "shoyupokemonz"
   },
   {
+   "id": "sikh-sports-cards",
+   "name": "Sikh Sports Cards",
+   "location": "B14",
+   "tableIds": [
+    "B14"
+   ],
+   "tags": [
+    "Sports"
+   ],
+   "instagram": "sikhsportscards"
+  },
+  {
    "id": "silky-star-crafts",
    "name": "Silky Star Crafts",
    "location": "B13",
