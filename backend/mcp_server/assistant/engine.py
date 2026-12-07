@@ -803,6 +803,32 @@ ATTACHED_CARDS_MULTI_RULE = (
 )
 
 
+
+def tiles_in_text_order(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """Tiles sorted by where the answer first names each card. Two cards sharing a
+    name (two Umbreon-GX) are told apart by their number; unnamed tiles keep their
+    place at the end, in their original order."""
+    haystack = text or ""
+
+    def position(card: dict[str, Any]) -> int:
+        name = str(card.get("name") or "").strip()
+        number = str(card.get("number") or "").strip()
+        start = 0
+        while name:
+            found = haystack.find(name, start)
+            if found < 0:
+                break
+            line_end = haystack.find("\n", found)
+            line = haystack[found: line_end if line_end >= 0 else len(haystack)]
+            if not number or number in line:
+                return found
+            start = found + len(name)
+        first = haystack.find(name) if name else -1
+        return first if first >= 0 else len(haystack)
+
+    ranked = sorted(enumerate(cards), key=lambda item: (position(item[1]), item[0]))
+    return [card for _, card in ranked]
+
 def attached_cards_context(card_lines: str | None) -> str | None:
     """Per-turn photo attachment note. `card_lines` is the toolbox's card-summary block
     (its first line is a header, replaced here); only card ids reach the model, never the photo."""
@@ -1385,6 +1411,9 @@ class AssistantEngine:
                 ),
                 fallback=([], None, None, []),
             )
+            if photo_card_count > 1 and result.cards:
+                # A photo's cards: the tiles follow the bullet order (owner 2026-12-07).
+                result.cards = tiles_in_text_order(result.cards, result.text)
             if set_refs and not result.actions:
                 # A set-level answer shows the sets it names, not cards.
                 result.sets, result.cards = await self._tiles(

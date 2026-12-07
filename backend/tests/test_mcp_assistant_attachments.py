@@ -104,3 +104,25 @@ class PhotoLengthLimitTests(unittest.TestCase):
         self.assertIsNone(length_guard.sentence_limit_for(question, [], photo_cards=9))
         # One card keeps the ordinary caps.
         self.assertEqual(length_guard.limit_for(question, [], photo_cards=1), 40)
+
+
+class PhotoTileOrderTests(unittest.TestCase):
+    def test_tiles_follow_the_bullet_order_and_split_same_name_by_number(self):
+        from mcp_server.assistant.engine import tiles_in_text_order
+
+        text = (
+            "These 4 cards are worth about **$100**.\n\n"
+            "- **Umbreon-GX** (SM Black Star Promos SM36): **$49.35**\n"
+            "- **Umbreon-GX** (Sun & Moon 80/149): **$23.44**\n"
+            "- **Flareon-GX** (SM Black Star Promos SM171): **$15.18**"
+        )
+        cards = [
+            {"card_id": "smp-SM171", "name": "Flareon-GX", "number": "SM171"},
+            {"card_id": "sm1-80", "name": "Umbreon-GX", "number": "80/149"},
+            {"card_id": "x", "name": "Not Named", "number": "1"},
+            {"card_id": "smp-SM36", "name": "Umbreon-GX", "number": "SM36"},
+        ]
+        self.assertEqual(
+            [card["card_id"] for card in tiles_in_text_order(cards, text)],
+            ["smp-SM36", "sm1-80", "smp-SM171", "x"],
+        )
