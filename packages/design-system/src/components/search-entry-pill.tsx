@@ -5,6 +5,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { Text } from './scaled-text';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
+import { SlidingText } from './sliding-text';
 import { useRotatingPlaceholder } from './use-rotating-placeholder';
 import { useSpotlightTheme } from '../theme';
 import { gradients } from '../tokens';
@@ -155,17 +156,30 @@ export function SearchEntryPill({
         </View>
       ) : null}
       {leading ? <View style={styles.leading}>{leading}</View> : null}
-      <Text
-        numberOfLines={1}
-        style={[
-          ai ? theme.typography.searchPlaceholder : theme.typography.searchPillLabel,
-          styles.label,
-          trailing ? styles.labelFill : null,
-          { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },
-        ]}
-      >
-        {shownLabel}
-      </Text>
+      {hints && hints.length > 0 ? (
+        // Rotating hints slide down into place instead of swapping (owner, 12/6).
+        <SlidingText
+          style={[styles.label, styles.labelFill]}
+          testID={testID ? `${testID}-label` : undefined}
+          text={shownLabel}
+          textStyle={[
+            ai ? theme.typography.searchPlaceholder : theme.typography.searchPillLabel,
+            { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },
+          ]}
+        />
+      ) : (
+        <Text
+          numberOfLines={1}
+          style={[
+            ai ? theme.typography.searchPlaceholder : theme.typography.searchPillLabel,
+            styles.label,
+            trailing ? styles.labelFill : null,
+            { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },
+          ]}
+        >
+          {shownLabel}
+        </Text>
+      )}
       {trailing ? <View style={styles.leading}>{trailing}</View> : null}
     </Pressable>
   );

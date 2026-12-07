@@ -12,6 +12,7 @@ async function renderField(value = '') {
         accessibilityLabel="Search or ask anything"
         placeholder="Search or ask anything…"
         placeholderHints={HINTS}
+        containerTestID="field-container"
         testID="field"
         value={value}
         variant="ai"
@@ -43,6 +44,15 @@ describe('SearchField placeholderHints', () => {
     act(() => jest.advanceTimersByTime(3500));
     expect(screen.getByTestId('field').props.placeholder).toBe('Search or ask anything…');
     expect(screen.getByTestId('field').props.accessibilityLabel).toBe('Search or ask anything');
+  });
+
+  it('draws the rotating hint with a slide: the old hint slides out while the new one comes in', async () => {
+    await renderField();
+    expect(screen.getByTestId('field').props.placeholderTextColor).toBe('transparent');
+    expect(screen.getByTestId('field-container-placeholder')).toHaveTextContent('Search or ask anything…');
+    act(() => jest.advanceTimersByTime(3500));
+    expect(screen.getByTestId('field-container-placeholder-outgoing')).toHaveTextContent('Search or ask anything…');
+    expect(screen.getByTestId('field-container-placeholder')).toHaveTextContent(new RegExp(HINTS[0]));
   });
 
   it('shows the static placeholder while focused', async () => {

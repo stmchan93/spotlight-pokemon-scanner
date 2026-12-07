@@ -223,6 +223,16 @@ then each hint in turn, while `active` and Reduce Motion is off. It backs
 `SearchField placeholderHints` and `SearchEntryPill hints`.
 `useSystemReduceMotion()` tracks the OS setting (also used by `AnimatedPopover`).
 
+### SlidingText
+
+File: `src/components/sliding-text.tsx`
+
+One line that, when `text` changes, slides the old line down and out while the
+new one slides down into place (320ms ease-out; instant under Reduce Motion).
+`style` lays out the clipping box, `textStyle` is the typography. Draws the
+rotating hints of `SearchEntryPill hints` and `SearchField placeholderHints`
+(the field keeps its native placeholder, transparent, for screen readers).
+
 ### GradientRing
 
 File: `src/components/gradient-ring.tsx`

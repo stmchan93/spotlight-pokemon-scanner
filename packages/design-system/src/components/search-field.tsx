@@ -16,6 +16,7 @@ import { MAX_FONT_SIZE_MULTIPLIER, radii, textStyles } from '../tokens';
 import { usePlaceholderTypography } from './use-placeholder-typography';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
 import { GradientRing } from './gradient-ring';
+import { SlidingText } from './sliding-text';
 import { useRotatingPlaceholder } from './use-rotating-placeholder';
 
 export type SearchFieldSize = 'default' | 'compact' | 'collection';
@@ -99,6 +100,9 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
   const { onBlur, onFocus } = inputProps;
   const hasValue = Boolean(inputProps.value);
   const shownPlaceholder = useRotatingPlaceholder(placeholder, placeholderHints, !isFocused && !hasValue);
+  // While hints rotate, the placeholder is drawn by SlidingText over the input so
+  // each hint slides down into place (a native placeholder can only swap).
+  const slidingPlaceholder = Boolean(placeholderHints?.length) && !isFocused && !hasValue;
 
   const hasGlass = isAi && Platform.OS === 'ios' && isLiquidGlassAvailable();
   const containerThemeStyle: ViewStyle | ViewStyle[] = isAi
@@ -185,11 +189,20 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
           <SearchIcon color={iconColor} height={16} width={16} />
         )
       ) : leading}
+      {slidingPlaceholder ? (
+        <SlidingText
+          style={styles.slidingPlaceholder}
+          testID={containerTestID ? `${containerTestID}-placeholder` : undefined}
+          text={(uppercasePlaceholder ? shownPlaceholder?.toUpperCase() : shownPlaceholder) ?? ''}
+          textStyle={[inputTextStyle, placeholderStyle, { color: placeholderColor }]}
+        />
+      ) : null}
       <TextInput
         ref={ref}
         maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
         placeholder={uppercasePlaceholder ? shownPlaceholder?.toUpperCase() : shownPlaceholder}
-        placeholderTextColor={placeholderColor}
+        // Kept (screen readers announce it) but invisible while SlidingText draws it.
+        placeholderTextColor={slidingPlaceholder ? 'transparent' : placeholderColor}
         style={[
           inputTextStyle,
           { color: theme.colors.textPrimary },
@@ -222,6 +235,15 @@ const styles = StyleSheet.create({
   },
   containerNoBorder: {
     borderWidth: 0,
+  },
+  // Over the input's text box: the AI field's 10 inset + 20 glyph + 8 gap on the
+  // left, the trailing sparkle's room on the right.
+  slidingPlaceholder: {
+    bottom: 0,
+    left: 10 + AI_GLYPH_SIZE + 8,
+    position: 'absolute',
+    right: 44,
+    top: 0,
   },
   containerAi: {
     borderCurve: 'continuous',
