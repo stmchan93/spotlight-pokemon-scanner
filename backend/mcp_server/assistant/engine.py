@@ -785,7 +785,7 @@ SYSTEM_PAYLOAD = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"typ
 
 
 ATTACHED_CARDS_HEADER = (
-    "The user attached a photo of a card to this message; the scanner identified it (they confirmed the match) as:"
+    "The user attached a photo of a card to this message; the scanner identified it (its best match; the user did not review it) as:"
 )
 ATTACHED_CARDS_RULE = (
     '"This", "it" and "this card" mean the attached card. An answer about it names it in the first sentence as '
@@ -794,7 +794,7 @@ ATTACHED_CARDS_RULE = (
 # A full photo (screenshot, listing, binder page) the scanner split into cards.
 ATTACHED_CARDS_MULTI_HEADER = (
     "The user attached a photo of several cards to this message; the scanner found and identified them "
-    "(they reviewed the matches) as:"
+    "(best matches; the user did not review them) as:"
 )
 ATTACHED_CARDS_MULTI_RULE = (
     '"These", "them" and "the cards" mean the attached cards.'

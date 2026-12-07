@@ -63,7 +63,6 @@ import {
 import {
   assistantPhotoCardsLabel,
   assistantPhotoSelectedCard,
-  assistantPhotoTotalUsd,
   cropAssistantPhoto,
   deleteAssistantPhoto,
   identifyAssistantPhoto,
@@ -83,7 +82,6 @@ import {
 } from '@/features/assistant/components/assistant-photo-attachment';
 import { AssistantPhotoCardsSheet } from '@/features/assistant/components/assistant-photo-cards-sheet';
 import { AssistantPhotoMatchSheet } from '@/features/assistant/components/assistant-photo-match-sheet';
-import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import {
   AssistantMessageBubble,
   UserBubble,
@@ -161,14 +159,8 @@ type ComposerPhoto =
   | { status: 'failed'; photoUri: string; file: ComposerPhotoFile }
   | { status: 'ready'; photoUri: string; file: ComposerPhotoFile; cards: AssistantPhotoCard[] };
 
-/** Chip line: one card's match, or "12 cards · $345.20". */
-function composerPhotoLabel(cards: AssistantPhotoCard[]): string {
-  if (cards.length === 1) {
-    return assistantPhotoCardsLabel(cards);
-  }
-  const total = assistantPhotoTotalUsd(cards);
-  return total != null ? `${cards.length} cards · ${formatCurrency(total)}` : `${cards.length} cards`;
-}
+/** The question a photo sent with no text asks. */
+export const PHOTO_ONLY_QUESTION = 'What cards are in this photo?';
 
 /** What the next content-size change should do with the scroll position. */
 type ScrollIntent = 'none' | 'end' | 'jump' | 'reply';
@@ -527,7 +519,8 @@ export function AssistantScreen({
   }, [handleRemovePhoto, photo]);
 
   const handleSend = useCallback(async (text: string) => {
-    const question = text.trim();
+    // A photo sent on its own asks what's in it.
+    const question = text.trim() || (photo?.status === 'ready' ? PHOTO_ONLY_QUESTION : '');
     if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
       return;
     }
@@ -1182,10 +1175,9 @@ iosGlyphs="iconoir"
                         ? {
                             status: 'ready',
                             photoUri: photo.photoUri,
-                            label: composerPhotoLabel(photo.cards),
-                            action: photo.cards.length > 1
-                              ? 'review'
-                              : photo.cards[0].candidates.length > 1 ? 'change' : null,
+                            // No guessed card name here: the chat names the cards after send.
+                            label: 'Photo ready',
+                            action: null,
                           }
                         : { status: photo.status, photoUri: photo.photoUri }}
                     />
@@ -1195,10 +1187,9 @@ iosGlyphs="iconoir"
                   onAttachPhoto={(photoSource) => void handleAttachPhoto(photoSource)}
                   onChangeText={setDraft}
                   onSend={() => void handleSend(draft)}
-                  placeholder={photo
-                    ? photo.status === 'ready' && photo.cards.length > 1 ? 'Ask about these cards' : 'Ask about this card'
-                    : undefined}
+                  placeholder={photo ? 'Ask something, or just send' : undefined}
                   sendBlocked={photo?.status === 'identifying'}
+                  sendWithoutText={photo?.status === 'ready'}
                   value={draft}
                 />
               </>

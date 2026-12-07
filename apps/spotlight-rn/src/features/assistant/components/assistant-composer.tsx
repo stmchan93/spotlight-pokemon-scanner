@@ -42,6 +42,8 @@ type AssistantComposerProps = {
   attachment?: ReactNode;
   /** Text alone can't send yet (e.g. the photo is still being identified). */
   sendBlocked?: boolean;
+  /** Send works with an empty field (a photo is attached and ready). */
+  sendWithoutText?: boolean;
   placeholder?: string;
 };
 
@@ -52,7 +54,7 @@ type AssistantComposerProps = {
  */
 export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(function AssistantComposer(
   {
-    value, onChangeText, onSend, isSending, maxLength, onFocus, onAttachPhoto, attachment, sendBlocked = false,
+    value, onChangeText, onSend, isSending, maxLength, onFocus, onAttachPhoto, attachment, sendBlocked = false, sendWithoutText = false,
     placeholder = 'Chat with Ekalight',
   },
   ref,
@@ -74,7 +76,7 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
   // the stacked layout in the same render, with no tall one-row frame first.
   const wraps = value.includes('\n') || (wrapLength !== null && value.length >= wrapLength);
   const expanded = (hasText && wraps) || hasAttachment;
-  const canSend = value.trim().length > 0 && !isSending && !sendBlocked;
+  const canSend = (value.trim().length > 0 || sendWithoutText) && !isSending && !sendBlocked;
   const sendSize = hasText ? FILLED_SEND_SIZE : EMPTY_SEND_SIZE;
   const glyphSize = hasText ? FILLED_GLYPH_SIZE : EMPTY_GLYPH_SIZE;
   const isDark = canSend || isSending;
