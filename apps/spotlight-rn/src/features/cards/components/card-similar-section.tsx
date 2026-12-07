@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { AppText, CardRailTile, spacing } from '@spotlight/design-system';
@@ -9,11 +9,6 @@ import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 type SimilarRow = 'goes_with' | 'same_name' | 'cheaper';
-
-/** Non-empty rows in a payload — the section renders exactly these. */
-export function similarRowCount(similar: SimilarCards): number {
-  return (similar.goesWith ? 1 : 0) + (similar.sameName.length > 0 ? 1 : 0);
-}
 
 type CardSimilarSectionProps = {
   cardId: string;
@@ -71,23 +66,6 @@ export function CardSimilarSection({ cardId, enabled, repository, onPressCard, s
       cancelled = true;
     };
   }, [cardId, enabled, repository]);
-
-  // Once per card page, and only when the section actually has content.
-  const reportedShownForRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!similar || similar.cardId !== cardId || reportedShownForRef.current === cardId) {
-      return;
-    }
-    const rows = similarRowCount(similar);
-    if (rows === 0) {
-      return;
-    }
-    reportedShownForRef.current = cardId;
-    capturePostHogEvent(AnalyticsEvent.similarCardsShown, {
-      rows,
-      has_goes_with: similar.goesWith != null,
-    });
-  }, [cardId, similar]);
 
   if (!similar || similar.cardId !== cardId) {
     return null;

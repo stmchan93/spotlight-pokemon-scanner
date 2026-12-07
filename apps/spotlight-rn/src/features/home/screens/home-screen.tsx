@@ -29,6 +29,8 @@ import { SocialPage } from '@/features/home/pages/social-page';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { tabSwitchHaptic } from '@/lib/haptics';
 import { GUEST_HOME_TAB, SEARCH_PUSH_HREF, profileHref, type HomeTab } from '@/lib/home-tab';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { useInPageTabViewed } from '@/lib/observability/use-in-page-tab-viewed';
 
 const HOME_TABS: readonly PageTab<HomeTab>[] = [
   { label: 'OVERVIEW', value: 'overview' },
@@ -61,6 +63,8 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
   const [tab, setTab] = useState<HomeTab>(isGuest ? GUEST_HOME_TAB : 'overview');
   // Pages mount on first visit and stay mounted, so switching back keeps scroll and data.
   const [visited, setVisited] = useState<ReadonlySet<HomeTab>>(() => new Set([tab]));
+
+  useInPageTabViewed(AnalyticsEvent.homeTabViewed, tab);
 
   const selectTab = useCallback(
     (next: HomeTab) => {

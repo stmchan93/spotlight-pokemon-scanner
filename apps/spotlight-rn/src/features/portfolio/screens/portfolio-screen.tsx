@@ -117,6 +117,7 @@ import { useTabsPage } from '@/contexts/tabs-page-context';
 import { useAppServices } from '@/providers/app-providers';
 import { AnalyticsEvent, watchlistKindForCardId } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { useInPageTabViewed } from '@/lib/observability/use-in-page-tab-viewed';
 import { normalizeSocialLink } from '@/features/profile/social-link';
 import { PROFILE_SHEET_OVERLAP, ProfileHeader } from '@/features/profile/components/profile-header';
 import { FOR_SALE_TAB_ENABLED } from '@/features/profile/for-sale-tab';
@@ -450,6 +451,7 @@ export function PortfolioScreen({
     }
     onRequestedProfileTabHandled?.();
   }, [newTabLayout, onRequestedProfileTabHandled, profileTabOrder, requestedProfileTab]);
+  useInPageTabViewed(AnalyticsEvent.profileTabViewed, activeProfileTab);
   // The bottom-tab pager reads this to hand a drag past the last tab to the outer strip.
   useTabPagerInnerPosition({
     count: profileTabOrder.length,

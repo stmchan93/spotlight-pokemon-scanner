@@ -14,6 +14,7 @@ import type {
 
 import { TabsPageContext } from '@/contexts/tabs-page-context';
 import * as loadDeadline from '@/lib/load-deadline';
+import * as posthog from '@/lib/observability/posthog';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import {
   PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY,
@@ -1773,6 +1774,21 @@ describe('PortfolioScreen', () => {
     exactly what happened to For Sale and Activity when only the Collection list
     carried the prop.
   */
+  it('reports profile_tab_viewed for the first tab and each switch', async () => {
+    const capture = jest.spyOn(posthog, 'capturePostHogEvent');
+    renderPortfolioScreen();
+    await screen.findByTestId('portfolio-header-title');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-masterset'));
+    });
+    const tabViews = capture.mock.calls.filter(([event]) => event === 'profile_tab_viewed');
+    expect(tabViews).toEqual([
+      ['profile_tab_viewed', { tab: 'collection' }],
+      ['profile_tab_viewed', { tab: 'masterset' }],
+    ]);
+    capture.mockRestore();
+  });
+
   it('runs every page on the same content-inset behaviour', async () => {
     renderPortfolioScreen();
     await screen.findByTestId('portfolio-header-title');

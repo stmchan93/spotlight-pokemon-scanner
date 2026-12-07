@@ -48,7 +48,6 @@ export const AnalyticsEvent = {
 
   // Card page. card_detail_viewed {card_id, game} — once per card page open.
   cardDetailViewed: 'card_detail_viewed',
-  similarCardsShown: 'similar_cards_shown',
   similarCardOpened: 'similar_card_opened',
   // "Worth grading?" sheet: opened {cardId (scrubbed), game}; result {verdict,
   // summarySource}; ask_ekalight = its Ask Ekalight button.
@@ -83,6 +82,13 @@ export const AnalyticsEvent = {
   collectionExportSucceeded: 'collection_export_succeeded',
   collectionExportFailed: 'collection_export_failed',
 
+  // In-page tabs (no URL change, so `$screen` misses them). Carry `tab`; fire on
+  // each change of the visible tab and for the first tab shown.
+  // profile_tab_viewed {tab: collection | masterset | forsale | post | events};
+  // home_tab_viewed {tab: overview | social | events}.
+  profileTabViewed: 'profile_tab_viewed',
+  homeTabViewed: 'home_tab_viewed',
+
   // Swipe chain across the bottom tabs. Carries `from_tab`, `to_tab`, `direction` (next | previous).
   tabSwipeNavigated: 'tab_swipe_navigated',
 
@@ -95,7 +101,6 @@ export const AnalyticsEvent = {
   peopleProfileOpened: 'people_profile_opened',
 
   // App Store review prompt.
-  reviewPromptEligible: 'review_prompt_eligible',
   reviewPromptRequested: 'review_prompt_requested',
   reviewStorePageOpened: 'review_store_page_opened',
 

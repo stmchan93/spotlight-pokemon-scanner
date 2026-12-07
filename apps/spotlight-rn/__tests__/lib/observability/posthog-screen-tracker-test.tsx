@@ -20,9 +20,6 @@ describe('PostHogScreenTracker', () => {
   });
 
   it('maps tracked routes to normalized screen names', async () => {
-    // The feed is `/social` now. It reported as 'scan' while the tabs root
-    // landed on the scanner, then as `/` while it was Home — read this series
-    // by NAME, since the pathname behind it has moved twice.
     const view = render(<PostHogScreenTracker />);
 
     await waitFor(() => {
@@ -42,18 +39,16 @@ describe('PostHogScreenTracker', () => {
     });
   });
 
-  it('reports Collection as portfolio from all of its paths', async () => {
-    // Collection is the tabs root; `/you` and `/portfolio` are redirects to it
-    // that can still be observed in passing. All three must report the same
-    // name or the series splits at the migration.
+  it('reports the Profile tab as my_profile from all of its paths', async () => {
+    // `/you` and `/portfolio` redirect to `/profile`; all must report one name.
     mockedPathname = '/you';
     const view = render(<PostHogScreenTracker />);
 
     await waitFor(() => {
-      expect(mockCapturePostHogScreen).toHaveBeenCalledWith('portfolio');
+      expect(mockCapturePostHogScreen).toHaveBeenCalledWith('my_profile');
     });
 
-    for (const path of ['/portfolio', '/']) {
+    for (const path of ['/portfolio', '/profile']) {
       mockedPathname = path;
       view.rerender(<PostHogScreenTracker />);
       await waitFor(() => {
@@ -105,8 +100,22 @@ describe('PostHogScreenTracker', () => {
     ['/events/pomona-2026', 'event_detail'],
     ['/set-spotlight/sv8', 'set_spotlight'],
     ['/search/people', 'people_search'],
-    ['/u/ash', 'profile'],
-    ['/u/ash/followers', 'profile'],
+    ['/', 'home'],
+    ['/index', 'home'],
+    ['/profile', 'my_profile'],
+    ['/portfolio/anything', 'my_profile'],
+    ['/u/ash', 'user_profile'],
+    ['/u/ash/followers', 'user_profile'],
+    ['/chat', 'chat'],
+    ['/for-you', 'for_you'],
+    ['/feed', 'feed'],
+    ['/social', 'feed'],
+    ['/edit-profile', 'edit_profile'],
+    ['/pro', 'paywall'],
+    ['/grading/plan', 'grading'],
+    ['/grading/card/base1-4', 'grading'],
+    ['/catalog/expansion/sv8', 'set_detail'],
+    ['/catalog/expansion-browser', 'set_browser'],
     ['/post/abc', 'post'],
     ['/messages', 'messages'],
     ['/messages/conv-1', 'messages'],

@@ -19,6 +19,12 @@ jest.mock('@/providers/auth-provider', () => ({
   useAuth: () => ({ accessToken: null, currentUser: null, ensureGuestSession: jest.fn(), isGuest: mockIsGuest }),
 }));
 
+const mockCapturePostHogEvent = jest.fn();
+jest.mock('@/lib/observability/posthog', () => ({
+  ...jest.requireActual('@/lib/observability/posthog'),
+  capturePostHogEvent: (...args: unknown[]) => mockCapturePostHogEvent(...args),
+}));
+
 let mockUnread = 0;
 jest.mock('@/features/social/use-unread-notification-count', () => ({
   useUnreadNotificationCount: () => mockUnread,
@@ -136,6 +142,20 @@ describe('HomeScreen (new tab layout)', () => {
 
     fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
     expect(visible('home-page-events')).toBe(true);
+  });
+
+  it('reports home_tab_viewed for the first tab and each switch, once per tab change', () => {
+    renderWithProviders(<HomeScreen />);
+    const tabViews = () => mockCapturePostHogEvent.mock.calls.filter(([event]) => event === 'home_tab_viewed');
+    expect(tabViews()).toEqual([['home_tab_viewed', { tab: 'overview' }]]);
+    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
+    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
+    fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
+    expect(tabViews()).toEqual([
+      ['home_tab_viewed', { tab: 'overview' }],
+      ['home_tab_viewed', { tab: 'social' }],
+      ['home_tab_viewed', { tab: 'events' }],
+    ]);
   });
 
   it('ticks once per top-tab switch, never for the tab already shown', () => {
