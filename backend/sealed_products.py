@@ -114,7 +114,7 @@ def _image_url(product_row: dict[str, Any], size: str) -> str | None:
     """TCGplayer CDN art. `_in_1000x1000` / `_400w` / `_200w` all resolve, but
     only once TCGplayer has a photo: presale product (e.g. OP19 boxes, Dec 2026)
     carries `imageCount: 0` and its CDN URL 403s, so it gets no URL and the app
-    draws its placeholder. The daily sync fills the URL in once a photo lands."""
+    draws its PRE-ORDER tile. The daily sync fills the URL in once a photo lands."""
     product_id = str(product_row.get("productId") or "").strip()
     if not product_id or product_row.get("imageCount") == 0:
         return None
@@ -333,7 +333,6 @@ def sealed_set_index(
     rows = connection.execute(
         "SELECT id, set_name, language, source_payload_json FROM cards "
         "WHERE id >= ? AND id < ? AND supertype = ? AND +game = ? "
-        "AND image_url IS NOT NULL AND image_url != '' "
         "ORDER BY set_release_date DESC, name ASC, id ASC",
         (SEALED_CARD_ID_PREFIX, _SEALED_ID_UPPER, SEALED_SUPERTYPE, normalized_game),
     ).fetchall()
@@ -361,10 +360,9 @@ def sealed_set_index(
 def _sealed_where(query: str, *, games: tuple[str, ...] | None) -> tuple[list[str], list[Any]]:
     """WHERE clauses shared by the sealed search, its filtered form and its count."""
     tokens = [token for token in re.split(r"\s+", str(query or "").strip().lower()) if token]
-    # A product with no photo yet (presale) is never listed: an empty gray
-    # tile reads as broken (owner, 2026-12-06). It appears once the daily sync
-    # stores its photo.
-    where = ["supertype = ?", "image_url IS NOT NULL", "image_url != ''"]
+    # A product with no photo yet (presale) IS listed: the app draws a
+    # PRE-ORDER tile from its set code, type and release date (owner, 2026-12-06).
+    where = ["supertype = ?"]
     params: list[Any] = [SEALED_SUPERTYPE]
     if games is not None:
         where.append(f"+game IN ({','.join('?' for _ in games)})")

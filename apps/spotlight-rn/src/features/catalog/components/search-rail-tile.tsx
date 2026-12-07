@@ -25,6 +25,22 @@ const SEALED_ART_WIDTH = 103;
 const SEALED_ART_HEIGHT = 140;
 const SEALED_TEXT_WIDTH = 151;
 
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+/** "PRE-ORDER · MAR 2027" for a sealed product releasing after `today`; null otherwise. */
+export function sealedPreorderLabel(releaseDate: string | null | undefined, today = new Date()): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(releaseDate ?? '');
+  if (!match) {
+    return null;
+  }
+  const [, year, month, day] = match;
+  const release = new Date(Number(year), Number(month) - 1, Number(day));
+  if (release.getTime() <= new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) {
+    return null;
+  }
+  return `PRE-ORDER · ${MONTHS[Number(month) - 1]} ${year}`;
+}
+
 /** "271/264 · Perfect Order" — the number without its "#", then the set. */
 export function railCardSubtitle(result: CatalogSearchResult): string | null {
   const number = result.cardNumber.trim().replace(/^#/, '');
@@ -49,6 +65,11 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, pl
   const isSealedGrid = isSealed && isGrid;
   const nameType = isSealedGrid ? theme.typography.feedRowTitle : theme.typography.captionMedium;
   const priceType = isSealedGrid ? theme.typography.bodyMedium : theme.typography.captionStrong;
+  const showPhoto = Boolean(imageUrl) && !hasImageError;
+  // TCGplayer has no photo yet (presale, or a dead CDN link): a drawn box with
+  // the set code and product type instead of a blank tile (owner, 2026-12-06).
+  const showSealedStandIn = isSealed && !showPhoto;
+  const preorder = isSealed ? sealedPreorderLabel(result.sealedReleaseDate) : null;
 
   return (
     <Pressable
@@ -66,11 +87,24 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, pl
       <View
         style={[
           isSealed ? styles.sealedArt : styles.cardArt,
-          { backgroundColor: isSealed ? 'transparent' : theme.colors.gray100 },
+          showSealedStandIn ? [styles.sealedStandIn, { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray200 }] : null,
+          { backgroundColor: showSealedStandIn ? theme.colors.gray0 : isSealed ? 'transparent' : theme.colors.gray100 },
         ]}
         testID={`${testID}-art`}
       >
-        {imageUrl && !hasImageError ? (
+        {showSealedStandIn ? (
+          <View style={styles.standInText} testID={`${testID}-stand-in`}>
+            {result.sealedSetCode ? (
+              <Text numberOfLines={1} style={[theme.typography.feedRowTitle, styles.centered, { color: theme.colors.gray900 }]}>
+                {result.sealedSetCode}
+              </Text>
+            ) : null}
+            <Text numberOfLines={3} style={[theme.typography.overlineMedium, styles.centered, { color: theme.colors.gray600 }]}>
+              {(result.sealedProductType || 'Sealed').toUpperCase()}
+            </Text>
+          </View>
+        ) : null}
+        {showPhoto && imageUrl ? (
           <Image
             accessibilityIgnoresInvertColors
             onError={() => setHasImageError(true)}
@@ -81,6 +115,13 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, pl
         ) : null}
       </View>
       <View style={[isSealed ? styles.sealedDetails : styles.cardDetails, { width: textWidth }]}>
+        {preorder ? (
+          <View style={[styles.preorderTag, { backgroundColor: theme.colors.gray900 }]} testID={`${testID}-preorder`}>
+            <Text numberOfLines={1} style={[theme.typography.overlineMedium, { color: theme.colors.gray0 }]}>
+              {preorder}
+            </Text>
+          </View>
+        ) : null}
         <Text
           numberOfLines={isSealed ? 2 : 1}
           style={[styles.centered, nameType, { color: theme.colors.gray900 }]}
@@ -138,6 +179,25 @@ const styles = StyleSheet.create({
     height: SEALED_ART_HEIGHT,
     overflow: 'hidden',
     width: SEALED_ART_WIDTH,
+  },
+  // The no-photo stand-in: a product-shaped white box with a gray edge.
+  sealedStandIn: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.xs,
+    borderWidth: 1,
+    justifyContent: 'center',
+    padding: spacing.xs,
+  },
+  standInText: {
+    alignItems: 'center',
+    gap: spacing.xxxs,
+  },
+  preorderTag: {
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 2,
   },
   sealedDetails: {
     alignItems: 'center',

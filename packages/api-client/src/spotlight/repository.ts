@@ -1257,6 +1257,8 @@ type CardCandidateDTO = {
   subtypes?: Array<string | null> | null;
   productKind?: string | null;
   sealedProductType?: string | null;
+  setPtcgoCode?: string | null;
+  setReleaseDate?: string | null;
   // 'scrydex' | 'tcgplayer'. Absent on older servers → 'scrydex'.
   catalogSource?: string | null;
   // The Scrydex card that superseded a TCGplayer-only card; null otherwise.
@@ -7682,6 +7684,12 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         cardId: card.id,
         productKind: card.productKind,
         sealedProductType: card.sealedProductType,
+        ...(isSealed
+          ? {
+              sealedSetCode: normalizeString(result.setPtcgoCode),
+              sealedReleaseDate: normalizeString(result.setReleaseDate),
+            }
+          : {}),
         name: card.name,
         // Sealed product has no collector number.
         cardNumber: isSealed ? '' : withCardNumberPrefix(card.number),

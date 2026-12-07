@@ -1248,6 +1248,10 @@ export type CatalogSearchResult = {
   productKind?: ProductKind;
   /** Sealed product type ("Elite Trainer Box", …); null for cards. */
   sealedProductType?: string | null;
+  /** Sealed only: the set's short code ("OP19"), drawn on the no-photo tile. */
+  sealedSetCode?: string | null;
+  /** Sealed only: release date 'YYYY-MM-DD'; a future one marks a PRE-ORDER. */
+  sealedReleaseDate?: string | null;
   name: string;
   cardNumber: string;
   setName: string;
