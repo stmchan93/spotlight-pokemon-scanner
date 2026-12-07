@@ -51,9 +51,11 @@ describe('Profile → SHOW (SavedEventsPage)', () => {
     jest.restoreAllMocks();
   });
 
-  it('with nothing saved: the bookmark empty state and FIND MORE SHOWS', async () => {
+  it('with nothing saved: only FIND MORE SHOWS, no empty card', async () => {
     renderPage();
-    expect(await screen.findByText('Tap the bookmark on any show to save it here.')).toBeTruthy();
+    await screen.findByTestId('portfolio-events-empty');
+    expect(screen.queryByText('No saved shows')).toBeNull();
+    expect(screen.queryByText('Tap the bookmark on any show to save it here.')).toBeNull();
     fireEvent.press(screen.getByTestId('portfolio-events-find-more'));
     expect(mockPush).toHaveBeenLastCalledWith('/shows');
   });

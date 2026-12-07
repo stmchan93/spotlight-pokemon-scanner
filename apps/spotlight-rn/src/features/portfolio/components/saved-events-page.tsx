@@ -91,12 +91,8 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
       );
     }
     return (
-      <View style={[styles.padded, styles.empty]}>
-        <StateCard
-          message="Tap the bookmark on any show to save it here."
-          testID={`${testID}-empty`}
-          title="No saved shows"
-        />
+      // Nothing saved: just FIND MORE SHOWS (owner 2026-12-06), no empty card.
+      <View style={styles.padded} testID={`${testID}-empty`}>
         {findMoreRow}
       </View>
     );
@@ -133,9 +129,6 @@ const styles = StyleSheet.create({
   // Figma: 24 from the tab rule to UPCOMING.
   body: {
     paddingTop: spacing.lg,
-  },
-  empty: {
-    gap: spacing.sm,
   },
   padded: {
     paddingHorizontal: layout.pageGutter,

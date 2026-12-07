@@ -206,14 +206,15 @@ describe('PortfolioScreen × new_tab_layout', () => {
       expect(screen.queryByTestId('collection-search-row-collection')).not.toBeOnTheScreen();
     });
 
-    it('shows the saved-shows empty state on EVENTS', async () => {
+    it('shows only FIND MORE SHOWS on CARD SHOWS with nothing saved', async () => {
       renderScreen();
       await screen.findByTestId('portfolio-header-title');
 
       await act(async () => {
         fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-events'));
       });
-      expect(await screen.findByText('Tap the bookmark on any show to save it here.')).toBeOnTheScreen();
+      expect(await screen.findByText('FIND MORE SHOWS')).toBeOnTheScreen();
+      expect(screen.queryByText('No saved shows')).toBeNull();
     });
 
     it('puts an edit badge on the avatar; tapping the avatar still edits', async () => {
