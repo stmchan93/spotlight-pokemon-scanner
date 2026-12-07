@@ -60,17 +60,6 @@ describe('Profile → SHOW (SavedEventsPage)', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/shows');
   });
 
-  it('does not scroll when the shows fit on screen, scrolls when they do not', async () => {
-    renderPage();
-    await screen.findByTestId('portfolio-events-empty');
-    const layout = (height: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width: 400, height } } });
-    fireEvent(screen.getByTestId('portfolio-events-page'), 'layout', layout(800));
-    fireEvent(screen.getByTestId('portfolio-events-body'), 'layout', layout(300));
-    expect(screen.getByTestId('portfolio-events-page').props.scrollEnabled).toBe(false);
-    fireEvent(screen.getByTestId('portfolio-events-body'), 'layout', layout(2000));
-    expect(screen.getByTestId('portfolio-events-page').props.scrollEnabled).toBe(true);
-  });
-
   it('lays out the saved shows: hero, rows, FIND MORE, PAST SHOWS rail', async () => {
     renderPage();
     await screen.findByTestId('portfolio-events-empty');

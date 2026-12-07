@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState, type RefObject } from 'react';
-import { type LayoutChangeEvent, RefreshControl, type ScrollView, StyleSheet, View } from 'react-native';
+import { RefreshControl, type ScrollView, StyleSheet, View } from 'react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
 import { InlineLoader, StateCard, layout, spacing, useSpotlightTheme } from '@spotlight/design-system';
@@ -39,13 +39,6 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
   // No saves, no read: the empty state needs nothing from the server.
   const { events, failed, loading, refresh } = useSpotlightEvents(hasSaved);
   const [refreshing, setRefreshing] = useState(false);
-  // The pager pads every page to a screen + the header's collapse so the header
-  // can fold away. With one show that is a long scroll into nothing (owner,
-  // 2026-12-06: "so much spacing"), so a page whose shows fit doesn't scroll.
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [bodyHeight, setBodyHeight] = useState(0);
-  const contentFits = viewportHeight > 0 && bodyHeight > 0
-    && page.contentContainerStyle.paddingTop + bodyHeight + bottomPadding <= viewportHeight;
 
   const saved = useMemo(() => events.filter((event) => savedIds.has(event.id)), [events, savedIds]);
   const { hero, upcoming, past } = useMemo(() => splitShows(saved), [saved]);
@@ -110,7 +103,6 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
       // `automatic`, like every page in the profile pager (its top math assumes UIKit's inset).
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
-      onLayout={(event: LayoutChangeEvent) => setViewportHeight(event.nativeEvent.layout.height)}
       onScroll={page.onScroll}
       ref={scrollRef as unknown as RefObject<ScrollView>}
       refreshControl={
@@ -123,19 +115,12 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
           />
         ) : undefined
       }
-      scrollEnabled={!contentFits}
       scrollEventThrottle={page.scrollEventThrottle}
       scrollToOverflowEnabled={page.scrollToOverflowEnabled}
       showsVerticalScrollIndicator={false}
       testID={`${testID}-page`}
     >
-      <View
-        onLayout={(event: LayoutChangeEvent) => setBodyHeight(event.nativeEvent.layout.height)}
-        style={styles.body}
-        testID={`${testID}-body`}
-      >
-        {renderBody()}
-      </View>
+      <View style={styles.body}>{renderBody()}</View>
     </AnimatedScrollView>
   );
 }
