@@ -32,14 +32,9 @@ export type AssistantSendOptions = {
   cardIds?: string[];
   /** A confirmed chat photo: sent as context.attachedCardIds on THIS turn (any turn). */
   attachment?: AssistantPhotoAttachment;
-  /**
-   * A photo sent before its cards were found: the bubble shows at once and the
-   * question goes out when this settles (null = no card found → 'no_cards').
-   */
-  resolveAttachment?: Promise<AssistantPhotoAttachment | null>;
 };
 
-export type AssistantSendOutcome = 'sent' | 'failed' | 'limit' | 'ignored' | 'no_cards';
+export type AssistantSendOutcome = 'sent' | 'failed' | 'limit' | 'ignored';
 
 type UseAssistantChatOptions = {
   repository: SpotlightRepository;
@@ -156,25 +151,9 @@ export function useAssistantChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only
   }, []);
 
-  const submit = useCallback(async (
-    asked: AssistantPendingQuestion,
-    resolveAttachment?: Promise<AssistantPhotoAttachment | null>,
-  ): Promise<AssistantSendOutcome> => {
-    let question = asked;
+  const submit = useCallback(async (question: AssistantPendingQuestion): Promise<AssistantSendOutcome> => {
     setPending({ ...question, status: 'sending', errorCode: null });
     const generation = loadGenerationRef.current;
-    if (resolveAttachment) {
-      const resolved = await resolveAttachment;
-      if (generation !== loadGenerationRef.current) {
-        return 'ignored';
-      }
-      if (!resolved) {
-        setPending(null);
-        return 'no_cards';
-      }
-      question = { ...question, attachment: resolved };
-      setPending({ ...question, status: 'sending', errorCode: null });
-    }
     if (!(await ensureIdentity())) {
       setPending({ ...question, status: 'failed', errorCode: 'unauthenticated' });
       return 'failed';
@@ -248,7 +227,7 @@ export function useAssistantChat({
       errorCode: null,
       ...(options?.cardIds?.length ? { cardIds: options.cardIds } : {}),
       ...(options?.attachment ? { attachment: options.attachment } : {}),
-    }, options?.resolveAttachment);
+    });
   }, [pending, submit]);
 
   /** Re-sends the failed question with the SAME client_message_id (the idempotency key). */

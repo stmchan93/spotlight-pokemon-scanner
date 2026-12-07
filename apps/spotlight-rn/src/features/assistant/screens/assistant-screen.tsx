@@ -265,7 +265,6 @@ export function AssistantScreen({
   const photoFilesRef = useRef(new Set<string>());
   // Only the newest pick's identification may land.
   const photoRunRef = useRef(0);
-  const photoCardsRef = useRef<{ photoUri: string; cards: Promise<AssistantPhotoCard[]> } | null>(null);
   useEffect(() => {
     const files = photoFilesRef.current;
     return () => {
@@ -436,7 +435,6 @@ export function AssistantScreen({
     const run = ++photoRunRef.current;
     const photoUri = file.uri;
     setPhoto({ status: 'identifying', photoUri, file });
-    // Kept apart from the chip's state so a send mid-identify can still wait on it.
     const found = (async (): Promise<AssistantPhotoCard[]> => {
       try {
         const cards = await identifyAssistantPhotoCards(repository, file, game).catch(() => null);
@@ -446,7 +444,6 @@ export function AssistantScreen({
         return [];
       }
     })();
-    photoCardsRef.current = { photoUri, cards: found };
     const cards = await found;
     capturePostHogEvent(AnalyticsEvent.assistantPhotoIdentified, { source, card_count: cards.length });
     if (run === photoRunRef.current) {
@@ -514,9 +511,9 @@ export function AssistantScreen({
 
   const handleSend = useCallback(async (text: string) => {
     // A photo sent on its own asks what's in it.
-    const sendablePhoto = photo && photo.status !== 'failed' ? photo : null;
-    const question = text.trim() || (sendablePhoto ? PHOTO_ONLY_QUESTION : '');
-    if (!question || chat.pending?.status === 'sending' || limitReached) {
+    // Nothing sends until the photo's cards are found (owner 2026-12-07).
+    const question = text.trim() || (photo?.status === 'ready' ? PHOTO_ONLY_QUESTION : '');
+    if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
       return;
     }
     const toAttachment = (photoUri: string, cards: AssistantPhotoCard[]): AssistantPhotoAttachment => ({
@@ -525,20 +522,12 @@ export function AssistantScreen({
       label: assistantPhotoCardsLabel(cards),
     });
     const sentPhoto = photo?.status === 'ready' && photo.cards.length > 0 ? photo : null;
-    // Still finding cards: the photo goes now and the question waits for them.
-    const waitingPhoto = photo?.status === 'identifying' && photoCardsRef.current?.photoUri === photo.photoUri
-      ? { photoUri: photo.photoUri, cards: photoCardsRef.current.cards }
-      : null;
     const attachment: AssistantPhotoAttachment | undefined = sentPhoto
       ? toAttachment(sentPhoto.photoUri, sentPhoto.cards)
-      : waitingPhoto ? { photoUri: waitingPhoto.photoUri, cardIds: [], label: '' } : undefined;
-    const resolveAttachment = waitingPhoto
-      ? waitingPhoto.cards.then((cards) => (cards.length > 0 ? toAttachment(waitingPhoto.photoUri, cards) : null))
       : undefined;
     setDraft('');
     if (attachment) {
-      // The file now belongs to the sent bubble; the chip stops listening for its cards.
-      photoRunRef.current += 1;
+      // The file now belongs to the sent bubble.
       setPhoto(null);
     } else if (photo) {
       handleRemovePhoto();
@@ -551,15 +540,7 @@ export function AssistantScreen({
     if (chat.threadId == null) {
       startedBlankRef.current = true;
     }
-    const outcome = await chat.send(
-      question.slice(0, MAX_QUESTION_LENGTH),
-      attachment ? { attachment, ...(resolveAttachment ? { resolveAttachment } : {}) } : undefined,
-    );
-    if (outcome === 'no_cards') {
-      Alert.alert('No cards found', "Couldn't find a card in that photo. Try a closer or brighter one.");
-      setDraft(text.trim());
-      return;
-    }
+    const outcome = await chat.send(question.slice(0, MAX_QUESTION_LENGTH), attachment ? { attachment } : undefined);
     if (outcome === 'limit') {
       // Not answered and not charged: give the words (and the photo) back.
       setDraft(question);
@@ -1189,7 +1170,8 @@ iosGlyphs="iconoir"
                   onChangeText={setDraft}
                   onSend={() => void handleSend(draft)}
                   placeholder={photo ? 'Ask something, or just send' : undefined}
-                  sendWithoutText={photo != null && photo.status !== 'failed'}
+                  sendBlocked={photo?.status === 'identifying'}
+                  sendWithoutText={photo?.status === 'ready'}
                   value={draft}
                 />
               </>

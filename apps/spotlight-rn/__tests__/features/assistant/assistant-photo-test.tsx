@@ -250,7 +250,7 @@ describe('AssistantScreen photo in chat', () => {
     expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toBeUndefined();
   });
 
-  it('sends while still finding cards: the photo shows at once and the question waits for its cards', async () => {
+  it('nothing sends until the photo is read: send is off while finding cards, on once ready', async () => {
     let resolveMatch: (value: ScannerMatchResult) => void = () => undefined;
     const matchScannerCapture = jest.fn(() => new Promise<ScannerMatchResult>((resolve) => { resolveMatch = resolve; }));
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
@@ -258,18 +258,17 @@ describe('AssistantScreen photo in chat', () => {
 
     await attachFromLibrary();
     expect(await screen.findByTestId('assistant-photo-identifying')).toBeTruthy();
-    expect(screen.getByTestId('assistant-send')).not.toBeDisabled();
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
+    expect(screen.getByTestId('assistant-send')).toBeDisabled();
     fireEvent.press(screen.getByTestId('assistant-send'));
-    expect(await screen.findByTestId('assistant-photo-bubble')).toBeTruthy();
-    expect(screen.queryByTestId('assistant-photo-chip')).not.toBeOnTheScreen();
     expect(sendAssistantMessage).not.toHaveBeenCalled();
 
     await act(async () => resolveMatch(matchResult()));
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
+    expect(screen.getByTestId('assistant-send')).not.toBeDisabled();
+    fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
-    expect(sendAssistantMessage.mock.calls[0][0].text).toBe('What cards are in this photo?');
     expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base1-4']);
-    // The chip never comes back once the photo was sent.
-    expect(screen.queryByTestId('assistant-photo-chip')).not.toBeOnTheScreen();
   });
 
   it('a photo of several cards sends every card found', async () => {
