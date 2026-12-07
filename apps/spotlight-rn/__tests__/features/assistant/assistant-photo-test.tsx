@@ -232,6 +232,17 @@ describe('AssistantScreen photo in chat', () => {
     expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toBeUndefined();
   });
 
+  it('the library opens even with Photos access denied (system picker needs none)', async () => {
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false });
+    launchLibrary.mockResolvedValueOnce({ canceled: true, assets: null });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    renderScreen({ matchScannerCapture: jest.fn(async () => matchResult()) });
+    await attachFromLibrary();
+    await waitFor(() => expect(launchLibrary).toHaveBeenCalled());
+    expect(alert).not.toHaveBeenCalledWith('Photos access needed', expect.anything());
+    alert.mockRestore();
+  });
+
   it('a cancelled pick changes nothing; a missing picker says update needed', async () => {
     launchLibrary.mockResolvedValueOnce({ canceled: true, assets: null });
     const matchScannerCapture = jest.fn(async () => matchResult());

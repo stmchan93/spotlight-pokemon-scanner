@@ -319,12 +319,7 @@ export function EditProfileScreen() {
 
       let pickedUri: string | null = null;
       try {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (permission?.granted === false) {
-          Alert.alert('Photos access needed', 'Allow photo access to change your picture.');
-          return null;
-        }
-
+        // The system photo picker needs no Photos permission (see assistant-photo-scan).
         const result = await ImagePicker.launchImageLibraryAsync({
           allowsEditing: options.allowsEditing,
           ...(options.allowsEditing ? { aspect: [1, 1] as [number, number] } : {}),

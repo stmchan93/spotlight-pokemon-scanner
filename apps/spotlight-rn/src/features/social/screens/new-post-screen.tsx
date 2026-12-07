@@ -454,12 +454,7 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
     }
 
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (permission?.granted === false) {
-        Alert.alert('Photos access needed', 'Allow photo access to add an image.');
-        return;
-      }
-
+      // The system photo picker needs no Photos permission (see assistant-photo-scan).
       const result = await ImagePicker.launchImageLibraryAsync({
         allowsEditing: false,
         // iOS 14+ / Android; older pickers ignore these and return one asset.

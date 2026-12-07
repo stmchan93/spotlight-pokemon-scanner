@@ -89,11 +89,14 @@ export async function pickAssistantPhoto(source: AssistantPhotoSource): Promise<
   if (!ImagePicker || typeof launch !== 'function') {
     return { kind: 'unavailable' };
   }
-  const permission = source === 'camera'
-    ? await ImagePicker.requestCameraPermissionsAsync()
-    : await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (permission?.granted === false) {
-    return { kind: 'denied' };
+  // The library opens the system photo picker (PHPicker / Android Photo Picker),
+  // which needs no Photos permission; asking for it blocked users who chose
+  // "Selected photos" or said no. Only the camera needs a grant.
+  if (source === 'camera') {
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (permission?.granted === false) {
+      return { kind: 'denied' };
+    }
   }
   const result = await launch({
     // The crop step is how the user frames ONE card: there is no card detector.

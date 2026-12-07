@@ -617,11 +617,7 @@ export function WhosThatPokemonScreen() {
     }
     setIsCapturing(true);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (permission?.granted === false) {
-        Alert.alert('Photos access needed', 'Allow photo access to choose a picture.');
-        return;
-      }
+      // The system photo picker needs no Photos permission (see assistant-photo-scan).
       // quality 1 = no picker re-encode, so the EXIF tag still describes the file.
       const result = await ImagePicker.launchImageLibraryAsync({
         allowsEditing: false,
