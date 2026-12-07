@@ -69,8 +69,9 @@ export const colors = {
   gray700: '#4A4A4A',
   gray800: '#2E2E2E',
   gray900: '#1A1A1A',
-  // The light tab bar's selected-tab pill (Figma 6711:2913 "Selection").
-  tabBarSelection: '#EDEDED',
+  // The light tab bar's selected-tab pill (Figma 7127:4256 "Selection"):
+  // #E8E8E8 at 80%, so the glass under it still shows through.
+  tabBarSelection: 'rgba(232, 232, 232, 0.8)',
   yellow50: '#FFFBF0',
   // Color/yellow/400 from Figma — the scan-tray swipe rail's "Collection"
   // action chip fill (Figma 1768:4057).

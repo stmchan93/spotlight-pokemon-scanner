@@ -99,6 +99,15 @@ describe('tab pager <-> expo-router', () => {
     expect(stubText('social')).toBe('focused:portfolio');
   });
 
+  it('switches the route on touch-down, before the finger lifts', async () => {
+    const app = renderAppRouter('/', STUBS);
+    await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
+
+    fireEvent(screen.getByTestId('app-tab-search'), 'pressIn');
+    await waitFor(() => expect(app.getPathname()).toBe('/search'));
+    expect(screen.getByTestId('app-tab-search').props.accessibilityState).toEqual({ selected: true });
+  });
+
   it('jumps (no slide) for launch routing before the user has touched the strip', async () => {
     const app = renderAppRouter('/', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());

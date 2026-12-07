@@ -1,6 +1,6 @@
 import { BlurView } from 'expo-blur';
 import { ProfileCircle } from 'iconoir-react-native';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Platform, Pressable, StyleSheet, View, useWindowDimensions, type ImageSourcePropType } from 'react-native';
 import Reanimated, {
   interpolateColor,
@@ -526,6 +526,12 @@ export function AppTabBar({
   tapSlide,
 }: AppTabBarProps) {
   const { barPosition: position, scan } = useBarMotion(stripPosition, tapSlide);
+  // Like UITabBar, a tab is chosen on touch DOWN, not on release: waiting for
+  // the finger to lift added a tap's whole contact time (~100ms) before
+  // anything moved. `onPress` stays for assistive activation (VoiceOver,
+  // Switch Control), which fires no press-in; this flag stops a finger's tap
+  // from selecting twice.
+  const pressedInRef = useRef(false);
   const { width: windowWidth } = useWindowDimensions();
   const geometry = getTabBarGeometry(windowWidth);
   const { cellWidths, overlap, pillLefts, pillWidths, rowWidth } = geometry;
@@ -591,7 +597,17 @@ export function AppTabBar({
               accessibilityRole="tab"
               accessibilityState={{ selected: isSelected }}
               key={tab}
-              onPress={() => onSelectPage(page)}
+              onPress={() => {
+                if (pressedInRef.current) {
+                  pressedInRef.current = false;
+                  return;
+                }
+                onSelectPage(page);
+              }}
+              onPressIn={() => {
+                pressedInRef.current = true;
+                onSelectPage(page);
+              }}
               style={[
                 styles.tab,
                 { marginRight: page < TAB_PAGER_ORDER.length - 1 && overlap > 0 ? -overlap : 0, width: cellWidths[page] },

@@ -147,14 +147,20 @@ const HORIZONTAL_BIAS = 1;
 /** A guard stamp this close to our own touch-down belongs to the same touch. */
 const GUARD_WINDOW_MS = 50;
 /** Bar-tap slide of the strip. */
-const TAP_SLIDE_MS = 280;
+const TAP_SLIDE_MS = 260;
 /**
- * Bar-tap slide of the selection pill, on its own clock. Ease-in-out so the
- * pill is seen leaving and arriving (ease-out moved half the way in ~2 frames).
- * Never shorter than TAP_SLIDE_MS: when it ends the pill hands back to the
- * strip, which must already be at rest.
+ * Bar-tap slide of the selection pill, on its own clock, started from the tap
+ * itself (not from the route change, which waits on the JS render). CSS
+ * `ease`: it visibly leaves on the first frame and settles gently — the old
+ * 340ms ease-in-out barely moved for its first ~80ms, which read as lag.
  */
-const TAP_PILL_SLIDE_MS = 340;
+const TAP_PILL_SLIDE_MS = 280;
+/**
+ * Once its slide is done the pill holds the tapped tab until the strip is at
+ * rest there, then hands back to the strip. Past this the strip is not coming
+ * (the jump was refused or redirected) and the pill follows the strip anyway.
+ */
+const TAP_PILL_HANDBACK_GRACE_MS = 1000;
 /**
  * The most one frame may advance the pill's slide. A tap's first frames stall
  * the UI thread (the destination page unfreezes / mounts); a wall-clock timing
@@ -338,7 +344,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // Local copies: imported values aren't captured by worklets (see the gesture).
   const pillDuration = TAP_PILL_SLIDE_MS;
   const pillMaxFrame = TAP_PILL_MAX_FRAME_MS;
-  const pillEasing = useMemo(() => Easing.inOut(Easing.cubic), []);
+  const pillHandbackGrace = TAP_PILL_HANDBACK_GRACE_MS;
+  const pillEasing = useMemo(() => Easing.bezierFn(0.25, 0.1, 0.25, 1), []);
   // Each tap's slide is numbered so a late stop from the previous one (it
   // crosses threads) can't halt the next.
   const tapSerial = useSharedValue(0);
@@ -352,22 +359,51 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // Memoized: useFrameCallback re-registers whenever the callback changes.
   const advancePill = useCallback((frame: FrameInfo) => {
     'worklet';
-    if (tapRoute.value === null) {
+    const tap = tapRoute.value;
+    if (tap === null) {
       runOnJS(stopPillFrames)(tapSerial.value);
       return;
     }
     tapElapsed.value += Math.min(frame.timeSincePreviousFrame ?? 0, pillMaxFrame);
     const t = Math.min(tapElapsed.value / pillDuration, 1);
     tapProgress.value = pillEasing(t);
-    if (t >= 1) {
-      // Hand the pill back to the strip, which is at rest by now.
+    // Hand the pill back once the strip is at rest under it (the pill starts
+    // at the tap, the strip only after the route has rendered).
+    if (t >= 1 && (Math.abs(position.value - tap.to) < 0.001 || tapElapsed.value >= pillDuration + pillHandbackGrace)) {
       tapRoute.value = null;
     }
-  }, [pillDuration, pillEasing, pillMaxFrame, stopPillFrames, tapElapsed, tapProgress, tapRoute, tapSerial]);
+  }, [
+    pillDuration,
+    pillEasing,
+    pillHandbackGrace,
+    pillMaxFrame,
+    position,
+    stopPillFrames,
+    tapElapsed,
+    tapProgress,
+    tapRoute,
+    tapSerial,
+  ]);
   const pillFrames = useFrameCallback(advancePill, false);
   const pillFramesRef = useRef(pillFrames);
   pillFramesRef.current = pillFrames;
   stopPillFramesRef.current = () => pillFrames.setActive(false);
+  /** Slide the pill (and the bar's Scan blend) to `to`, from wherever it is now — mid-slide if tapped again. */
+  const startPillSlide = useCallback((to: number) => {
+    tapSerialRef.current += 1;
+    runOnUI((target: number, serial: number) => {
+      'worklet';
+      const tap = tapRoute.value;
+      const from = tap ? tap.from + (tap.to - tap.from) * tapProgress.value : position.value;
+      tapRoute.value = { from, to: target };
+      tapElapsed.value = 0;
+      tapProgress.value = 0;
+      tapSerial.value = serial;
+    })(to, tapSerialRef.current);
+    pillFramesRef.current.setActive(true);
+  }, [position, tapElapsed, tapProgress, tapRoute, tapSerial]);
+  /** The page a bar tap already started the pill toward, so the route change doesn't restart it. */
+  const pillStartedForRef = useRef<number | null>(null);
   const widthSV = useSharedValue(width);
   useEffect(() => {
     widthSV.value = width;
@@ -526,19 +562,13 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
       return;
     }
     // A tap, a deep link, router.navigate, a guest redirect, Android back…
-    // The pill slides on its own (see `TAP_PILL_MAX_FRAME_MS`), from wherever
-    // it is now — mid-slide if tapped again.
-    tapSerialRef.current += 1;
-    runOnUI((to: number, serial: number) => {
-      'worklet';
-      const tap = tapRoute.value;
-      const from = tap ? tap.from + (tap.to - tap.from) * tapProgress.value : position.value;
-      tapRoute.value = { from, to };
-      tapElapsed.value = 0;
-      tapProgress.value = 0;
-      tapSerial.value = serial;
-    })(focusedPage, tapSerialRef.current);
-    pillFramesRef.current.setActive(true);
+    // The pill slides on its own (see `TAP_PILL_MAX_FRAME_MS`). A bar tap
+    // already started it at touch-down (`handleSelectPage`).
+    const pillStarted = pillStartedForRef.current === focusedPage;
+    pillStartedForRef.current = null;
+    if (!pillStarted) {
+      startPillSlide(focusedPage);
+    }
     // A slide that would carry the strip across Scan (Home/Search <->
     // Watchlist/Social) JUMPS instead, like Instagram's far tabs: the black
     // camera page swept under the translucent bar and flashed it dark, and
@@ -559,7 +589,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
         }
       },
     );
-  }, [focusedPage, mountPage, position, tapElapsed, tapProgress, tapRoute, tapSerial]);
+  }, [focusedPage, mountPage, position, startPillSlide, tapRoute]);
 
   // Pages render through this stable callback so a navigator re-render (every
   // swipe start and settle) does not re-render all five screens: React
@@ -621,9 +651,14 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     tabSwitchHaptic();
     const event = current.navigation.emit({ canPreventDefault: true, target: route.key, type: 'tabPress' });
     if (page !== current.focusedPage && !event.defaultPrevented) {
+      // Selection first, on the UI thread: the pill and tab colours move on
+      // the next frame, while JS renders the route change (and mounts the
+      // page on a first visit) — the strip follows once that lands.
+      pillStartedForRef.current = page;
+      startPillSlide(page);
       current.navigation.dispatch({ ...TabActions.jumpTo(route.name, route.params), target: current.state.key });
     }
-  }, [openLogin]);
+  }, [openLogin, startPillSlide]);
 
   // ── The gesture ────────────────────────────────────────────────────────────
   // Imported constants are NOT captured by the worklets plugin; a worklet that

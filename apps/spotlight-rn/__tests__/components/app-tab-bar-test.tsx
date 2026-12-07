@@ -98,6 +98,20 @@ describe('AppTabBar', () => {
     expect(onSelectPage.mock.calls).toEqual([[4], [3], [1]]);
   });
 
+  it('selects on touch-down like UITabBar, once per tap', () => {
+    const onSelectPage = renderBar(0);
+    fireEvent(screen.getByTestId('app-tab-scan'), 'pressIn');
+    // The finger has not lifted yet: the selection is already under way.
+    expect(onSelectPage.mock.calls).toEqual([[2]]);
+    fireEvent(screen.getByTestId('app-tab-scan'), 'pressOut');
+    fireEvent.press(screen.getByTestId('app-tab-scan'));
+    // The release does not select again.
+    expect(onSelectPage.mock.calls).toEqual([[2]]);
+    // Assistive activation (no press-in) still selects.
+    fireEvent.press(screen.getByTestId('app-tab-search'));
+    expect(onSelectPage.mock.calls).toEqual([[2], [1]]);
+  });
+
   it('has no Settings control: Settings lives on Home (Figma 6731:9875)', () => {
     renderBar();
     expect(screen.queryByTestId('app-tab-settings')).toBeNull();
@@ -256,8 +270,8 @@ describe('AppTabBar', () => {
     expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-dark').props.style).opacity).toBe(0.5);
   });
 
-  it('fills the light selection pill with #EDEDED', () => {
-    expect(colors.tabBarSelection).toBe('#EDEDED');
+  it('fills the light selection pill with #E8E8E8 at 80% (Figma 7127:4256)', () => {
+    expect(colors.tabBarSelection).toBe('rgba(232, 232, 232, 0.8)');
   });
 
   it('sizes icons: home and eye 25, search 21', () => {
