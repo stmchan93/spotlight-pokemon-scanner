@@ -306,6 +306,7 @@ import type {
   ScanFeedbackPayload,
   BinderPagePrepareOptions,
   BinderPagePrepareResult,
+  PhotoCardBox,
   ScannerMatchBatchItemResult,
   ScannerMatchBatchOptions,
   ScannerMatchBatchResult,
@@ -1478,7 +1479,25 @@ type BinderPagePrepareResponseDTO = {
   pocketCount?: number | null;
   emptyPocketIndexes?: unknown;
   expiresInSeconds?: number | null;
+  cards?: unknown;
 };
+
+function normalizePhotoCardBoxes(value: unknown): PhotoCardBox[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item): PhotoCardBox[] => {
+    const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
+    const indexes = Array.isArray(record?.pocketIndexes)
+      ? record.pocketIndexes.filter((index): index is number => Number.isInteger(index) && (index as number) >= 0)
+      : [];
+    const box = Array.isArray(record?.box) ? record.box.map((n) => Number(n)) : [];
+    if (!indexes.length || box.length !== 4 || box.some((n) => !Number.isFinite(n))) {
+      return [];
+    }
+    return [{ pocketIndexes: indexes, box: box as PhotoCardBox['box'], inferred: record?.inferred === true }];
+  });
+}
 
 type ScanCandidatesResponseDTO = {
   candidates?: ScanMatchCandidateDTO[] | null;
@@ -5361,6 +5380,15 @@ export class MockSpotlightRepository implements SpotlightRepository {
     pageImage: ScannerBatchPageImage,
     _options?: BinderPagePrepareOptions,
   ): Promise<BinderPagePrepareResult> {
+    if (pageImage.detectCards) {
+      // Three cards side by side, the way a photo of a few cards comes back.
+      const cards: PhotoCardBox[] = [0, 1, 2].map((index) => ({
+        pocketIndexes: [index],
+        box: [index / 3, 0.2, (index + 1) / 3, 0.8],
+        inferred: false,
+      }));
+      return { pageToken: createPseudoUUID(), pocketCount: 3, expiresInSeconds: 600, emptyPocketIndexes: [], cards };
+    }
     const layout = pageImage.layout;
     const pocketCount = layout ? layout.columns * layout.rows : 9;
     return { pageToken: createPseudoUUID(), pocketCount, expiresInSeconds: 600, emptyPocketIndexes: [] };
@@ -8221,6 +8249,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           JSON.stringify({
             image: { width: pageImage.width, height: pageImage.height },
             binderLayout: pageImage.layout ?? undefined,
+            ...(pageImage.detectCards ? { detectCards: true } : {}),
           }),
         );
         appendMultipartJpegPart(form, 'page_image', pageImageFileUri, 'page.jpg');
@@ -8271,7 +8300,11 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       return this.requestJson<BinderPagePrepareResponseDTO>(
         `${this.baseUrl}/${endpointPath}`,
         {
-          body: JSON.stringify({ pageImage: materializedPage, binderLayout: pageImage.layout ?? undefined }),
+          body: JSON.stringify({
+            pageImage: materializedPage,
+            binderLayout: pageImage.layout ?? undefined,
+            ...(pageImage.detectCards ? { detectCards: true } : {}),
+          }),
           headers: {
             'Content-Type': 'application/json',
           },
@@ -8302,6 +8335,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       pocketCount: normalizeNumber(response.data?.pocketCount) ?? 9,
       expiresInSeconds: normalizeNumber(response.data?.expiresInSeconds) ?? 600,
       emptyPocketIndexes,
+      ...(pageImage.detectCards ? { cards: normalizePhotoCardBoxes(response.data?.cards) } : {}),
     } satisfies BinderPagePrepareResult;
   }
 

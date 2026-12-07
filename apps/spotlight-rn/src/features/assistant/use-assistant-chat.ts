@@ -23,7 +23,7 @@ export type AssistantPendingQuestion = {
   errorCode: AssistantErrorCode | null;
   /** Cards this question is about (a tapped printing choice); kept for Retry. */
   cardIds?: string[];
-  /** A chat photo the scanner identified; its card goes as context.attachedCardIds. Kept for Retry. */
+  /** A chat photo the scanner identified; its cards go as context.attachedCardIds. Kept for Retry. */
   attachment?: AssistantPhotoAttachment;
 };
 
@@ -178,7 +178,7 @@ export function useAssistantChat({
         text: question.text,
         // A photo's card rides beside (never instead of) the tray context.
         context: question.attachment
-          ? { ...turnContext, attachedCardIds: [question.attachment.cardId] }
+          ? { ...turnContext, attachedCardIds: question.attachment.cardIds }
           : turnContext,
       });
       if (generation !== loadGenerationRef.current) {

@@ -1,4 +1,6 @@
 numpy==2.4.4
+# Chat photo card finder (backend/photo_card_detector.py).
+opencv-python-headless==4.13.0.92
 Pillow==12.2.0
 # HEIC/HEIF decode so iPhone selfies (Who's That Pokémon) transcode to JPEG.
 pillow-heif==0.18.0

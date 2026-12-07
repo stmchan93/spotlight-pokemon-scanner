@@ -791,6 +791,14 @@ ATTACHED_CARDS_RULE = (
     '"This", "it" and "this card" mean the attached card. An answer about it names it in the first sentence as '
     '"the card in your photo".'
 )
+# A full photo (screenshot, listing, binder page) the scanner split into cards.
+ATTACHED_CARDS_MULTI_HEADER = (
+    "The user attached a photo of several cards to this message; the scanner found and identified them "
+    "(they reviewed the matches) as:"
+)
+ATTACHED_CARDS_MULTI_RULE = (
+    '"These", "them" and "the cards" mean the attached cards.'
+)
 
 
 def attached_cards_context(card_lines: str | None) -> str | None:
@@ -802,6 +810,8 @@ def attached_cards_context(card_lines: str | None) -> str | None:
     lines = lines.strip()
     if not lines:
         return None
+    if lines.count("\n") >= 1:
+        return f"{ATTACHED_CARDS_MULTI_HEADER}\n{lines}\n{ATTACHED_CARDS_MULTI_RULE}"
     return f"{ATTACHED_CARDS_HEADER}\n{lines}\n{ATTACHED_CARDS_RULE}"
 
 

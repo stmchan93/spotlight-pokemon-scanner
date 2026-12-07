@@ -120,8 +120,10 @@ export const AnalyticsEvent = {
   assistantActionUndone: 'assistant_action_undone',
   // UI tap only (`rating`, `reason`); the server's `assistant_feedback` is the count of record.
   assistantFeedbackTapped: 'assistant_feedback_tapped',
-  // Composer "+" photo cropped and sent to the scanner (`photo_source`: camera | library).
+  // Composer "+" photo sent to the scanner (`photo_source`: camera | library).
   assistantPhotoAttached: 'assistant_photo_attached',
+  // A chat photo finished identifying (`card_count`: cards found, 0 = none).
+  assistantPhotoIdentified: 'assistant_photo_identified',
   // Search box natural-language search: intent, chip_count, result_count, latency_ms, fell_back, trigger.
   // NEVER the query text.
   smartSearchPerformed: 'smart_search_performed',

@@ -24,7 +24,6 @@ import type {
   AssistantSetRef,
   AssistantThreadSummary,
   CardGame,
-  CatalogSearchResult,
 } from '@spotlight/api-client';
 import {
   Button,
@@ -62,12 +61,17 @@ import {
   rememberThreadPageKey,
 } from '@/features/assistant/page-context/assistant-page-persistence';
 import {
-  assistantPhotoCardLabel,
+  assistantPhotoCardsLabel,
+  assistantPhotoSelectedCard,
+  assistantPhotoTotalUsd,
   cropAssistantPhoto,
   deleteAssistantPhoto,
   identifyAssistantPhoto,
+  identifyAssistantPhotoCards,
   pickAssistantPhoto,
+  prepareFullAssistantPhoto,
   type AssistantPhotoAttachment,
+  type AssistantPhotoCard,
   type AssistantPhotoSource,
 } from '@/features/assistant/assistant-photo-scan';
 import { assistantPrintingChoiceMessage } from '@/features/assistant/assistant-printing-choice';
@@ -77,7 +81,9 @@ import {
   AssistantPhotoBubbleThumb,
   AssistantPhotoChip,
 } from '@/features/assistant/components/assistant-photo-attachment';
+import { AssistantPhotoCardsSheet } from '@/features/assistant/components/assistant-photo-cards-sheet';
 import { AssistantPhotoMatchSheet } from '@/features/assistant/components/assistant-photo-match-sheet';
+import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import {
   AssistantMessageBubble,
   UserBubble,
@@ -146,11 +152,23 @@ type ChatRow =
   | { kind: 'message'; key: string; message: AssistantMessage }
   | { kind: 'pending'; key: string; pending: AssistantPendingQuestion };
 
-/** A photo in the composer: being identified, failed, or matched (top 5, one picked). */
+/** The uploaded photo on disk (the whole photo, downscaled). */
+type ComposerPhotoFile = { uri: string; width: number; height: number };
+
+/** A photo in the composer: being identified, failed, or its cards matched (top 10 each, one picked). */
 type ComposerPhoto =
-  | { status: 'identifying'; photoUri: string }
-  | { status: 'failed'; photoUri: string }
-  | { status: 'ready'; photoUri: string; candidates: CatalogSearchResult[]; selectedCardId: string };
+  | { status: 'identifying'; photoUri: string; file: ComposerPhotoFile }
+  | { status: 'failed'; photoUri: string; file: ComposerPhotoFile }
+  | { status: 'ready'; photoUri: string; file: ComposerPhotoFile; cards: AssistantPhotoCard[] };
+
+/** Chip line: one card's match, or "12 cards · $345.20". */
+function composerPhotoLabel(cards: AssistantPhotoCard[]): string {
+  if (cards.length === 1) {
+    return assistantPhotoCardsLabel(cards);
+  }
+  const total = assistantPhotoTotalUsd(cards);
+  return total != null ? `${cards.length} cards · ${formatCurrency(total)}` : `${cards.length} cards`;
+}
 
 /** What the next content-size change should do with the scroll position. */
 type ScrollIntent = 'none' | 'end' | 'jump' | 'reply';
@@ -245,7 +263,12 @@ export function AssistantScreen({
   const [photo, setPhoto] = useState<ComposerPhoto | null>(null);
   const photoRef = useRef(photo);
   photoRef.current = photo;
-  const [matchSheetVisible, setMatchSheetVisible] = useState(false);
+  // Which photo card's alternates the match sheet shows (null = closed).
+  const [editingCardIndex, setEditingCardIndex] = useState<number | null>(null);
+  const [cardsSheetVisible, setCardsSheetVisible] = useState(false);
+  const editingCard = photo?.status === 'ready' && editingCardIndex != null
+    ? photo.cards[editingCardIndex] ?? null
+    : null;
   // Every chat-photo crop this screen wrote; all deleted when it closes.
   const photoFilesRef = useRef(new Set<string>());
   // Only the newest pick's identification may land.
@@ -402,23 +425,48 @@ export function AssistantScreen({
     }
   }, [applyScrollIntent, chat.lastReplyId]);
 
-  const identifyPhoto = useCallback(async (photoUri: string) => {
-    const run = ++photoRunRef.current;
-    setPhoto({ status: 'identifying', photoUri });
+  /** No card edge found (or an older backend): read the photo as one card filling the frame. */
+  const identifyAsOneCard = useCallback(async (file: ComposerPhotoFile): Promise<AssistantPhotoCard[]> => {
+    const cropped = await cropAssistantPhoto({ kind: 'picked', ...file });
+    if (!cropped) {
+      return [];
+    }
     try {
-      const candidates = await identifyAssistantPhoto(repository, photoUri, game);
+      const candidates = await identifyAssistantPhoto(repository, cropped, game);
+      return candidates.length > 0 ? [{ box: [0, 0, 1, 1], candidates, selectedCardId: candidates[0].cardId }] : [];
+    } finally {
+      deleteAssistantPhoto(cropped);
+    }
+  }, [game, repository]);
+
+  const identifyPhoto = useCallback(async (file: ComposerPhotoFile) => {
+    const run = ++photoRunRef.current;
+    const photoUri = file.uri;
+    setPhoto({ status: 'identifying', photoUri, file });
+    try {
+      let cards: AssistantPhotoCard[] | null = null;
+      try {
+        cards = await identifyAssistantPhotoCards(repository, file, game);
+      } catch {
+        cards = null;
+      }
       if (run !== photoRunRef.current) {
         return;
       }
-      setPhoto(candidates.length > 0
-        ? { status: 'ready', photoUri, candidates, selectedCardId: candidates[0].cardId }
-        : { status: 'failed', photoUri });
+      if (cards === null) {
+        cards = await identifyAsOneCard(file);
+        if (run !== photoRunRef.current) {
+          return;
+        }
+      }
+      setPhoto(cards.length > 0 ? { status: 'ready', photoUri, file, cards } : { status: 'failed', photoUri, file });
+      capturePostHogEvent(AnalyticsEvent.assistantPhotoIdentified, { source, card_count: cards.length });
     } catch {
       if (run === photoRunRef.current) {
-        setPhoto({ status: 'failed', photoUri });
+        setPhoto({ status: 'failed', photoUri, file });
       }
     }
-  }, [game, repository]);
+  }, [game, identifyAsOneCard, repository, source]);
 
   const discardComposerPhoto = useCallback((current: ComposerPhoto | null) => {
     photoRunRef.current += 1;
@@ -445,18 +493,18 @@ export function AssistantScreen({
       if (picked.kind !== 'picked') {
         return;
       }
-      const cropped = await cropAssistantPhoto(picked);
-      // The picker's own copy is a cache file; only the crop is kept.
+      const file = await prepareFullAssistantPhoto(picked);
+      // The picker's own copy is a cache file; only the downscaled one is kept.
       deleteAssistantPhoto(picked.uri);
-      if (!cropped) {
+      if (!file) {
         Alert.alert('Photo failed', 'Could not read that photo. Please try another.');
         return;
       }
-      photoFilesRef.current.add(cropped);
+      photoFilesRef.current.add(file.uri);
       // A new photo replaces the one in the composer.
       discardComposerPhoto(photoRef.current);
       capturePostHogEvent(AnalyticsEvent.assistantPhotoAttached, { source, photo_source: photoSource });
-      await identifyPhoto(cropped);
+      await identifyPhoto(file);
     } catch {
       Alert.alert('Photo failed', 'Could not open the camera or your photos. Please try again.');
     }
@@ -465,18 +513,31 @@ export function AssistantScreen({
   const handleRemovePhoto = useCallback(() => {
     discardComposerPhoto(photo);
     setPhoto(null);
-    setMatchSheetVisible(false);
+    setEditingCardIndex(null);
+    setCardsSheetVisible(false);
   }, [discardComposerPhoto, photo]);
+
+  const handleRemovePhotoCard = useCallback((index: number) => {
+    const remaining = photo?.status === 'ready' ? photo.cards.filter((_, i) => i !== index) : [];
+    if (remaining.length === 0) {
+      handleRemovePhoto();
+      return;
+    }
+    setPhoto((current) => (current?.status === 'ready' ? { ...current, cards: remaining } : current));
+  }, [handleRemovePhoto, photo]);
 
   const handleSend = useCallback(async (text: string) => {
     const question = text.trim();
     if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
       return;
     }
-    const sentPhoto = photo?.status === 'ready' ? photo : null;
-    const selected = sentPhoto?.candidates.find((card) => card.cardId === sentPhoto.selectedCardId);
-    const attachment: AssistantPhotoAttachment | undefined = sentPhoto && selected
-      ? { photoUri: sentPhoto.photoUri, cardId: selected.cardId, label: assistantPhotoCardLabel(selected) }
+    const sentPhoto = photo?.status === 'ready' && photo.cards.length > 0 ? photo : null;
+    const attachment: AssistantPhotoAttachment | undefined = sentPhoto
+      ? {
+          photoUri: sentPhoto.photoUri,
+          cardIds: [...new Set(sentPhoto.cards.map((card) => assistantPhotoSelectedCard(card).cardId))],
+          label: assistantPhotoCardsLabel(sentPhoto.cards),
+        }
       : undefined;
     setDraft('');
     if (attachment) {
@@ -487,7 +548,7 @@ export function AssistantScreen({
     }
     capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, {
       source,
-      ...(attachment ? { photo: true } : {}),
+      ...(attachment ? { photo: true, photo_card_count: attachment.cardIds.length } : {}),
       ...(activePage ? { page_kind: activePage.kind } : {}),
     });
     if (chat.threadId == null) {
@@ -1048,16 +1109,36 @@ iosGlyphs="iconoir"
                 ))
               : emptyState}
           </ScrollView>
+          <AssistantPhotoCardsSheet
+            cards={photo?.status === 'ready' ? photo.cards : []}
+            onClose={() => setCardsSheetVisible(false)}
+            onEditCard={(index) => {
+              setCardsSheetVisible(false);
+              setEditingCardIndex(index);
+            }}
+            onRemoveCard={handleRemovePhotoCard}
+            visible={cardsSheetVisible && photo?.status === 'ready'}
+          />
           <AssistantPhotoMatchSheet
-            candidates={photo?.status === 'ready' ? photo.candidates : []}
-            onClose={() => setMatchSheetVisible(false)}
+            candidates={editingCard?.candidates ?? []}
+            onClose={() => setEditingCardIndex(null)}
             onSelect={(cardId) => {
               void Haptics.selectionAsync().catch(() => undefined);
-              setPhoto((current) => (current?.status === 'ready' ? { ...current, selectedCardId: cardId } : current));
-              setMatchSheetVisible(false);
+              const index = editingCardIndex;
+              setPhoto((current) => (current?.status === 'ready' && index != null
+                ? {
+                    ...current,
+                    cards: current.cards.map((card, i) => (i === index ? { ...card, selectedCardId: cardId } : card)),
+                  }
+                : current));
+              setEditingCardIndex(null);
+              // Several cards: back to the list after fixing one.
+              if (photo?.status === 'ready' && photo.cards.length > 1) {
+                setCardsSheetVisible(true);
+              }
             }}
-            selectedCardId={photo?.status === 'ready' ? photo.selectedCardId : null}
-            visible={matchSheetVisible && photo?.status === 'ready'}
+            selectedCardId={editingCard?.selectedCardId ?? null}
+            visible={editingCard != null}
           />
           <Toast
             durationMs={COPIED_TOAST_MS}
@@ -1092,19 +1173,21 @@ iosGlyphs="iconoir"
                 <AssistantComposer
                   attachment={photo ? (
                     <AssistantPhotoChip
-                      onChangeMatch={() => setMatchSheetVisible(true)}
+                      onChangeMatch={() => (photo.status === 'ready' && photo.cards.length > 1
+                        ? setCardsSheetVisible(true)
+                        : setEditingCardIndex(0))}
                       onRemove={handleRemovePhoto}
-                      onRetry={() => void identifyPhoto(photo.photoUri)}
+                      onRetry={() => void identifyPhoto(photo.file)}
                       state={photo.status === 'ready'
                         ? {
                             status: 'ready',
                             photoUri: photo.photoUri,
-                            label: assistantPhotoCardLabel(
-                              photo.candidates.find((card) => card.cardId === photo.selectedCardId) ?? photo.candidates[0],
-                            ),
-                            alternateCount: photo.candidates.length - 1,
+                            label: composerPhotoLabel(photo.cards),
+                            action: photo.cards.length > 1
+                              ? 'review'
+                              : photo.cards[0].candidates.length > 1 ? 'change' : null,
                           }
-                        : photo}
+                        : { status: photo.status, photoUri: photo.photoUri }}
                     />
                   ) : null}
                   isSending={isSending}
@@ -1112,7 +1195,9 @@ iosGlyphs="iconoir"
                   onAttachPhoto={(photoSource) => void handleAttachPhoto(photoSource)}
                   onChangeText={setDraft}
                   onSend={() => void handleSend(draft)}
-                  placeholder={photo ? 'Ask about this card' : undefined}
+                  placeholder={photo
+                    ? photo.status === 'ready' && photo.cards.length > 1 ? 'Ask about these cards' : 'Ask about this card'
+                    : undefined}
                   sendBlocked={photo?.status === 'identifying'}
                   value={draft}
                 />

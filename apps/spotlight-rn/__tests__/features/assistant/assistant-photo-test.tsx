@@ -7,6 +7,7 @@ import {
   mockAssistantCards,
   mockAssistantUsage,
   type AssistantSendPayload,
+  type BinderPagePrepareResult,
   type AssistantSendResult,
   type CatalogSearchResult,
   type ScannerCapturePayload,
@@ -44,6 +45,21 @@ const CANDIDATES = [
 
 function matchResult(candidates = CANDIDATES): ScannerMatchResult {
   return { scanID: 'scan-1', candidates };
+}
+
+/** The backend found `count` cards in the photo (one pocket each). */
+function prepared(count: number): BinderPagePrepareResult {
+  return {
+    pageToken: 'tok',
+    pocketCount: count,
+    expiresInSeconds: 600,
+    emptyPocketIndexes: [],
+    cards: Array.from({ length: count }, (_, index) => ({
+      pocketIndexes: [index],
+      box: [index / count, 0, (index + 1) / count, 1] as [number, number, number, number],
+      inferred: false,
+    })),
+  };
 }
 
 function reply(userId = 'u1'): AssistantSendResult {
@@ -142,13 +158,18 @@ describe('AssistantScreen photo in chat', () => {
   it('identifies a library photo, switches to an alternate, and sends its card as attachedCardIds', async () => {
     const matchScannerCapture = jest.fn(async (_payload: ScannerCapturePayload) => matchResult());
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
-    renderScreen({ matchScannerCapture, sendAssistantMessage }, { game: 'pokemon' });
+    const prepareBinderPage = jest.fn(async (_page: { detectCards?: boolean }) => prepared(1));
+    renderScreen({ matchScannerCapture, prepareBinderPage, sendAssistantMessage }, { game: 'pokemon' });
 
     await attachFromLibrary();
     expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('Charizard · Base Set 4/102');
-    expect(launchLibrary).toHaveBeenCalledWith(expect.objectContaining({ allowsEditing: true, aspect: [5, 7] }));
+    // The whole photo goes up: no crop step.
+    expect(launchLibrary).toHaveBeenCalledWith(expect.objectContaining({ allowsEditing: false }));
+    expect(prepareBinderPage.mock.calls[0][0]).toMatchObject({ detectCards: true });
     expect(matchScannerCapture).toHaveBeenCalledTimes(1);
-    expect(matchScannerCapture.mock.calls[0][0]).toMatchObject({ mode: 'raw', game: 'pokemon', width: 630, height: 880 });
+    expect(matchScannerCapture.mock.calls[0][0]).toMatchObject({
+      mode: 'raw', game: 'pokemon', width: 630, height: 880, binderPage: { pageToken: 'tok', pocketIndex: 0 },
+    });
 
     // The top match can be wrong: pick the Base Set 2 printing.
     fireEvent.press(screen.getByTestId('assistant-photo-change'));
@@ -209,7 +230,7 @@ describe('AssistantScreen photo in chat', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockImplementationOnce(() => new Promise<ScannerMatchResult>((resolve) => { resolveMatch = resolve; }));
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
-    renderScreen({ matchScannerCapture, sendAssistantMessage });
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(1), sendAssistantMessage });
 
     fireEvent.press(screen.getByTestId('assistant-attach'));
     fireEvent.press(screen.getByTestId('assistant-photo-menu-camera'));
@@ -230,6 +251,72 @@ describe('AssistantScreen photo in chat', () => {
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
     expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toBeUndefined();
+  });
+
+  it('a photo of several cards: total in the chip, review to fix or drop one, sends every card', async () => {
+    const pikachu = candidate('base1-58', 'Pikachu', 'Base Set', '#58/102');
+    const priced = (card: CatalogSearchResult, marketPrice: number) => ({ ...card, marketPrice, currencyCode: 'USD' });
+    const byPocket: Record<number, CatalogSearchResult[]> = {
+      0: [priced(CANDIDATES[0], 300), priced(CANDIDATES[1], 120)],
+      1: [priced(pikachu, 10)],
+      2: [priced(CANDIDATES[2], 50)],
+    };
+    const matchScannerCapture = jest.fn(async (payload: ScannerCapturePayload) => (
+      matchResult(byPocket[payload.binderPage?.pocketIndex ?? -1] ?? [])
+    ));
+    const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(3), sendAssistantMessage });
+
+    await attachFromLibrary();
+    expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('3 cards · $360.00');
+    expect(matchScannerCapture).toHaveBeenCalledTimes(3);
+
+    fireEvent.press(screen.getByTestId('assistant-photo-change'));
+    expect(screen.getByTestId('assistant-photo-cards-sheet')).toBeTruthy();
+    // Drop the Legendary Collection card, then switch the first to Base Set 2.
+    fireEvent.press(screen.getByTestId('assistant-photo-card-remove-2'));
+    fireEvent.press(screen.getByTestId('assistant-photo-card-0'));
+    fireEvent.press(screen.getByTestId('assistant-photo-candidate-1'));
+    expect(screen.getByTestId('assistant-photo-cards-sheet')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('assistant-photo-cards-backdrop'));
+    expect(screen.getByTestId('assistant-photo-match')).toHaveTextContent('2 cards · $130.00');
+
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'What are these worth?');
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+    expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base2-4', 'base1-58']);
+  });
+
+  it('a sideways card keeps the better of its two upright guesses; an empty grid spot is dropped', async () => {
+    const pikachu = { ...candidate('base1-58', 'Pikachu', 'Base Set', '#58/102'), matchScore: 0.8 };
+    const weak = { ...CANDIDATES[0], matchScore: 0.4 };
+    const matchScannerCapture = jest.fn(async (payload: ScannerCapturePayload): Promise<ScannerMatchResult> => {
+      const pocket = payload.binderPage?.pocketIndex;
+      if (pocket === 2) {
+        return { ...matchResult([weak]), emptyPocket: true };
+      }
+      return matchResult([pocket === 1 ? pikachu : weak]);
+    });
+    const prepareBinderPage = jest.fn(async (): Promise<BinderPagePrepareResult> => ({
+      ...prepared(0),
+      pocketCount: 3,
+      cards: [
+        { pocketIndexes: [0, 1], box: [0, 0, 0.5, 1], inferred: false },
+        { pocketIndexes: [2], box: [0.5, 0, 1, 1], inferred: true },
+      ],
+    }));
+    renderScreen({ matchScannerCapture, prepareBinderPage });
+    await attachFromLibrary();
+    expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('Pikachu · Base Set 58/102');
+  });
+
+  it('no card edge found: the photo is read as one card (old single-card match)', async () => {
+    const matchScannerCapture = jest.fn(async (_payload: ScannerCapturePayload) => matchResult());
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(0) });
+    await attachFromLibrary();
+    expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('Charizard · Base Set 4/102');
+    expect(matchScannerCapture).toHaveBeenCalledTimes(1);
+    expect(matchScannerCapture.mock.calls[0][0].binderPage).toBeUndefined();
   });
 
   it('the library opens even with Photos access denied (system picker needs none)', async () => {

@@ -1174,6 +1174,14 @@ BINDER_PAGE_PREPARE_PATH = "/api/v1/scan/binder-page/prepare"
 # Per-owner cap so one user's burst can't evict anyone else's; the global cap
 # is only a memory backstop (~0.5-1 MB of pocket JPEGs per page).
 BINDER_PAGE_STORE_TTL_SECONDS = 1200
+# Photo-cards mode of the same lane (chat photos: a screenshot, a Marketplace
+# listing, a binder page): the server finds the cards itself. A sideways card
+# stores two crops (both upright guesses), so the pocket cap is twice the card cap.
+PHOTO_CARDS_MAX_POCKETS = 60
+# An inferred (grid-completed) cell whose best match scores under this is an
+# empty spot, not a card. Real cards in the 2026-12-06 eval scored >= 0.55
+# except glare/art-window misreads; empty grid cells scored lower.
+PHOTO_INFERRED_MIN_SCORE = 0.55
 BINDER_PAGE_STORE_MAX_PER_OWNER = 40
 BINDER_PAGE_STORE_MAX_ENTRIES = 200
 # token -> {"owner_user_id", "created_at" (monotonic), "pockets": list[bytes]}
@@ -18488,6 +18496,8 @@ class SpotlightScanService:
         page_b64 = str(page_payload.get("jpegBase64") or "").strip()
         if not page_b64:
             raise ValueError("pageImage.jpegBase64 is required")
+        if payload.get("detectCards") is True:
+            return self._prepare_photo_cards(base64.b64decode(page_b64))
         columns, rows, crop_rotation_degrees = _binder_layout_from_payload(payload)
         try:
             pockets = _binder_pocket_jpegs_from_page(
@@ -18507,6 +18517,79 @@ class SpotlightScanService:
             # from real pages without a redeploy-and-guess loop.
             "pocketEdgeEnergy": [None if e is None else round(e, 2) for e in pocket_edge_energies],
         })
+        token = self._store_binder_pockets(pockets, pocket_edge_energies)
+        return {
+            "pageToken": token,
+            "pocketCount": len(pockets),
+            # Pockets with no card in them (flat crop — see
+            # BINDER_EMPTY_POCKET_EDGE_ENERGY_MAX). The client skips these:
+            # no tray row, no inference slot.
+            "emptyPocketIndexes": empty_pocket_indexes,
+            "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
+        }
+
+    def _prepare_photo_cards(self, image_bytes: bytes) -> dict[str, Any]:
+        """Photo-cards mode: find every card in a full photo (photo_card_detector)
+        and store one crop per card, two for a sideways card (both upright
+        guesses; the client keeps the better match). ``cards`` maps each found
+        card to its pocket indexes, its box in the photo and whether it was
+        inferred from the grid (verified at match time)."""
+        import io  # noqa: PLC0415
+
+        import cv2  # noqa: PLC0415
+        import numpy as np  # noqa: PLC0415
+        from PIL import Image  # noqa: PLC0415
+
+        from photo_card_detector import find_photo_cards, normalized_box, warp_card  # noqa: PLC0415
+
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as decoded:
+                rgb = np.asarray(decoded.convert("RGB"))
+        except Exception as exc:  # noqa: BLE001 - a bad photo fails the request cleanly
+            raise ValueError(f"pageImage could not be decoded: {exc}") from exc
+        height, width = rgb.shape[:2]
+        found = find_photo_cards(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        pockets: list[bytes] = []
+        inferred: list[bool] = []
+        cards: list[dict[str, Any]] = []
+        for card in found:
+            indexes = []
+            # Inferred cells take one crop: there are many and most are empty.
+            for flip in ((False, True) if card.sideways and not card.inferred else (False,)):
+                out = io.BytesIO()
+                Image.fromarray(warp_card(rgb, card.quad, flip=flip)).save(out, format="JPEG", quality=85)
+                indexes.append(len(pockets))
+                pockets.append(out.getvalue())
+                inferred.append(card.inferred)
+            cards.append({
+                "pocketIndexes": indexes,
+                "box": normalized_box(card.quad, height, width),
+                "inferred": card.inferred,
+            })
+        self._emit_structured_log({
+            "event": "photo_cards_prepare",
+            "width": width,
+            "height": height,
+            "cardCount": len(cards),
+            "inferredCount": sum(1 for card in cards if card["inferred"]),
+            "pocketCount": len(pockets),
+        })
+        token = self._store_binder_pockets(pockets, [None] * len(pockets), inferred=inferred)
+        return {
+            "pageToken": token,
+            "pocketCount": len(pockets),
+            "emptyPocketIndexes": [],
+            "cards": cards,
+            "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
+        }
+
+    def _store_binder_pockets(
+        self,
+        pockets: list[bytes],
+        pocket_edge_energies: list[float | None],
+        *,
+        inferred: list[bool] | None = None,
+    ) -> str:
         token = uuid.uuid4().hex
         now = monotonic()
         with _binder_page_store_lock:
@@ -18547,16 +18630,9 @@ class SpotlightScanService:
                 # For the post-match empty gate: this pocket's energy vs the page's.
                 "pocket_edge_energy": pocket_edge_energies,
                 "energy_median": known_energies[len(known_energies) // 2] if known_energies else None,
+                "inferred": list(inferred or []),
             }
-        return {
-            "pageToken": token,
-            "pocketCount": len(pockets),
-            # Pockets with no card in them (flat crop — see
-            # BINDER_EMPTY_POCKET_EDGE_ENERGY_MAX). The client skips these:
-            # no tray row, no inference slot.
-            "emptyPocketIndexes": empty_pocket_indexes,
-            "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
-        }
+        return token
 
     def _inject_binder_page_pocket(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """Streamed binder lane, step 2: when the payload references a stored
@@ -18571,11 +18647,12 @@ class SpotlightScanService:
         if str(image_payload.get("jpegBase64") or "").strip():
             return None  # explicit bytes win; the reference is ignored
         pocket_index = reference.get("pocketIndex")
+        max_pockets = max(BINDER_PAGE_MAX_POCKETS, PHOTO_CARDS_MAX_POCKETS)
         if isinstance(pocket_index, bool) or not isinstance(pocket_index, int) or not (
-            0 <= pocket_index < BINDER_PAGE_MAX_POCKETS
+            0 <= pocket_index < max_pockets
         ):
             raise BinderPageTokenError(
-                f"binderPage.pocketIndex must be an integer in [0, {BINDER_PAGE_MAX_POCKETS - 1}]"
+                f"binderPage.pocketIndex must be an integer in [0, {max_pockets - 1}]"
             )
         token = str(reference.get("pageToken") or "").strip()
         owner_user_id = self._current_owner_user_id()
@@ -18596,19 +18673,32 @@ class SpotlightScanService:
             energies = entry.get("pocket_edge_energy") or []
             pocket_energy = energies[pocket_index] if pocket_index < len(energies) else None
             energy_median = entry.get("energy_median")
+            inferred_flags = entry.get("inferred") or []
+            pocket_inferred = bool(inferred_flags[pocket_index]) if pocket_index < len(inferred_flags) else False
         payload["image"] = {
             **image_payload,
             "jpegBase64": base64.b64encode(pocket_jpeg).decode("ascii"),
             "width": RAW_NORMALIZED_TARGET_SIZE[0],
             "height": RAW_NORMALIZED_TARGET_SIZE[1],
         }
-        return {"pocketIndex": pocket_index, "edgeEnergy": pocket_energy, "energyMedian": energy_median}
+        return {
+            "pocketIndex": pocket_index,
+            "edgeEnergy": pocket_energy,
+            "energyMedian": energy_median,
+            "inferred": pocket_inferred,
+        }
 
     @staticmethod
     def _binder_pocket_looks_empty(pocket_context: dict[str, Any] | None, response: dict[str, Any]) -> bool:
         """Post-match empty gate — see BINDER_EMPTY_POCKET_MATCH_SCORE_MAX."""
         if not pocket_context:
             return False
+        if pocket_context.get("inferred"):
+            # A grid-completed photo cell: only a confident match makes it a card.
+            candidates = response.get("topCandidates")
+            top = candidates[0] if isinstance(candidates, list) and candidates else None
+            score = top.get("finalScore") if isinstance(top, dict) else None
+            return not isinstance(score, (int, float)) or float(score) < PHOTO_INFERRED_MIN_SCORE
         energy = pocket_context.get("edgeEnergy")
         median = pocket_context.get("energyMedian")
         if not isinstance(energy, (int, float)) or not isinstance(median, (int, float)) or median <= 0:

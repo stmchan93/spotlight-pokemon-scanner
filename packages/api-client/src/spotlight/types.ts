@@ -181,6 +181,11 @@ export type ScannerBatchPageImage = {
   width: number;
   height: number;
   layout?: BinderPageLayoutSpec | null;
+  /**
+   * Chat photos: the backend finds the cards itself (any layout) instead of
+   * cutting a fixed grid; the result's `cards` maps each card to its pockets.
+   */
+  detectCards?: boolean;
 };
 
 export type ScannerMatchOptions = {
@@ -233,6 +238,21 @@ export type BinderPagePrepareResult = {
    * Empty on older backends.
    */
   emptyPocketIndexes: number[];
+  /** Only with `detectCards`: the cards found, in reading order. */
+  cards?: PhotoCardBox[];
+};
+
+/**
+ * One card the backend found in a full photo. A sideways card has two pockets
+ * (both upright guesses): match both and keep the better one. `inferred` cells
+ * came from the photo's grid, not a visible edge; the match marks an empty one
+ * `emptyPocket`.
+ */
+export type PhotoCardBox = {
+  pocketIndexes: number[];
+  /** [x0, y0, x1, y1] as fractions of the photo. */
+  box: [number, number, number, number];
+  inferred: boolean;
 };
 
 export type BinderPagePrepareOptions = {

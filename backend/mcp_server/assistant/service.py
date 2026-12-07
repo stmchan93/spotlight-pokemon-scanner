@@ -45,7 +45,8 @@ logger = logging.getLogger("ekalight.assistant")
 
 MAX_TEXT_CHARS = 1000
 MAX_CONTEXT_CARDS = 20
-MAX_ATTACHED_CARDS = 5
+# A chat photo can hold a whole binder page or listing (photo_card_detector caps at 30).
+MAX_ATTACHED_CARDS = 30
 MAX_CLIENT_ID_CHARS = 100
 SOURCES = ("home", "scanner")
 DIRECT_ADD_CAPABILITY = "direct_add"

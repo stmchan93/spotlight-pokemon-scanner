@@ -53,11 +53,13 @@ export function AssistantPhotoMenu({ onSelect }: { onSelect: (source: AssistantP
 export type AssistantPhotoChipState =
   | { status: 'identifying'; photoUri: string }
   | { status: 'failed'; photoUri: string }
-  | { status: 'ready'; photoUri: string; label: string; alternateCount: number };
+  /** `action`: "Not it? Change" for one card, "Review" for several; null hides it. */
+  | { status: 'ready'; photoUri: string; label: string; action: 'change' | 'review' | null };
 
 /**
- * The attached photo above the field: thumbnail + the scanner's top match, a
- * "Change" link to the alternates (the top match can be wrong), and an X.
+ * The attached photo above the field: thumbnail + what the scanner found (one
+ * card's top match, or "12 cards · $345.20"), a link to change or review the
+ * matches (the top match can be wrong), and an X.
  */
 export function AssistantPhotoChip({
   state,
@@ -86,13 +88,13 @@ export function AssistantPhotoChip({
           <View style={styles.chipStatusRow}>
             <ActivityIndicator color={theme.colors.gray600} size="small" />
             <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="assistant-photo-identifying">
-              Identifying card…
+              Finding cards…
             </Text>
           </View>
         ) : state.status === 'failed' ? (
           <>
             <Text style={[theme.typography.caption, { color: theme.colors.gray900 }]} testID="assistant-photo-failed">
-              {"Couldn't identify this card."}
+              {"Couldn't find a card in this photo."}
             </Text>
             <Pressable accessibilityRole="button" hitSlop={spacing.xxs} onPress={onRetry} testID="assistant-photo-retry">
               <Text style={[theme.typography.caption, styles.link, { color: theme.colors.gray900 }]}>Try again</Text>
@@ -107,16 +109,16 @@ export function AssistantPhotoChip({
             >
               {state.label}
             </Text>
-            {state.alternateCount > 0 ? (
+            {state.action ? (
               <Pressable
-                accessibilityHint="Pick another match for this photo"
+                accessibilityHint={state.action === 'review' ? 'Check the cards found in this photo' : 'Pick another match for this photo'}
                 accessibilityRole="button"
                 hitSlop={spacing.xxs}
                 onPress={onChangeMatch}
                 testID="assistant-photo-change"
               >
                 <Text style={[theme.typography.caption, styles.link, { color: theme.colors.gray600 }]}>
-                  Not it? Change
+                  {state.action === 'review' ? 'Review' : 'Not it? Change'}
                 </Text>
               </Pressable>
             ) : null}

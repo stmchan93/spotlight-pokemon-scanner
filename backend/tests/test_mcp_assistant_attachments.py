@@ -15,7 +15,7 @@ from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, message, text  
 
 if HAVE_DEPS:
     from mcp_server.assistant import shared_answers
-    from mcp_server.assistant.engine import ATTACHED_CARDS_HEADER, attached_cards_context
+    from mcp_server.assistant.engine import ATTACHED_CARDS_HEADER, ATTACHED_CARDS_MULTI_HEADER, attached_cards_context
 
 
 @unittest.skipUnless(HAVE_DEPS, "anthropic / mcp not installed")
@@ -65,7 +65,7 @@ class AttachedCardsTests(AssistantCase):
     def test_rejects_bad_attached_ids(self) -> None:
         bad = self.ask("x", context={"source": "home", "attached_card_ids": "ssp-1"})
         self.assertEqual(bad.status_code, 400)
-        too_many = self.ask("x", context={"source": "home", "attached_card_ids": [f"c{i}" for i in range(6)]})
+        too_many = self.ask("x", context={"source": "home", "attached_card_ids": [f"c{i}" for i in range(31)]})
         self.assertEqual(too_many.status_code, 400)
 
     def test_attachment_turn_never_uses_shared_answers(self) -> None:
@@ -81,6 +81,12 @@ class AttachedCardsTests(AssistantCase):
         self.assertTrue(note.startswith(ATTACHED_CARDS_HEADER))
         self.assertIn("- A (card_id: a)", note)
         self.assertNotIn("scan tray", note)
+
+    def test_several_attached_cards_get_the_multi_card_note(self) -> None:
+        note = attached_cards_context("The user's scan tray contains:\n- A (card_id: a)\n- B (card_id: b)")
+        assert note is not None
+        self.assertTrue(note.startswith(ATTACHED_CARDS_MULTI_HEADER))
+        self.assertIn("- B (card_id: b)", note)
 
 
 if __name__ == "__main__":  # pragma: no cover
