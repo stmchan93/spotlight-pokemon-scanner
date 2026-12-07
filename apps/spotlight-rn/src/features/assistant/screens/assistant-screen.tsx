@@ -842,14 +842,14 @@ export function AssistantScreen({
       );
       return sentPhoto ? (
         <View style={styles.photoGroup}>
-          <AssistantPhotoBubbleThumb label={sentPhoto.label} photoUri={sentPhoto.photoUri} />
+          <AssistantPhotoBubbleThumb photoUri={sentPhoto.photoUri} />
           {bubble}
         </View>
       ) : bubble;
     }
     const { pending } = item;
     const pendingPhoto = pending.attachment ? (
-      <AssistantPhotoBubbleThumb label={pending.attachment.label} photoUri={pending.attachment.photoUri} />
+      <AssistantPhotoBubbleThumb photoUri={pending.attachment.photoUri} />
     ) : null;
     if (pending.status === 'sending') {
       return (
@@ -1166,20 +1166,9 @@ iosGlyphs="iconoir"
                 <AssistantComposer
                   attachment={photo ? (
                     <AssistantPhotoChip
-                      onChangeMatch={() => (photo.status === 'ready' && photo.cards.length > 1
-                        ? setCardsSheetVisible(true)
-                        : setEditingCardIndex(0))}
                       onRemove={handleRemovePhoto}
                       onRetry={() => void identifyPhoto(photo.file)}
-                      state={photo.status === 'ready'
-                        ? {
-                            status: 'ready',
-                            photoUri: photo.photoUri,
-                            // No guessed card name here: the chat names the cards after send.
-                            label: 'Photo ready',
-                            action: null,
-                          }
-                        : { status: photo.status, photoUri: photo.photoUri }}
+                      state={{ status: photo.status, photoUri: photo.photoUri }}
                     />
                   ) : null}
                   isSending={isSending}

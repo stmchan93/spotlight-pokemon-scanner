@@ -7,10 +7,10 @@ import type { AssistantPhotoSource } from '@/features/assistant/assistant-photo-
 
 const MENU_GLYPH_SIZE = 20;
 const MENU_GLYPH_STROKE = 1.8;
-const REMOVE_GLYPH_SIZE = 16;
-// The card's own 5:7 shape, small enough to sit inside the composer.
-const CHIP_THUMB_WIDTH = 36;
-const CHIP_THUMB_HEIGHT = Math.round((CHIP_THUMB_WIDTH * 7) / 5);
+const REMOVE_GLYPH_SIZE = 12;
+const REMOVE_SIZE = 22;
+// A square thumbnail, as ChatGPT / Claude draw an attached image.
+const CHIP_THUMB_SIZE = 64;
 const BUBBLE_THUMB_WIDTH = 96;
 const BUBBLE_THUMB_HEIGHT = Math.round((BUBBLE_THUMB_WIDTH * 7) / 5);
 const PRESSED_OPACITY = 0.7;
@@ -50,111 +50,82 @@ export function AssistantPhotoMenu({ onSelect }: { onSelect: (source: AssistantP
   );
 }
 
-export type AssistantPhotoChipState =
-  | { status: 'identifying'; photoUri: string }
-  | { status: 'failed'; photoUri: string }
-  /** `action`: "Not it? Change" for one card, "Review" for several; null hides it. */
-  | { status: 'ready'; photoUri: string; label: string; action: 'change' | 'review' | null };
+export type AssistantPhotoChipState = {
+  status: 'identifying' | 'failed' | 'ready';
+  photoUri: string;
+};
 
 /**
- * The attached photo above the field: thumbnail + what the scanner found (one
- * card's top match, or "12 cards · $345.20"), a link to change or review the
- * matches (the top match can be wrong), and an X.
+ * The attached photo above the field, like ChatGPT / Claude: just the
+ * thumbnail with an X on its corner. A spinner covers it while the cards are
+ * being found; the chat names them after send. Only a failure adds a line.
  */
 export function AssistantPhotoChip({
   state,
-  onChangeMatch,
   onRemove,
   onRetry,
 }: {
   state: AssistantPhotoChipState;
-  onChangeMatch: () => void;
   onRemove: () => void;
   onRetry: () => void;
 }) {
   const theme = useSpotlightTheme();
   return (
     <View style={styles.chip} testID="assistant-photo-chip">
-      <View style={styles.chipThumbFrame}>
-        <Image
-          accessibilityIgnoresInvertColors
-          source={{ uri: state.photoUri }}
-          style={styles.chipThumb}
-          testID="assistant-photo-chip-thumb"
-        />
+      <View style={styles.chipThumbSlot}>
+        <View
+          style={[styles.chipThumbFrame, { backgroundColor: theme.colors.gray100 }]}
+          testID={state.status === 'ready' ? 'assistant-photo-ready' : undefined}
+        >
+          <Image
+            accessibilityIgnoresInvertColors
+            accessibilityLabel="Attached photo"
+            source={{ uri: state.photoUri }}
+            style={styles.chipThumb}
+            testID="assistant-photo-chip-thumb"
+          />
+          {state.status === 'identifying' ? (
+            <View style={styles.chipThumbCover} testID="assistant-photo-identifying">
+              <View style={[styles.chipThumbWash, { backgroundColor: theme.colors.gray0 }]} />
+              <ActivityIndicator color={theme.colors.gray900} size="small" />
+            </View>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityLabel="Remove photo"
+          accessibilityRole="button"
+          hitSlop={spacing.xxs}
+          onPress={onRemove}
+          style={({ pressed }) => [
+            styles.remove,
+            { backgroundColor: theme.colors.gray900, borderColor: theme.colors.gray0, opacity: pressed ? PRESSED_OPACITY : 1 },
+          ]}
+          testID="assistant-photo-remove"
+        >
+          <Xmark color={theme.colors.gray0} height={REMOVE_GLYPH_SIZE} strokeWidth={2.4} width={REMOVE_GLYPH_SIZE} />
+        </Pressable>
       </View>
-      <View style={styles.chipBody}>
-        {state.status === 'identifying' ? (
-          <View style={styles.chipStatusRow}>
-            <ActivityIndicator color={theme.colors.gray600} size="small" />
-            <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="assistant-photo-identifying">
-              Finding cards…
-            </Text>
-          </View>
-        ) : state.status === 'failed' ? (
-          <>
-            <Text style={[theme.typography.caption, { color: theme.colors.gray900 }]} testID="assistant-photo-failed">
-              {"Couldn't find a card in this photo."}
-            </Text>
-            <Pressable accessibilityRole="button" hitSlop={spacing.xxs} onPress={onRetry} testID="assistant-photo-retry">
-              <Text style={[theme.typography.caption, styles.link, { color: theme.colors.gray900 }]}>Try again</Text>
-            </Pressable>
-          </>
-        ) : (
-          <>
-            <Text
-              numberOfLines={2}
-              style={[theme.typography.caption, { color: theme.colors.gray900 }]}
-              testID="assistant-photo-match"
-            >
-              {state.label}
-            </Text>
-            {state.action ? (
-              <Pressable
-                accessibilityHint={state.action === 'review' ? 'Check the cards found in this photo' : 'Pick another match for this photo'}
-                accessibilityRole="button"
-                hitSlop={spacing.xxs}
-                onPress={onChangeMatch}
-                testID="assistant-photo-change"
-              >
-                <Text style={[theme.typography.caption, styles.link, { color: theme.colors.gray600 }]}>
-                  {state.action === 'review' ? 'Review' : 'Not it? Change'}
-                </Text>
-              </Pressable>
-            ) : null}
-          </>
-        )}
-      </View>
-      <Pressable
-        accessibilityLabel="Remove photo"
-        accessibilityRole="button"
-        hitSlop={spacing.xxs}
-        onPress={onRemove}
-        style={({ pressed }) => [styles.remove, { backgroundColor: theme.colors.gray200, opacity: pressed ? PRESSED_OPACITY : 1 }]}
-        testID="assistant-photo-remove"
-      >
-        <Xmark color={theme.colors.gray900} height={REMOVE_GLYPH_SIZE} strokeWidth={2} width={REMOVE_GLYPH_SIZE} />
-      </Pressable>
+      {state.status === 'failed' ? (
+        <View style={styles.chipBody}>
+          <Text style={[theme.typography.caption, { color: theme.colors.gray900 }]} testID="assistant-photo-failed">
+            {"Couldn't find a card in this photo."}
+          </Text>
+          <Pressable accessibilityRole="button" hitSlop={spacing.xxs} onPress={onRetry} testID="assistant-photo-retry">
+            <Text style={[theme.typography.caption, styles.link, { color: theme.colors.gray900 }]}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** The photo above the user's bubble, with the card it was sent as. */
-export function AssistantPhotoBubbleThumb({ photoUri, label }: { photoUri: string; label: string }) {
-  const theme = useSpotlightTheme();
+/** The photo above the user's bubble: just the image, as sent. */
+export function AssistantPhotoBubbleThumb({ photoUri }: { photoUri: string }) {
   return (
     <View style={styles.bubbleColumn} testID="assistant-photo-bubble">
       <View style={styles.bubbleThumbFrame}>
-        <Image
-          accessibilityIgnoresInvertColors
-          accessibilityLabel={`Photo of ${label}`}
-          source={{ uri: photoUri }}
-          style={styles.bubbleThumb}
-        />
+        <Image accessibilityIgnoresInvertColors accessibilityLabel="Attached photo" source={{ uri: photoUri }} style={styles.bubbleThumb} />
       </View>
-      <Text numberOfLines={1} style={[theme.typography.caption, styles.bubbleLabel, { color: theme.colors.gray600 }]}>
-        {label}
-      </Text>
     </View>
   );
 }
@@ -179,26 +150,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xs,
     paddingBottom: spacing.xxs,
+    // Room for the X that overhangs the thumbnail's corner.
+    paddingTop: REMOVE_SIZE / 2,
+  },
+  chipThumbSlot: {
+    height: CHIP_THUMB_SIZE,
+    width: CHIP_THUMB_SIZE,
   },
   chipThumbFrame: {
     borderCurve: 'continuous',
-    borderRadius: radii.xs,
-    height: CHIP_THUMB_HEIGHT,
+    borderRadius: radii.md,
+    height: CHIP_THUMB_SIZE,
     overflow: 'hidden',
-    width: CHIP_THUMB_WIDTH,
+    width: CHIP_THUMB_SIZE,
   },
   chipThumb: {
     height: '100%',
     width: '100%',
   },
+  chipThumbCover: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Washes the photo out under the spinner, which stays fully dark.
+  chipThumbWash: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.6,
+  },
   chipBody: {
     flex: 1,
     gap: 2,
-  },
-  chipStatusRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxs,
   },
   link: {
     textDecorationLine: 'underline',
@@ -207,13 +189,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderCurve: 'continuous',
     borderRadius: radii.pill,
-    height: 24,
+    borderWidth: 2,
+    height: REMOVE_SIZE,
     justifyContent: 'center',
-    width: 24,
+    position: 'absolute',
+    right: -REMOVE_SIZE / 3,
+    top: -REMOVE_SIZE / 3,
+    width: REMOVE_SIZE,
   },
   bubbleColumn: {
     alignItems: 'flex-end',
-    gap: spacing.xxxs,
   },
   bubbleThumbFrame: {
     borderCurve: 'continuous',
@@ -225,8 +210,5 @@ const styles = StyleSheet.create({
   bubbleThumb: {
     height: '100%',
     width: '100%',
-  },
-  bubbleLabel: {
-    maxWidth: 240,
   },
 });

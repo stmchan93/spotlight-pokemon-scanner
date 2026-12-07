@@ -162,7 +162,7 @@ describe('AssistantScreen photo in chat', () => {
     renderScreen({ matchScannerCapture, prepareBinderPage, sendAssistantMessage }, { game: 'pokemon' });
 
     await attachFromLibrary();
-    expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('Photo ready');
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
     expect(screen.queryByTestId('assistant-photo-change')).not.toBeOnTheScreen();
     // The whole photo goes up: no crop step.
     expect(launchLibrary).toHaveBeenCalledWith(expect.objectContaining({ allowsEditing: false }));
@@ -193,7 +193,7 @@ describe('AssistantScreen photo in chat', () => {
     await screen.findByTestId('assistant-card-xyp-111');
 
     await attachFromLibrary();
-    await screen.findByTestId('assistant-photo-match');
+    await screen.findByTestId('assistant-photo-ready');
     fireEvent.changeText(screen.getByTestId('assistant-input'), 'What about this one?');
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(2));
@@ -211,7 +211,7 @@ describe('AssistantScreen photo in chat', () => {
       { source: 'scanner', cardIds: ['xyp-111'] },
     );
     await attachFromLibrary();
-    await screen.findByTestId('assistant-photo-match');
+    await screen.findByTestId('assistant-photo-ready');
     fireEvent.changeText(screen.getByTestId('assistant-input'), 'Compare these');
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
@@ -238,7 +238,7 @@ describe('AssistantScreen photo in chat', () => {
     fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
     expect(screen.getByTestId('assistant-send')).toBeDisabled();
     await act(async () => resolveMatch(matchResult()));
-    expect(await screen.findByTestId('assistant-photo-match')).toBeTruthy();
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
     expect(screen.getByTestId('assistant-send')).not.toBeDisabled();
 
     fireEvent.press(screen.getByTestId('assistant-photo-remove'));
@@ -264,7 +264,7 @@ describe('AssistantScreen photo in chat', () => {
     renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(3), sendAssistantMessage });
 
     await attachFromLibrary();
-    expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('Photo ready');
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
     expect(matchScannerCapture).toHaveBeenCalledTimes(3);
 
     fireEvent.changeText(screen.getByTestId('assistant-input'), 'What are these worth?');
@@ -294,7 +294,7 @@ describe('AssistantScreen photo in chat', () => {
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
     renderScreen({ matchScannerCapture, prepareBinderPage, sendAssistantMessage });
     await attachFromLibrary();
-    await screen.findByTestId('assistant-photo-match');
+    await screen.findByTestId('assistant-photo-ready');
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
     expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base1-58']);
@@ -305,7 +305,7 @@ describe('AssistantScreen photo in chat', () => {
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
     renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(0), sendAssistantMessage });
     await attachFromLibrary();
-    await screen.findByTestId('assistant-photo-match');
+    await screen.findByTestId('assistant-photo-ready');
     expect(matchScannerCapture).toHaveBeenCalledTimes(1);
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
