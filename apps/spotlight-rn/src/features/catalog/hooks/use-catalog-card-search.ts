@@ -80,6 +80,8 @@ export type UseCatalogCardSearchOptions = {
    * typeahead); a function adds context read when the page lands. On by default.
    */
   analytics?: false | (() => Record<string, string | number | boolean>);
+  /** Characters a typed query needs before it searches; Search's typeahead uses 1. */
+  minQueryLength?: number;
 };
 
 /** The filter-sheet options the hook passes through to the repository untouched. */
@@ -97,6 +99,7 @@ export function useCatalogCardSearch({
   filters = NO_FILTERS,
   allowEmptyQuery = false,
   analytics,
+  minQueryLength = MIN_QUERY_LENGTH,
 }: UseCatalogCardSearchOptions): CatalogCardSearch {
   const analyticsRef = useRef(analytics);
   analyticsRef.current = analytics;
@@ -136,7 +139,7 @@ export function useCatalogCardSearch({
   // A rarity or Sealed chip alone is a valid search (browse, no text); so is
   // the scope alone when the surface allows an empty-query browse.
   const hasActiveQuery =
-    trimmed.length >= MIN_QUERY_LENGTH
+    trimmed.length >= Math.max(1, minQueryLength)
     || rarityBucket != null
     || sealed
     || browsing;

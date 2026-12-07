@@ -617,7 +617,7 @@ describe('Search', () => {
     expect(screen.getByTestId('search-tabs-tab-people').props.accessibilityState).toMatchObject({ selected: true });
   });
 
-  it('a natural query submitted runs smart search at once: chips and its results replace the plain ones', async () => {
+  it('a natural query submitted runs smart search at once: its results replace the plain ones, with no chips', async () => {
     mockCatalog();
     const smart = jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockResolvedValue({
       chips: [{ field: 'price_max_usd', id: 'price_max_usd', label: 'Under $50' }],
@@ -632,7 +632,159 @@ describe('Search', () => {
     expect(await screen.findByTestId('catalog-result-eevee-sir', {}, WAIT)).toBeTruthy();
     expect(smart).toHaveBeenCalledTimes(1);
     expect(smart.mock.calls[0][0]).toEqual({ game: 'all', limit: 30, query: 'eevee alt arts under $50' });
-    expect(screen.getByText('Under $50')).toBeTruthy();
+    // One plain list, Amazon-style: the interpretation is not shown as chips (owner, 12/6).
+    expect(screen.queryByText('Under $50')).toBeNull();
+  });
+
+  describe('a natural query (one list: smart results only)', () => {
+    const NATURAL = 'eevee alt arts under $50';
+    const smartHit = {
+      chips: [],
+      intent: 'search',
+      interpretation: { filter: { text: 'Eevee' }, owned: 'any', sort: 'relevance' },
+      nextCursor: null,
+      results: [{ ...sealedProduct('eevee-sir', 'Eevee ex'), productKind: undefined } as CatalogSearchResult],
+    };
+
+    function mockNameMatches() {
+      const mocks = mockCatalog();
+      mocks.searchPage.mockImplementation(async (query, _limit, _offset, options) => ({
+        cards: options?.kind === 'sealed' || !query ? [] : [{ ...sealedProduct('name-match', 'Eevee'), productKind: undefined }],
+        hasMore: false,
+      }));
+      return mocks;
+    }
+
+    it('never shows the name matches while the smart search loads', async () => {
+      const { searchPage } = mockNameMatches();
+      let land: (value: never) => void = () => undefined;
+      jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockImplementation(
+        () => new Promise((resolve) => {
+          land = resolve as (value: never) => void;
+        }),
+      );
+      renderWithProviders(<SearchSurface mode="tab" />);
+
+      await submit(NATURAL);
+      expect(screen.getByTestId('search-cards-loading')).toBeTruthy();
+      // The plain search still ran (it backs "Show name matches"); its cards stay hidden.
+      await waitFor(() => expect(searchPage).toHaveBeenCalledWith(NATURAL, expect.any(Number), 0, expect.anything()), WAIT);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      expect(screen.queryByTestId('catalog-result-name-match')).toBeNull();
+      expect(screen.getByTestId('search-cards-loading')).toBeTruthy();
+
+      await act(async () => {
+        land(smartHit as never);
+      });
+      expect(await screen.findByTestId('catalog-result-eevee-sir', {}, WAIT)).toBeTruthy();
+      expect(screen.queryByTestId('catalog-result-name-match')).toBeNull();
+    });
+
+    it('a slow smart search adds "Still searching…" under the loader after ~4s', async () => {
+      mockNameMatches();
+      jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockImplementation(() => new Promise(() => undefined));
+      renderWithProviders(<SearchSurface mode="tab" />);
+
+      await submit(NATURAL);
+      expect(screen.getByTestId('search-cards-loading')).toBeTruthy();
+      expect(screen.queryByText('Still searching…')).toBeNull();
+      expect(await screen.findByText('Still searching…', {}, { timeout: 5500 })).toBeTruthy();
+      expect(screen.queryByTestId('catalog-result-name-match')).toBeNull();
+    }, 10000);
+
+    it('a failure shows the error, not the name matches; Try again re-runs the smart search', async () => {
+      mockNameMatches();
+      const smart = jest
+        .spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog')
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce(smartHit as never);
+      renderWithProviders(<SearchSurface mode="tab" />);
+
+      await submit(NATURAL);
+      const error = await screen.findByTestId('search-smart-error', {}, WAIT);
+      expect(within(error).getByText("Couldn't finish that search")).toBeTruthy();
+      expect(screen.queryByTestId('catalog-result-name-match')).toBeNull();
+      expect(smart).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('search-smart-retry'));
+      });
+      expect(await screen.findByTestId('catalog-result-eevee-sir', {}, WAIT)).toBeTruthy();
+      expect(smart).toHaveBeenCalledTimes(2);
+      expect(smart.mock.calls[1][0]).toEqual({ game: 'all', limit: 30, query: NATURAL });
+      expect(screen.queryByTestId('search-smart-error')).toBeNull();
+      expect(screen.queryByTestId('catalog-result-name-match')).toBeNull();
+    });
+
+    it('"Show name matches instead" shows the plain results for that query', async () => {
+      mockNameMatches();
+      jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockRejectedValue(new Error('timeout'));
+      renderWithProviders(<SearchSurface mode="tab" />);
+
+      await submit(NATURAL);
+      await screen.findByTestId('search-smart-error', {}, WAIT);
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('search-smart-name-matches'));
+      });
+      expect(await screen.findByTestId('catalog-result-name-match', {}, WAIT)).toBeTruthy();
+      expect(screen.queryByTestId('search-smart-error')).toBeNull();
+    });
+
+    it('zero smart results is an empty state, not the name matches', async () => {
+      mockNameMatches();
+      jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockResolvedValue({ ...smartHit, results: [] } as never);
+      renderWithProviders(<SearchSurface mode="tab" />);
+
+      await submit(NATURAL);
+      const empty = await screen.findByTestId('search-smart-empty', {}, WAIT);
+      expect(within(empty).getByText('No cards match that search')).toBeTruthy();
+      expect(screen.queryByTestId('catalog-result-name-match')).toBeNull();
+    });
+
+    it('the server\'s `fallback` intent shows the name matches as before', async () => {
+      mockNameMatches();
+      jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockResolvedValue({
+        chips: [], intent: 'fallback', interpretation: null, nextCursor: null, results: [],
+      } as never);
+      renderWithProviders(<SearchSurface mode="tab" />);
+
+      await submit(NATURAL);
+      expect(await screen.findByTestId('catalog-result-name-match', {}, WAIT)).toBeTruthy();
+      expect(screen.queryByTestId('search-smart-error')).toBeNull();
+    });
+  });
+
+  it('a plain query shows its name results at once and never asks the smart search', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async (query, _limit, _offset, options) => ({
+      cards: options?.kind === 'sealed' || !query ? [] : [{ ...sealedProduct('gengar-1', 'Gengar'), productKind: undefined }],
+      hasMore: false,
+    }));
+    const smart = jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog');
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    await submit('gengar');
+    expect(await screen.findByTestId('catalog-result-gengar-1', {}, WAIT)).toBeTruthy();
+    expect(smart).not.toHaveBeenCalled();
+  });
+
+  it('typing one letter already lists card suggestions beside collectors', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async (query, _limit, _offset, options) => ({
+      cards: options?.kind === 'sealed' || query !== 'Y' ? [] : [liveCard('yveltal-1', 'Yveltal')],
+      hasMore: false,
+    }));
+    (searchUsers as jest.Mock).mockResolvedValue([COLLECTOR]);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    const field = await screen.findByTestId('search-field');
+    fireEvent(field, 'focus');
+    fireEvent.changeText(field, 'Y');
+    expect(await screen.findByTestId('search-suggestion-card-yveltal-1', {}, WAIT)).toBeTruthy();
+    expect(await screen.findByTestId(`search-suggestion-person-${COLLECTOR.userID}`, {}, WAIT)).toBeTruthy();
+    expect(searchPage).toHaveBeenCalledWith('Y', expect.any(Number), 0, expect.objectContaining({ game: 'all' }));
   });
 
   it('a question gets the Ask Ekalight row, which opens the chat', async () => {

@@ -183,7 +183,8 @@ describe('HttpSpotlightRepository rarityBucket mapping', () => {
     global.fetch = jest.fn() as typeof fetch;
 
     const repository = new HttpSpotlightRepository('http://example.test');
-    const result = await repository.loadCatalogCards('a', 20, 0);
+    // A blank query (one letter is a real search now: Search's typeahead starts there).
+    const result = await repository.loadCatalogCards('  ', 20, 0);
 
     expect(result.state).toBe('empty');
     expect(global.fetch).not.toHaveBeenCalled();

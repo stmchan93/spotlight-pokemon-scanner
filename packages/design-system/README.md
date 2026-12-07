@@ -496,6 +496,9 @@ Current API concepts:
 - message
 - optional loading indicator
 - optional action button
+- optional secondary text action under the button (`secondaryActionLabel` +
+  `onSecondaryActionPress`), for a lower-emphasis way out such as Search's
+  "Show name matches instead"
 - optional centered layout
 
 ### EmptyStatePrompt

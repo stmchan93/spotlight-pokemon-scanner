@@ -28,7 +28,10 @@ export const SMART_SEARCH_DEBOUNCE_MS = 700;
 const PAGE_SIZE = 30;
 
 type SmartState = {
-  status: 'idle' | 'loading' | 'search' | 'fallback';
+  /** `error`: the request failed or timed out (the server's own `fallback` intent is not an error). */
+  status: 'idle' | 'loading' | 'search' | 'fallback' | 'error';
+  /** The natural query (`scope::text`) this state belongs to; '' for anything else. */
+  key: string;
   interpretation: SmartSearchInterpretation | null;
   chips: SmartSearchChip[];
   results: CatalogSearchResult[];
@@ -39,6 +42,7 @@ type SmartState = {
 
 const IDLE: SmartState = {
   chips: [],
+  key: '',
   interpretation: null,
   isQuestion: false,
   nextCursor: null,
@@ -50,8 +54,13 @@ export type SmartCatalogSearch = {
   kind: SearchQueryKind;
   /** Smart results (and chips) replace the normal search's. */
   isActive: boolean;
-  /** A natural query is waiting on its interpretation: the normal results stay hidden. */
+  /**
+   * A natural query is waiting on its interpretation: the normal results stay
+   * hidden. True from the first render after the query changes.
+   */
   isLoading: boolean;
+  /** The smart request failed or timed out (not the server's `fallback`). */
+  isError: boolean;
   /** Show the "Ask Ekalight" row. */
   isQuestion: boolean;
   chips: SmartSearchChip[];
@@ -66,13 +75,16 @@ export type SmartCatalogSearch = {
   removeChip: (chip: SmartSearchChip) => void;
   /** Keyboard Search: skip the debounce. */
   submit: () => void;
+  /** Re-run the current natural query after a failure. */
+  retry: () => void;
 };
 
 /**
  * Natural-language search beside the normal catalog search. Only `natural`
  * queries call the model; plain ones stay on the normal 275ms path, unless the
- * caller passes `direct` (a % change ranking sent without the model). Any
- * failure falls back silently: `isActive` stays false and the normal results show.
+ * caller passes `direct` (a % change ranking sent without the model). A
+ * failure sets `isError` (and leaves `isActive` false): callers that ignore it
+ * show their normal results; Search shows an error with Try again instead.
  */
 export type SmartSearchSettled = {
   intent: SmartSearchIntent | 'error';
@@ -123,7 +135,7 @@ export function useSmartCatalogSearch({
   const inFlightRef = useRef<string | null>(null);
 
   const run = useCallback(
-    async (requestId: number, request: SmartSearchRequest, trigger: SmartSearchSettled['trigger']) => {
+    async (requestId: number, request: SmartSearchRequest, trigger: SmartSearchSettled['trigger'], key: string) => {
       const startedAt = Date.now();
       try {
         const result = await spotlightRepository.smartSearchCatalog(request);
@@ -153,11 +165,12 @@ export function useSmartCatalogSearch({
             chips: result.chips,
             interpretation: result.interpretation,
             isQuestion: false,
+            key,
             nextCursor: result.nextCursor,
             results: result.results,
             status: 'search',
           }
-          : { ...IDLE, isQuestion: result.intent === 'question', status: 'fallback' });
+          : { ...IDLE, isQuestion: result.intent === 'question', key, status: 'fallback' });
       } catch {
         if (requestId !== requestRef.current) {
           return;
@@ -173,7 +186,7 @@ export function useSmartCatalogSearch({
           });
         }
         onSettledRef.current?.({ intent: 'error', interpretation: null, resultCount: 0, trigger });
-        setState({ ...IDLE, status: 'fallback' });
+        setState({ ...IDLE, key, status: 'error' });
       } finally {
         if (requestId === requestRef.current) {
           inFlightRef.current = null;
@@ -186,6 +199,8 @@ export function useSmartCatalogSearch({
   const directSort = kind === 'plain' && trimmed.length >= 2 ? direct?.sort ?? null : null;
   const directWindow = direct?.window ?? null;
   const directName = direct?.name?.trim() || trimmed;
+  const naturalKey = kind === 'natural' ? `${scope}::${trimmed}` : '';
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     const requestId = ++requestRef.current;
@@ -200,7 +215,7 @@ export function useSmartCatalogSearch({
         window: directWindow,
       };
       const timer = setTimeout(() => {
-        void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'direct');
+        void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'direct', '');
       }, DEBOUNCE_MS);
       return () => clearTimeout(timer);
     }
@@ -209,13 +224,22 @@ export function useSmartCatalogSearch({
       setState(IDLE);
       return undefined;
     }
-    setState({ ...IDLE, status: 'loading' });
+    setState({ ...IDLE, key: naturalKey, status: 'loading' });
+    // Submitted (or retried) queries skip the typing pause.
     const timer = setTimeout(() => {
       inFlightRef.current = trimmed;
-      void run(requestId, { game: scope, limit: PAGE_SIZE, query: trimmed }, 'query');
+      void run(requestId, { game: scope, limit: PAGE_SIZE, query: trimmed }, 'query', naturalKey);
     }, submitted === trimmed ? 0 : SMART_SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [directName, directSort, directWindow, kind, run, scope, submitted, trimmed]);
+  }, [directName, directSort, directWindow, kind, naturalKey, revision, run, scope, submitted, trimmed]);
+
+  const retry = useCallback(() => {
+    if (kind !== 'natural') {
+      return;
+    }
+    setSubmitted(trimmed);
+    setRevision((value) => value + 1);
+  }, [kind, trimmed]);
 
   const submit = useCallback(() => {
     if (kind === 'natural' && state.status === 'loading' && inFlightRef.current !== trimmed) {
@@ -237,9 +261,9 @@ export function useSmartCatalogSearch({
         interpretation,
         nextCursor: null,
       }));
-      void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'chip');
+      void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'chip', state.key);
     },
-    [run, scope, state.interpretation, state.status],
+    [run, scope, state.interpretation, state.key, state.status],
   );
 
   const capped = capToCount(state.results, state.interpretation);
@@ -278,18 +302,24 @@ export function useSmartCatalogSearch({
       });
   }, [isLoadingMore, reachedCount, scope, spotlightRepository, state]);
 
+  // A natural query's state from an older query (before the effect resets it)
+  // reads as loading, never as that query's results or error.
+  const current = kind !== 'natural' || state.key === naturalKey;
+  const status = current ? state.status : 'loading';
   return {
-    chips: state.status === 'search' ? state.chips : [],
-    hasMore: state.status === 'search' && state.nextCursor != null && !reachedCount,
-    interpretation: state.status === 'search' ? state.interpretation : null,
-    isActive: state.status === 'search',
-    isLoading: state.status === 'loading',
+    chips: status === 'search' ? state.chips : [],
+    hasMore: status === 'search' && state.nextCursor != null && !reachedCount,
+    interpretation: status === 'search' ? state.interpretation : null,
+    isActive: status === 'search',
+    isError: status === 'error',
+    isLoading: status === 'loading',
     isLoadingMore,
-    isQuestion: kind === 'question' || state.isQuestion,
+    isQuestion: kind === 'question' || (current && state.isQuestion),
     kind,
     loadMore,
     removeChip,
-    results: state.status === 'search' ? capped : [],
+    results: status === 'search' ? capped : [],
+    retry,
     submit,
   };
 }

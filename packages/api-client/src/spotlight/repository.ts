@@ -1100,8 +1100,9 @@ const scanArtifactUploadTimeoutMs = 25000;
 const whosThatPokemonRequestTimeoutMs = 30000;
 // One assistant question runs up to 4 LLM tool rounds server-side.
 const assistantMessageRequestTimeoutMs = 60000;
-// Smart search is one short model call; past this the app quietly runs its normal search.
-const smartSearchRequestTimeoutMs = 6000;
+// Smart search is one model call plus the catalog query; Search waits on it
+// (no silent name-search swap), so give a slow model turn room before erroring.
+const smartSearchRequestTimeoutMs = 15000;
 // The consolidated dashboard endpoint computes every section server-side in one
 // request, so it gets a longer budget than a single section. Raised to 30s so a
 // cold-cache first load on the small VM (re-reading price history from disk) has
@@ -5294,7 +5295,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
     const rarityBucket = options?.rarityBucket;
     const sealed = options?.kind === 'sealed';
     // Mirrors the HTTP repository: a rarity or Sealed chip alone is a valid search.
-    if (normalized.length < 2 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
+    if (normalized.length === 0 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 
@@ -7632,8 +7633,9 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     const rarityBucket = options?.rarityBucket;
     const sealed = options?.kind === 'sealed';
     // A rarity or Sealed chip alone is a valid search (browse with no text);
-    // text-only searches keep the existing 2-character minimum.
-    if (normalized.length < 2 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
+    // text-only searches need one character (Search's typeahead starts at the
+    // first letter; the hooks decide each surface's own minimum).
+    if (normalized.length === 0 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 

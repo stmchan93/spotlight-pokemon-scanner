@@ -67,7 +67,6 @@ import { SearchPersonRow } from '@/features/catalog/components/search-person-row
 import { SearchRailTile } from '@/features/catalog/components/search-rail-tile';
 import { SearchSectionHeader } from '@/features/catalog/components/search-section-header';
 import { SearchSetCard } from '@/features/catalog/components/search-set-card';
-import { SmartSearchChips } from '@/features/catalog/components/smart-search-chips';
 import {
   MIN_QUERY_LENGTH,
   useCatalogCardSearch,
@@ -128,6 +127,8 @@ const CHIP_GLYPH = 16;
 const SUGGESTION_AVATAR = 32;
 /** The count badge overhangs the filter button's top-right corner by 6 (Figma 6813:15745). */
 const BADGE_OVERHANG = -6;
+/** A smart search past this long adds a "Still searching…" line under the loader. */
+const SMART_SLOW_MS = 4000;
 
 /** First half (rounded up) on the top row: Figma 6813:13476 draws 3 over 2. */
 function splitInTwo<T>(items: readonly T[]): T[][] {
@@ -248,6 +249,8 @@ export function SearchScreen({
   const [filters, setFilters] = useSessionSearchFilters();
   const [filterOpen, setFilterOpen] = useState(false);
   const [setsExpanded, setSetsExpanded] = useState(false);
+  // The submitted query whose smart search failed and the user chose its name matches.
+  const [nameMatchesFor, setNameMatchesFor] = useState<string | null>(null);
   // A landing VIEW ALL: RESULTS with no query. `priorSort` is put back on exit.
   const [browse, setBrowse] = useState<{ priorSort: CatalogSearchSort } | null>(null);
 
@@ -282,14 +285,22 @@ export function SearchScreen({
     query: submitted,
     scope,
   });
+  // A natural query's results come ONLY from the smart search (one list, no
+  // silent swap to name matches) unless it fails and the user asks for them,
+  // or the server answers `fallback` (not a smart query after all).
+  const smartOwnsResults =
+    smart.kind === 'natural'
+    && nameMatchesFor !== submitted
+    && (smart.isLoading || smart.isError || smart.isActive);
   // SUGGEST: live card / sealed / people searches under the field, per the rail.
   // Typeahead: not a search the user made, so it stays out of analytics.
-  const live = useCatalogCardSearch({ scope, analytics: false });
+  // Starts at the first letter, like collectors.
+  const live = useCatalogCardSearch({ scope, analytics: false, minQueryLength: 1 });
   const typing = focused && text.trim().length > 0;
   const livePeople = usePeopleSearch(text, { enabled: typing && (tab === 'all' || tab === 'people'), viewerId });
   // ALL's collectors preview over the card results.
   const resultsPeople = usePeopleSearch(submitted, {
-    enabled: !focused && tab === 'all' && submitted.length > 0 && !smart.isActive,
+    enabled: !focused && tab === 'all' && submitted.length > 0 && !smartOwnsResults,
     viewerId,
   });
 
@@ -347,7 +358,7 @@ export function SearchScreen({
   // RESULTS: sets whose name matches, above the cards.
   const matchingSets = useMemo(() => {
     const needle = normalizeForMatch(submitted.trim());
-    if (needle.length < 2 || smart.isActive) {
+    if (needle.length < 2 || smartOwnsResults) {
       return [] as { expansion: ExpansionRecord; game: CardGame }[];
     }
     const pool = filters.games.length > 0 ? filters.games : games;
@@ -356,7 +367,7 @@ export function SearchScreen({
         .filter((expansion) => normalizeForMatch(expansion.name).includes(needle))
         .map((expansion) => ({ expansion, game })),
     );
-  }, [byGame, filters.games, games, smart.isActive, submitted]);
+  }, [byGame, filters.games, games, smartOwnsResults, submitted]);
 
   const commit = useCallback(
     (query: string, source: SearchSubmitSource) => {
@@ -367,6 +378,7 @@ export function SearchScreen({
       submitSourceRef.current = source;
       setText(trimmed);
       setSubmitted(trimmed);
+      setNameMatchesFor(null);
       // The rail picked while typing carries into RESULTS.
       // A query typed during a browse ends it; its sort stays as a removable chip.
       setBrowse(null);
@@ -452,7 +464,7 @@ export function SearchScreen({
       : [];
   const suggestLoading =
     ((tab === 'all' || tab === 'cards') && live.isLoading) || ((tab === 'all' || tab === 'people') && livePeople.isLoading);
-  const matchingPeople = tab === 'all' && !smart.isActive ? resultsPeople.results : [];
+  const matchingPeople = tab === 'all' && !smartOwnsResults ? resultsPeople.results : [];
 
   const openFilters = () => {
     Keyboard.dismiss();
@@ -870,7 +882,7 @@ export function SearchScreen({
     }
     return (
       <View style={styles.resultsHeader}>
-        {smart.isActive ? <SmartSearchChips chips={smart.chips} onRemove={smart.removeChip} testID={`${testID}-smart-chips`} /> : null}
+        {/* No interpretation chips on Search: one plain list, Amazon-style (owner, 12/6). */}
         {smart.isQuestion && onAskAssistant ? (
           <AskEkalightRow
             onPress={() => onAskAssistant(submitted.trim(), gameOrNull)}
@@ -925,10 +937,41 @@ export function SearchScreen({
   };
 
   const renderCardsTab = () => {
+    if (smartOwnsResults && smart.isLoading) {
+      return <SmartSearchLoader testID={`${testID}-cards-loading`} />;
+    }
+    if (smartOwnsResults && smart.isError) {
+      return (
+        <StateCard
+          actionLabel="Try again"
+          actionTestID={`${testID}-smart-retry`}
+          centered
+          message="The search took too long or hit a problem."
+          onActionPress={smart.retry}
+          onSecondaryActionPress={() => setNameMatchesFor(submitted)}
+          secondaryActionLabel="Show name matches instead"
+          secondaryActionTestID={`${testID}-smart-name-matches`}
+          style={styles.stateCard}
+          testID={`${testID}-smart-error`}
+          title="Couldn't finish that search"
+        />
+      );
+    }
+    if (smartOwnsResults && smart.results.length === 0) {
+      return (
+        <StateCard
+          centered
+          message="Try fewer details, or another game in Filters."
+          style={styles.stateCard}
+          testID={`${testID}-smart-empty`}
+          title="No cards match that search"
+        />
+      );
+    }
     // Until the submitted query lands, `cards.results` are the PREVIOUS query's:
     // showing them then swapping read as the search running twice.
     const cardsPending = cards.query !== submitted || cards.isStale || (cards.isLoading && cards.results.length === 0);
-    if (smart.isLoading || (!smart.isActive && cardsPending)) {
+    if (!smart.isActive && cardsPending) {
       return <InlineLoader style={styles.inlineLoader} testID={`${testID}-cards-loading`} />;
     }
     if (!smart.isActive && cards.errorMessage) {
@@ -1078,6 +1121,16 @@ function CardSuggestionRow({
       variant="card"
     />
   );
+}
+
+/** The results loader; a smart search running long adds a quiet "Still searching…". */
+function SmartSearchLoader({ testID }: { testID: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SMART_SLOW_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return <InlineLoader label={slow ? 'Still searching…' : undefined} style={styles.inlineLoader} testID={testID} />;
 }
 
 /** SEALED's typing rows: mounted only while SEALED is picked, so its search only runs then. */
