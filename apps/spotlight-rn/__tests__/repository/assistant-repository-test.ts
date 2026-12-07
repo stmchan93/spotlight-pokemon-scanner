@@ -109,12 +109,12 @@ describe('assistant wire normalization', () => {
     });
   });
 
-  it('sends attached (photo) card ids as attached_card_ids, deduped and capped at 5, beside the tray', () => {
+  it('sends attached (photo) card ids as attached_card_ids, deduped and capped at 30, beside the tray', () => {
     const body = buildAssistantSendBody({
       threadId: 'thr_1', clientMessageId: 'cid', text: 'worth grading?',
-      context: { source: 'scanner', cardIds: ['tray-1'], attachedCardIds: ['a', 'a', 'b', 'c', 'd', 'e', 'f'] },
+      context: { source: 'scanner', cardIds: ['tray-1'], attachedCardIds: ['a', 'a', ...Array.from({ length: 34 }, (_, i) => `c${i}`)] },
     });
-    expect(body.context).toEqual({ source: 'scanner', card_ids: ['tray-1'], attached_card_ids: ['a', 'b', 'c', 'd', 'e'] });
+    expect(body.context).toEqual({ source: 'scanner', card_ids: ['tray-1'], attached_card_ids: ['a', ...Array.from({ length: 29 }, (_, i) => `c${i}`)] });
     const none = buildAssistantSendBody({
       threadId: null, clientMessageId: 'cid', text: 'hi', context: { source: 'home', attachedCardIds: [] },
     });

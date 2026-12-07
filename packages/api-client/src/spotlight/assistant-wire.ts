@@ -83,6 +83,9 @@ function parseActionUndo(value: unknown): AssistantActionUndo | null {
   return { deckEntryId, quantityAdded, expiresAt: asString(raw.expires_at) };
 }
 
+/** Matches the server's MAX_ATTACHED_CARDS: every card found in one chat photo. */
+const MAX_ATTACHED_CARD_IDS = 30;
+
 export function parseAssistantUsage(value: unknown): AssistantUsage | null {
   const raw = asRecord(value);
   if (!raw) {
@@ -802,8 +805,10 @@ export function buildAssistantSendBody(payload: AssistantSendPayload): Record<st
       source: context.source,
       // Contract cap: ≤20 tray card ids, deduped.
       ...(cardIds.length > 0 ? { card_ids: Array.from(new Set(cardIds)).slice(0, 20) } : {}),
-      // Contract cap: ≤5 attached card ids per message, deduped.
-      ...(attachedCardIds.length > 0 ? { attached_card_ids: Array.from(new Set(attachedCardIds)).slice(0, 5) } : {}),
+      // Contract cap: ≤30 attached card ids per message (a full binder page), deduped.
+      ...(attachedCardIds.length > 0
+        ? { attached_card_ids: Array.from(new Set(attachedCardIds)).slice(0, MAX_ATTACHED_CARD_IDS) }
+        : {}),
       ...(context.game && CARD_GAMES.includes(context.game) ? { game: context.game } : {}),
       ...(context.page ? { page: buildAssistantPageWire(context.page) } : {}),
       ...(context.trayRows?.length ? { tray_rows: buildAssistantTrayRowsWire(context.trayRows) } : {}),
