@@ -190,7 +190,7 @@ export type SearchScreenProps = {
 /**
  * Search (Figma 6813:16067 flow, 6813:15189 filters):
  * 1. LANDING: the field + filter button, then RECENT SEARCHES, TRENDING
- *    SEARCHES, UPCOMING SHOWS, CARDS and SEALED.
+ *    SEARCHES, CARDS, SEALED and UPCOMING SHOWS.
  * 2. FOCUSED (Figma 7021:18626): back bubble, AI field, filter bubble, then
  *    the ALL · SINGLES · SEALED · COLLECTORS text rail over an empty body.
  * 3. TYPING (Figma 6986:16991): card rows, a rule, then collector rows; the
@@ -716,28 +716,6 @@ export function SearchScreen({
       testID={`${testID}-landing`}
     >
       {renderSearchLists()}
-      {upcoming.length > 0 ? (
-        <View style={styles.railSection} testID={`${testID}-shows`}>
-          <SearchSectionHeader
-            onViewAll={() => {
-              capturePostHogEvent(AnalyticsEvent.searchViewAllTapped, { tab: 'events' });
-              onViewAllShows();
-            }}
-            testID={`${testID}-shows-header`}
-            title="UPCOMING SHOWS"
-            variant="section"
-          />
-          <PageSwipeGuard style={styles.bleed} testID={`${testID}-shows-rail`}>
-            <ScrollView contentContainerStyle={styles.eventRail} horizontal showsHorizontalScrollIndicator={false}>
-              {upcoming.map((event) => (
-                <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
-                  {renderEventCard(event, 'rail')}
-                </View>
-              ))}
-            </ScrollView>
-          </PageSwipeGuard>
-        </View>
-      ) : null}
       {showHotCards ? (
         // Titled CARDS either way; VIEW ALL is the plain CARDS browse (no sort chip).
         <View style={styles.railSection} testID={`${testID}-cards`}>
@@ -826,6 +804,29 @@ export function SearchScreen({
               </View>
             ))}
           </View>
+        </View>
+      ) : null}
+      {/* UPCOMING SHOWS last: cards and sealed lead (owner, 2026-12-06). */}
+      {upcoming.length > 0 ? (
+        <View style={styles.railSection} testID={`${testID}-shows`}>
+          <SearchSectionHeader
+            onViewAll={() => {
+              capturePostHogEvent(AnalyticsEvent.searchViewAllTapped, { tab: 'events' });
+              onViewAllShows();
+            }}
+            testID={`${testID}-shows-header`}
+            title="UPCOMING SHOWS"
+            variant="section"
+          />
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-shows-rail`}>
+            <ScrollView contentContainerStyle={styles.eventRail} horizontal showsHorizontalScrollIndicator={false}>
+              {upcoming.map((event) => (
+                <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
+                  {renderEventCard(event, 'rail')}
+                </View>
+              ))}
+            </ScrollView>
+          </PageSwipeGuard>
         </View>
       ) : null}
     </ScrollView>

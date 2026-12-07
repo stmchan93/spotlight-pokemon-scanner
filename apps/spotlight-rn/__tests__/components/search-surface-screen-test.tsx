@@ -147,7 +147,7 @@ describe('Search', () => {
   // Owner, 2026-11-28: SHOWS, then CARDS, then SEALED. With no trending data
   // the cards are the newest set's priciest, still titled just CARDS (owner,
   // 2026-11-29), and the filter is the square beside the field.
-  it('landing without trending data still shows CARDS, between SHOWS and SEALED', async () => {
+  it('landing without trending data still shows CARDS, then SEALED, then SHOWS last', async () => {
     mockCatalog({ sealed: [sealedProduct('etb-1', 'Surging Sparks ETB')] });
     jest.spyOn(MockSpotlightRepository.prototype, 'fetchHotCards').mockResolvedValue(null);
     jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([
@@ -167,7 +167,7 @@ describe('Search', () => {
     const order = screen
       .getAllByTestId(/^search-(shows|cards|sealed)$/)
       .map((node) => node.props.testID);
-    expect(order).toEqual(['search-shows', 'search-cards', 'search-sealed']);
+    expect(order).toEqual(['search-cards', 'search-sealed', 'search-shows']);
     // Figma 7037:20617: the 44pt glass filter bubble, in the field's row.
     expect(StyleSheet.flatten(screen.getByTestId('search-filter').props.style).width).toBe(44);
   });

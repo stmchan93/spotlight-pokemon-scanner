@@ -220,7 +220,13 @@ export function GlassNavBubble({
           fallbackColor={onDark ? 'transparent' : theme.colors.glassFallback}
           glassColorScheme={onDark ? 'dark' : 'auto'}
           glassEffectStyle="regular"
-          style={[styles.glass, { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter }]}
+          style={[
+            styles.glass,
+            { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter },
+            // Figma "Fill + Shadow" (7037:20326): a gray hairline edge. Clear glass
+            // on a white page had no edge and all but vanished (owner, 2026-12-06).
+            hasGlass && !onDark ? { borderColor: theme.colors.gray300, borderWidth: GLASS_EDGE_WIDTH } : null,
+          ]}
         >
           {children}
         </GlassSurface>
@@ -228,6 +234,9 @@ export function GlassNavBubble({
     </Pressable>
   );
 }
+
+/** The Figma edge ring: 0.5 #E8E8E8 all round + 0.75 #D0D0D0 at the sides, read as one ring. */
+const GLASS_EDGE_WIDTH = 0.75;
 
 const styles = StyleSheet.create({
   bubble: {
