@@ -102,7 +102,16 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
     <AnimatedScrollView
       // `automatic`, like every page in the profile pager (its top math assumes UIKit's inset).
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
+      // Nothing saved: no pager minHeight and no bounce, so the lone FIND MORE
+      // SHOWS row has nothing to scroll down into (owner 2026-12-07). Height
+      // alone, never scrollEnabled — toggling that on iOS snaps the inset offset
+      // to 0 and slides the row under the tabs (b70824f6).
+      alwaysBounceVertical={hasSaved}
+      contentContainerStyle={[
+        page.contentContainerStyle,
+        hasSaved ? null : styles.noMinHeight,
+        { paddingBottom: bottomPadding },
+      ]}
       onScroll={page.onScroll}
       ref={scrollRef as unknown as RefObject<ScrollView>}
       refreshControl={
@@ -129,6 +138,9 @@ const styles = StyleSheet.create({
   // Figma: 24 from the tab rule to UPCOMING.
   body: {
     paddingTop: spacing.lg,
+  },
+  noMinHeight: {
+    minHeight: 0,
   },
   padded: {
     paddingHorizontal: layout.pageGutter,

@@ -1,3 +1,4 @@
+import { StyleSheet } from 'react-native';
 import { act, fireEvent, screen, within } from '@testing-library/react-native';
 
 import type { SpotlightEventsFeed } from '@spotlight/api-client';
@@ -58,6 +59,15 @@ describe('Profile → SHOW (SavedEventsPage)', () => {
     expect(screen.queryByText('Tap the bookmark on any show to save it here.')).toBeNull();
     fireEvent.press(screen.getByTestId('portfolio-events-find-more'));
     expect(mockPush).toHaveBeenLastCalledWith('/shows');
+  });
+
+  it('nothing saved: the page ends at FIND MORE SHOWS (no pager minHeight, no bounce)', async () => {
+    renderPage();
+    await screen.findByTestId('portfolio-events-empty');
+    const page = screen.getByTestId('portfolio-events-page');
+    expect(page.props.alwaysBounceVertical).toBe(false);
+    expect(StyleSheet.flatten(page.props.contentContainerStyle).minHeight).toBe(0);
+    expect(page.props.scrollEnabled).not.toBe(false);
   });
 
   it('lays out the saved shows: hero, rows, FIND MORE, PAST SHOWS rail', async () => {
