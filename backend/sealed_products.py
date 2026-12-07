@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 import unicodedata
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
 from catalog_tools import (
@@ -27,6 +29,7 @@ from catalog_tools import (
     GAME_RIFTBOUND,
     SEALED_CARD_ID_PREFIX,
     SEALED_SUPERTYPE,
+    _table_exists,
     cards_by_ids,
     normalize_game,
     upsert_card,
@@ -394,6 +397,12 @@ def search_sealed_products(
     the catalog, and `supertype` narrows to them first. `game=None` searches
     every game (typed queries do, like card search)."""
     where, params = _sealed_where(query, games=None if game is None else (normalize_game(game),))
+    if not str(query or "").strip():
+        # The landing's SEALED (no query): trending first, never a no-photo box first.
+        ids = landing_sealed_ids(connection, where, list(params))
+        page_ids = ids[max(0, int(offset)) : max(0, int(offset)) + max(1, min(int(limit), 100))]
+        by_id = cards_by_ids(connection, page_ids)
+        return [by_id[card_id] for card_id in page_ids if card_id in by_id]
     params.extend([max(1, min(int(limit), 100)), max(0, int(offset))])
     rows = connection.execute(
         f"SELECT id FROM cards WHERE {' AND '.join(where)} "
@@ -411,6 +420,100 @@ _SEALED_PRICE_COLUMNS = (
     "card_id, main_raw_market_price, main_raw_low_price, main_raw_mid_price, main_raw_high_price, "
     "main_raw_direct_low_price, main_raw_variant, main_raw_updated_at"
 )
+
+
+# Landing SEALED (owner, 2026-12-07: "trending sealed sets", no photo-less boxes first).
+TRENDING_SEALED_WINDOW_DAYS = 30
+TRENDING_SEALED_MIN_PRICE_USD = 20.0
+TRENDING_SEALED_MAX_CHANGE = 3.0  # +300%: past this it is a data glitch, not a trend
+TRENDING_SEALED_COUNT = 12
+LANDING_SEALED_PER_SET = 2
+LANDING_SEALED_RECENT_DAYS = 365
+
+
+def _per_set(rows: list[tuple[str, str]], per_set: int) -> list[str]:
+    counts: dict[str, int] = defaultdict(int)
+    out: list[str] = []
+    for card_id, set_name in rows:
+        if counts[set_name] < per_set:
+            counts[set_name] += 1
+            out.append(card_id)
+    return out
+
+
+_LANDING_CACHE_TTL_SECONDS = 600.0
+_landing_cache: dict[tuple[Any, ...], tuple[float, list[str]]] = {}
+
+
+def landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params: list[Any]) -> list[str]:
+    """`_landing_sealed_ids`, remembered 10 minutes per filter (every Search open asks)."""
+    key = (tuple(where), tuple(params))
+    hit = _landing_cache.get(key)
+    now = time.monotonic()
+    if hit and now - hit[0] < _LANDING_CACHE_TTL_SECONDS:
+        return hit[1]
+    ids = _landing_sealed_ids(connection, where, params)
+    if len(_landing_cache) > 32:
+        _landing_cache.clear()
+    _landing_cache[key] = (now, ids)
+    return ids
+
+
+def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params: list[Any]) -> list[str]:
+    """Every sealed id the filter matches, in landing order:
+      1. trending: biggest 30-day main-price risers (>= $20, photo, released), 2 per set;
+      2. recent sets' (last year) priciest products with a photo, 2 per set;
+      3. every other product with a photo, newest first;
+      4. products with no photo yet (presale), last."""
+    rows = connection.execute(
+        f"SELECT id, set_name, set_release_date, image_url FROM cards WHERE {' AND '.join(where)} "
+        "ORDER BY set_release_date DESC, name ASC, id ASC",
+        params,
+    ).fetchall()
+    today = datetime.now(timezone.utc).date().isoformat()
+    with_photo = [row for row in rows if row["image_url"]]
+    released = [row for row in with_photo if str(row["set_release_date"] or "") <= today]
+    set_of = {str(row["id"]): str(row["set_name"] or "") for row in rows}
+    prices = sealed_market_prices_usd(connection, [str(row["id"]) for row in released])
+
+    trending: list[tuple[str, str]] = []
+    priced = [card_id for card_id, price in prices.items() if price >= TRENDING_SEALED_MIN_PRICE_USD]
+    if priced and _table_exists(connection, "card_price_history_daily"):
+        since = (datetime.now(timezone.utc).date() - timedelta(days=TRENDING_SEALED_WINDOW_DAYS)).isoformat()
+        then: dict[str, float] = {}
+        for start in range(0, len(priced), 500):
+            chunk = priced[start : start + 500]
+            marks = ",".join("?" for _ in chunk)
+            # The last daily price on or before the window start, per product.
+            for row in connection.execute(
+                f"SELECT card_id, main_raw_market_price FROM card_price_history_daily h "
+                f"WHERE card_id IN ({marks}) AND price_date <= ? AND main_raw_market_price > 0 "
+                "AND price_date = (SELECT MAX(price_date) FROM card_price_history_daily "
+                "WHERE card_id = h.card_id AND price_date <= ? AND main_raw_market_price > 0)",
+                (*chunk, since, since),
+            ):
+                then[str(row[0])] = float(row[1])
+        changes = [
+            (prices[card_id] / then[card_id] - 1.0, card_id)
+            for card_id in priced
+            if card_id in then and 0 < prices[card_id] / then[card_id] - 1.0 <= TRENDING_SEALED_MAX_CHANGE
+        ]
+        changes.sort(reverse=True)
+        trending = [(card_id, set_of[card_id]) for _, card_id in changes]
+    first = _per_set(trending, LANDING_SEALED_PER_SET)[:TRENDING_SEALED_COUNT]
+
+    recent_cutoff = (datetime.now(timezone.utc).date() - timedelta(days=LANDING_SEALED_RECENT_DAYS)).isoformat()
+    recent = sorted(
+        (row for row in released if str(row["set_release_date"] or "") >= recent_cutoff and str(row["id"]) in prices),
+        key=lambda row: -prices[str(row["id"])],
+    )
+    taken = set(first)
+    second = [card_id for card_id in _per_set([(str(row["id"]), set_of[str(row["id"])]) for row in recent],
+                                              LANDING_SEALED_PER_SET) if card_id not in taken]
+    taken.update(second)
+    rest = [str(row["id"]) for row in with_photo if str(row["id"]) not in taken]
+    no_photo = [str(row["id"]) for row in rows if not row["image_url"]]
+    return first + second + rest + no_photo
 
 
 def sealed_market_prices_usd(connection: sqlite3.Connection, card_ids: list[str]) -> dict[str, float]:
