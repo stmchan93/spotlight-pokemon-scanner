@@ -111,9 +111,12 @@ def is_sealed_card(card: dict[str, Any] | sqlite3.Row | None) -> bool:
 
 
 def _image_url(product_row: dict[str, Any], size: str) -> str | None:
-    """TCGplayer CDN art. `_in_1000x1000` / `_400w` / `_200w` all resolve."""
+    """TCGplayer CDN art. `_in_1000x1000` / `_400w` / `_200w` all resolve, but
+    only once TCGplayer has a photo: presale product (e.g. OP19 boxes, Dec 2026)
+    carries `imageCount: 0` and its CDN URL 403s, so it gets no URL and the app
+    draws its placeholder. The daily sync fills the URL in once a photo lands."""
     product_id = str(product_row.get("productId") or "").strip()
-    if not product_id:
+    if not product_id or product_row.get("imageCount") == 0:
         return None
     if size == "large":
         return f"https://tcgplayer-cdn.tcgplayer.com/product/{product_id}_in_1000x1000.jpg"
@@ -394,7 +397,8 @@ def search_sealed_products(
         f"SELECT id FROM cards WHERE {' AND '.join(where)} "
         # Newest sets first, then by name, so "prismatic" leads with the set's
         # own boxes rather than an alphabetical mix.
-        "ORDER BY set_release_date DESC, name ASC, id ASC LIMIT ? OFFSET ?",
+        # Products without a photo yet (presale) go last.
+        "ORDER BY (image_url IS NULL), set_release_date DESC, name ASC, id ASC LIMIT ? OFFSET ?",
         params,
     ).fetchall()
     ids = [str(row[0]) for row in rows]
@@ -469,7 +473,7 @@ def search_sealed_products_filtered_with_total(
         str(row[0])
         for row in connection.execute(
             f"SELECT id FROM cards WHERE {' AND '.join(where)} "
-            "ORDER BY set_release_date DESC, name ASC, id ASC",
+            "ORDER BY (image_url IS NULL), set_release_date DESC, name ASC, id ASC",
             params,
         )
     ]
