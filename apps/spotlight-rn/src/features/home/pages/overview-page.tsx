@@ -385,7 +385,7 @@ export function OverviewPage({
                 <SearchSectionHeader
                   onViewAll={viewAllForYou}
                   testID={`${testID}-for-you-header`}
-                  title="CARDS YOU MIGHT BE INTERESTED IN"
+                  title="CARDS FOR YOU"
                   variant="home"
                 />
               </View>

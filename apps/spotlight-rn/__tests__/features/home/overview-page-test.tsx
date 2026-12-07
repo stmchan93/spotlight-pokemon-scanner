@@ -220,7 +220,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByTestId('home-overview-for-you-f1', {}, WAIT)).toBeTruthy();
     expect(forYou).toHaveBeenCalledWith({ mode: 'all', limit: 4 });
-    expect(screen.getByText('CARDS YOU MIGHT BE INTERESTED IN')).toBeTruthy();
+    expect(screen.getByText('CARDS FOR YOU')).toBeTruthy();
     expect(screen.queryByText('TRENDING CARDS')).toBeNull();
     expect(screen.queryByTestId('home-overview-for-you-f5')).toBeNull();
     expect(screen.getByTestId('home-overview-for-you-f1-price')).toHaveTextContent('$42.00');
@@ -234,7 +234,7 @@ describe('OverviewPage', () => {
 
     // No mode chips: the section is the ALL list with VIEW ALL.
     expect(screen.queryByTestId('home-overview-for-you-chips-all')).toBeNull();
-    expect(screen.getByText('CARDS YOU MIGHT BE INTERESTED IN')).toBeTruthy();
+    expect(screen.getByText('CARDS FOR YOU')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('home-overview-for-you-header-view-all'));
     expect(mockPush).toHaveBeenLastCalledWith('/for-you');
@@ -266,7 +266,7 @@ describe('OverviewPage', () => {
     trending.mockResolvedValue({ computedAt: '', window: '7d', direction: 'rising', game: 'pokemon', items: [trendingCard('t1', 18.4)] });
     renderWithProviders(<OverviewPage />);
     expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByText('CARDS YOU MIGHT BE INTERESTED IN')).toBeNull();
+    expect(screen.queryByText('CARDS FOR YOU')).toBeNull();
   });
 
   it('trending fails: falls back to hot cards', async () => {
