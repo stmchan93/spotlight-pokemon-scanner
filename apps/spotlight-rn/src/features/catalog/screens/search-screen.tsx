@@ -877,11 +877,13 @@ export function SearchScreen({
   const renderCardsHeader = () => {
     const shownSets = setsExpanded ? matchingSets : matchingSets.slice(0, MATCHING_SETS_PREVIEW);
     const shownPeople = matchingPeople.slice(0, MATCHING_PEOPLE_PREVIEW);
-    if (!smart.isActive && !(smart.isQuestion && onAskAssistant) && shownSets.length === 0 && shownPeople.length === 0) {
+    // Nothing to show: no header, so the grid sits right under the tabs (it was an empty
+    // 12pt band once the chips went).
+    if (!(smart.isQuestion && onAskAssistant) && shownSets.length === 0 && shownPeople.length === 0) {
       return null;
     }
     return (
-      <View style={styles.resultsHeader}>
+      <View style={styles.resultsHeader} testID={`${testID}-results-header`}>
         {/* No interpretation chips on Search: one plain list, Amazon-style (owner, 12/6). */}
         {smart.isQuestion && onAskAssistant ? (
           <AskEkalightRow

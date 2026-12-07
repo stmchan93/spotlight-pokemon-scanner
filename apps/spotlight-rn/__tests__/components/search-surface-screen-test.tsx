@@ -634,6 +634,8 @@ describe('Search', () => {
     expect(smart.mock.calls[0][0]).toEqual({ game: 'all', limit: 30, query: 'eevee alt arts under $50' });
     // One plain list, Amazon-style: the interpretation is not shown as chips (owner, 12/6).
     expect(screen.queryByText('Under $50')).toBeNull();
+    // ...and no empty header band between the tabs and the grid.
+    expect(screen.queryByTestId('search-results-header')).toBeNull();
   });
 
   describe('a natural query (one list: smart results only)', () => {
