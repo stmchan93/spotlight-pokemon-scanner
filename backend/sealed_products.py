@@ -424,7 +424,9 @@ _SEALED_PRICE_COLUMNS = (
 
 # Landing SEALED (owner, 2026-12-07: "trending sealed sets", no photo-less boxes first).
 TRENDING_SEALED_WINDOW_DAYS = 30
-TRENDING_SEALED_MIN_PRICE_USD = 20.0
+TRENDING_SEALED_MIN_PRICE_USD = 40.0
+# Trending = current product people follow, not a 2017 blister that ticked up.
+TRENDING_SEALED_RECENT_DAYS = 730
 TRENDING_SEALED_MAX_CHANGE = 3.0  # +300%: past this it is a data glitch, not a trend
 TRENDING_SEALED_COUNT = 12
 LANDING_SEALED_PER_SET = 2
@@ -461,7 +463,8 @@ def landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params:
 
 def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params: list[Any]) -> list[str]:
     """Every sealed id the filter matches, in landing order:
-      1. trending: biggest 30-day main-price risers (>= $20, photo, released), 2 per set;
+      1. trending: biggest 30-day main-price risers (>= $40, photo, released in the
+         last 2 years), 2 per set;
       2. recent sets' (last year) priciest products with a photo, 2 per set;
       3. every other product with a photo, newest first;
       4. products with no photo yet (presale), last."""
@@ -477,7 +480,12 @@ def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params
     prices = sealed_market_prices_usd(connection, [str(row["id"]) for row in released])
 
     trending: list[tuple[str, str]] = []
-    priced = [card_id for card_id, price in prices.items() if price >= TRENDING_SEALED_MIN_PRICE_USD]
+    trend_cutoff = (datetime.now(timezone.utc).date() - timedelta(days=TRENDING_SEALED_RECENT_DAYS)).isoformat()
+    released_on = {str(row["id"]): str(row["set_release_date"] or "") for row in released}
+    priced = [
+        card_id for card_id, price in prices.items()
+        if price >= TRENDING_SEALED_MIN_PRICE_USD and released_on.get(card_id, "") >= trend_cutoff
+    ]
     if priced and _table_exists(connection, "card_price_history_daily"):
         since = (datetime.now(timezone.utc).date() - timedelta(days=TRENDING_SEALED_WINDOW_DAYS)).isoformat()
         then: dict[str, float] = {}
