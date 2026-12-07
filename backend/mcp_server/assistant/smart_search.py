@@ -427,7 +427,7 @@ def _subject(card_filter: dict[str, Any]) -> str:
 def relax_message(
     original: dict[str, Any], applied: dict[str, Any], dropped: list[str], *, request_game: str | None
 ) -> str:
-    """'No Pikachu over $10,000 — showing the most expensive Pikachu.' USD only."""
+    """'No Pikachu over $10,000, showing the closest matches.' USD only."""
     card_filter = original["filter"]
     labels = {chip["field"]: chip["label"] for chip in build_chips(original, request_game=request_game)}
     subject = _subject(card_filter)
@@ -452,10 +452,9 @@ def relax_message(
         parts.append(f"from {card_filter['set']}")
     if "language" in dropped:
         parts.append(f"in {card_filter['language']}")
-    shown = {
-        "price_desc": f"the most expensive {subject}", "price_asc": f"the cheapest {subject}",
-    }.get(applied["sort"], "the closest matches")
-    return f"No {subject} {' '.join(parts)} — showing {shown}."
+    # One ending for every case (owner, 2026-12-07); the results still sort by price
+    # when a price bound was dropped.
+    return f"No {subject} {' '.join(parts)}, showing the closest matches."
 
 
 def _normalized_query(query: str) -> str:

@@ -38,7 +38,7 @@ type SmartState = {
   nextCursor: string | null;
   /** The server judged a natural-looking query to be a question. */
   isQuestion: boolean;
-  /** The server loosened an empty filter and says how ("No Pikachu over $10,000 — …"). */
+  /** The server loosened an empty filter and says how ("No Pikachu over $10,000, showing the closest matches."). */
   relaxedMessage: string | null;
 };
 

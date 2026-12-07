@@ -4268,7 +4268,7 @@ export type SmartSearchResult = {
   nextCursor: string | null;
   /**
    * Set when the server found nothing for the filter as read and loosened it
-   * ("No Pikachu over $10,000 — showing the most expensive Pikachu."). Null otherwise.
+   * ("No Pikachu over $10,000, showing the closest matches."). Null otherwise.
    */
   relaxedMessage?: string | null;
 };

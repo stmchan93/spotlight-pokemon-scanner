@@ -645,13 +645,13 @@ describe('Search', () => {
       intent: 'search',
       interpretation: { filter: { text: 'Pikachu' }, owned: 'any', sort: 'price_desc' },
       nextCursor: null,
-      relaxedMessage: 'No Pikachu over $10,000 — showing the most expensive Pikachu.',
+      relaxedMessage: 'No Pikachu over $10,000, showing the closest matches.',
       results: [{ ...sealedProduct('pika-top', 'Pikachu'), productKind: undefined } as CatalogSearchResult],
     } as never);
     renderWithProviders(<SearchSurface mode="tab" />);
     await submit('pikachus more than 10000');
     expect(await screen.findByTestId('search-relaxed-note', {}, WAIT)).toHaveTextContent(
-      'No Pikachu over $10,000 — showing the most expensive Pikachu.',
+      'No Pikachu over $10,000, showing the closest matches.',
     );
     expect(screen.getByTestId('catalog-result-pika-top')).toBeTruthy();
   });

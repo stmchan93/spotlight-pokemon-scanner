@@ -127,9 +127,9 @@ describe('smart search wire', () => {
     const relaxed = parseSmartSearchResponse({
       intent: 'search',
       interpretation: { filter: { text: 'Pikachu' }, owned: 'any', sort: 'price_desc' },
-      relaxed: { dropped: ['price_min_usd'], message: 'No Pikachu over $10,000 — showing the most expensive Pikachu.' },
+      relaxed: { dropped: ['price_min_usd'], message: 'No Pikachu over $10,000, showing the closest matches.' },
     });
-    expect(relaxed.relaxedMessage).toBe('No Pikachu over $10,000 — showing the most expensive Pikachu.');
+    expect(relaxed.relaxedMessage).toBe('No Pikachu over $10,000, showing the closest matches.');
   });
 });
 
