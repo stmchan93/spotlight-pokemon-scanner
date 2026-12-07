@@ -62,6 +62,8 @@ SORT_PHRASES: dict[str, str] = {
     "priciest": "price_desc", "most expensive": "price_desc", "expensive": "price_desc",
     "highest price": "price_desc", "pricey": "price_desc",
     "newest": "newest", "latest": "newest", "most recent": "newest",
+    "affordable": "price_asc", "inexpensive": "price_asc", "low to high": "price_asc",
+    "most valuable": "price_desc", "high to low": "price_desc",
 }
 
 ALT_ART = ["sir", "illustration"]
@@ -73,6 +75,8 @@ RARITY_PHRASES: dict[str, list[str]] = {
 RARITY_PHRASES.update({
     "alt art": ALT_ART, "alternate art": ALT_ART, "alt": ALT_ART, "alts": ALT_ART,
     "illustration": ["illustration"], "promo": ["promo"],
+    # Collector shorthand: SAR (JP special art rare), IR, bare "secret".
+    "sar": ["sir"], "ir": ["illustration"], "secret": ["secret"],
 })
 for _phrase, _buckets in list(RARITY_PHRASES.items()):
     _plural = _phrase + ("es" if _phrase.endswith("sh") else "s")
@@ -112,17 +116,20 @@ ART_PHRASES.update({
     "presents": ("objects", "gifts"),
 })
 
-_NUM = r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k)?"
+_NUM = r"\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(k)?"
 _CUR = r"(?:\s*(?:usd|dollars?|bucks?))?"
 _MAX_WORDS = r"(?:under|below|less than|cheaper than|up to|at most|max|no more than|<=?)"
 _MIN_WORDS = r"(?:over|above|more than|greater than|at least|min|>=?)"
+_WORTH = r"(?:worth\s+)?"  # "worth over $500" is a price floor
+_END = r"(?=[\s.,!;:]|$)"  # a price may end the sentence: "under $20."
 PRICE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(rf"\bbetween\s+{_NUM}{_CUR}\s+(?:and|to|-)\s+{_NUM}{_CUR}"), "range"),
-    (re.compile(rf"(?:\bfrom\s+)?(?<![\w$]){_NUM}{_CUR}\s*(?:-|to)\s*{_NUM}{_CUR}(?=\s|$)"), "range_strict"),
+    (re.compile(rf"(?:\bfrom\s+)?(?<![\w$]){_NUM}{_CUR}\s*(?:-|to)\s*{_NUM}{_CUR}{_END}"), "range_strict"),
     (re.compile(rf"(?<![\w$]){_NUM}{_CUR}\s+(?:or|and)\s+(?:under|less|below|cheaper)\b"), "max"),
     (re.compile(rf"(?<![\w$]){_NUM}{_CUR}\s+(?:or|and)\s+(?:over|more|above|up)\b"), "min"),
-    (re.compile(rf"(?:^|(?<=\s)){_MAX_WORDS}\s*{_NUM}{_CUR}(?=\s|$)"), "max"),
-    (re.compile(rf"(?:^|(?<=\s)){_MIN_WORDS}\s*{_NUM}{_CUR}(?=\s|$)"), "min"),
+    (re.compile(rf"(?<![\w$]){_NUM}{_CUR}\s*\+{_END}"), "min"),  # "$100+"
+    (re.compile(rf"(?:^|(?<=\s)){_WORTH}{_MAX_WORDS}\s*{_NUM}{_CUR}{_END}"), "max"),
+    (re.compile(rf"(?:^|(?<=\s)){_WORTH}{_MIN_WORDS}\s*{_NUM}{_CUR}{_END}"), "min"),
 )
 
 
@@ -180,6 +187,50 @@ def _singular(word: str) -> str | None:
     return None
 
 
+# Every word some phrase table (or the filler list) would consume.
+_TABLE_WORDS = frozenset(
+    word
+    for table in (GAME_PHRASES, RARITY_PHRASES, SORT_PHRASES, LANGUAGE_WORDS, ART_PHRASES)
+    for phrase in table
+    for word in phrase.split()
+) | FILLER_WORDS
+
+
+def _protect_names(words: list[str], is_name: NameCheck) -> tuple[list[str], list[list[str]]]:
+    """Multi-word card names that hold a table word ("pokemon catcher", "sir hiss",
+    "under the sea") become one placeholder token, so the game / rarity / art /
+    filler passes can't split them. Longest run first; a plural last word reads singular."""
+    spans: list[list[str]] = []
+    out = list(words)
+    for size in range(min(MAX_NAME_TOKENS, len(words)), 1, -1):
+        start = 0
+        while start + size <= len(out):
+            run = out[start:start + size]
+            # Skip runs with nothing to protect, all-table runs ("cute pokemon"), and
+            # runs ending in filler ("eevee on the" of "Eevee on the Ball").
+            if any(w.startswith("\x00") for w in run) or not any(w in _TABLE_WORDS for w in run) or all(
+                w in _TABLE_WORDS for w in run
+            ) or run[0] in FILLER_WORDS or run[-1] in FILLER_WORDS:
+                start += 1
+                continue
+            singular = _singular(run[-1])
+            if singular and is_name((*run[:-1], singular)):
+                name = [*run[:-1], singular]
+            elif is_name(tuple(run)):
+                name = run
+            else:
+                start += 1
+                continue
+            out[start:start + size] = [f"\x00{len(spans)}"]
+            spans.append(name)
+            start += 1
+    return out, spans
+
+
+def _expand(words: list[str], spans: list[list[str]]) -> list[str]:
+    return [part for w in words for part in (spans[int(w[1:])] if w.startswith("\x00") else [w])]
+
+
 def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str, Any]] | None:
     """(intent, raw interpretation) when the rules cover the whole query, else None."""
     text = unicodedata.normalize("NFKC", str(query or "")).strip().lower()
@@ -215,6 +266,7 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
     if not card_filter and len(words) >= 2 and is_name(tuple(words)):
         # The whole query is a card name ("pokemon catcher", "dark charizard", "beach court").
         return "plain", {"filter": {"text": display_name(words)}}
+    words, spans = _protect_names(words, is_name)
     words, games = _take_phrases(words, GAME_PHRASES)
     if len(set(games)) > 1:
         return None
@@ -237,10 +289,12 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
     # A multi-word leftover that is itself a card name ("beach court") stays a
     # name; a lone art word ("beach", "cute") is the art filter.
     name_words: list[str]
-    if len(words) >= 2 and is_name(tuple(words)):
-        name_words = words
+    flat = _expand(words, spans)
+    if len(flat) >= 2 and is_name(tuple(flat)):
+        name_words = flat
     else:
         name_words, art = _take_phrases(words, ART_PHRASES)
+        name_words = _expand(name_words, spans)
         for facet, value in art:
             values = card_filter.setdefault(facet, [])
             if value not in values:
@@ -257,8 +311,10 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
             # "charizard 199", "blastoise 9/102": a name plus its collector number.
             while len(core) > 1 and len(name_words) - len(core) < 2 and core[-1].isdigit():
                 core = core[:-1]
-        if core and not is_name(core):
-            # A plural name ("pikachus", "charizards"): try the last word singular.
+        if core:
+            # A plural name ("pikachus", "charizards"): the singular wins whenever it
+            # is a name, even if the plural is too ("Pikachu's Summer Vacation" makes
+            # "pikachus" a gram); the name match is a substring, so it finds both.
             singular = _singular(core[-1])
             if singular and is_name((*core[:-1], singular)):
                 name_words = [*name_words[: len(core) - 1], singular, *name_words[len(core):]]

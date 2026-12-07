@@ -38,6 +38,8 @@ type SmartState = {
   nextCursor: string | null;
   /** The server judged a natural-looking query to be a question. */
   isQuestion: boolean;
+  /** The server loosened an empty filter and says how ("No Pikachu over $10,000 — …"). */
+  relaxedMessage: string | null;
 };
 
 const IDLE: SmartState = {
@@ -46,6 +48,7 @@ const IDLE: SmartState = {
   interpretation: null,
   isQuestion: false,
   nextCursor: null,
+  relaxedMessage: null,
   results: [],
   status: 'idle',
 };
@@ -68,6 +71,8 @@ export type SmartCatalogSearch = {
   interpretation: SmartSearchInterpretation | null;
   /** Capped at the interpretation's `count` ("top 50"). */
   results: CatalogSearchResult[];
+  /** Shown above the results when the server loosened an empty filter; null otherwise. */
+  relaxedMessage: string | null;
   hasMore: boolean;
   isLoadingMore: boolean;
   loadMore: () => void;
@@ -107,6 +112,7 @@ export function useSmartCatalogSearch({
   query,
   scope,
   rankings = false,
+  submitted: submittedQuery = false,
   direct = null,
   onSettled,
 }: {
@@ -115,6 +121,8 @@ export function useSmartCatalogSearch({
   scope: CatalogSearchScope;
   /** Also route "top 50 charizard gainers"-style rankings to the server (Market tab). */
   rankings?: boolean;
+  /** `query` changes only on submit: the server decides every multi-word query. */
+  submitted?: boolean;
   /** Plain queries: send this interpretation directly (no model) instead of staying idle. */
   direct?: SmartSearchDirectRanking | null;
   /** Fires once per landed first page (query or chip), not on later pages. */
@@ -126,7 +134,7 @@ export function useSmartCatalogSearch({
     onSettledRef.current = onSettled;
   });
   const trimmed = query.trim();
-  const kind: SearchQueryKind = enabled ? classifySearchQuery(trimmed, { rankings }) : 'plain';
+  const kind: SearchQueryKind = enabled ? classifySearchQuery(trimmed, { rankings, submitted: submittedQuery }) : 'plain';
   const [state, setState] = useState<SmartState>(IDLE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -167,6 +175,7 @@ export function useSmartCatalogSearch({
             isQuestion: false,
             key,
             nextCursor: result.nextCursor,
+            relaxedMessage: result.relaxedMessage ?? null,
             results: result.results,
             status: 'search',
           }
@@ -260,6 +269,7 @@ export function useSmartCatalogSearch({
         chips: previous.chips.filter((item) => item.id !== chip.id),
         interpretation,
         nextCursor: null,
+        relaxedMessage: null,
       }));
       void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'chip', state.key);
     },
@@ -317,6 +327,7 @@ export function useSmartCatalogSearch({
     isQuestion: kind === 'question' || (current && state.isQuestion),
     kind,
     loadMore,
+    relaxedMessage: status === 'search' ? state.relaxedMessage : null,
     removeChip,
     results: status === 'search' ? capped : [],
     retry,

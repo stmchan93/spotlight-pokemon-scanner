@@ -79,8 +79,14 @@ function hasArtWord(words: string[]): boolean {
 /**
  * `rankings`: the Market tab also sends % change rankings to the smart search
  * (the Search tab does not show them).
+ * `submitted`: the query was submitted, not typed, so every multi-word query goes
+ * to the smart search and the server decides (its `plain` intent = name search).
+ * The word lists below only guess for as-you-type surfaces.
  */
-export function classifySearchQuery(text: string, options: { rankings?: boolean } = {}): SearchQueryKind {
+export function classifySearchQuery(
+  text: string,
+  options: { rankings?: boolean; submitted?: boolean } = {},
+): SearchQueryKind {
   const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (normalized.length < 2) {
     return 'plain';
@@ -97,6 +103,9 @@ export function classifySearchQuery(text: string, options: { rankings?: boolean 
   }
   if (normalized.endsWith('?') || (words.length >= 2 && QUESTION_STARTS.has(words[0]))) {
     return 'question';
+  }
+  if (options.submitted && words.length >= 2) {
+    return 'natural';
   }
   if (words.length >= 2 && STRONG_CUES.some((cue) => cue.test(normalized))) {
     return 'natural';

@@ -76,6 +76,7 @@ import {
 import { useGameExpansions } from '@/features/catalog/hooks/use-game-expansions';
 import { useSealedRail, useSinglesRail } from '@/features/catalog/hooks/use-search-landing-previews';
 import { useSmartCatalogSearch } from '@/features/catalog/hooks/use-smart-catalog-search';
+import { classifySearchQuery } from '@/features/catalog/smart-search-query';
 import { useTrendingSearches } from '@/features/catalog/hooks/use-trending-searches';
 import { useRecentSearches } from '@/features/catalog/recent-searches-store';
 import {
@@ -284,14 +285,17 @@ export function SearchScreen({
     enabled: submitted.length > 0 && !hasServerOnlyFilters(filters),
     query: submitted,
     scope,
+    submitted: true,
   });
-  // A natural query's results come ONLY from the smart search (one list, no
+  // A multi-word query's results come ONLY from the smart search (one list, no
   // silent swap to name matches) unless it fails and the user asks for them,
-  // or the server answers `fallback` (not a smart query after all).
+  // or the server answers `plain`/`question` (then the name results show).
+  // A failed query that reads like a plain name shows its name results silently.
+  const errorShown = smart.isError && classifySearchQuery(submitted) === 'natural';
   const smartOwnsResults =
     smart.kind === 'natural'
     && nameMatchesFor !== submitted
-    && (smart.isLoading || smart.isError || smart.isActive);
+    && (smart.isLoading || errorShown || smart.isActive);
   // SUGGEST: live card / sealed / people searches under the field, per the rail.
   // Typeahead: not a search the user made, so it stays out of analytics.
   // Starts at the first letter, like collectors.
@@ -880,11 +884,21 @@ export function SearchScreen({
     const shownPeople = matchingPeople.slice(0, MATCHING_PEOPLE_PREVIEW);
     // Nothing to show: no header, so the grid sits right under the tabs (it was an empty
     // 12pt band once the chips went).
-    if (!(smart.isQuestion && onAskAssistant) && shownSets.length === 0 && shownPeople.length === 0) {
+    const relaxedMessage = smart.relaxedMessage;
+    if (!relaxedMessage && !(smart.isQuestion && onAskAssistant) && shownSets.length === 0 && shownPeople.length === 0) {
       return null;
     }
     return (
       <View style={styles.resultsHeader} testID={`${testID}-results-header`}>
+        {/* Nothing matched as read: the server loosened the search and says how. */}
+        {relaxedMessage ? (
+          <Text
+            style={[theme.typography.caption, styles.relaxedNote, { color: theme.colors.gray600 }]}
+            testID={`${testID}-relaxed-note`}
+          >
+            {relaxedMessage}
+          </Text>
+        ) : null}
         {/* No interpretation chips on Search: one plain list, Amazon-style (owner, 12/6). */}
         {smart.isQuestion && onAskAssistant ? (
           <AskEkalightRow
@@ -1228,6 +1242,9 @@ function SealedResults({
 }
 
 const styles = StyleSheet.create({
+  relaxedNote: {
+    paddingHorizontal: layout.pageGutter,
+  },
   bleed: {
     marginHorizontal: -layout.pageGutter,
   },

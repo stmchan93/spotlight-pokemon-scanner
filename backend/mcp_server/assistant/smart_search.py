@@ -374,6 +374,90 @@ def effective_intent(intent: Any, interpretation: dict[str, Any]) -> str:
     return "plain" if name_only else "search"
 
 
+# --- zero-result relaxation ---------------------------------------------------
+# An understood search that finds nothing retries with a looser filter (DB only, no
+# model call): price bound first (sorted the way the user leaned), then facets one at
+# a time, most specific first. Drops are cumulative; the first step with rows wins.
+# Never dropped: the name (text / pokemon / character), game, product, owned, a change
+# ranking. A facet step must leave a real anchor, so it never widens to the catalog.
+PRICE_FIELDS = ("price_min_usd", "price_max_usd")
+RELAX_FACETS = (
+    "art_text", "pose", "shiny_in_art", "multiple_forms", "theme", *LIST_FILTER_FACETS, "generation",
+    *ROLE_FIELDS, "rarity_bucket", "language", "artist", "set",
+)
+_ANCHOR_FIELDS = tuple(f for f in SUBSTANTIVE_FIELDS if f not in PRICE_FIELDS and f not in ROLE_FIELDS)
+_ROLE_PHRASES = {"main": "as the main subject", "background_or_cameo": "as a cameo"}
+
+
+def relax_steps(interpretation: dict[str, Any]) -> list[tuple[dict[str, Any], list[str]]]:
+    """Looser interpretations to try in order, each with every field dropped so far."""
+    current = copy.deepcopy(interpretation)
+    card_filter = current["filter"]
+    dropped: list[str] = []
+    steps: list[tuple[dict[str, Any], list[str]]] = []
+    bounds = [field for field in PRICE_FIELDS if field in card_filter]
+    if bounds:
+        for field in bounds:
+            del card_filter[field]
+        dropped.extend(bounds)
+        if current["sort"] not in PRICE_SORTS and current["sort"] not in CHANGE_SORTS:
+            # Over $X -> priciest first; under $X (or a range) -> cheapest first.
+            current["sort"] = "price_desc" if bounds == ["price_min_usd"] else "price_asc"
+        steps.append((copy.deepcopy(current), list(dropped)))
+    for field in RELAX_FACETS:
+        if field not in card_filter:
+            continue
+        del card_filter[field]
+        dropped.append(field)
+        if not any(anchor in card_filter for anchor in _ANCHOR_FIELDS):
+            break
+        steps.append((copy.deepcopy(current), list(dropped)))
+    return steps
+
+
+def _subject(card_filter: dict[str, Any]) -> str:
+    if card_filter.get("text"):
+        return str(card_filter["text"])
+    for field in ("pokemon", "character"):
+        if card_filter.get(field):
+            return " or ".join(str(name).strip() for name in card_filter[field])
+    return "cards"
+
+
+def relax_message(
+    original: dict[str, Any], applied: dict[str, Any], dropped: list[str], *, request_game: str | None
+) -> str:
+    """'No Pikachu over $10,000 — showing the most expensive Pikachu.' USD only."""
+    card_filter = original["filter"]
+    labels = {chip["field"]: chip["label"] for chip in build_chips(original, request_game=request_game)}
+    subject = _subject(card_filter)
+    parts: list[str] = []
+    low, high = card_filter.get("price_min_usd"), card_filter.get("price_max_usd")
+    if "price_min_usd" in dropped and "price_max_usd" in dropped:
+        parts.append(f"between {_num_label(low)} and {_num_label(high)}")
+    elif "price_min_usd" in dropped:
+        parts.append(f"over {_num_label(low)}")
+    elif "price_max_usd" in dropped:
+        parts.append(f"under {_num_label(high)}")
+    withs = [labels[field] for field in dropped if field in labels and field not in (
+        *PRICE_FIELDS, *ROLE_FIELDS, "artist", "set", "language")]
+    if withs:
+        parts.append("with " + ", ".join(withs))
+    for role_field in ROLE_FIELDS:
+        if role_field in dropped and card_filter.get(role_field) in _ROLE_PHRASES:
+            parts.append(_ROLE_PHRASES[card_filter[role_field]])
+    if "artist" in dropped:
+        parts.append(f"by {card_filter['artist']}")
+    if "set" in dropped:
+        parts.append(f"from {card_filter['set']}")
+    if "language" in dropped:
+        parts.append(f"in {card_filter['language']}")
+    shown = {
+        "price_desc": f"the most expensive {subject}", "price_asc": f"the cheapest {subject}",
+    }.get(applied["sort"], "the closest matches")
+    return f"No {subject} {' '.join(parts)} — showing {shown}."
+
+
 def _normalized_query(query: str) -> str:
     return " ".join(query.lower().split())
 
@@ -473,16 +557,34 @@ class SmartSearch:
         except ToolInputError as error:
             logger.info("assistant_search unusable filter user=%s: %s", caller.user_id, error)
             return _fallback()
-        logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d latency_ms=%d",
+        relaxed = None
+        if not results and cursor is None:
+            # Paging sends back the applied (relaxed) interpretation with a cursor, so only page one relaxes.
+            for step, dropped in relax_steps(interpretation):
+                try:
+                    found, found_cursor = await asyncio.to_thread(
+                        self._search_sync, caller.user_id, step, game, limit, None
+                    )
+                except ToolInputError:
+                    continue
+                if found:
+                    relaxed = {"dropped": dropped,
+                               "message": relax_message(interpretation, step, dropped, request_game=game)}
+                    interpretation, results, next_cursor = step, found, found_cursor
+                    break
+        logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d relaxed=%s latency_ms=%d",
                     caller.user_id, source, ",".join(sorted(interpretation["filter"])) or "-", len(results),
-                    int((time.monotonic() - started) * 1000))
-        return 200, {
+                    ",".join(relaxed["dropped"]) if relaxed else "-", int((time.monotonic() - started) * 1000))
+        payload = {
             "intent": "search",
             "interpretation": interpretation,
             "chips": build_chips(interpretation, request_game=game),
             "results": results,
             "nextCursor": next_cursor,
         }
+        if relaxed is not None:
+            payload["relaxed"] = relaxed  # absent unless the filter was loosened; old apps ignore it
+        return 200, payload
 
     def _rules_parse(self, query: str) -> tuple[str, dict[str, Any]] | None:
         """Common shapes parsed without the model (search_rules); None = ask the model."""

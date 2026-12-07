@@ -111,9 +111,9 @@ class SmartSearchTests(AssistantCase):
             sort="sideways",
         ))
         body = self.search({"query": "eevee in the rain"}).json()
-        self.assertEqual(body["interpretation"], {
-            "filter": {"text": "Eevee", "weather_time": ["rain"]}, "owned": "any", "sort": "relevance",
-        })
+        # Only the valid fields survive; no rain-tagged Eevee exists, so the search then relaxes weather_time.
+        self.assertEqual(body["relaxed"]["dropped"], ["weather_time"])
+        self.assertEqual(body["interpretation"], {"filter": {"text": "Eevee"}, "owned": "any", "sort": "relevance"})
 
     def test_question_and_plain_intents_pass_through(self) -> None:
         self.client.queue(interpret("question"))

@@ -8584,6 +8584,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       intent: wire.intent,
       interpretation: wire.interpretation,
       nextCursor: wire.nextCursor,
+      relaxedMessage: wire.relaxedMessage,
       results: this.catalogResultsFromDTOs(wire.rawResults as CardCandidateDTO[], inventoryResult.data ?? []),
     };
   }

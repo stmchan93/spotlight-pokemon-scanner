@@ -638,6 +638,24 @@ describe('Search', () => {
     expect(screen.queryByTestId('search-results-header')).toBeNull();
   });
 
+  it('says how the search was loosened when nothing matched as read', async () => {
+    mockCatalog();
+    jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockResolvedValue({
+      chips: [],
+      intent: 'search',
+      interpretation: { filter: { text: 'Pikachu' }, owned: 'any', sort: 'price_desc' },
+      nextCursor: null,
+      relaxedMessage: 'No Pikachu over $10,000 — showing the most expensive Pikachu.',
+      results: [{ ...sealedProduct('pika-top', 'Pikachu'), productKind: undefined } as CatalogSearchResult],
+    } as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+    await submit('pikachus more than 10000');
+    expect(await screen.findByTestId('search-relaxed-note', {}, WAIT)).toHaveTextContent(
+      'No Pikachu over $10,000 — showing the most expensive Pikachu.',
+    );
+    expect(screen.getByTestId('catalog-result-pika-top')).toBeTruthy();
+  });
+
   describe('a natural query (one list: smart results only)', () => {
     const NATURAL = 'eevee alt arts under $50';
     const smartHit = {
@@ -769,6 +787,73 @@ describe('Search', () => {
 
     await submit('gengar');
     expect(await screen.findByTestId('catalog-result-gengar-1', {}, WAIT)).toBeTruthy();
+    expect(smart).not.toHaveBeenCalled();
+  });
+
+  it('a multi-word name asks the server; its `plain` answer shows the name results', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async (query, _limit, _offset, options) => ({
+      cards: options?.kind === 'sealed' || !query ? [] : [{ ...sealedProduct('umbreon-vmax', 'Umbreon VMAX'), productKind: undefined }],
+      hasMore: false,
+    }));
+    const smart = jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockResolvedValue({
+      chips: [], intent: 'plain', interpretation: { filter: { text: 'Umbreon VMAX' }, owned: 'any', sort: 'relevance' },
+      nextCursor: null, results: [],
+    } as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    await submit('umbreon vmax');
+    expect(await screen.findByTestId('catalog-result-umbreon-vmax', {}, WAIT)).toBeTruthy();
+    expect(smart).toHaveBeenCalledTimes(1);
+    expect(smart.mock.calls[0][0]).toEqual({ game: 'all', limit: 30, query: 'umbreon vmax' });
+    expect(screen.queryByTestId('search-smart-empty')).toBeNull();
+  });
+
+  it('a failed smart search on a plain-looking name quietly shows the name results', async () => {
+    const { searchPage } = mockCatalog();
+    searchPage.mockImplementation(async (query, _limit, _offset, options) => ({
+      cards: options?.kind === 'sealed' || !query ? [] : [{ ...sealedProduct('umbreon-vmax', 'Umbreon VMAX'), productKind: undefined }],
+      hasMore: false,
+    }));
+    jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockRejectedValue(new Error('timeout'));
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    await submit('umbreon vmax');
+    expect(await screen.findByTestId('catalog-result-umbreon-vmax', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId('search-smart-error')).toBeNull();
+  });
+
+  it('a sentence the word list misses still reaches the smart search on submit', async () => {
+    mockCatalog();
+    const smart = jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog').mockResolvedValue({
+      chips: [],
+      intent: 'search',
+      interpretation: { filter: { price_min_usd: 10000, text: 'Pikachu' }, owned: 'any', sort: 'relevance' },
+      nextCursor: null,
+      results: [{ ...sealedProduct('pikachu-gold', 'Pikachu'), productKind: undefined } as CatalogSearchResult],
+    } as never);
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    await submit('charizards worth a lot to me');
+    expect(await screen.findByTestId('catalog-result-pikachu-gold', {}, WAIT)).toBeTruthy();
+    expect(smart.mock.calls[0][0]).toEqual({ game: 'all', limit: 30, query: 'charizards worth a lot to me' });
+    smart.mockClear();
+    await submit('pikachus more than 10000');
+    await waitFor(() => expect(smart).toHaveBeenCalledWith({ game: 'all', limit: 30, query: 'pikachus more than 10000' }), WAIT);
+  });
+
+  it('typing a sentence never calls the smart search', async () => {
+    mockCatalog();
+    const smart = jest.spyOn(MockSpotlightRepository.prototype, 'smartSearchCatalog');
+    renderWithProviders(<SearchSurface mode="tab" />);
+
+    const field = await screen.findByTestId('search-field');
+    fireEvent(field, 'focus');
+    fireEvent.changeText(field, 'pikachus more');
+    fireEvent.changeText(field, 'pikachus more than 10000');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    });
     expect(smart).not.toHaveBeenCalled();
   });
 
