@@ -148,7 +148,7 @@ function EventVendorsBody({
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // A pick on the map lands wherever its row is; a tapped row is already on screen.
+  // A deep-linked pick in a vendors-only list scrolls to its row; map and row taps never scroll.
   const [scrollToSelected, setScrollToSelected] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const selectedRowRef = useRef<View>(null);
@@ -229,15 +229,11 @@ function EventVendorsBody({
         setSelectedId(null);
         return;
       }
-      // Past the fold? Open the list so the row exists to scroll to.
-      if (!isFiltering && matches.indexOf(vendor) >= COLLAPSED_ROWS) {
-        setExpanded(true);
-      }
-      // Guests stay on the map, where the card shows the name; their rows don't open anything.
-      setScrollToSelected(!isGuest);
+      // The page stays where it is (owner, 2026-12-07): the card on the map is the answer.
+      setScrollToSelected(false);
       setSelectedId((current) => (current === vendor.id ? null : vendor.id));
     },
-    [isFiltering, isGuest, map.vendors, matches],
+    [map.vendors],
   );
 
   useEffect(() => {
