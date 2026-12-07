@@ -4601,7 +4601,7 @@ export function ScannerScreen({
     ? 'Allow camera access to scan'
     : isCapturing
       ? 'Capturing scan...'
-      : (isBinderPageMode && binderPageLayout.hint) || 'Tap to scan';
+      : (isBinderPageMode && binderPageLayout.hint) || 'TAP TO SCAN';
 
   // Stable per-row callbacks so `CaptureTrayRow`'s memo can actually bail out.
   const handleShowRowPrice = useCallback((captureId: string) => {

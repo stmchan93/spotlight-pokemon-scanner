@@ -410,7 +410,7 @@ describe('ScannerScreen', () => {
   it('captures a scan photo when the preview is tapped', async () => {
     renderScannerScreen();
 
-    expect(screen.getByTestId('scanner-prompt')).toHaveTextContent('Tap to scan');
+    expect(screen.getByTestId('scanner-prompt')).toHaveTextContent('TAP TO SCAN');
 
     await waitForScannerReady();
     fireEvent.press(screen.getByTestId('scanner-preview'));

@@ -140,7 +140,7 @@ describe('design review 2026-11-16', () => {
         layout={cardLayout}
         onCameraReady={() => {}}
         onCapture={() => {}}
-        prompt="Tap to scan"
+        prompt="TAP TO SCAN"
         shouldMountCamera
         testIDPrefix="frame"
       />,
@@ -183,13 +183,15 @@ describe('design review 2026-11-16', () => {
     expect(screen.queryByTestId('frame-outside-blur')).toBeNull();
   });
 
-  it('shows the hint in sentence case at Label size (Figma 6711:6012)', () => {
+  it('shows the hint at Label size, centred in the frame', () => {
     renderCardSurface({});
     const prompt = screen.getByTestId('frame-prompt');
-    expect(prompt).toHaveTextContent('Tap to scan');
+    expect(prompt).toHaveTextContent('TAP TO SCAN');
     const style = StyleSheet.flatten(prompt.props.style);
     expect(style.fontSize).toBe(14);
     expect(style.textTransform).toBeUndefined();
+    const frame = cardLayout.reticle;
+    expect(cardLayout.promptTop + 9).toBeCloseTo(frame.y + frame.height / 2, 0);
   });
 
   it('puts the top bar directly under the safe area, like every other tab header', () => {
