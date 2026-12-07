@@ -1860,10 +1860,10 @@
     },
     "1.3.5": {
       "android": {
-        "gitCommit": "5d9d0acf4366c03bd7c5b4f49b8db853acc40d84",
+        "gitCommit": "fbef5c42f123ad311e4ba7a9cf1ae1b12d3293a5",
         "hash": "a38cf37e7716bed6e8a24850214ed918a9135c8e",
         "method": 2,
-        "recordedAt": "2026-12-02T07:00:25+00:00",
+        "recordedAt": "2026-12-07T19:47:45+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:android": "a578b24da441b3e790ceebe585d46bd73c218e9d",
           "contents:expoConfig": "999734c11fee1721215329a2b047a2345c6cad43",
@@ -2094,13 +2094,13 @@
           "file:eas.json": "ec33de60e9d8daad8c4bfbac13371cf5ea711c79",
           "file:targets/notification-service/expo-target.config.js": "3a703cd594ad920d7f5b553acbfd5f6ea64b7d5a"
         },
-        "via": "build"
+        "via": "seed"
       },
       "ios": {
-        "gitCommit": "5d9d0acf4366c03bd7c5b4f49b8db853acc40d84",
+        "gitCommit": "fbef5c42f123ad311e4ba7a9cf1ae1b12d3293a5",
         "hash": "43fc34ec7f99c0316e935c2bbf452a6d24343ba6",
         "method": 2,
-        "recordedAt": "2026-12-02T06:28:40+00:00",
+        "recordedAt": "2026-12-07T19:47:43+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:ios": "f58e1a236e2eaf0c74fa5c1e2499ac20cf2abf93",
           "contents:expoConfig": "999734c11fee1721215329a2b047a2345c6cad43",
@@ -2328,7 +2328,7 @@
           "file:assets/images/splash-icon.png": "4cc803f1fb13cc395f2f42dea1321783470fe9d3",
           "file:eas.json": "ec33de60e9d8daad8c4bfbac13371cf5ea711c79"
         },
-        "via": "build"
+        "via": "seed"
       }
     }
   },
