@@ -511,7 +511,11 @@ def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params
     second = [card_id for card_id in _per_set([(str(row["id"]), set_of[str(row["id"])]) for row in recent],
                                               LANDING_SEALED_PER_SET) if card_id not in taken]
     taken.update(second)
-    rest = [str(row["id"]) for row in with_photo if str(row["id"]) not in taken]
+    remaining = [(str(row["id"]), set_of[str(row["id"])]) for row in with_photo if str(row["id"]) not in taken]
+    # Two per set first (newest sets lead), so one big set can't fill the rail; then the rest.
+    spread = _per_set(remaining, LANDING_SEALED_PER_SET)
+    spread_set = set(spread)
+    rest = spread + [card_id for card_id, _ in remaining if card_id not in spread_set]
     no_photo = [str(row["id"]) for row in rows if not row["image_url"]]
     return first + second + rest + no_photo
 
