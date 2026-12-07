@@ -399,7 +399,10 @@ def search_sealed_products(
     where, params = _sealed_where(query, games=None if game is None else (normalize_game(game),))
     if not str(query or "").strip():
         # The landing's SEALED (no query): trending first, never a no-photo box first.
-        ids = landing_sealed_ids(connection, where, list(params))
+        games = (normalize_game(game),) if game is not None else tuple(
+            dict.fromkeys(g for g, _ in TCGCSV_CATEGORY_GAME.values())
+        )
+        ids = landing_sealed_ids(connection, where, list(params), games=games)
         page_ids = ids[max(0, int(offset)) : max(0, int(offset)) + max(1, min(int(limit), 100))]
         by_id = cards_by_ids(connection, page_ids)
         return [by_id[card_id] for card_id in page_ids if card_id in by_id]
@@ -430,7 +433,6 @@ TRENDING_SEALED_RECENT_DAYS = 730
 TRENDING_SEALED_MAX_CHANGE = 3.0  # +300%: past this it is a data glitch, not a trend
 TRENDING_SEALED_COUNT = 12
 LANDING_SEALED_PER_SET = 2
-LANDING_SEALED_RECENT_DAYS = 365
 
 
 def _per_set(rows: list[tuple[str, str]], per_set: int) -> list[str]:
@@ -447,25 +449,52 @@ _LANDING_CACHE_TTL_SECONDS = 600.0
 _landing_cache: dict[tuple[Any, ...], tuple[float, list[str]]] = {}
 
 
-def landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params: list[Any]) -> list[str]:
+def landing_sealed_ids(
+    connection: sqlite3.Connection, where: list[str], params: list[Any], *, games: tuple[str, ...]
+) -> list[str]:
     """`_landing_sealed_ids`, remembered 10 minutes per filter (every Search open asks)."""
-    key = (tuple(where), tuple(params))
+    key = (tuple(where), tuple(params), games)
     hit = _landing_cache.get(key)
     now = time.monotonic()
     if hit and now - hit[0] < _LANDING_CACHE_TTL_SECONDS:
         return hit[1]
-    ids = _landing_sealed_ids(connection, where, params)
+    ids = _landing_sealed_ids(connection, where, params, games=games)
     if len(_landing_cache) > 32:
         _landing_cache.clear()
     _landing_cache[key] = (now, ids)
     return ids
 
 
-def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params: list[Any]) -> list[str]:
+def _recent_set_sealed_ids(connection: sqlite3.Connection, games: tuple[str, ...]) -> set[str]:
+    """Sealed products matched to a real set (sealed_set_index) released in the
+    last TRENDING_SEALED_RECENT_DAYS. Product release dates alone are unreliable
+    (POP Series packs and "Miscellaneous" groups carry new dates)."""
+    today = datetime.now(timezone.utc).date()
+    cutoff = (today - timedelta(days=TRENDING_SEALED_RECENT_DAYS)).isoformat()
+    out: set[str] = set()
+    for game in games:
+        recent_sets = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM expansions WHERE +game = ? AND release_date >= ? AND release_date <= ?",
+                (game, cutoff, today.isoformat()),
+            )
+        }
+        if not recent_sets:
+            continue
+        for expansion_id, ids in sealed_set_index(connection, game=game).items():
+            if expansion_id in recent_sets:
+                out.update(ids)
+    return out
+
+
+def _landing_sealed_ids(
+    connection: sqlite3.Connection, where: list[str], params: list[Any], *, games: tuple[str, ...]
+) -> list[str]:
     """Every sealed id the filter matches, in landing order:
       1. trending: biggest 30-day main-price risers (>= $40, photo, released in the
          last 2 years), 2 per set;
-      2. recent sets' (last year) priciest products with a photo, 2 per set;
+      2. the rest of those current sets' products, priciest first, 2 per set;
       3. every other product with a photo, newest first;
       4. products with no photo yet (presale), last."""
     rows = connection.execute(
@@ -480,11 +509,10 @@ def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params
     prices = sealed_market_prices_usd(connection, [str(row["id"]) for row in released])
 
     trending: list[tuple[str, str]] = []
-    trend_cutoff = (datetime.now(timezone.utc).date() - timedelta(days=TRENDING_SEALED_RECENT_DAYS)).isoformat()
-    released_on = {str(row["id"]): str(row["set_release_date"] or "") for row in released}
+    current = _recent_set_sealed_ids(connection, games)
     priced = [
         card_id for card_id, price in prices.items()
-        if price >= TRENDING_SEALED_MIN_PRICE_USD and released_on.get(card_id, "") >= trend_cutoff
+        if price >= TRENDING_SEALED_MIN_PRICE_USD and card_id in current
     ]
     if priced and _table_exists(connection, "card_price_history_daily"):
         since = (datetime.now(timezone.utc).date() - timedelta(days=TRENDING_SEALED_WINDOW_DAYS)).isoformat()
@@ -510,9 +538,8 @@ def _landing_sealed_ids(connection: sqlite3.Connection, where: list[str], params
         trending = [(card_id, set_of[card_id]) for _, card_id in changes]
     first = _per_set(trending, LANDING_SEALED_PER_SET)[:TRENDING_SEALED_COUNT]
 
-    recent_cutoff = (datetime.now(timezone.utc).date() - timedelta(days=LANDING_SEALED_RECENT_DAYS)).isoformat()
     recent = sorted(
-        (row for row in released if str(row["set_release_date"] or "") >= recent_cutoff and str(row["id"]) in prices),
+        (row for row in released if str(row["id"]) in current and str(row["id"]) in prices),
         key=lambda row: -prices[str(row["id"])],
     )
     taken = set(first)

@@ -244,12 +244,18 @@ class SealedCatalogTests(unittest.TestCase):
         import sealed_products
         from datetime import date, timedelta
 
+        from catalog_tools import upsert_expansion
+
         def product(pid, name, *, set_name, released, photo=True):
+            set_id = set_name.lower().replace(" ", "-")
+            upsert_expansion(self.connection, expansion_id=set_id, name=set_name, language="English",
+                             release_date=released, game="pokemon")
             upsert_card(
                 self.connection, card_id=sealed_card_id(pid), name=name, set_name=set_name, number="",
                 rarity="", variant="Normal", language="English", game="pokemon", source_provider="tcgcsv_sealed",
                 supertype="Sealed", set_release_date=released,
                 image_url=f"https://img.example/{pid}.jpg" if photo else None,
+                source_payload={"matchedSetIds": [set_id]},
             )
 
         today = date.today()
