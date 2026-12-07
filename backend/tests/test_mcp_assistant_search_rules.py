@@ -71,6 +71,14 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(intent, "search")
                 self.assertEqual(card_filter, {"mood": ["cute"], field: amount})
 
+    def test_a_plural_name_reads_as_the_card(self) -> None:
+        # "pikachus more than 10000" (owner, 2026-12-07) fell through to "more" matches.
+        self.assertEqual(
+            search("Pikachus more than 10000"),
+            ("search", {"price_min_usd": 10000.0, "text": "Pikachu"}, "relevance"),
+        )
+        self.assertEqual(search("pikachus"), ("plain", {"text": "Pikachu"}, "relevance"))
+
     def test_price_ranges(self) -> None:
         for query in ("pikachu $10-$30", "pikachu $10 - $30", "pikachu 10-30 dollars", "pikachu between 10 and 30",
                       "pikachu from $10 to $30"):

@@ -27,6 +27,8 @@ describe('classifySearchQuery', () => {
     'cheap eevee alt arts under $50 from 2023',
     'Eevee alt arts under $50',
     'Japanese Pikachu promos',
+    'Pikachus more than 10000',
+    'charizard at least $500',
     'Pikachu in the rain',
     'priciest Charizard',
     "Umbreon cards I don't own",

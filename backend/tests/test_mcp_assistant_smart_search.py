@@ -84,23 +84,23 @@ class SmartSearchTests(AssistantCase):
     def test_daily_limit_falls_back_to_plain(self) -> None:
         self.build(search_daily_limit=1)
         self.client.queue(interpret(filter={"text": "Eevee", "price_max_usd": 50}))
-        self.assertEqual(self.search({"query": "eevees under $50"}).json()["intent"], "search")
-        second = self.search({"query": "pikachus under $10"}).json()
+        self.assertEqual(self.search({"query": "eevee drawn by sowsow under $50"}).json()["intent"], "search")
+        second = self.search({"query": "pikachu drawn by sowsow under $10"}).json()
         self.assertEqual(second["intent"], "plain")
         self.assertEqual(len(self.client.messages.calls), 1)
         # Cached interpretations cost nothing, so they still work past the cap.
-        self.assertEqual(self.search({"query": "Eevees  under $50"}).json()["intent"], "search")
+        self.assertEqual(self.search({"query": "Eevee  drawn by sowsow under $50"}).json()["intent"], "search")
         self.assertEqual(len(self.client.messages.calls), 1)
 
     def test_spend_cap_falls_back_to_plain(self) -> None:
         self.build(daily_spend_cap_usd=0.0)
-        body = self.search({"query": "eevees alt arts under $50"}).json()
+        body = self.search({"query": "eevee alt arts drawn by sowsow under $50"}).json()
         self.assertEqual(body, {"intent": "plain", "interpretation": None, "chips": [], "results": [], "nextCursor": None})
         self.assertEqual(self.client.messages.calls, [])
 
     def test_bad_model_output_falls_back(self) -> None:
         self.client.queue(message([text("Sure! Here's a search.")]))
-        self.assertEqual(self.search({"query": "eevees alt arts under $50"}).json()["intent"], "plain")
+        self.assertEqual(self.search({"query": "eevee alt arts drawn by sowsow under $50"}).json()["intent"], "plain")
         self.client.queue(RuntimeError("boom"))
         self.assertEqual(self.search({"query": "pikachu promos from 2023"}).json()["intent"], "plain")
 

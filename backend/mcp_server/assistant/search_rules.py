@@ -171,6 +171,15 @@ def _take_phrases(words: list[str], table: dict[str, Any]) -> tuple[list[str], l
     return left, found
 
 
+def _singular(word: str) -> str | None:
+    """'pikachus' -> 'pikachu', 'boxes' -> 'box'; None when there is no plural ending."""
+    if len(word) > 4 and word.endswith("es") and word[-3] in "sxz":
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return None
+
+
 def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str, Any]] | None:
     """(intent, raw interpretation) when the rules cover the whole query, else None."""
     text = unicodedata.normalize("NFKC", str(query or "")).strip().lower()
@@ -248,6 +257,12 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
             # "charizard 199", "blastoise 9/102": a name plus its collector number.
             while len(core) > 1 and len(name_words) - len(core) < 2 and core[-1].isdigit():
                 core = core[:-1]
+        if core and not is_name(core):
+            # A plural name ("pikachus", "charizards"): try the last word singular.
+            singular = _singular(core[-1])
+            if singular and is_name((*core[:-1], singular)):
+                name_words = [*name_words[: len(core) - 1], singular, *name_words[len(core):]]
+                core = (*core[:-1], singular)
         if not core or not is_name(core):
             return None
         card_filter["text"] = display_name(name_words)

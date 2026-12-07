@@ -14,6 +14,9 @@ const QUESTION_STARTS = new Set([
 const STRONG_CUES = [
   /\$\s?\d/,
   /\b(?:under|over|below|above)\s+\$?\d/,
+  // "pikachus more than 10000" (owner, 2026-12-07): matched "more" in Morelull instead.
+  /\b(?:more|less|greater|cheaper|pricier)\s+than\s+\$?\d/,
+  /\b(?:at\s+least|at\s+most|up\s+to)\s+\$?\d/,
   /\b(?:cheap|cheapest|cheaper|priciest|expensive)\b/,
 ];
 
