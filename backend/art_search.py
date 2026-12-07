@@ -551,6 +551,11 @@ class _Query:
         # Relevance tier, sorted before score (confirmed p2 match > fallback).
         self.tier_terms: list[str] = []
         self.joins: list[str] = []
+        # Required tag filters that can drive the join instead of a scan of
+        # every catalog card: (pairs, where index, params start, score index,
+        # score params start); the positions let _lead_with_tag drop the
+        # filter's own correlated lookups once the lead carries them.
+        self.tag_leads: list[tuple[list[tuple[str, str]], int, int, int, int]] = []
 
     def tag_exists(self, pairs: Iterable[tuple[str, str]], *, roles: tuple[str, ...] | None = None) -> tuple[str, list[Any]]:
         pairs = list(pairs)
@@ -568,6 +573,9 @@ class _Query:
 
     def add_tag_filter(self, pairs: list[tuple[str, str]], **kwargs: Any) -> None:
         sql, params = self.tag_exists(pairs, **kwargs)
+        if not kwargs.get("roles"):
+            self.tag_leads.append((list(pairs), len(self.where), len(self.params), len(self.score_terms),
+                                   len(self.score_params)))
         self.where.append(f"({sql}) IS NOT NULL")
         self.params.extend(params)
         self.score_terms.append(f"COALESCE(({sql}), 0)")
@@ -1328,6 +1336,49 @@ def _dedupe_artworks(conn: sqlite3.Connection, rows: list[dict[str, Any]], sort:
     return [art["id"] for art in sorted(artworks.values(), key=_dedupe_sort_key(sort))]
 
 
+# Optional covering index for the USD price read (_PRICE_USD_SQL). Built
+# OFFLINE, never at startup; without it every candidate reads its whole
+# snapshot row (JSON payloads spill to overflow pages). Named explicitly
+# because the planner skips it until ANALYZE has run.
+PRICE_COVER_INDEX = "idx_card_price_snapshots_price_cover"
+
+
+def _price_index_hint(conn: sqlite3.Connection) -> str:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = 'card_price_snapshots'",
+        (PRICE_COVER_INDEX,),
+    ).fetchone()
+    return f" INDEXED BY {PRICE_COVER_INDEX}" if row else ""
+
+
+def _lead_with_tag(conn: sqlite3.Connection, q: _Query) -> None:
+    """Drive the join from the rarest required tag's art groups (idx_art_tags_facet_value)
+    instead of scanning every card with a correlated tag lookup per row: "sleeping"
+    is ~1k groups, the catalog ~50k cards, and each scanned card also paid a
+    price-snapshot read. The lead also carries that tag's confidence, so its
+    own per-row lookup (a tag-table read per candidate) is dropped."""
+
+    def size(lead: tuple[list[tuple[str, str]], int, int, int, int]) -> int:
+        clause = " OR ".join("(facet = ? AND value = ?)" for _ in lead[0])
+        params = [x for pair in lead[0] for x in pair]
+        return int(conn.execute(f"SELECT COUNT(*) FROM card_art_tags WHERE {clause}", params).fetchone()[0])
+
+    pairs, where_at, params_at, score_at, score_params_at = (
+        min(q.tag_leads, key=size) if len(q.tag_leads) > 1 else q.tag_leads[0]
+    )
+    width = 2 * len(pairs)
+    q.where[where_at] = "1"
+    del q.params[params_at:params_at + width]
+    q.score_terms[score_at] = "ft.lead_score"
+    del q.score_params[score_params_at:score_params_at + width]
+    clause = " OR ".join("(facet = ? AND value = ?)" for _ in pairs)
+    q.lead_sql = (
+        "(SELECT art_group_id AS fts_group_id, MAX(confidence) AS lead_score FROM card_art_tags "
+        f"WHERE ({clause}) AND confidence >= {MIN_CONFIDENCE} GROUP BY art_group_id) ft"
+    )
+    q.lead_params.extend(x for pair in pairs for x in pair)
+
+
 def search_card_ids(
     conn: sqlite3.Connection,
     card_filter: dict,
@@ -1358,6 +1409,8 @@ def search_card_ids(
     offset = _decode_cursor(cursor, fingerprint) if cursor else 0
 
     q = _build_query(conn, card_filter, owned_card_ids, owned_mode)
+    if not q.lead_sql and q.tag_leads:
+        _lead_with_tag(conn, q)
     score_sql = " + ".join(q.score_terms) if q.score_terms else "0"
     tier_sql = " + ".join(q.tier_terms) if q.tier_terms else "0"
     if q.lead_sql:
@@ -1372,7 +1425,7 @@ def search_card_ids(
     from_sql = (
         f"{head}"
         "JOIN card_art_groups g ON g.art_group_id = m.art_group_id "
-        "LEFT JOIN card_price_snapshots p ON p.card_id = c.id "
+        f"LEFT JOIN card_price_snapshots p{_price_index_hint(conn)} ON p.card_id = c.id "
         + "".join(f"{join} " for join in q.joins)
         + f"WHERE {' AND '.join(q.where)}"
     )

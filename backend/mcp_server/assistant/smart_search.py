@@ -21,6 +21,7 @@ from art_search import ART_FACETS, ART_POSES, GENERATION_LABELS, LIST_FILTER_FAC
 from catalog_tools import SUPPORTED_GAMES, cards_by_ids, game_display_name
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
+from mcp_server.assistant.search_rules import FILLER_WORDS, CardNameIndex, normalize_words, parse_search_query
 from mcp_server.assistant.store import AssistantStore, user_day, utc_day
 from mcp_server.assistant.tools import _FILTER_SCHEMA
 from mcp_server.filters import ART_FILTER_FIELDS, ALL_FIELDS, ToolInputError, normalize_card_filter
@@ -257,6 +258,40 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
     return chips
 
 
+_PRICE_TEXT_WORDS = frozenset(
+    "under over below above less more than cheaper at most least up to max min bucks buck dollars dollar usd "
+    "between".split()
+)
+_EDGE_FILLER = frozenset({"cards", "card"})
+
+
+def _clean_text(text: str, card_filter: dict[str, Any]) -> str:
+    """Drop words that are not part of a name, so leftovers never become a loose name
+    match ("cute cards under 20" must not find "20 Damage" or "Under the Sea")."""
+    tokens = text.split()
+    bounds = {card_filter.get("price_min_usd"), card_filter.get("price_max_usd")} - {None}
+    if bounds:
+        kept = []
+        for token in tokens:
+            word = token.strip(".,!").lower()
+            number = word.lstrip("$").replace(",", "")
+            is_bound = False
+            try:
+                is_bound = float(number[:-1]) * 1000 in bounds if number.endswith("k") else float(number) in bounds
+            except ValueError:
+                pass
+            if not (is_bound or word.startswith("$") or word in _PRICE_TEXT_WORDS):
+                kept.append(token)
+        tokens = kept
+    while tokens and tokens[-1].lower() in _EDGE_FILLER:
+        tokens.pop()
+    while tokens and tokens[0].lower() in _EDGE_FILLER:
+        tokens.pop(0)
+    if all(word in FILLER_WORDS for word in normalize_words(" ".join(tokens))):
+        return ""
+    return " ".join(tokens)
+
+
 def sanitize_filter(raw: Any) -> dict[str, Any]:
     """Field-by-field validation: a bad field is dropped, never fails the search."""
     if not isinstance(raw, dict):
@@ -276,6 +311,12 @@ def sanitize_filter(raw: Any) -> dict[str, Any]:
                 clean[facet] = kept
             else:
                 del clean[facet]
+    if "text" in clean:
+        cleaned = _clean_text(clean["text"], clean)
+        if cleaned:
+            clean["text"] = cleaned
+        else:
+            del clean["text"]
     if clean.get("theme") and clean["theme"] not in THEME_LABELS:
         del clean["theme"]
     if "art_text" in clean:
@@ -352,6 +393,7 @@ class SmartSearch:
         self._cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any]]] = OrderedDict()
         self._calls: dict[tuple[str, str], int] = {}
         self._lock = threading.Lock()
+        self._names = CardNameIndex()
 
     # --- interpretation cache + per-user call counter (one MCP process) ------
 
@@ -409,7 +451,11 @@ class SmartSearch:
                 return 400, {"error": "invalid_request", "detail": "query or interpretation is required"}
             if len(query) > MAX_QUERY_CHARS:
                 return 400, {"error": "invalid_request", "detail": f"query must be at most {MAX_QUERY_CHARS} characters"}
-            source, (intent, interpretation) = await self._interpret(caller, query.strip(), raw_game)
+            ruled = await asyncio.to_thread(self._rules_parse, query.strip())
+            if ruled is not None:
+                source, (intent, interpretation) = "rules", ruled
+            else:
+                source, (intent, interpretation) = await self._interpret(caller, query.strip(), raw_game)
 
         if intent != "search":
             logger.info("assistant_search user=%s source=%s intent=%s latency_ms=%d", caller.user_id, source,
@@ -437,6 +483,19 @@ class SmartSearch:
             "results": results,
             "nextCursor": next_cursor,
         }
+
+    def _rules_parse(self, query: str) -> tuple[str, dict[str, Any]] | None:
+        """Common shapes parsed without the model (search_rules); None = ask the model."""
+        try:
+            parsed = parse_search_query(query, is_name=lambda words: self._names.check(self.tools.conn, words))
+        except Exception:  # noqa: BLE001 - the rules are an optimization; the model still answers
+            logger.exception("assistant_search rules parse failed")
+            return None
+        if parsed is None:
+            return None
+        raw_intent, raw = parsed
+        interpretation = sanitize_interpretation(raw)
+        return effective_intent(raw_intent, interpretation), interpretation
 
     async def _interpret(self, caller: Any, query: str, game_key: str) -> tuple[str, tuple[str, dict[str, Any]]]:
         plain = ("plain", sanitize_interpretation(None))

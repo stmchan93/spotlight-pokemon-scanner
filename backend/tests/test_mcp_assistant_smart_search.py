@@ -41,7 +41,8 @@ class SmartSearchTests(AssistantCase):
 
     def test_query_is_interpreted_searched_and_chipped(self) -> None:
         self.client.queue(interpret(filter={"text": "Charizard", "price_max_usd": 50}, sort="price_asc"))
-        response = self.search({"query": "cheap charizard under $50"})
+        # A typo ("charizads") is beyond the rules parser, so the model interprets it.
+        response = self.search({"query": "cheap charizads under $50"})
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["intent"], "search")
@@ -83,23 +84,23 @@ class SmartSearchTests(AssistantCase):
     def test_daily_limit_falls_back_to_plain(self) -> None:
         self.build(search_daily_limit=1)
         self.client.queue(interpret(filter={"text": "Eevee", "price_max_usd": 50}))
-        self.assertEqual(self.search({"query": "eevee under $50"}).json()["intent"], "search")
-        second = self.search({"query": "pikachu under $10"}).json()
+        self.assertEqual(self.search({"query": "eevees under $50"}).json()["intent"], "search")
+        second = self.search({"query": "pikachus under $10"}).json()
         self.assertEqual(second["intent"], "plain")
         self.assertEqual(len(self.client.messages.calls), 1)
         # Cached interpretations cost nothing, so they still work past the cap.
-        self.assertEqual(self.search({"query": "Eevee  under $50"}).json()["intent"], "search")
+        self.assertEqual(self.search({"query": "Eevees  under $50"}).json()["intent"], "search")
         self.assertEqual(len(self.client.messages.calls), 1)
 
     def test_spend_cap_falls_back_to_plain(self) -> None:
         self.build(daily_spend_cap_usd=0.0)
-        body = self.search({"query": "eevee alt arts under $50"}).json()
+        body = self.search({"query": "eevees alt arts under $50"}).json()
         self.assertEqual(body, {"intent": "plain", "interpretation": None, "chips": [], "results": [], "nextCursor": None})
         self.assertEqual(self.client.messages.calls, [])
 
     def test_bad_model_output_falls_back(self) -> None:
         self.client.queue(message([text("Sure! Here's a search.")]))
-        self.assertEqual(self.search({"query": "eevee alt arts under $50"}).json()["intent"], "plain")
+        self.assertEqual(self.search({"query": "eevees alt arts under $50"}).json()["intent"], "plain")
         self.client.queue(RuntimeError("boom"))
         self.assertEqual(self.search({"query": "pikachu promos from 2023"}).json()["intent"], "plain")
 
