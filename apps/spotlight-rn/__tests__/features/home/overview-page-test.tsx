@@ -221,7 +221,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByTestId('home-overview-for-you-f1', {}, WAIT)).toBeTruthy();
     expect(forYou).toHaveBeenCalledWith({ mode: 'all', limit: 4 });
-    expect(screen.getByText('FOR YOU')).toBeTruthy();
+    expect(screen.getByText('CARDS YOU MIGHT BE INTERESTED IN')).toBeTruthy();
     expect(screen.queryByText('TRENDING CARDS')).toBeNull();
     expect(screen.queryByTestId('home-overview-for-you-f5')).toBeNull();
     expect(screen.getByTestId('home-overview-for-you-f1-price')).toHaveTextContent('$42.00');
@@ -233,17 +233,9 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 'f3' } });
     expect(mockCapture).toHaveBeenCalledWith('for_you_card_opened', { surface: 'home', mode: 'all', rank: 3 });
 
-    // Range-pill look: the selected chip is gray-100, not solid black.
-    const allChip = screen.getByTestId('home-overview-for-you-chips-all');
-    expect(allChip.props.accessibilityState).toMatchObject({ selected: true });
-    expect(StyleSheet.flatten(allChip.props.style)).toMatchObject({ backgroundColor: colors.gray100 });
-    fireEvent.press(screen.getByTestId('home-overview-for-you-chips-dipping'));
-    expect(await screen.findByTestId('home-overview-for-you-d1', {}, WAIT)).toBeTruthy();
-    expect(mockCapture).toHaveBeenCalledWith('for_you_mode_changed', { surface: 'home', mode: 'dipping' });
-    fireEvent.press(screen.getByTestId('home-overview-for-you-chips-rising'));
-    expect(await screen.findByTestId('home-overview-for-you-empty', {}, WAIT)).toHaveTextContent('Nothing rising this month right now.');
-    // An empty chip keeps the FOR YOU section (no fallback mid-session).
-    expect(screen.getByText('FOR YOU')).toBeTruthy();
+    // No mode chips: the section is the ALL list with VIEW ALL.
+    expect(screen.queryByTestId('home-overview-for-you-chips-all')).toBeNull();
+    expect(screen.getByText('CARDS YOU MIGHT BE INTERESTED IN')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('home-overview-for-you-header-view-all'));
     expect(mockPush).toHaveBeenLastCalledWith('/for-you');
@@ -275,7 +267,7 @@ describe('OverviewPage', () => {
     trending.mockResolvedValue({ computedAt: '', window: '7d', direction: 'rising', game: 'pokemon', items: [trendingCard('t1', 18.4)] });
     renderWithProviders(<OverviewPage />);
     expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByText('FOR YOU')).toBeNull();
+    expect(screen.queryByText('CARDS YOU MIGHT BE INTERESTED IN')).toBeNull();
   });
 
   it('trending fails: falls back to hot cards', async () => {

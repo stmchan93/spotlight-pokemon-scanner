@@ -18,11 +18,9 @@ import {
 import { CardTileGridCell, cardTileGridStyles } from '@/components/card-tile-grid';
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import { formatResultsCount } from '@/features/events/show-sections';
-import { ForYouModeChips } from '@/features/for-you/components/for-you-mode-chips';
 import { ForYouTile } from '@/features/for-you/components/for-you-tile';
 import {
   trackForYouCardOpened,
-  trackForYouModeChanged,
   trackForYouViewed,
 } from '@/features/for-you/for-you-analytics';
 import {
@@ -51,13 +49,13 @@ export type ForYouScreenProps = {
 
 /**
  * `/for-you`, VIEW ALL from Overview's FOR YOU: the Trending screen's toolbar
- * and 2-up grid, DIPPING · RISING · ALL chips, long-press Watch / Not interested,
+ * and 2-up grid, long-press Watch / Not interested,
  * and the "not financial advice" footer.
  */
 export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouScreenProps) {
   const theme = useSpotlightTheme();
   const bottomPadding = usePageBottomPadding();
-  const [mode, setMode] = useState<ForYouMode>(DEFAULT_FOR_YOU_MODE);
+  const mode: ForYouMode = DEFAULT_FOR_YOU_MODE;
   const [refreshing, setRefreshing] = useState(false);
   const { data, refresh, removeCard, status } = useForYouCards(mode, FOR_YOU_LIST_LIMIT);
   const cards = useMemo(() => displayableForYouCards(data?.items), [data]);
@@ -71,14 +69,6 @@ export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouS
       trackForYouViewed('all', mode, cards.length);
     }
   }, [cards.length, data, mode]);
-
-  const changeMode = useCallback((next: ForYouMode) => {
-    if (next === mode) {
-      return;
-    }
-    setMode(next);
-    trackForYouModeChanged('all', next);
-  }, [mode]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -140,9 +130,6 @@ export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouS
         testID={`${testID}-header`}
         title="For you"
       />
-      <View style={styles.chips}>
-        <ForYouModeChips onChange={changeMode} testID={`${testID}-chips`} value={mode} />
-      </View>
       <FlatList
         columnWrapperStyle={[cardTileGridStyles.row, styles.gridBand]}
         contentContainerStyle={[styles.list, { paddingBottom: bottomPadding }]}
@@ -179,10 +166,6 @@ export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouS
 }
 
 const styles = StyleSheet.create({
-  // The chip row insets itself by the gutter, so it scrolls to the screen edge.
-  chips: {
-    paddingTop: spacing.xs,
-  },
   disclaimer: {
     paddingHorizontal: layout.pageGutter,
     paddingTop: spacing.sm,

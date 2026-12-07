@@ -33,11 +33,9 @@ import { sortNewestFirst } from '@/features/catalog/set-progress';
 import { EventListCard } from '@/features/events/components/event-list-card';
 import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
-import { ForYouModeChips } from '@/features/for-you/components/for-you-mode-chips';
 import { ForYouTile } from '@/features/for-you/components/for-you-tile';
 import {
   trackForYouCardOpened,
-  trackForYouModeChanged,
   trackForYouViewAllTapped,
   trackForYouViewed,
 } from '@/features/for-you/for-you-analytics';
@@ -107,7 +105,7 @@ export function OverviewPage({
 
   // FOR YOU replaces TRENDING CARDS once the ALL list comes back non-empty;
   // guests, empty collections, the flag off and errors keep TRENDING CARDS.
-  const [forYouMode, setForYouMode] = useState<ForYouMode>(DEFAULT_FOR_YOU_MODE);
+  const forYouMode: ForYouMode = DEFAULT_FOR_YOU_MODE;
   const [forYouEligible, setForYouEligible] = useState<boolean | null>(null);
   const forYou = useForYouCards(forYouMode, OVERVIEW_TILE_COUNT);
   const forYouCards = displayableForYouCards(forYou.data?.items).slice(0, OVERVIEW_TILE_COUNT);
@@ -133,13 +131,6 @@ export function OverviewPage({
     onDismissed: forYou.removeCard,
     testID: `${testID}-for-you`,
   });
-  const changeForYouMode = useCallback((next: ForYouMode) => {
-    if (next === forYouMode) {
-      return;
-    }
-    setForYouMode(next);
-    trackForYouModeChanged('home', next);
-  }, [forYouMode]);
 
   // This week's top risers; empty or failed falls back to hot cards, then singles.
   const trendingRead = useTrendingCards(OVERVIEW_TRENDING_QUERY);
@@ -394,12 +385,10 @@ export function OverviewPage({
                 <SearchSectionHeader
                   onViewAll={viewAllForYou}
                   testID={`${testID}-for-you-header`}
-                  title="FOR YOU"
+                  title="CARDS YOU MIGHT BE INTERESTED IN"
                   variant="home"
                 />
               </View>
-              {/* Outside the gutter: the chip row insets itself and scrolls to the screen edge. */}
-              <ForYouModeChips onChange={changeForYouMode} testID={`${testID}-for-you-chips`} value={forYouMode} />
               {renderForYouBody()}
             </View>
           ) : trending || cardsLoading ? (

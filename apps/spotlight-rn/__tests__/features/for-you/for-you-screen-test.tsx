@@ -49,10 +49,7 @@ describe('ForYouScreen', () => {
     expect(onOpenCard).toHaveBeenCalledWith(expect.objectContaining({ cardId: 'c' }));
     expect(mockCapture).toHaveBeenCalledWith('for_you_card_opened', { surface: 'all', mode: 'all', rank: 3 });
 
-    fireEvent.press(screen.getByTestId('for-you-chips-rising'));
-    expect(await screen.findByTestId('for-you-empty', {}, WAIT)).toBeTruthy();
-    expect(getForYouCards).toHaveBeenLastCalledWith({ mode: 'rising', limit: 60 });
-    expect(mockCapture).toHaveBeenCalledWith('for_you_mode_changed', { surface: 'all', mode: 'rising' });
+    expect(screen.queryByTestId('for-you-chips-rising')).toBeNull();
   });
 
   it('error state offers a retry', async () => {
