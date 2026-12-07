@@ -11,7 +11,6 @@ import {
 } from '@spotlight/api-client';
 
 import { StyleSheet } from 'react-native';
-import { colors } from '@spotlight/design-system';
 
 import { OverviewPage } from '@/features/home/pages/overview-page';
 
