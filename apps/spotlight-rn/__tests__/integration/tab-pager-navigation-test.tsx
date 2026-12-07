@@ -59,36 +59,10 @@ describe('tab pager <-> expo-router', () => {
     await waitFor(() => expect(screen.queryByTestId('app-tab-bar')).not.toBeOnTheScreen());
   });
 
-  it('draws the same blur under the bar on every tab page, and none on Scan', async () => {
+  it('draws no fade or blur under the bar on any tab page (owner 2026-12-06)', async () => {
     renderAppRouter('/', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
-    for (const path of ['/scan', '/search', '/wishlist', '/social'] as const) {
-      act(() => {
-        router.push(path);
-      });
-    }
-    await waitFor(() => expect(screen.getByTestId('stub-social', { includeHiddenElements: true })).toBeTruthy());
-    const backdropOn = (page: string) =>
-      screen.getByTestId(`tab-pager-page-${page}`, { includeHiddenElements: true })
-        .findAll((node: { props: { testID?: string } }) => node.props.testID === 'tab-bar-backdrop-blur').length > 0;
-    expect(['index', 'search', 'wishlist', 'social'].map(backdropOn)).toEqual([true, true, true, true]);
-    expect(backdropOn('scan')).toBe(false);
-  });
-
-  it('drops the blur on a page that asks (an edit bar sits above the tab bar)', async () => {
-    const { useTabPagerHideBackdrop } = require('@/components/tab-pager/tab-pager-page-context');
-    function EditingSearch() {
-      useTabPagerHideBackdrop(true);
-      return <Text testID="stub-search">editing</Text>;
-    }
-    renderAppRouter('/search', { ...STUBS, '(tabs)/search': EditingSearch });
-    await waitFor(() => expect(screen.getByTestId('stub-search')).toBeTruthy());
-    await waitFor(() =>
-      expect(
-        screen.getByTestId('tab-pager-page-search').findAll((node: { props: { testID?: string } }) => node.props.testID === 'tab-bar-backdrop-blur'),
-      ).toHaveLength(0),
-    );
-    expect(screen.getByTestId('app-tab-bar')).toBeTruthy();
+    expect(screen.queryAllByTestId('tab-bar-backdrop-fade', { includeHiddenElements: true })).toHaveLength(0);
   });
 
   it('opens on the route the URL names, mounting only that page', async () => {

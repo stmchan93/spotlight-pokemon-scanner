@@ -672,10 +672,10 @@ describe('ScannerScreen', () => {
     expect(payloads[0].cardLanguage).toBeNull();
   });
 
-  it('puts the Chat pill beside the scan-target pill in the top bar (Figma 6711:5942)', async () => {
+  it('shows only the collection selector above the frame (Figma 7189:12203)', async () => {
     renderScannerScreen();
 
-    expect(screen.getByTestId('scanner-chat-pill')).toBeTruthy();
+    expect(screen.queryByTestId('scanner-chat-pill')).toBeNull();
     expect(screen.getByTestId('scanner-target-pill')).toBeTruthy();
   });
 
@@ -1797,10 +1797,10 @@ describe('ScannerScreen', () => {
         >
       )?.backgroundColor;
 
-    // Frost chrome with no glass to tint: the top-bar pill and the selected
-    // zoom chip fall back to solid gray0; unselected factors are bare labels
-    // (Figma 4911:8850/8853), no surface at all.
-    expect(fillOf('scanner-target-pill-surface')).toBe(colors.gray0);
+    // Frost chrome with no glass to tint: the selected zoom chip falls back to
+    // solid gray0; unselected factors are bare labels (Figma 4911:8850/8853).
+    // The collection selector is plain text (Figma 7189:12203), no surface.
+    expect(screen.queryByTestId('scanner-target-pill-surface')).toBeNull();
     // The scanner opens at 1.5x, so that chip carries the surface.
     expect(fillOf('scanner-zoom-1.5x-surface')).toBe(colors.gray0);
     expect(screen.queryByTestId('scanner-zoom-2x-surface')).toBeNull();

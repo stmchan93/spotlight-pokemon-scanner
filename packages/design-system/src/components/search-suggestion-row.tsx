@@ -8,6 +8,8 @@ import { spacing } from '../tokens';
 
 const CHEVRON_SIZE = 20;
 const CHEVRON_STROKE = 1.5;
+// Figma 6986:16991: card rows sit 6 between title and price (off-scale).
+const CARD_TITLE_GAP = 6;
 
 type SearchSuggestionRowProps = {
   /** 32pt wide: a `CardThumbnail size="xs"` or a 32pt `Avatar`. */
@@ -18,6 +20,8 @@ type SearchSuggestionRowProps = {
   onPress: () => void;
   accessibilityLabel?: string;
   testID?: string;
+  /** `card`: gray-700 title, 6pt to the subtitle (Figma 7021:18225). `default` (collectors): gray-900, 4pt. */
+  variant?: 'default' | 'card';
 };
 
 /**
@@ -32,8 +36,10 @@ export function SearchSuggestionRow({
   subtitle,
   testID,
   title,
+  variant = 'default',
 }: SearchSuggestionRowProps) {
   const theme = useSpotlightTheme();
+  const isCard = variant === 'card';
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel ?? title}
@@ -43,8 +49,11 @@ export function SearchSuggestionRow({
       testID={testID}
     >
       {leading}
-      <View style={styles.text}>
-        <Text numberOfLines={1} style={[theme.typography.label, { color: theme.colors.gray900 }]}>
+      <View style={[styles.text, isCard ? styles.cardText : null]}>
+        <Text
+          numberOfLines={1}
+          style={[theme.typography.label, { color: isCard ? theme.colors.gray700 : theme.colors.gray900 }]}
+        >
           {title}
         </Text>
         {subtitle ? (
@@ -59,6 +68,9 @@ export function SearchSuggestionRow({
 }
 
 const styles = StyleSheet.create({
+  cardText: {
+    gap: CARD_TITLE_GAP,
+  },
   row: {
     alignItems: 'center',
     flexDirection: 'row',

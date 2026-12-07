@@ -36,6 +36,8 @@ const THUMB_WIDTH = 35;
 const THUMB_HEIGHT = 48;
 const THUMB_RADIUS = 2;
 const ICON_SIZE = 20;
+// Figma 7108:40233: the header title/subtitle column.
+const HEADER_TITLE_WIDTH = 132;
 // Grabber: 36×4 like the Collection picker (the 60×4 glass grabber is iOS 26 follow-up).
 const HANDLE_WIDTH = 36;
 const HANDLE_HEIGHT = 4;
@@ -343,10 +345,13 @@ export function AddToCollectionsSheet({
               </Pressable>
 
               <View pointerEvents="none" style={styles.headerTitleSlot}>
-                <Text style={styles.title}>{isList ? 'ADD TO' : 'NEW'}</Text>
-                <Text numberOfLines={1} style={styles.subtitle} testID={`${testID}-subtitle`}>
-                  {subtitle}
-                </Text>
+                {/* Figma 7108:40233: a 132-wide centred column, so a long name truncates before ADD NEW / DONE. */}
+                <View style={styles.headerTitleColumn}>
+                  <Text numberOfLines={1} style={styles.title}>{isList ? 'ADD TO' : 'NEW'}</Text>
+                  <Text numberOfLines={1} style={styles.subtitle} testID={`${testID}-subtitle`}>
+                    {subtitle}
+                  </Text>
+                </View>
               </View>
 
               {isList ? (
@@ -455,7 +460,9 @@ export function AddToCollectionsSheet({
               ) : null}
             </ScrollView>
           ) : (
-            <CollectionNameForm
+            // Figma 7096:32574: the field starts 24 below the header row.
+            <View style={styles.createStep}>
+              <CollectionNameForm
               error={createError}
               floatingLabel="Name"
               onChangeText={(value) => {
@@ -467,6 +474,7 @@ export function AddToCollectionsSheet({
               testID={testID}
               value={draftName}
             />
+            </View>
           )}
         </Animated.View>
       </View>
@@ -503,10 +511,17 @@ const styles = StyleSheet.create({
     minHeight: 38,
     paddingHorizontal: spacing.sm,
   },
+  createStep: {
+    paddingTop: spacing.lg,
+  },
+  headerTitleColumn: {
+    alignItems: 'center',
+    gap: spacing.xxxs,
+    width: HEADER_TITLE_WIDTH,
+  },
   headerTitleSlot: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
-    gap: spacing.xxxs,
     justifyContent: 'center',
   },
   list: {

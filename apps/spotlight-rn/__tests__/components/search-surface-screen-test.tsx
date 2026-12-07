@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-
 
 import { BackHandler, StyleSheet } from 'react-native';
 import { MockSpotlightRepository, type CardGame, type CatalogSearchResult } from '@spotlight/api-client';
+import { colors } from '@spotlight/design-system';
 
 import { TabPagerPageContext, type TabPagerPageApi } from '@/components/tab-pager/tab-pager-page-context';
 import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-searches-store';
@@ -293,6 +294,8 @@ describe('Search', () => {
     expect(within(card).getByText('$1,200.00')).toBeTruthy();
     const person = await screen.findByTestId(`search-suggestion-person-${COLLECTOR.userID}`, {}, WAIT);
     expect(within(person).getByText('@gengarfan')).toBeTruthy();
+    // Card titles gray-700, collector titles gray-900 (Figma 6986:16991).
+    expect(StyleSheet.flatten(within(card).getByText('Gengar · 193/162 · Perfect Order').props.style).color).toBe(colors.gray700);
     expect(screen.getByTestId('search-suggestion-rule')).toBeTruthy();
     // Design order: cards, then the rule, then collectors.
     const rows = within(screen.getByTestId('search-suggestions'))
@@ -537,6 +540,8 @@ describe('Search', () => {
     expect(screen.getByTestId('search-back')).toBeTruthy();
     expect(screen.getByTestId('search-filter')).toBeTruthy();
     expect(screen.getByTestId('search-field-flare')).toBeTruthy();
+    // The single outlined star, not Social's star-plus-spark.
+    expect(within(screen.getByTestId('search-field-flare')).getByTestId('ekalight-ai-sparkle')).toBeTruthy();
     expect(screen.queryByTestId('search-recent')).toBeNull();
     expect(screen.queryByTestId('search-trending')).toBeNull();
     expect(screen.queryByText('UPCOMING SHOWS')).toBeNull();
@@ -949,7 +954,6 @@ describe('Search in the tab pager', () => {
     guardedAt: { value: 0 } as TabPagerPageApi['guardedAt'],
     guardedStep: { value: 0 } as TabPagerPageApi['guardedStep'],
     page: 1,
-    setBackdropHidden: () => {},
     setBarHidden: () => {},
     setInner: () => {},
     setLock: (key, locked) => {

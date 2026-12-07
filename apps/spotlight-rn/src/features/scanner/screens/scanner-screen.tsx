@@ -184,7 +184,6 @@ import { useAppServices } from '@/providers/app-providers';
 import { AddAllMenu, type AddAllMenuAction } from '@/features/scanner/components/add-all-menu';
 import { ScanBulkConfirmSheet } from '@/features/scanner/components/scan-bulk-confirm-sheet';
 import { ScanTargetPill } from '@/features/scanner/components/scan-target-pill';
-import { AssistantChatPill } from '@/features/assistant/components/assistant-chat-pill';
 import { ScanningForSheet } from '@/features/scanner/components/scanning-for-sheet';
 import {
   scanCardLanguageForLane,
@@ -253,6 +252,7 @@ import type {
 
 // ~2px of blur (Figma 5938:14965); expo-blur intensity is not in px, this reads closest.
 const SCANNER_BOTTOM_BLUR_INTENSITY = 10;
+const SCAN_TARGET_FRAME_GAP = 12;
 
 // Phase 2 raw collector-number OCR (SECONDARY verification only). Default OFF.
 // Enable per-build for on-device latency measurement. Requires the custom dev
@@ -4923,51 +4923,26 @@ export function ScannerScreen({
             <Rect fill="url(#scannerTopFade)" height="100%" width="100%" x="0" y="0" />
           </Svg>
         </View>
-        {/* Only as tall as the collapsed tray (Figma 5753:18593): the fade stops
-            at the handle, so the mode/zoom pills sit on the live viewfinder. */}
-        <View pointerEvents="none" style={[styles.cameraBottomFade, { height: footerReservedHeight }]}>
-          {/*
-            Figma 5938:14965 "Bottom gradient": a 2px backdrop blur under white
-            0% -> 20% (top -> bottom), behind the zoom controls and the tray.
-            The blur is iOS-only: Android's blur view can't sample the camera
-            surface and would paint it black. While the frame shows, the
-            capture surface's around-the-frame blur already covers this band,
-            so it is drawn here only with the tray expanded (no double blur).
-          */}
-          {Platform.OS === 'ios' && isTrayExpanded ? (
-            <BlurView intensity={SCANNER_BOTTOM_BLUR_INTENSITY} pointerEvents="none" style={StyleSheet.absoluteFill} tint="default" />
-          ) : null}
-          <Svg height="100%" style={StyleSheet.absoluteFill} width="100%">
-            <Defs>
-              <SvgLinearGradient id="scannerBottomFade" x1="0" x2="0" y1="0" y2="1">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.2" />
-              </SvgLinearGradient>
-            </Defs>
-            <Rect fill="url(#scannerBottomFade)" height="100%" width="100%" x="0" y="0" />
-          </Svg>
-        </View>
         <View
           style={[
             styles.topChromeRow,
             {
+              // Figma 7189:12203: the selector's baseline row sits 12 above the frame.
+              height: Math.max(0, captureSurfaceLayout.reticle.y - SCAN_TARGET_FRAME_GAP - captureSurfaceLayout.backButtonTop),
               left: captureSurfaceLayout.reticle.x,
               top: captureSurfaceLayout.backButtonTop,
               width: captureSurfaceLayout.reticle.width,
             },
           ]}
         >
-          {/* Figma 6711:5942: Chat pill at the frame's left edge, the
-              content-sized scan-target pill at its right edge. */}
-          <AssistantChatPill testID="scanner-chat-pill" />
-          <View style={styles.topChromeTrailing}>
-            <ScanTargetPill
-              flag={scanTargetFlag(scanLane)}
-              label={scanTargetPillLabel(scanLane)}
-              onPress={gate(() => setIsScanTargetSheetOpen(true))}
-              testID="scanner-target-pill"
-            />
-          </View>
+          {/* Figma 7189:12203: only the collection selector, centered above the frame. */}
+          <ScanTargetPill
+            flag={scanTargetFlag(scanLane)}
+            label={scanTargetPillLabel(scanLane)}
+            onPress={gate(() => setIsScanTargetSheetOpen(true))}
+            testID="scanner-target-pill"
+            variant="plain"
+          />
         </View>
 
         {scannerSmokeEnabled ? (
@@ -5076,7 +5051,7 @@ export function ScannerScreen({
               <Text style={styles.binderModeLabel}>
                 {(isBinderPageMode ? binderPageLayout.label : 'Single').toUpperCase()}
               </Text>
-              <IconChevronDown color={colors.gray0} size={12} strokeWidth={2} />
+              <ScanModeChevron />
             </Pressable>
           </View>
         )}
@@ -5528,6 +5503,18 @@ export function ScannerScreen({
   );
 }
 
+// SF chevron.down at Figma's 11×7 box (7174:11599), the exported glyph path.
+function ScanModeChevron() {
+  return (
+    <Svg height={7} testID="scanner-binder-mode-chevron" viewBox="0 0 11 7" width={11}>
+      <Path
+        d="M5.50227 7C5.71128 7 5.90665 6.90935 6.06113 6.72302L10.7955 1.35971C10.9318 1.20863 11 1.0223 11 0.795683C11 0.347482 10.682 0 10.2867 0C10.0867 0 9.90046 0.0856111 9.76415 0.241726L5.50227 5.0813L1.2404 0.241726C1.09955 0.0856111 0.917803 0 0.717885 0C0.313507 0 0 0.347482 0 0.795683C0 1.01727 0.0726973 1.20863 0.209005 1.35971L4.94341 6.72302C5.10244 6.90935 5.28872 7 5.50227 7Z"
+        fill={colors.gray0}
+      />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
   scanNotice: {
     left: spacing.sm,
@@ -5542,21 +5529,14 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  cameraBottomFade: {
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-    right: 0,
-  },
   captureFlash: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#FFFFFF',
   },
   topChromeRow: {
-    alignItems: 'center',
+    alignItems: 'flex-end',
     flexDirection: 'row',
-    gap: 12,
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     position: 'absolute',
     zIndex: 5,
   },
@@ -5572,10 +5552,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     position: 'absolute',
     zIndex: 4,
-  },
-  topChromeTrailing: {
-    alignItems: 'flex-end',
-    flexShrink: 1,
   },
   // POC chrome (dev builds only) — the UX pass owns the real treatment.
   binderPageHeader: {
@@ -6100,10 +6076,13 @@ const styles = StyleSheet.create({
     height: 4,
     width: 36,
   },
+  // Handle → info row 10 (Figma 7174:11533): 6 here + the row's 4. The 2 moved
+  // from the top, so the header keeps rawScannerTrayHeaderHeight and nothing
+  // the frame layout reserves changes.
   trayHandleWrap: {
     alignItems: 'center',
-    paddingBottom: 4,
-    paddingTop: 2,
+    paddingBottom: 6,
+    paddingTop: 0,
   },
   trayViewport: {
     overflow: 'hidden',

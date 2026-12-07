@@ -10,6 +10,9 @@ import {
   type TrendingCard,
 } from '@spotlight/api-client';
 
+import { StyleSheet } from 'react-native';
+import { colors } from '@spotlight/design-system';
+
 import { OverviewPage } from '@/features/home/pages/overview-page';
 
 import { makeEvent, pastFeatured } from '../events/event-fixtures';
@@ -230,6 +233,10 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 'f3' } });
     expect(mockCapture).toHaveBeenCalledWith('for_you_card_opened', { surface: 'home', mode: 'all', rank: 3 });
 
+    // Range-pill look: the selected chip is gray-100, not solid black.
+    const allChip = screen.getByTestId('home-overview-for-you-chips-all');
+    expect(allChip.props.accessibilityState).toMatchObject({ selected: true });
+    expect(StyleSheet.flatten(allChip.props.style)).toMatchObject({ backgroundColor: colors.gray100 });
     fireEvent.press(screen.getByTestId('home-overview-for-you-chips-dipping'));
     expect(await screen.findByTestId('home-overview-for-you-d1', {}, WAIT)).toBeTruthy();
     expect(mockCapture).toHaveBeenCalledWith('for_you_mode_changed', { surface: 'home', mode: 'dipping' });
@@ -319,6 +326,8 @@ describe('OverviewPage', () => {
     expect(await screen.findByTestId('home-overview-sealed-tile-s1', {}, WAIT)).toBeTruthy();
     expect(screen.getByTestId('home-overview-sealed-header-count')).toHaveTextContent('1.2K');
     expect(searchPage).toHaveBeenCalledWith('', 4, 0, { game: 'all', kind: 'sealed' });
+    // Grid tile type (Figma 7104:36652): name Bold 15.
+    expect(StyleSheet.flatten(screen.getByText('Delta Reign ETB').props.style)).toMatchObject({ fontSize: 15 });
   });
 
   it('SEALED: an older backend (no total) shows the title alone', async () => {
@@ -334,6 +343,8 @@ describe('OverviewPage', () => {
     const { unmount } = renderWithProviders(<OverviewPage />);
     expect(await screen.findByTestId('event-card-future-show', {}, WAIT)).toBeTruthy();
     expect(screen.queryByTestId(`event-card-${pastFeatured.id}`)).toBeNull();
+    // Save shows from anywhere: the rail card carries the bookmark.
+    expect(screen.getByTestId('event-card-future-show-save')).toBeTruthy();
     fireEvent.press(screen.getByTestId('event-card-future-show'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'future-show' } });
     unmount();

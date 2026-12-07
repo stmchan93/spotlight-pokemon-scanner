@@ -826,8 +826,6 @@ function SocialHubFrame({
         testID={`${testID}-pager`}
         value={activeTab}
       />
-      {/* The blur/fade under the tab bar is drawn by the pager for every tab
-          page (`TabBarBackdrop`), so it is identical on all of them. */}
       {/*
         AFTER the pager so tree order paints it on top, and so UIKit's
         `subviews[0]` walk still reaches the scroller for minimize-on-scroll.

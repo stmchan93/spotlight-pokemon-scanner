@@ -5,7 +5,7 @@ import { useSavedEvents } from '@/features/events/saved-events-store';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
-export type EventSaveSource = 'detail' | 'hero' | 'compact' | 'poster';
+export type EventSaveSource = 'detail' | 'hero' | 'compact' | 'poster' | 'rail';
 
 /**
  * The show bookmark, from any surface (owner, 2026-12-05). The store flips in

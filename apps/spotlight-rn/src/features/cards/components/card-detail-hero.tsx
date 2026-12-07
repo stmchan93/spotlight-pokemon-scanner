@@ -6,10 +6,10 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { Text, useSpotlightTheme } from '@spotlight/design-system';
+import { Text, shadows, useSpotlightTheme } from '@spotlight/design-system';
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
-import { GridPlus } from 'iconoir-react-native';
+import { GridPlus, Plus } from 'iconoir-react-native';
 
 type CardDetailHeroProps = {
   imageUrl: string | null;
@@ -20,6 +20,8 @@ type CardDetailHeroProps = {
    */
   imageUnavailable?: boolean;
   name: string;
+  /** The card is in the collection: the button shows the purple grid-plus (Figma 7174:11375). */
+  owned?: boolean;
   /** Opens the ADD TO sheet (collections + watch). Omit to hide the button. */
   onPressAddTo?: () => void;
   /**
@@ -47,6 +49,7 @@ export function CardDetailHero({
   imageUnavailable = false,
   name,
   onPressAddTo,
+  owned = false,
   variant = 'card',
   testID,
 }: CardDetailHeroProps) {
@@ -146,7 +149,7 @@ export function CardDetailHero({
       {onPressAddTo ? (
         // Figma 6977:10549 — grid-plus replaced the watch heart; watching moved into the sheet.
         <Pressable
-          accessibilityLabel="Add to collection or watchlist"
+          accessibilityLabel={owned ? 'In your collection. Add to another collection or watchlist' : 'Add to collection or watchlist'}
           accessibilityRole="button"
           hitSlop={8}
           onPress={onPressAddTo}
@@ -159,7 +162,12 @@ export function CardDetailHero({
           ]}
           testID={testID ? `${testID}-add-to` : undefined}
         >
-          <GridPlus color={theme.colors.purple500} height={20} width={20} />
+          {/* Not owned: black plus (Figma 7132:4909). Owned: purple grid-plus (Figma 7174:11375). */}
+          {owned ? (
+            <GridPlus color={theme.colors.purple500} height={20} testID={testID ? `${testID}-add-to-owned` : undefined} width={20} />
+          ) : (
+            <Plus color={theme.colors.gray900} height={20} width={20} />
+          )}
         </Pressable>
       ) : null}
     </View>
@@ -168,6 +176,10 @@ export function CardDetailHero({
 
 const styles = StyleSheet.create({
   addTo: {
+    // Figma 7132:4909: drop shadow 0/0, blur 4 @ 6% (CALayer radius ≈ half the blur).
+    ...shadows.halo,
+    shadowOpacity: 0.06,
+    shadowRadius: 2,
     alignItems: 'center',
     borderCurve: 'continuous',
     borderRadius: 999,

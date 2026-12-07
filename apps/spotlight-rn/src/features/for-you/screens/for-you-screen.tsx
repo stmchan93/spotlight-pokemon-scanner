@@ -179,8 +179,8 @@ export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouS
 }
 
 const styles = StyleSheet.create({
+  // The chip row insets itself by the gutter, so it scrolls to the screen edge.
   chips: {
-    paddingHorizontal: layout.pageGutter,
     paddingTop: spacing.xs,
   },
   disclaimer: {

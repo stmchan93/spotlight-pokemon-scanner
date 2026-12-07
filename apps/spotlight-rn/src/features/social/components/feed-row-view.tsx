@@ -34,7 +34,7 @@ export type FeedRowViewProps = {
   onUnfollowAuthor: (authorId: string, displayName: string) => void;
   onPressCard: (cardId: string) => void;
   onRequestDelete: (post: FeedPost) => void;
-  /** Home → SOCIAL news-row styling (Figma 6977:9085). */
+  /** Home → SOCIAL styling: news rows (Figma 7127:4906) and full-bleed post photos (7127:4946). */
   homeFeed?: boolean;
   testID: string;
 };
@@ -83,6 +83,7 @@ export function FeedRowView({
       <PostCard
         accessToken={accessToken}
         apiBaseUrl={apiBaseUrl}
+        feedLayout={homeFeed}
         isFollowingAuthor={followedAuthorIds ? followedAuthorIds.has(row.item.post.authorId) : null}
         onAuthorBlocked={onAuthorBlocked}
         onFollowAuthor={onFollowAuthor}

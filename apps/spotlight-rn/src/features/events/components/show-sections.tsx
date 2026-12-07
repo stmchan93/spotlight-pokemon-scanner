@@ -8,7 +8,7 @@ import { PageSwipeGuard } from '@/components/page-tab-pager';
 import { useEventSave } from '@/features/events/hooks/use-event-save';
 
 import { EventFeatureCard } from './event-feature-card';
-import { EventListCard } from './event-list-card';
+import { EventListCard, type EventTimingTone } from './event-list-card';
 
 type SectionAction = { label: string; onPress: () => void };
 
@@ -20,6 +20,8 @@ type ShowSectionsProps = {
   onOpen: (event: SpotlightEvent) => void;
   /** Between compact rows: 16 on Home, 8 on Profile and All Shows (Figma). */
   rowGap: number;
+  /** Compact-row timing colour: gray-700 on Home / All Shows, gray-600 on Profile (Figma). */
+  rowTimingTone?: EventTimingTone;
   upcomingTitle?: string;
   upcomingAction?: SectionAction;
   pastAction?: SectionAction;
@@ -41,6 +43,7 @@ export function ShowSections({
   past,
   onOpen,
   rowGap,
+  rowTimingTone,
   upcomingTitle = 'Upcoming',
   upcomingAction,
   pastAction,
@@ -88,6 +91,7 @@ export function ShowSections({
                 onPress={() => onOpen(event)}
                 onToggleSave={() => toggleSave(event.id, 'compact')}
                 saved={isSaved(event.id)}
+                timingTone={rowTimingTone}
                 variant="compact"
               />
             ))}

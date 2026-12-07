@@ -3,6 +3,7 @@ import { Keyboard, Linking, StyleSheet, Share, Text } from 'react-native';
 import { useRouter } from 'expo-router';
 
 import type { CardDetailRecord, CardText, InventoryCardEntry } from '@spotlight/api-client';
+import { colors } from '@spotlight/design-system';
 import { CardDetailScreen } from '@/features/cards/screens/card-detail-screen';
 import { useAppServices } from '@/providers/app-providers';
 import { clearCardAddedNotice, consumeCardAddedNotice } from '@/features/cards/card-added-notice';
@@ -1784,7 +1785,15 @@ describe('CardDetailScreen', () => {
       fireEvent.press(screen.getByTestId('detail-add-to-sheet-add-new'));
       const input = await screen.findByTestId('detail-add-to-sheet-name-input');
       expect(screen.queryByTestId('detail-add-to-sheet-name-input-floating-label')).toBeNull();
+      // Figma 7096:32574: gray-500 placeholder, and the label slot is reserved while
+      // empty so the placeholder and the typed value share a baseline.
+      expect(input.props.placeholderTextColor).toBe(colors.gray500);
+      const emptyPaddingTop = StyleSheet.flatten(input.props.style).paddingTop;
+      expect(emptyPaddingTop).toBeGreaterThan(0);
       fireEvent.changeText(input, 'Gengar Gengar');
+      expect(StyleSheet.flatten(screen.getByTestId('detail-add-to-sheet-name-input').props.style).paddingTop).toBe(
+        emptyPaddingTop,
+      );
       const floatingLabel = screen.getByTestId('detail-add-to-sheet-name-input-floating-label');
       expect(floatingLabel).toHaveTextContent('NAME');
       // Owner 2026-12-06: field eyebrows use the Regular 12 overline, not Figma's Medium 11.

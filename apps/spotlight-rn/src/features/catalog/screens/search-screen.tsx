@@ -50,7 +50,7 @@ import {
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
-import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
+import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
 import { PageSwipeGuard } from '@/components/page-tab-pager';
 import { useInPageBack } from '@/components/tab-pager/in-page-back';
 import type { UserProfile } from '@/features/auth/auth-models';
@@ -517,7 +517,8 @@ export function SearchScreen({
               ) : null}
               {/* Decorative for now (owner: what it opens is undecided). */}
               <View accessible={false} pointerEvents="none" testID={`${testID}-field-flare`}>
-                <EkalightAiFlare size={FLARE_GLYPH} />
+                {/* Figma 6986:16991 `flare`: the single outlined star. */}
+                <EkalightAiSparkle size={FLARE_GLYPH} />
               </View>
             </View>
           }
@@ -1074,6 +1075,7 @@ function CardSuggestionRow({
       subtitle={usdPrice(result)}
       testID={`${testID}-suggestion-card-${result.cardId}`}
       title={sealed ? result.name : suggestionTitle(result)}
+      variant="card"
     />
   );
 }

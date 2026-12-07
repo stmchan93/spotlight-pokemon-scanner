@@ -27,6 +27,8 @@ type TextFieldProps = Omit<TextInputProps, 'style'> & {
   helperText?: string;
   inputStyle?: StyleProp<TextStyle>;
   label?: string;
+  /** Eyebrow colour: `secondary` (default, textSecondary) or `muted` gray-500 (Figma 216:147, the filter sheet's MIN/MAX). */
+  labelTone?: 'secondary' | 'muted';
   /** In-box eyebrow shown above the value only once the field has text. */
   floatingLabel?: string;
   leading?: ReactNode;
@@ -39,6 +41,7 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
   helperText,
   inputStyle,
   label,
+  labelTone = 'secondary',
   floatingLabel,
   leading,
   placeholderTextColor,
@@ -67,7 +70,10 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
   return (
     <View style={styles.fieldWrap}>
       {label ? (
-        <Text maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER} style={theme.typography.overline}>
+        <Text
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
+          style={[theme.typography.overline, labelTone === 'muted' ? { color: theme.colors.gray500 } : null]}
+        >
           {/* Field eyebrows are Overline set in capitals (Figma 216:147 "EMAIL");
               uppercased in JS so iOS measures the capitals, not the source. */}
           {label.toUpperCase()}
@@ -116,7 +122,9 @@ export const TextField = forwardRef<TextInput, TextFieldProps>(function TextFiel
           style={[
             inputTypography,
             styles.input,
-            showFloatingLabel ? styles.inputBelowFloatingLabel : null,
+            // Reserve the label slot even while empty, so the placeholder sits on the
+            // value's baseline and nothing jumps on the first keystroke (Figma 7096:34040).
+            floatingLabel ? styles.inputBelowFloatingLabel : null,
             placeholderStyle,
             inputStyle,
           ]}

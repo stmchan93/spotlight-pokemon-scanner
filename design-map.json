@@ -211,7 +211,14 @@
       ],
       "deepLink": "spotlight://dev/scanner",
       "mockData": "apps/spotlight-rn/src/dev/dev-scanner-screen.tsx",
-      "notes": "Dev route (2026-10-15): the real ScannerScreen over a still photo via `devPreview` \u2192 RawScannerCaptureSurface `previewOverride` (fixtures: apps/spotlight-rn/src/dev/dev-scanner-fixtures.ts), tray pre-filled; `spotlight://dev/scanner-binder` is the 3x3 page with nine rows. Built for App Store screenshots on the camera-less simulator \u2014 the live camera path itself stays non-reproducible. 'Scan-1' in the 'Scan' section. Scan-0 (pre-scan) alternate: 1041:4238. RETICLE 2026-09-09: one closed rounded outline at both scales \u2014 1px Color/purple/200, radius 12 (5085:15171); the four corner brackets are gone. The binder page's interior thirds lines are drawn in the SAME Color/purple/200 1px as the frame \u2014 Figma draws them Color/purple/50 (5085:15377 vertical, 5085:15380 horizontal) and we depart: that value is near-white and vanishes over a live viewfinder, and it left the frame dominant with the 3x3 reading as a faint hint (the corner-bracket era it replaced drew a 2pt purple300 grid). Figma's 40% white fill inside the frame is intentionally not drawn \u2014 it scrims the live viewfinder."
+      "notes": "Dev route (2026-10-15): the real ScannerScreen over a still photo via `devPreview` \u2192 RawScannerCaptureSurface `previewOverride` (fixtures: apps/spotlight-rn/src/dev/dev-scanner-fixtures.ts), tray pre-filled; `spotlight://dev/scanner-binder` is the 3x3 page with nine rows. Built for App Store screenshots on the camera-less simulator \u2014 the live camera path itself stays non-reproducible. 'Scan-1' in the 'Scan' section. Scan-0 (pre-scan) alternate: 1041:4238. RETICLE 2026-09-09: one closed rounded outline at both scales \u2014 1px Color/purple/200, radius 12 (5085:15171); the four corner brackets are gone. The binder page's interior thirds lines are drawn in the SAME Color/purple/200 1px as the frame \u2014 Figma draws them Color/purple/50 (5085:15377 vertical, 5085:15380 horizontal) and we depart: that value is near-white and vanishes over a live viewfinder, and it left the frame dominant with the 3x3 reading as a faint hint (the corner-bracket era it replaced drew a 2pt purple300 grid). Figma's 40% white fill inside the frame is intentionally not drawn \u2014 it scrims the live viewfinder. 2026-12-06: new empty-tray frame 7174:11533 (audit docs/figma-redesign-audit/v2-scanner.md); it draws HOME \u00b7 SCAN \u00b7 SEARCH \u00b7 SOCIAL tabs, but the owner kept HOME \u00b7 SCAN \u00b7 CHAT \u00b7 PROFILE (new_tab_layout, 6977:15963).",
+      "states": [
+        {
+          "name": "empty-tray",
+          "figmaNodeId": "7174:11533",
+          "how": "scanner with no scans yet (tray collapsed to its empty peek)"
+        }
+      ]
     },
     {
       "figmaNodeId": "TODO",
@@ -606,9 +613,10 @@
       "figmaNodeId": "6813:16067",
       "figmaUrl": "https://www.figma.com/design/XRUD89H31ESUrvf9fGMtjW/Spotlight-App?node-id=6813-16067",
       "screenName": "Search",
-      "notes": "SYNCED 2026-11-25. Flow: landing 6813:13461 (= 16172), focused 6813:16128, typing 6813:16068; results CARDS 6813:13617, SEALED 6813:13782, COLLECTORS 6813:13905. Dev routes seed recent searches (device store), trending chips, future-dated shows, a 'Gengar' results fixture and 'Collectibles' collectors (dev-social-data). Owner decisions: bottom bar stays HOME/SEARCH/SCAN/WATCHLIST/SOCIAL (frames draw TRENDS); results tabs stay CARDS/SEALED/COLLECTORS/EVENTS (13782/13905 draw FOR YOU); sealed tiles show name + price only (Figma's '230 · Promo / NEAR MINT' is mock text). Known deviations: no VIEW ALL on TRENDING CARDS and no count on SEALED (no destination / no total in the data); collector rows draw no ⋯ menu (no action defined); text sits 1-2pt lower per line (token line heights 20/17 vs Figma 'normal' 19/16). The dev-tools gear FAB overlaps the filter button in screenshots. On iPhone 16 Plus spotlight:// deep links work; on a fresh iPhone 16 sim use com.ekalight.app.staging://dev/<route> (spotlight:// opens the dev launcher).",
+      "notes": "SYNCED 2026-11-25. Flow: landing 6813:13461 (= 16172), focused 6813:16128, typing 6813:16068; results CARDS 6813:13617, SEALED 6813:13782, COLLECTORS 6813:13905. Dev routes seed recent searches (device store), trending chips, future-dated shows, a 'Gengar' results fixture and 'Collectibles' collectors (dev-social-data). Owner decisions: bottom bar stays HOME/SEARCH/SCAN/WATCHLIST/SOCIAL (frames draw TRENDS); results tabs stay CARDS/SEALED/COLLECTORS/EVENTS (13782/13905 draw FOR YOU); sealed tiles show name + price only (Figma's '230 · Promo / NEAR MINT' is mock text). Known deviations: no VIEW ALL on TRENDING CARDS and no count on SEALED (no destination / no total in the data); collector rows draw no ⋯ menu (no action defined); text sits 1-2pt lower per line (token line heights 20/17 vs Figma 'normal' 19/16). The dev-tools gear FAB overlaps the filter button in screenshots. On iPhone 16 Plus spotlight:// deep links work; on a fresh iPhone 16 sim use com.ekalight.app.staging://dev/<route> (spotlight:// opens the dev launcher). 2026-12-06 v2 re-audit (docs/figma-redesign-audit/v2-search.md): focused/typing now follow the redesign frames 7021:18626 / 6986:16991 and the filter sheet 6808:13145 (see SearchRedesign); field + Home pill trailing glyph = EkalightAiSparkle (single outlined star); the clear \u2715 while typing stays (owner); 7127:4064 is a duplicate of Home OVERVIEW 7104:36581, not a Search state.",
       "componentPaths": [
         "apps/spotlight-rn/src/features/catalog/screens/search-screen.tsx",
+        "packages/design-system/src/components/search-suggestion-row.tsx",
         "apps/spotlight-rn/src/features/catalog/components/search-section-header.tsx",
         "apps/spotlight-rn/src/features/catalog/components/search-rail-tile.tsx",
         "apps/spotlight-rn/src/features/catalog/components/catalog-results-grid.tsx",
@@ -621,8 +629,9 @@
       "mockData": "apps/spotlight-rn/src/dev/dev-repository.ts",
       "states": [
         { "name": "landing", "figmaNodeId": "6813:13461", "deepLink": "spotlight://dev/search", "how": "default" },
-        { "name": "focused", "figmaNodeId": "6813:16128", "deepLink": "spotlight://dev/search-focused", "how": "tap the field" },
-        { "name": "typing", "figmaNodeId": "6813:16068", "deepLink": "spotlight://dev/search-typing", "how": "type 'Gen'" },
+        { "name": "focused", "figmaNodeId": "7021:18626", "deepLink": "spotlight://dev/search-focused", "how": "tap the field (AI field, glass back/filter bubbles, empty body; supersedes 6813:16128)" },
+        { "name": "typing", "figmaNodeId": "6986:16991", "deepLink": "spotlight://dev/search-typing", "how": "type 'Gen' (card rows gray-700 title + 6 gap, collector rows gray-900; supersedes 6813:16068)" },
+        { "name": "filter-sheet", "figmaNodeId": "6808:13145", "deepLink": "spotlight://dev/search-filter-sheet-default", "how": "tap the filter bubble (variants 6808:13144 / 13146 / 13333)" },
         { "name": "results-cards", "figmaNodeId": "6813:13617", "deepLink": "spotlight://dev/search-results", "how": "submit 'Gengar'" },
         { "name": "results-sealed", "figmaNodeId": "6813:13782", "deepLink": "spotlight://dev/search-results-sealed", "how": "SEALED tab" },
         { "name": "results-collectors", "figmaNodeId": "6813:13905", "deepLink": "spotlight://dev/search-results-collectors", "how": "COLLECTORS tab" }
@@ -666,8 +675,8 @@
         },
         {
           "name": "social",
-          "figmaNodeId": "6977:9085",
-          "how": "tap SOCIAL, or open /?tab=social"
+          "figmaNodeId": "7127:4906",
+          "how": "tap SOCIAL, or open /?tab=social. 7127:4906 (v2, replaces 6977:9085) adds an inline composer row and full-bleed post photos: both pending owner (docs/figma-redesign-audit/v2-home-tabs.md)"
         },
         {
           "name": "events",
@@ -713,11 +722,14 @@
         "apps/spotlight-rn/src/features/profile/components/profile-header.tsx",
         "apps/spotlight-rn/src/features/portfolio/components/portfolio-balance-header.tsx",
         "apps/spotlight-rn/src/features/portfolio/components/collection-search-row.tsx",
-        "apps/spotlight-rn/src/features/portfolio/components/saved-events-page.tsx"
+        "apps/spotlight-rn/src/features/portfolio/components/saved-events-page.tsx",
+        "apps/spotlight-rn/src/features/events/components/show-sections.tsx",
+        "apps/spotlight-rn/src/features/events/components/event-list-card.tsx",
+        "apps/spotlight-rn/src/features/grading/components/grading-collection-actions.tsx"
       ],
       "deepLink": "TODO(dev route)",
       "mockData": "apps/spotlight-rn/src/dev/dev-repository.ts",
-      "notes": "New tab layout PROFILE tab (frames layer-named HOME). Tabs COLLECTION \u00b7 POST \u00b7 MASTERSET \u00b7 SHOW (labels only; internal values masterset/events keep /profile?tab= links). COLLECTION: 'MAIN COLLECTION \u2304' eyebrow above the balance opens the collection picker; no name/TOTAL row above the search. Known deviations: chart 200 tall vs 134 (owner 12/1); search placeholder copy; avatar edit badge and grading actions row are app additions. SHOW tab redesign (hero, compact rows, FIND MORE SHOWS, PAST SHOWS) NOT built. Audit: docs/figma-redesign-audit/profile.md. Supersedes the profile part of Portfolio 6642:5964.",
+      "notes": "New tab layout PROFILE tab (frames layer-named HOME). Tabs COLLECTION \u00b7 POST \u00b7 MASTER SET \u00b7 CARD SHOWS (labels only; internal values masterset/events keep /profile?tab= links). COLLECTION: 'MAIN COLLECTION \u2304' eyebrow above the balance opens the collection picker; no name/TOTAL row above the search. Known deviations: chart 200 tall vs 134 (owner 12/1); search placeholder copy; avatar edit badge is an app addition. Grading row: Figma now DRAWS it (7174:12024) as a plain '\u2726 GRADE COLLECTION' text row (20pt flare, Overline gray900, 16 under the chart / 8 above the search); the app still renders the 'Grade my collection' pill (restyle + copy pending owner). CARD SHOWS tab redesign (hero, compact rows, FIND MORE SHOWS, PAST SHOWS) and MASTER SET are BUILT. Audits: docs/figma-redesign-audit/profile.md, v2-profile.md. Supersedes the profile part of Portfolio 6642:5964.",
       "states": [
         {
           "name": "collection",
@@ -727,7 +739,7 @@
         {
           "name": "show",
           "figmaNodeId": "7085:28416",
-          "how": "tap SHOW, or open /profile?tab=events. Your bookmarked shows only (hero + 3 rows, FIND MORE SHOWS -> /shows, PAST SHOWS rail)"
+          "how": "tap CARD SHOWS, or open /profile?tab=events. Your bookmarked shows only (hero + 3 rows, FIND MORE SHOWS -> /shows, PAST SHOWS rail)"
         }
       ]
     },
@@ -741,7 +753,7 @@
       ],
       "deepLink": "spotlight://dev/search-focused",
       "mockData": "apps/spotlight-rn/src/dev/dev-repository.ts",
-      "notes": "2026-12-05 Search redesign (supersedes the matching Search/SearchFilters states once built): AI pill field with flare + glass back/filter bubbles; rail ALL \u00b7 SINGLES \u00b7 SEALED \u00b7 COLLECTORS (EVENTS leaves Search, owner 12/5). Audit: docs/figma-redesign-audit/search.md.",
+      "notes": "2026-12-05 Search redesign, BUILT (supersedes the matching Search/SearchFilters states): AI pill field with the single outlined-star flare (EkalightAiSparkle) + glass back/filter bubbles; rail ALL \u00b7 SINGLES \u00b7 SEALED \u00b7 COLLECTORS (EVENTS leaves Search, owner 12/5). Owner: the clear \u2715 stays while typing; filter title 'FILTER' and condition ladder pending owner. 7021:19498 (sheet over the older field variant) is superseded by 7021:18626. Audits: docs/figma-redesign-audit/search.md, v2-search.md.",
       "states": [
         {
           "name": "focused",
@@ -764,20 +776,31 @@
       ]
     },
     {
-      "figmaNodeId": "6977:10549",
-      "figmaUrl": "https://www.figma.com/design/XRUD89H31ESUrvf9fGMtjW/Spotlight-App?node-id=6977-10549",
+      "figmaNodeId": "7132:4909",
+      "figmaUrl": "https://www.figma.com/design/XRUD89H31ESUrvf9fGMtjW/Spotlight-App?node-id=7132-4909",
       "screenName": "CardDetailRedesign",
       "componentPaths": [
-        "apps/spotlight-rn/src/features/cards/screens/card-detail-screen.tsx"
+        "apps/spotlight-rn/src/features/cards/screens/card-detail-screen.tsx",
+        "apps/spotlight-rn/src/features/cards/components/card-detail-hero.tsx",
+        "apps/spotlight-rn/src/features/cards/components/card-similar-section.tsx",
+        "apps/spotlight-rn/src/features/cards/components/add-to-collections-sheet.tsx",
+        "apps/spotlight-rn/src/features/portfolio/components/collection-name-form.tsx",
+        "packages/design-system/src/components/switch.tsx",
+        "packages/design-system/src/components/text-field.tsx"
       ],
       "deepLink": "spotlight://dev/card-detail",
       "mockData": "apps/spotlight-rn/src/dev/dev-repository.ts",
-      "notes": "2026-12-05 card page redesign (NOT built): heart \u2192 purple add button opening the ADD TO sheet (collections with cover + count/value, \u2295 adds 1 copy instantly / \u2713, WATCHLIST switch); new collection inline. Footer copy stays UPDATE (owner). Audit: docs/figma-redesign-audit/card-detail.md.",
+      "notes": "2026-12-05 card page redesign, BUILT: heart \u2192 hero add button opening the ADD TO sheet (collections with cover + count/value, \u2295 adds 1 copy instantly / \u2713, WATCHLIST switch 48\u00d724); new collection inline. Hero button = black iconoir plus 20 gray900 when the card is not owned (7132:4909), purple grid-plus when it is in the collection (7174:11375); 7132:4579 is the same page drawn with the grid-plus. ADD TO is the solid white radius-20 sheet (owner; Figma's NEW frames still draw glass); scrim stays 0.4 pending owner (Figma 0.2). Footer copy stays UPDATE (owner). 6977:10549 and 7108:39826 were deleted in Figma. Audits: docs/figma-redesign-audit/card-detail.md, v2-card-detail.md.",
       "states": [
         {
           "name": "page",
-          "figmaNodeId": "6977:10549",
+          "figmaNodeId": "7132:4909",
           "how": "default"
+        },
+        {
+          "name": "page-alt-glyph",
+          "figmaNodeId": "7132:4579",
+          "how": "same page drawn with the purple grid-plus hero button (the owned state, see 7174:11375)"
         },
         {
           "name": "add-to",
@@ -786,8 +809,8 @@
         },
         {
           "name": "add-to-alt",
-          "figmaNodeId": "7108:39826",
-          "how": "ADD TO sheet, second state"
+          "figmaNodeId": "7174:10568",
+          "how": "ADD TO sheet with a collection checked and WATCH on"
         },
         {
           "name": "new-collection",

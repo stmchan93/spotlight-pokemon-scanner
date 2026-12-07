@@ -23,6 +23,8 @@ const TAG_PADDING_V = 2;
 const COMPACT_FLYER_SIZE = 96;
 const SUMMARY_GAP = 6;
 const CHEVRON_SIZE = 20;
+// iconoir draws on a 24 grid, so 1.5 renders at Figma's 1.25 at 20pt.
+const CHEVRON_STROKE = 1.5;
 export const POSTER_CARD_WIDTH = 313;
 /** Hero and poster flyers share the 361×370 frame. */
 export const SHOW_FLYER_ASPECT = 370 / 361;
@@ -54,17 +56,24 @@ export function EventTag({ label, testID, tone }: EventTagProps) {
   );
 }
 
-/** "JAN. 30–31 | 10AM - 5PM": the compact / poster timing line. */
-export function EventTimingLine({ event }: { event: SpotlightEvent }) {
+/**
+ * `default`: gray-700 text and divider (Home → CARD SHOWS 7073:25102, posters).
+ * `muted`: gray-600 (Profile → CARD SHOWS compact rows, 7085:28503).
+ */
+export type EventTimingTone = 'default' | 'muted';
+
+/** "JAN. 30–31 | 10AM - 5PM": the compact / poster timing line. The divider takes the text colour. */
+export function EventTimingLine({ event, tone = 'default' }: { event: SpotlightEvent; tone?: EventTimingTone }) {
   const theme = useSpotlightTheme();
   const hours = formatEventHours(event);
-  const style = [theme.typography.caption, { color: theme.colors.gray700 }];
+  const color = tone === 'muted' ? theme.colors.gray600 : theme.colors.gray700;
+  const style = [theme.typography.caption, { color }];
   return (
     <View style={styles.row}>
       <Text numberOfLines={1} style={style}>{formatEventDateRange(event).toUpperCase()}</Text>
       {hours ? (
         <>
-          <View style={[styles.divider, { backgroundColor: theme.colors.gray300 }]} />
+          <View style={[styles.divider, { backgroundColor: color }]} />
           <Text numberOfLines={1} style={style}>{hours.toUpperCase()}</Text>
         </>
       ) : null}
@@ -85,12 +94,16 @@ type EventListCardProps = EventSaveProps & {
    * `list` (default): the Events / Search EVENTS row (Figma 6813:14257).
    * `rail`: Search's UPCOMING SHOWS card (Figma 6813:13499) — gray-50, 12
    * corners, 8 padding, no tags.
+   * `homeRail`: Home → OVERVIEW's UPCOMING SHOWS card (Figma 7104:36677) — the
+   * rail at 8 corners, 6 line gap, gray-600 divider; carries the bookmark.
    * Tags (list only): TABLES, then TIX ON SALE or ON SALE <MON D> (Figma 6977:9566).
    * `compact`: the SHOW page's 96pt row with a chevron (Figma 7073:25096).
    * `poster`: the 313-wide PAST SHOWS rail card (Figma 7073:25253).
    * Compact and poster carry the save bookmark when given `onToggleSave`.
    */
-  variant?: 'list' | 'rail' | 'compact' | 'poster';
+  variant?: 'list' | 'rail' | 'homeRail' | 'compact' | 'poster';
+  /** Compact rows only: the timing line's colour (see `EventTimingTone`). */
+  timingTone?: EventTimingTone;
 };
 
 /** One show in the Events list (Figma 6813:14257). Copy renders uppercase, as drawn. */
@@ -104,9 +117,10 @@ export function EventListCard(props: EventListCardProps) {
   return <EventRowCard {...props} />;
 }
 
-function EventRowCard({ event, onPress, variant = 'list' }: EventListCardProps) {
+function EventRowCard({ event, onPress, variant = 'list', saved = false, onToggleSave }: EventListCardProps) {
   const theme = useSpotlightTheme();
-  const isRail = variant === 'rail';
+  const isHomeRail = variant === 'homeRail';
+  const isRail = variant === 'rail' || isHomeRail;
   const hours = formatEventHours(event);
   // Title Bold 14, meta Regular 12, tags Medium 11.
   const title = [theme.typography.titleXsmallBold, { color: theme.colors.gray900 }];
@@ -121,6 +135,7 @@ function EventRowCard({ event, onPress, variant = 'list' }: EventListCardProps) 
       style={({ pressed }) => [
         styles.card,
         isRail ? styles.cardRail : null,
+        isHomeRail ? styles.cardHomeRail : null,
         { backgroundColor: isRail ? theme.colors.gray50 : theme.colors.gray0, opacity: pressed ? 0.85 : 1 },
       ]}
       testID={`event-card-${event.id}`}
@@ -131,15 +146,24 @@ function EventRowCard({ event, onPress, variant = 'list' }: EventListCardProps) 
         uri={event.flyerUrl}
         width={FLYER_WIDTH}
       />
-      <View style={isRail ? styles.summaryRail : styles.summary}>
-        <Text numberOfLines={1} style={title}>
-          {event.shortTitle.toUpperCase()}
-        </Text>
+      <View style={isHomeRail ? styles.summary : isRail ? styles.summaryRail : styles.summary}>
+        {isHomeRail && onToggleSave ? (
+          <View style={styles.titleRow}>
+            <Text numberOfLines={1} style={[title, styles.titleText]}>
+              {event.shortTitle.toUpperCase()}
+            </Text>
+            <EventBookmarkButton onPress={onToggleSave} saved={saved} testID={`event-card-${event.id}-save`} />
+          </View>
+        ) : (
+          <Text numberOfLines={1} style={title}>
+            {event.shortTitle.toUpperCase()}
+          </Text>
+        )}
         <View style={styles.row}>
           <Text style={meta}>{formatEventDateRange(event).toUpperCase()}</Text>
           {hours ? (
             <>
-              <View style={[styles.divider, { backgroundColor: theme.colors.gray300 }]} />
+              <View style={[styles.divider, { backgroundColor: isHomeRail ? theme.colors.gray600 : theme.colors.gray300 }]} />
               <Text style={meta}>{hours.toUpperCase()}</Text>
             </>
           ) : null}
@@ -172,7 +196,7 @@ function eyebrowStyle(theme: ReturnType<typeof useSpotlightTheme>) {
   return [theme.typography.captionTiny, { color: theme.colors.gray700 }];
 }
 
-function EventCompactCard({ event, onPress, saved = false, onToggleSave }: EventListCardProps) {
+function EventCompactCard({ event, onPress, saved = false, onToggleSave, timingTone }: EventListCardProps) {
   const theme = useSpotlightTheme();
   const eyebrow = (eventRegion(event)?.label ?? eventCityLabel(event)).toUpperCase();
   return (
@@ -189,13 +213,13 @@ function EventCompactCard({ event, onPress, saved = false, onToggleSave }: Event
         <Text numberOfLines={1} style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
           {event.shortTitle.toUpperCase()}
         </Text>
-        <EventTimingLine event={event} />
+        <EventTimingLine event={event} tone={timingTone} />
       </View>
       <View style={styles.trailing}>
         {onToggleSave ? (
           <EventBookmarkButton onPress={onToggleSave} saved={saved} testID={`event-card-${event.id}-save`} />
         ) : null}
-        <NavArrowRight color={theme.colors.gray900} height={CHEVRON_SIZE} strokeWidth={1.5} width={CHEVRON_SIZE} />
+        <NavArrowRight color={theme.colors.gray600} height={CHEVRON_SIZE} strokeWidth={CHEVRON_STROKE} width={CHEVRON_SIZE} />
       </View>
     </Pressable>
   );
@@ -274,6 +298,18 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     gap: spacing.xxs,
     padding: spacing.xxs,
+  },
+  cardHomeRail: {
+    borderRadius: radii.sm,
+  },
+  titleRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: spacing.xxs,
+  },
+  titleText: {
+    flex: 1,
+    minWidth: 0,
   },
   summaryRail: {
     flex: 1,

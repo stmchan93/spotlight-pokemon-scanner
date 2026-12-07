@@ -30,6 +30,7 @@ import { resolveScannerCameraDevice } from '@/features/scanner/scanner-camera-le
 import {
   Text,
   colors,
+  radii,
   textStyles,
 } from '@spotlight/design-system';
 
@@ -86,7 +87,9 @@ export const reticleLockedOutlineColor = colors.gray0;
 /** Binder pocket lines stay the pale lilac so the 3x3 reads as a hint under the frame. */
 export const reticleBinderGridColor = colors.purple200;
 export const scannerReticleOutlineStrokeWidth = 1;
-export const scannerReticleCornerRadius = 12;
+// Visual only (Figma 7174:11583, radius-16): the drawn outline and the scrim
+// cut-out. The crop sent to matching is a plain rect and never reads this.
+export const scannerReticleCornerRadius = radii.lg;
 export const slabGuideHorizontalInset = 8;
 
 /**
@@ -920,7 +923,7 @@ const styles = StyleSheet.create({
   },
   /*
     The reticle frame itself — Figma 5085:15171: a 1px `Color/purple/200`
-    stroke on a 12pt continuous-corner rounded rect, drawn edge to edge of the
+    stroke on a 16pt continuous-corner rounded rect, drawn edge to edge of the
     shell. `borderCurve` is what keeps the corner reading as Figma's smooth
     squircle rather than iOS's plain circular arc.
   */

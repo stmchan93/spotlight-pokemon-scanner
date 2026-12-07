@@ -45,4 +45,15 @@ describe('CardDetailHero', () => {
     fireEvent.press(screen.getByTestId('hero-add-to'));
     expect(onPressAddTo).toHaveBeenCalledTimes(1);
   });
+
+  it('shows the purple grid-plus once the card is owned (Figma 7174:11375)', () => {
+    renderHero({ onPressAddTo: jest.fn(), owned: true });
+    expect(screen.getByTestId('hero-add-to-owned')).toBeTruthy();
+    expect(screen.getByTestId('hero-add-to').props.accessibilityLabel).toMatch(/^In your collection/);
+  });
+
+  it('keeps the black plus when not owned', () => {
+    renderHero({ onPressAddTo: jest.fn() });
+    expect(screen.queryByTestId('hero-add-to-owned')).toBeNull();
+  });
 });

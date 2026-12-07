@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Dimensions,
@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, MapPin, MediaImage, Xmark } from 'iconoir-react-native';
@@ -43,6 +43,8 @@ const POST_IMAGE_WIDTH = 1080;
 const MAX_POST_IMAGES = 4;
 // With more than one photo the previews become a horizontal strip of tiles.
 const PREVIEW_TILE_WIDTH = 160;
+/** Opened with `pickPhoto`: open the picker anyway if no `transitionEnd` arrives by then. */
+const PICK_PHOTO_FALLBACK_MS = 800;
 
 // NOTE ON FOCUS — the composer deliberately does NOT focus its body on open.
 //
@@ -261,8 +263,10 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
   const { currentUser } = useAuth();
   // A show's feed passes its id. Posting to a booth was removed with booth
   // claiming (owner, 2026-12-01).
-  const params = useLocalSearchParams<{ eventId?: string }>();
+  // `pickPhoto` (Home → SOCIAL's composer-row image glyph) opens the photo picker on arrival.
+  const params = useLocalSearchParams<{ eventId?: string; pickPhoto?: string }>();
   const paramEventId = firstParam(params?.eventId);
+  const pickPhotoOnOpen = firstParam(params?.pickPhoto) === '1';
   // ONE "Post to <show>" switch (user, 2026-11-16). On by default from a
   // show's feed; off otherwise.
   const show = useActiveShow({ eventId: paramEventId, enabled: currentUser != null });
@@ -478,6 +482,40 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
       // Never surface picker/resize failures — leave the composer as-is.
     }
   }, [remainingImages, stagePickedImages]);
+
+  /*
+    Opened from the composer row's image glyph: present the picker once the
+    modal has finished presenting — UIKit drops a presentation started while
+    another is still animating. new-post is a ROOT route, so its own
+    navigation reports the transition. Once only.
+  */
+  const navigation = useNavigation();
+  const pickOnOpenRef = useRef(handlePickImage);
+  pickOnOpenRef.current = handlePickImage;
+  const didPickOnOpenRef = useRef(false);
+  useEffect(() => {
+    if (!pickPhotoOnOpen) {
+      return;
+    }
+    const pickOnce = () => {
+      if (!didPickOnOpenRef.current) {
+        didPickOnOpenRef.current = true;
+        void pickOnOpenRef.current();
+      }
+    };
+    const unsubscribe = navigation?.addListener?.('transitionEnd' as never, ((event: {
+      data?: { closing?: boolean };
+    }) => {
+      if (!event?.data?.closing) {
+        pickOnce();
+      }
+    }) as never);
+    const fallback = setTimeout(pickOnce, PICK_PHOTO_FALLBACK_MS);
+    return () => {
+      clearTimeout(fallback);
+      unsubscribe?.();
+    };
+  }, [navigation, pickPhotoOnOpen]);
 
   const handleCaptureImage = useCallback(async () => {
     const ImagePicker = loadNativeImagePicker();

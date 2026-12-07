@@ -732,6 +732,7 @@ export function PublicProfileScreen({
             <PostCard
               accessToken={accessToken}
               apiBaseUrl={apiBaseUrl}
+              feedLayout
               onPressCard={handleOpenCard}
               post={item.post}
               testID={`${testID}-post`}

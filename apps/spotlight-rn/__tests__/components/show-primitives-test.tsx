@@ -2,7 +2,8 @@ import { fireEvent, screen } from '@testing-library/react-native';
 import { StyleSheet, Text } from 'react-native';
 
 import { Button, CenteredToolbar, SectionBand, SectionEyebrowHeader, textStyles } from '@spotlight/design-system';
-import { EventListCard, EventTag } from '@/features/events/components/event-list-card';
+import { EventListCard, EventTag, EventTimingLine } from '@/features/events/components/event-list-card';
+import { FindMoreShowsRow } from '@/features/events/components/find-more-shows-row';
 
 import { renderWithProviders } from '../test-utils';
 import { makeEvent } from '../features/events/event-fixtures';
@@ -67,5 +68,34 @@ describe('show primitives', () => {
 
     rerender(<EventListCard event={event} onPress={jest.fn()} variant="compact" />);
     expect(screen.queryByTestId('event-card-seattle-2026-12-save')).toBeNull();
+  });
+  it('EventTimingLine: gray-700 text and divider by default, gray-600 when muted (Figma 7073:25102 / 7085:28503)', () => {
+    const event = makeEvent({ openTime: '10:00', closeTime: '17:00' });
+    const { rerender } = renderWithProviders(<EventTimingLine event={event} />);
+    const colorOf = (text: string) => StyleSheet.flatten(screen.getByText(text).props.style).color;
+    expect(colorOf('10AM - 5PM')).toBe('#4A4A4A');
+
+    rerender(<EventTimingLine event={event} tone="muted" />);
+    expect(colorOf('10AM - 5PM')).toBe('#717171');
+  });
+
+  it('homeRail card: 8pt corners and the bookmark when wired (Figma 7104:36581)', () => {
+    const onToggleSave = jest.fn();
+    const event = makeEvent({ id: 'hawaii' });
+    renderWithProviders(<EventListCard event={event} onPress={jest.fn()} onToggleSave={onToggleSave} saved={false} variant="homeRail" />);
+    const card = screen.getByTestId('event-card-hawaii');
+    const style = StyleSheet.flatten(typeof card.props.style === 'function' ? card.props.style({ pressed: false }) : card.props.style);
+    expect(style).toMatchObject({ borderRadius: 8, backgroundColor: '#F7F7F7' });
+    fireEvent.press(screen.getByTestId('event-card-hawaii-save'));
+    expect(onToggleSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('FIND MORE SHOWS sits under a 1pt gray-200 rule', () => {
+    renderWithProviders(<FindMoreShowsRow onPress={jest.fn()} testID="find-more" />);
+    let node = screen.getByTestId('find-more').parent;
+    while (node && StyleSheet.flatten(node.props.style)?.borderTopWidth == null) {
+      node = node.parent;
+    }
+    expect(StyleSheet.flatten(node?.props.style)).toMatchObject({ borderTopColor: '#E8E8E8', borderTopWidth: 1 });
   });
 });

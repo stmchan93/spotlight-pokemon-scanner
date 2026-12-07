@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import { AppTabBar, TAB_BAR_ROW_WIDTH } from '@/components/tab-pager/app-tab-bar';
 
@@ -59,8 +60,18 @@ describe('AppTabBar (new tab layout)', () => {
     expect(onSelect).toHaveBeenCalledWith(3);
   });
 
-  it('is a four-cell row, narrower than today\'s five', () => {
-    // 67 + 65 + 64 + 78 - 3 x 8 overlap + 2 x 2 padding.
-    expect(TAB_BAR_ROW_WIDTH).toBe(254);
+  it('lays out Figma 7073:24960: four cells side by side, gap 0 (was -8)', () => {
+    // 68 + 66 + 65 + 78 + 2 x 2 padding, no overlap.
+    expect(TAB_BAR_ROW_WIDTH).toBe(281);
+    renderBar();
+    const cell = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-${tab}`).props.style);
+    expect(cell('index')).toMatchObject({ marginRight: 0, width: 68 });
+    expect(cell('scan')).toMatchObject({ marginRight: 0, width: 66 });
+    expect(cell('chat')).toMatchObject({ marginRight: 0, width: 65 });
+    expect(cell('profile')).toMatchObject({ marginRight: 0, width: 78 });
+    const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);
+    // Selection = the HOME cell grown by 2 either side (Figma Selection x -2, w 72).
+    expect(pill.width).toBe(72);
+    expect(pill.transform).toEqual([{ translateX: 0 }]);
   });
 });

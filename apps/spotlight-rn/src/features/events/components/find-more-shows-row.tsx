@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Text, borderWidths, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
-// Figma 7085:28553: 42pt outlined plus tile, 20pt glyphs, 6 between lines.
+// Figma 7085:28553: 1pt gray-200 rule, 42pt outlined plus tile, 20pt glyphs,
+// 6 between lines. iconoir's 1.5 on its 24 grid draws Figma's 1.25 at 20pt.
 const TILE_SIZE = 42;
 const GLYPH_SIZE = 20;
 const LINE_GAP = 6;
@@ -17,7 +18,7 @@ type FindMoreShowsRowProps = {
 export function FindMoreShowsRow({ onPress, testID = 'find-more-shows' }: FindMoreShowsRowProps) {
   const theme = useSpotlightTheme();
   return (
-    <View style={[styles.wrap, { borderTopColor: theme.colors.gray300 }]}>
+    <View style={[styles.wrap, { borderTopColor: theme.colors.gray200 }]}>
       <Pressable
         accessibilityLabel="Find more shows"
         accessibilityRole="button"
@@ -32,7 +33,7 @@ export function FindMoreShowsRow({ onPress, testID = 'find-more-shows' }: FindMo
           <Text style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>FIND MORE SHOWS</Text>
           <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]}>{"SEE WHAT'S UPCOMING"}</Text>
         </View>
-        <NavArrowRight color={theme.colors.gray900} height={GLYPH_SIZE} strokeWidth={1.5} width={GLYPH_SIZE} />
+        <NavArrowRight color={theme.colors.gray600} height={GLYPH_SIZE} strokeWidth={1.5} width={GLYPH_SIZE} />
       </Pressable>
     </View>
   );
@@ -40,7 +41,7 @@ export function FindMoreShowsRow({ onPress, testID = 'find-more-shows' }: FindMo
 
 const styles = StyleSheet.create({
   wrap: {
-    borderTopWidth: borderWidths.rule,
+    borderTopWidth: borderWidths.containerRule,
     paddingTop: spacing.sm,
   },
   row: {

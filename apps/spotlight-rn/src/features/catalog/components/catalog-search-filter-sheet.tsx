@@ -175,7 +175,7 @@ export function CatalogSearchFilterSheet({
     </Pressable>
   );
 
-  // Option chips: Regular 12 on a ~29pt chip; the grade chips keep Caption 13 (Figma 6808:13377).
+  // Option chips: Regular 12 on a ~29pt chip; the grade chips keep Caption 13 on the same xs shell (Figma 6808:13377, 30pt).
   const chip = (key: string, label: string, selected: boolean, onPress: () => void, minWidth?: number) => (
     <PillButton
       key={key}
@@ -184,7 +184,7 @@ export function CatalogSearchFilterSheet({
       minWidth={minWidth}
       onPress={onPress}
       selected={selected}
-      size={minWidth ? 'sm' : 'xs'}
+      size="xs"
       testID={`${testID}-${key}`}
       tone="secondary"
       uppercase
@@ -331,6 +331,7 @@ export function CatalogSearchFilterSheet({
                 containerStyle={styles.priceInput}
                 keyboardType="decimal-pad"
                 label="MIN"
+                labelTone="muted"
                 onChangeText={(value) => setMinText(value.replace(/[^0-9.]/g, ''))}
                 placeholder="$0"
                 placeholderTextColor={theme.colors.gray400}
@@ -346,6 +347,7 @@ export function CatalogSearchFilterSheet({
                 containerStyle={styles.priceInput}
                 keyboardType="decimal-pad"
                 label="MAX"
+                labelTone="muted"
                 onChangeText={(value) => setMaxText(value.replace(/[^0-9.]/g, ''))}
                 placeholder="ANY"
                 placeholderTextColor={theme.colors.gray400}

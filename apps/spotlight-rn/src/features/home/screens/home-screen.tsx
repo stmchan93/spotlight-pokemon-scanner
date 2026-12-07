@@ -9,14 +9,14 @@ import {
   SearchEntryPill,
   glassNavBubbleGlyphSize,
   glassNavBubbleGlyphStrokeWidth,
-  radii,
   spacing,
   useSpotlightTheme,
   type PageTab,
 } from '@spotlight/design-system';
 
-import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
+import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
 import { BadgedBubble } from '@/components/home-header';
+import { TabReselectActiveContext } from '@/components/tab-pager/use-tab-reselect';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import {
   AI_SEARCH_ACCESSIBILITY_LABEL,
@@ -27,6 +27,7 @@ import { HomeEventsPage } from '@/features/home/pages/events-page';
 import { OverviewPage } from '@/features/home/pages/overview-page';
 import { SocialPage } from '@/features/home/pages/social-page';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
+import { tabSwitchHaptic } from '@/lib/haptics';
 import { GUEST_HOME_TAB, SEARCH_PUSH_HREF, profileHref, type HomeTab } from '@/lib/home-tab';
 
 const HOME_TABS: readonly PageTab<HomeTab>[] = [
@@ -111,6 +112,16 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
     router.navigate(profileHref('collection') as Href);
   }, [router]);
   const openEvents = useCallback(() => selectTab('events'), [selectTab]);
+  // A user's tap on the top tabs ticks; links and the guest fallback select silently.
+  const pressTab = useCallback(
+    (next: HomeTab) => {
+      if (next !== tab && (!isGuest || next === GUEST_HOME_TAB)) {
+        tabSwitchHaptic();
+      }
+      selectTab(next);
+    },
+    [isGuest, selectTab, tab],
+  );
 
   const renderPage = (page: HomeTab): ReactNode => {
     switch (page) {
@@ -141,7 +152,7 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
           onPress={openSearch}
           style={styles.search}
           testID="home-search"
-          trailing={<EkalightAiFlare size={AI_FLARE_SIZE} />}
+          trailing={<EkalightAiSparkle size={AI_FLARE_SIZE} />}
           variant="ai"
         />
         <BadgedBubble
@@ -159,11 +170,11 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
           />
         </BadgedBubble>
       </View>
-      {/* Figma 6977:8160: white sheet, 20 top radius, 16 above the tabs; PageTabs draws the 0.5 gray-300 rail. */}
-      <View style={[styles.tabsSheet, { backgroundColor: theme.colors.gray0 }]} testID="home-tabs-sheet">
+      {/* No fill behind the tabs (owner 2026-12-06); 16 above them. PageTabs draws the 0.5 gray-300 rail. */}
+      <View style={styles.tabsSheet} testID="home-tabs-sheet">
         <PageTabs
           align="gutter-flush"
-          onChange={selectTab}
+          onChange={pressTab}
           tabs={HOME_TABS}
           testID="home-tabs"
           value={tab}
@@ -178,7 +189,10 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
               style={[styles.page, value === tab ? null : styles.hidden]}
               testID={`home-page-${value}`}
             >
-              {renderPage(value)}
+              {/* Only the visible page scrolls to top when HOME is tapped again. */}
+              <TabReselectActiveContext.Provider value={value === tab}>
+                {renderPage(value)}
+              </TabReselectActiveContext.Provider>
             </View>
           ) : null,
         )}
@@ -209,9 +223,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tabsSheet: {
-    borderCurve: 'continuous',
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
     paddingTop: spacing.sm,
   },
 });

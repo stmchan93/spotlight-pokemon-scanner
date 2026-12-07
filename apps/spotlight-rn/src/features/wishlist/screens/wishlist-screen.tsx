@@ -54,7 +54,7 @@ import {
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
 import { EditDoneButton } from '@/components/edit-done-button';
-import { useTabPagerHideBackdrop, useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
+import { useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
 import { CardActionsSheet, type CardActionsSheetAction } from '@/features/cards/components/card-actions-sheet';
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
@@ -302,7 +302,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   }, [editMode, onEditModeChange]);
   useEffect(() => () => onEditModeChange?.(false), [onEditModeChange]);
   // The edit bar sits above the tab bar; the blur under the bar would reach it.
-  useTabPagerHideBackdrop(editMode);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isDeleting, setIsDeleting] = useState(false);

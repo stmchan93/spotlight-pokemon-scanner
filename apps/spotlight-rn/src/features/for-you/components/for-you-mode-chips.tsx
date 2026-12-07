@@ -1,7 +1,7 @@
-import { ScrollView, StyleSheet } from 'react-native';
+import { Pressable, ScrollView, StyleSheet } from 'react-native';
 
 import type { ForYouMode } from '@spotlight/api-client';
-import { PillButton, spacing } from '@spotlight/design-system';
+import { Text, layout, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { PageSwipeGuard } from '@/components/page-tab-pager';
 import { FOR_YOU_MODE_CHIPS } from '@/features/for-you/for-you-model';
@@ -12,8 +12,13 @@ type ForYouModeChipsProps = {
   testID: string;
 };
 
-/** DIPPING · RISING · ALL — same chips as the News game filter; re-sort only. */
+/**
+ * DIPPING · RISING · ALL — re-sort only. Styled like Home's chart range pills
+ * (Figma 7104:36581): Medium 14, gray-100 selected at radius 8, bare otherwise.
+ * Full-bleed: the row scrolls to the screen edge, inset by the page gutter.
+ */
 export function ForYouModeChips({ value, onChange, testID }: ForYouModeChipsProps) {
+  const theme = useSpotlightTheme();
   return (
     <PageSwipeGuard testID={testID}>
       <ScrollView
@@ -22,18 +27,27 @@ export function ForYouModeChips({ value, onChange, testID }: ForYouModeChipsProp
         keyboardShouldPersistTaps="handled"
         showsHorizontalScrollIndicator={false}
       >
-        {FOR_YOU_MODE_CHIPS.map((chip) => (
-          <PillButton
-            key={chip.value}
-            label={chip.label}
-            labelRole="caption"
-            onPress={() => onChange(chip.value)}
-            selected={value === chip.value}
-            testID={`${testID}-${chip.value}`}
-            tone="filled"
-            uppercase
-          />
-        ))}
+        {FOR_YOU_MODE_CHIPS.map((chip) => {
+          const selected = value === chip.value;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              key={chip.value}
+              onPress={() => onChange(chip.value)}
+              style={({ pressed }) => [
+                styles.pill,
+                selected ? { backgroundColor: theme.colors.gray100, borderRadius: radii.sm } : null,
+                pressed ? styles.pressed : null,
+              ]}
+              testID={`${testID}-${chip.value}`}
+            >
+              <Text style={[theme.typography.label, { color: selected ? theme.colors.gray900 : theme.colors.gray700 }]}>
+                {chip.label.toUpperCase()}
+              </Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
     </PageSwipeGuard>
   );
@@ -42,5 +56,18 @@ export function ForYouModeChips({ value, onChange, testID }: ForYouModeChipsProp
 const styles = StyleSheet.create({
   row: {
     gap: spacing.xxs,
+    paddingHorizontal: layout.pageGutter,
+  },
+  // Same box selected or not, so switching never shifts the row.
+  pill: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.xs,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xxxs,
+  },
+  pressed: {
+    opacity: 0.88,
   },
 });

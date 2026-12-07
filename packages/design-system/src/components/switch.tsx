@@ -12,10 +12,10 @@ type SwitchProps = {
   testID?: string;
 };
 
-// Figma 7108:40230 — 40×20 track, 2pt knob inset.
-const TRACK_WIDTH = 40;
-const TRACK_HEIGHT = 20;
-const KNOB_INSET = 2;
+// Figma 7108:40233 / 7174:10568 — 48×24 track, 21pt knob, 1.5pt inset.
+const TRACK_WIDTH = 48;
+const TRACK_HEIGHT = 24;
+const KNOB_INSET = 1.5;
 const KNOB_SIZE = TRACK_HEIGHT - KNOB_INSET * 2;
 const KNOB_TRAVEL = TRACK_WIDTH - KNOB_SIZE - KNOB_INSET * 2;
 

@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
@@ -12,6 +12,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { useScrollToTopOnTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { ShowSections } from '@/features/events/components/show-sections';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
@@ -40,6 +41,8 @@ export function HomeEventsPage({ testID = 'home-events' }: HomeEventsPageProps) 
   const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const { isGuest } = useGuestGate();
+  const scrollRef = useRef<ScrollView>(null);
+  useScrollToTopOnTabReselect(scrollRef);
   const { events, failed, refresh } = useSpotlightEvents();
   const [refreshing, setRefreshing] = useState(false);
   const { hero, upcoming, past } = useMemo(() => splitShows(events), [events]);
@@ -103,6 +106,7 @@ export function HomeEventsPage({ testID = 'home-events' }: HomeEventsPageProps) 
 
   return (
     <ScrollView
+      ref={scrollRef}
       // The Home header sits above this page and owns the safe area.
       contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}

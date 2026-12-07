@@ -118,19 +118,31 @@ describe('SocialPage (Home → Social)', () => {
       'news:b', 'news:c',
     ]);
     expect(screen.getByTestId('home-social-news-a')).toBeTruthy();
-    // Reactions on a text-only news row too.
-    expect(screen.getByTestId('home-social-news-a-metrics')).toBeTruthy();
+    // Figma 7127:4964: a text-only news row on Home has no reactions.
+    expect(screen.queryByTestId('home-social-news-a-metrics')).toBeNull();
     expect(fetchFollowing).toHaveBeenCalled();
   });
 
-  it('has no NEWS / YOUR POSTS tabs and opens the composer from the floating +', async () => {
+  it('has no NEWS / YOUR POSTS tabs and opens the composer from the composer row', async () => {
     renderPage();
     await screen.findByText('Post 1');
 
     expect(screen.queryByText('News')).toBeNull();
     expect(screen.queryByText('Your posts')).toBeNull();
-    fireEvent.press(screen.getByTestId('home-social-compose'));
+    expect(screen.getByText('WHATS ON YOUR MIND?')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('home-social-compose-open'));
     expect(push).toHaveBeenCalledWith('/new-post');
+    fireEvent.press(screen.getByTestId('home-social-compose-photo'));
+    expect(push).toHaveBeenCalledWith({ pathname: '/new-post', params: { pickPhoto: '1' } });
+  });
+
+  it('draws user post photos full-bleed with the tightened list padding', async () => {
+    renderPage();
+    await screen.findByText('Post 1');
+    const content = screen.getAllByTestId('home-social-post-content')[0];
+    expect(content.props.style).toEqual(expect.arrayContaining([
+      expect.objectContaining({ paddingTop: 8, paddingBottom: 8 }),
+    ]));
   });
 
   it('shows the error state when both sources fail', async () => {

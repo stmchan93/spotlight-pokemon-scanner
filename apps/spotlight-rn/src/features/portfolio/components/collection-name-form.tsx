@@ -32,14 +32,14 @@ export const CollectionNameForm = forwardRef<TextInput, CollectionNameFormProps>
         <TextField
           autoCapitalize="words"
           autoCorrect={false}
+          containerStyle={styles.field}
           floatingLabel={floatingLabel}
           maxLength={COLLECTION_NAME_MAX_LENGTH}
           onChangeText={onChangeText}
           onSubmitEditing={onSubmit}
           placeholder="Enter Portfolio Name"
-          // Figma 3368:2573 places the placeholder at gray/400, lighter
-          // than the default secondary text.
-          placeholderTextColor={colors.gray400}
+          // Figma 7096:32574: placeholder and rule both gray/500.
+          placeholderTextColor={colors.gray500}
           ref={ref}
           returnKeyType="done"
           testID={`${testID}-name-input`}
@@ -60,6 +60,9 @@ const styles = StyleSheet.create({
   error: {
     ...textStyles.caption,
     color: colors.red500,
+  },
+  field: {
+    borderColor: colors.gray500,
   },
   form: {
     gap: 8,

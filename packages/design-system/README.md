@@ -449,8 +449,9 @@ Current API concepts:
 File: `src/components/switch.tsx`
 
 Use for a compact on/off setting row (the card page's ADD TO sheet "WATCH THIS
-CARD", Figma 7108:40230). 40×20 track: gray/900 when on, gray/500 at 50% when
-off, white knob; the knob slides on change.
+CARD", Figma 7108:40233 / 7174:10568). 48×24 track with a 21pt knob at a 1.5pt
+inset: gray/900 when on, gray/500 at 50% when off, white knob; the knob slides
+on change.
 
 Current API concepts:
 
@@ -458,7 +459,7 @@ Current API concepts:
 - optional `disabled` (dims to 40%, ignores taps)
 - `accessibilityRole="switch"` with `checked` state; pass `accessibilityLabel`
 - Native RN `Switch` is still used by older settings screens (51×31 on iOS,
-  no 40×20 size); migrate them only alongside a design pass.
+  no 48×24 size); migrate them only alongside a design pass.
 
 ### Toast
 

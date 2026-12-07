@@ -3090,6 +3090,7 @@ export function CardDetailScreen({
           imageUrl={heroImageUrl}
           name={displayName}
           onPressAddTo={gate(handleOpenAddTo)}
+          owned={inventoryEntries.length > 0 || addToSessionAdds.size > 0}
           testID="detail-hero-card"
           variant={isSealed ? 'product' : 'card'}
         />

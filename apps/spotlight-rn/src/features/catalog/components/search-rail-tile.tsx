@@ -45,6 +45,10 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, pl
   const subtitle = isSealed ? null : railCardSubtitle(result);
   const isGrid = placement === 'grid';
   const textWidth = isGrid ? '100%' : isSealed ? SEALED_TEXT_WIDTH : CARD_ART_WIDTH;
+  // Sealed grid tile (Figma 7104:36652/53): name Bold 15, price Medium 14.
+  const isSealedGrid = isSealed && isGrid;
+  const nameType = isSealedGrid ? theme.typography.feedRowTitle : theme.typography.captionMedium;
+  const priceType = isSealedGrid ? theme.typography.bodyMedium : theme.typography.captionStrong;
 
   return (
     <Pressable
@@ -79,7 +83,7 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, pl
       <View style={[isSealed ? styles.sealedDetails : styles.cardDetails, { width: textWidth }]}>
         <Text
           numberOfLines={isSealed ? 2 : 1}
-          style={[styles.centered, theme.typography.captionMedium, { color: theme.colors.gray900 }]}
+          style={[styles.centered, nameType, { color: theme.colors.gray900 }]}
         >
           {result.name}
         </Text>
@@ -94,7 +98,7 @@ export const SearchRailTile = memo(function SearchRailTile({ result, onPress, pl
         {result.marketPrice != null && (result.currencyCode ?? 'USD') === 'USD' ? (
           <Text
             numberOfLines={1}
-            style={[styles.centered, theme.typography.captionStrong, { color: theme.colors.gray900 }]}
+            style={[styles.centered, priceType, { color: theme.colors.gray900 }]}
             testID={`${testID}-price`}
           >
             {formatCurrency(result.marketPrice, 'USD')}

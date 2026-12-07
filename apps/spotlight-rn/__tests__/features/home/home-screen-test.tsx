@@ -1,4 +1,5 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
+import * as Haptics from 'expo-haptics';
 import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { HOME_SEARCH_LABEL, HomeScreen } from '@/features/home/screens/home-screen';
@@ -39,7 +40,16 @@ jest.mock('@/features/home/pages/overview-page', () => {
 });
 jest.mock('@/features/home/pages/social-page', () => {
   const { Text } = jest.requireActual('react-native');
-  return { SocialPage: () => <Text testID="page-social">social</Text> };
+  const { useContext } = jest.requireActual('react');
+  const { TabReselectActiveContext } = jest.requireActual('@/components/tab-pager/use-tab-reselect');
+  return {
+    SocialPage: () => (
+      <>
+        <Text testID="page-social">social</Text>
+        <Text testID="page-social-reselect-active">{String(useContext(TabReselectActiveContext))}</Text>
+      </>
+    ),
+  };
 });
 jest.mock('@/features/home/pages/events-page', () => {
   const { Text } = jest.requireActual('react-native');
@@ -126,6 +136,32 @@ describe('HomeScreen (new tab layout)', () => {
 
     fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
     expect(visible('home-page-events')).toBe(true);
+  });
+
+  it('ticks once per top-tab switch, never for the tab already shown', () => {
+    renderWithProviders(<HomeScreen />);
+    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
+    expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
+    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
+    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it('a link selecting a top tab does not tick', () => {
+    renderWithProviders(<HomeScreen requestedTab="events" />);
+    expect(screen.getByTestId('home-tabs-tab-events').props.accessibilityState).toEqual({ selected: true });
+    expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+  });
+
+  it('lets only the visible page answer a HOME tab reselect', () => {
+    renderWithProviders(<HomeScreen />);
+    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
+    const active = () =>
+      screen.getByTestId('page-social-reselect-active', { includeHiddenElements: true }).props.children;
+    expect(active()).toBe('true');
+    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
+    expect(active()).toBe('false');
   });
 
   it('wires Overview: ↗ to PROFILE → Collection, TRENDING VIEW ALL to Trending, shows to EVENTS', () => {

@@ -93,7 +93,6 @@ import {
   tcgPlayerProductIdFromCardId,
 } from '@/features/cards/marketplace-urls';
 import {
-  useTabPagerHideBackdrop,
   useTabPagerInnerPosition,
 } from '@/components/tab-pager/tab-pager-page-context';
 import {
@@ -105,6 +104,7 @@ import {
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
 import { FocusedStatusBar } from '@/components/focused-status-bar';
+import { scrollTargetToTop, useTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { EkalightMark } from '@/components/ekalight-mark';
 import { ScanTabIcon } from '@/components/nav-tab-icons';
@@ -591,7 +591,6 @@ export function PortfolioScreen({
   // card toggles selection instead of opening it.
   const [editMode, setEditMode] = useState(false);
   // The edit bar sits above the tab bar; the blur under the bar would reach it.
-  useTabPagerHideBackdrop(editMode);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -1245,6 +1244,8 @@ export function PortfolioScreen({
   // The "Back to top" FAB that consumed this was removed 2026-09-10 (user
   // request); the Collection list now feeds the bottom-bar handler directly.
   const pageTopOffset = Platform.OS === 'ios' ? -insets.top : 0;
+  // Tapping PROFILE again scrolls the visible page tab to its rest offset.
+  useTabReselect(() => scrollTargetToTop(pageScrollRefs[activeProfileTab]?.current, pageTopOffset));
   const handleScroll = handleTabBarScroll;
 
   const handlePressEntry = useCallback(

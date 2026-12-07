@@ -2,7 +2,7 @@ import { fireEvent, screen, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
 import type { CardGame } from '@spotlight/api-client';
-import { textStyles as typography } from '@spotlight/design-system';
+import { colors, textStyles as typography } from '@spotlight/design-system';
 
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { DEFAULT_SEARCH_FILTERS, type SearchFilters } from '@/features/catalog/search-filters';
@@ -89,6 +89,10 @@ describe('CatalogSearchFilterSheet', () => {
     press('game-pokemon');
     press('game-onepiece');
     press('rarity-chip-secret');
+    // MIN/MAX eyebrows are gray-500 (Figma 216:147).
+    for (const eyebrow of ['MIN', 'MAX']) {
+      expect(StyleSheet.flatten(screen.getByText(eyebrow).props.style).color).toBe(colors.gray500);
+    }
     fireEvent.changeText(screen.getByTestId(`${ID}-price-min`), '$10');
     fireEvent.changeText(screen.getByTestId(`${ID}-price-max`), '1,255');
     expect(screen.getByTestId(`${ID}-price-min`).props.value).toBe('$10');
@@ -145,6 +149,8 @@ describe('CatalogSearchFilterSheet', () => {
       expect(screen.getByTestId(`${ID}-grade-PSA-${grade}`)).toBeTruthy();
     }
     expect(screen.getByText('≤7')).toBeTruthy();
+    // Grade chips share the xs shell (no 32pt floor): 30pt in Figma 6808:13377.
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-grade-PSA-10`).props.style).minHeight).toBe(0);
     expect(screen.queryByTestId(`${ID}-grades-CGC`)).toBeNull();
     press('grade-PSA-10');
     press('grade-PSA-9.5');

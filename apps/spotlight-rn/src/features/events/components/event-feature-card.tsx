@@ -142,7 +142,8 @@ const styles = StyleSheet.create({
     gap: STATS_GAP,
   },
   rule: {
-    height: borderWidths.rule,
+    // 1pt gray-200 (Figma 7073:25067).
+    height: borderWidths.containerRule,
   },
   statRow: {
     flexDirection: 'row',

@@ -21,6 +21,7 @@ import {
 } from '@spotlight/design-system';
 
 import { CardTileGrid } from '@/components/card-tile-grid';
+import { useScrollToTopOnTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
 import { saveCardDetailPreviewFromCatalogResult } from '@/features/cards/card-detail-preview-session';
 import { SearchRailTile } from '@/features/catalog/components/search-rail-tile';
@@ -30,6 +31,7 @@ import { useSinglesRail } from '@/features/catalog/hooks/use-search-landing-prev
 import { singlesSourceSets } from '@/features/catalog/search-landing';
 import { sortNewestFirst } from '@/features/catalog/set-progress';
 import { EventListCard } from '@/features/events/components/event-list-card';
+import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { ForYouModeChips } from '@/features/for-you/components/for-you-mode-chips';
 import { ForYouTile } from '@/features/for-you/components/for-you-tile';
@@ -100,6 +102,8 @@ export function OverviewPage({
   const [scrollLocked, setScrollLocked] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const collectionRefreshRef = useRef<(() => Promise<void>) | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
+  useScrollToTopOnTabReselect(scrollRef);
 
   // FOR YOU replaces TRENDING CARDS once the ALL list comes back non-empty;
   // guests, empty collections, the flag off and errors keep TRENDING CARDS.
@@ -190,6 +194,7 @@ export function OverviewPage({
     },
     [router, spotlightRepository],
   );
+  const { isSaved: isEventSaved, toggleSave: toggleEventSave } = useEventSave();
   const openEvent = useCallback(
     (event: SpotlightEvent) => router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never),
     [router],
@@ -354,6 +359,7 @@ export function OverviewPage({
   return (
     <View style={styles.root}>
       <ScrollView
+        ref={scrollRef}
         // The Home header sits above this page and owns the safe area.
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}
@@ -384,15 +390,16 @@ export function OverviewPage({
             <View style={styles.section}>{skeletonGrid(`${testID}-cards-pending`)}</View>
           ) : forYouEligible ? (
             <View style={styles.section} testID={`${testID}-for-you`}>
-              <View style={[styles.gutter, styles.forYouHeader]}>
+              <View style={styles.gutter}>
                 <SearchSectionHeader
                   onViewAll={viewAllForYou}
                   testID={`${testID}-for-you-header`}
                   title="FOR YOU"
                   variant="home"
                 />
-                <ForYouModeChips onChange={changeForYouMode} testID={`${testID}-for-you-chips`} value={forYouMode} />
               </View>
+              {/* Outside the gutter: the chip row insets itself and scrolls to the screen edge. */}
+              <ForYouModeChips onChange={changeForYouMode} testID={`${testID}-for-you-chips`} value={forYouMode} />
               {renderForYouBody()}
             </View>
           ) : trending || cardsLoading ? (
@@ -462,7 +469,13 @@ export function OverviewPage({
               >
                 {shows.map((event) => (
                   <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
-                    <EventListCard event={event} onPress={() => openEvent(event)} variant="rail" />
+                    <EventListCard
+                      event={event}
+                      onPress={() => openEvent(event)}
+                      onToggleSave={() => toggleEventSave(event.id, 'rail')}
+                      saved={isEventSaved(event.id)}
+                      variant="homeRail"
+                    />
                   </View>
                 ))}
               </ScrollView>
@@ -478,9 +491,6 @@ export function OverviewPage({
 const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
-  },
-  forYouHeader: {
-    gap: spacing.xxs,
   },
   root: {
     flex: 1,

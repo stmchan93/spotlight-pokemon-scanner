@@ -59,6 +59,22 @@ describe('NewPostScreen', () => {
     (useLocalSearchParams as jest.Mock).mockReturnValue({});
   });
 
+  it('opens the photo picker on arrival when opened with pickPhoto', async () => {
+    jest.useFakeTimers();
+    try {
+      (useLocalSearchParams as jest.Mock).mockReturnValue({ pickPhoto: '1' });
+      const ImagePicker = require('expo-image-picker');
+      renderWithProviders(<NewPostScreen />);
+      expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      await waitFor(() => expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledTimes(1));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   describe('show tags', () => {
     const show = { id: 'hawaii-2026-10', shortTitle: 'Spotlight Hawaii' };
 

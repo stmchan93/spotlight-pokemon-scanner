@@ -3,15 +3,11 @@ import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'r
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import type { NewsFeed, NewsItem } from '@spotlight/api-client';
-import {
-  glassNavBubbleSizes,
-  layout,
-  StateCard,
-  useSpotlightTheme,
-} from '@spotlight/design-system';
+import { layout, StateCard, useSpotlightTheme } from '@spotlight/design-system';
 
+import { useScrollToTopOnTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { ComposePostFab } from '@/features/social/components/compose-post-fab';
+import { ComposePostRow } from '@/features/social/components/compose-post-row';
 import { FeedRowView } from '@/features/social/components/feed-row-view';
 import type { ForYouRow, MixedFeedSource, MixedFeedSources } from '@/features/social/for-you-feed';
 import { planPostsLeadFeed } from '@/features/social/posts-lead-feed';
@@ -21,7 +17,7 @@ import { type FeedItem, fetchGlobalFeedItems } from '@/features/social/social-se
 import { useFeedFollowControls } from '@/features/social/use-feed-follow-controls';
 import { useFeedItemEditing } from '@/features/social/use-feed-item-editing';
 import { useNewsReactions } from '@/features/social/use-news-reactions';
-import { floatingAffordanceGap, useFloatingAffordanceBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 
@@ -115,9 +111,10 @@ async function growFeed(
 }
 
 /**
- * Home → Social (Figma 6977:9085): everyone's posts with news mixed in by the
- * posts-lead rule (`posts-lead-feed.ts`), plus a floating "+" to post. No
- * header or tabs here — the Home container draws those.
+ * Home → Social (Figma 7127:4906): everyone's posts with news mixed in by the
+ * posts-lead rule (`posts-lead-feed.ts`), headed by the "WHATS ON YOUR MIND?"
+ * composer row for signed-in users. No header or tabs here — the Home
+ * container draws those.
  */
 export function SocialPage({ testID = 'home-social' }: { testID?: string }) {
   const theme = useSpotlightTheme();
@@ -126,6 +123,8 @@ export function SocialPage({ testID = 'home-social' }: { testID?: string }) {
   const { isGuest } = useGuestGate();
   const { spotlightRepository } = useAppServices();
   const apiBaseUrl = resolveRepositoryBaseUrl();
+  const listRef = useRef<FlatList<ForYouRow>>(null);
+  useScrollToTopOnTabReselect(listRef);
   const viewerHandle = currentUser?.handle?.trim() ?? null;
   const signedIn = Boolean(currentUser?.id) && !isGuest;
 
@@ -320,6 +319,9 @@ export function SocialPage({ testID = 'home-social' }: { testID?: string }) {
   const openComposer = useCallback(() => {
     router.push('/new-post' as never);
   }, [router]);
+  const openComposerWithPhoto = useCallback(() => {
+    router.push({ pathname: '/new-post', params: { pickPhoto: '1' } } as never);
+  }, [router]);
 
   const isNewsLiked = (newsId: string) => {
     const thread = newsReactions.threads.get(newsId);
@@ -330,12 +332,8 @@ export function SocialPage({ testID = 'home-social' }: { testID?: string }) {
     return thread ? newsReactions.repostedPostIds.has(thread.postId) : false;
   };
 
-  // Rows close with their own 4pt band; with the FAB, the last row also clears the button.
-  const pagePadding = usePageBottomPadding({ trailingSpace: theme.borderWidths.sectionBand });
-  const fabClearPadding = useFloatingAffordanceBottom(
-    floatingAffordanceGap + glassNavBubbleSizes.medium + layout.pageBottomPadding - theme.borderWidths.sectionBand,
-  );
-  const listBottomPadding = signedIn ? Math.max(pagePadding, fabClearPadding) : pagePadding;
+  // Rows close with their own 4pt band.
+  const listBottomPadding = usePageBottomPadding({ trailingSpace: theme.borderWidths.sectionBand });
 
   const listEmpty =
     status === 'error' ? (
@@ -369,11 +367,22 @@ export function SocialPage({ testID = 'home-social' }: { testID?: string }) {
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.gray0 }]} testID={testID}>
       <FlatList
+        ref={listRef}
         contentContainerStyle={{ paddingBottom: listBottomPadding }}
         data={status === 'ready' ? rows : []}
         // Let a tap reach the comment sheet while its keyboard is up (see FeedScreen).
         keyboardShouldPersistTaps="handled"
         keyExtractor={(row: ForYouRow) => row.key}
+        // Guests get no composer; posting needs an account.
+        ListHeaderComponent={
+          signedIn ? (
+            <ComposePostRow
+              onCompose={openComposer}
+              onComposeWithPhoto={openComposerWithPhoto}
+              testID={`${testID}-compose`}
+            />
+          ) : null
+        }
         ListEmptyComponent={listEmpty}
         ListFooterComponent={
           isLoadingMore ? (
@@ -414,7 +423,6 @@ export function SocialPage({ testID = 'home-social' }: { testID?: string }) {
         style={styles.fill}
         testID={`${testID}-list`}
       />
-      {signedIn ? <ComposePostFab onPress={openComposer} testID={`${testID}-compose`} /> : null}
       {deleteConfirmSheet}
     </View>
   );

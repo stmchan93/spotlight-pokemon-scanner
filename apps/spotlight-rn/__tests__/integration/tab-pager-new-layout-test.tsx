@@ -1,7 +1,10 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useIsFocused } from '@react-navigation/native';
+import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { Text } from 'react-native';
+
+import { useTabReselect } from '@/components/tab-pager/use-tab-reselect';
 
 import { renderAppRouter } from '../test-utils';
 
@@ -17,9 +20,12 @@ jest.mock('@/providers/auth-provider', () => {
   };
 });
 
+const mockReselected = jest.fn();
+
 function makeStub(name: string) {
   return function TabStub() {
     const focused = useIsFocused();
+    useTabReselect(() => mockReselected(name));
     return <Text testID={`stub-${name}`}>{focused ? 'focused' : 'blurred'}</Text>;
   };
 }
@@ -37,6 +43,8 @@ const STUBS = {
 
 beforeEach(() => {
   mockIsGuest = false;
+  mockReselected.mockClear();
+  jest.mocked(Haptics.selectionAsync).mockClear();
 });
 
 describe('tab pager, new tab layout', () => {
@@ -50,6 +58,27 @@ describe('tab pager, new tab layout', () => {
     await waitFor(() => expect(app.getPathname()).toBe('/chat'));
     fireEvent.press(screen.getByTestId('app-tab-profile'));
     await waitFor(() => expect(app.getPathname()).toBe('/profile'));
+  });
+
+  it('re-tapping the active tab is a reselect (scroll to top); every tap ticks once', async () => {
+    const app = renderAppRouter('/', STUBS);
+    await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
+
+    fireEvent.press(screen.getByTestId('app-tab-index'));
+    expect(mockReselected).toHaveBeenCalledTimes(1);
+    expect(mockReselected).toHaveBeenLastCalledWith('index');
+    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(1);
+
+    // Switching tabs is not a reselect, and still one tick.
+    fireEvent.press(screen.getByTestId('app-tab-profile'));
+    await waitFor(() => expect(app.getPathname()).toBe('/profile'));
+    expect(mockReselected).toHaveBeenCalledTimes(1);
+    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(2);
+
+    fireEvent.press(screen.getByTestId('app-tab-profile'));
+    expect(mockReselected).toHaveBeenCalledTimes(2);
+    expect(mockReselected).toHaveBeenLastCalledWith('profile');
+    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -85,6 +114,8 @@ describe('tab pager, new tab layout', () => {
 
     fireEvent.press(screen.getByTestId('app-tab-chat'));
     await waitFor(() => expect(app.getPathname()).toBe('/login'));
+    // Sign-in, not a tab switch: no tick.
+    expect(Haptics.selectionAsync).not.toHaveBeenCalled();
     act(() => {
       router.back();
     });

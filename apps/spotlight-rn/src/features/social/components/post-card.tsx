@@ -111,6 +111,12 @@ type PostCardProps = {
   showEventBadge?: boolean;
   /** Tap a show post's type chip (the show feed uses it to filter by that type). */
   onPressIntent?: (intent: PostIntent) => void;
+  /**
+   * List layout (Figma 7127:4906): photos run edge to edge with square
+   * corners, and the card pads 8 top and bottom instead of 16. Lists of posts
+   * (Home → SOCIAL, profile Activity) pass it; post detail keeps the inset frame.
+   */
+  feedLayout?: boolean;
   testID?: string;
 };
 
@@ -356,6 +362,7 @@ export function PostCard({
   focusCommentId = null,
   showEventBadge = true,
   onPressIntent,
+  feedLayout = false,
   testID = 'post-card',
 }: PostCardProps) {
   const theme = useSpotlightTheme();
@@ -850,7 +857,7 @@ export function PostCard({
     );
   };
 
-  const renderMetrics = (prefix: string, onDark: boolean) => (
+  const renderMetrics = (prefix: string, onDark: boolean, flush = false) => (
     <PostMetricsRow
       commentCount={commentCount}
       likeCount={likeCount}
@@ -863,7 +870,7 @@ export function PostCard({
       onToggleRepost={gate(handleToggleRepost)}
       repostCount={repostCount}
       reposted={reposted}
-      style={onDark ? null : styles.metricsRowOnCard}
+      style={onDark || flush ? null : styles.metricsRowOnCard}
       testID={prefix}
     />
   );
@@ -974,7 +981,7 @@ export function PostCard({
       style={{ backgroundColor: theme.colors.gray0 }}
       testID={`${testID}-${post.id}`}
     >
-      <View style={styles.cardContent} testID={`${testID}-content`}>
+      <View style={[styles.cardContent, feedLayout ? styles.cardContentFeed : null]} testID={`${testID}-content`}>
         {renderHeader(testID, false)}
 
         {post.body && post.news ? (
@@ -1051,7 +1058,7 @@ export function PostCard({
         ) : null}
 
         {canShowImages ? (
-          <View style={styles.mediaColumn}>
+          <View style={[styles.mediaColumn, feedLayout ? styles.mediaColumnBleed : null]}>
             {post.media.map((media, index) => (
               <Pressable
                 accessibilityLabel="View photo full screen"
@@ -1060,13 +1067,13 @@ export function PostCard({
                 onPress={gate(() => openViewer(index))}
                 testID={`${testID}-image-button-${media.id}`}
               >
-                {renderImage(media, { borderRadius: theme.radii.md }, testID)}
+                {renderImage(media, feedLayout ? null : { borderRadius: theme.radii.md }, testID)}
               </Pressable>
             ))}
           </View>
         ) : null}
 
-        {renderMetrics(testID, false)}
+        {renderMetrics(testID, false, feedLayout)}
       </View>
 
       {/*
@@ -1131,6 +1138,11 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     paddingTop: spacing.sm,
   },
+  // Figma 7172:10062: 8 top and bottom, and 8 between every block (no +2 above the metrics).
+  cardContentFeed: {
+    paddingBottom: spacing.xxs,
+    paddingTop: spacing.xxs,
+  },
   cardChip: {
     alignItems: 'center',
     alignSelf: 'flex-start',
@@ -1161,6 +1173,10 @@ const styles = StyleSheet.create({
   mediaColumn: {
     gap: 8,
     marginHorizontal: 16,
+  },
+  // Figma 7127:4946: the photo is the full 393 width, no inset.
+  mediaColumnBleed: {
+    marginHorizontal: 0,
   },
   newsImage: {
     flex: 1,

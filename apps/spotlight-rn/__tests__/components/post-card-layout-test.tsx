@@ -101,6 +101,21 @@ describe('PostCard layout', () => {
     expect(content.paddingBottom).toBe(16);
   });
 
+  it('feedLayout (Figma 7127:4946 / 7172:10062): 8 top and bottom, full-bleed square photos, no +2', async () => {
+    const photoPost: FeedPost = { ...post, media: [{ id: 'm1', width: 3, height: 4, blurhash: null }] };
+    render(
+      <PostCard accessToken="t" apiBaseUrl="https://api.test" feedLayout post={photoPost} />,
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(fetchLikedPostIds as jest.Mock).toHaveBeenCalledWith([post.id]));
+
+    const content = flatten(screen.getByTestId('post-card-content'));
+    expect(content).toMatchObject({ gap: 8, paddingTop: 8, paddingBottom: 8 });
+    const image = flatten(screen.getByTestId('post-card-image-m1'));
+    expect(image.borderRadius).toBeUndefined();
+    expect(flatten(screen.getByTestId('post-card-metrics')).marginTop).toBeUndefined();
+  });
+
   it('closes the card with the 4pt full-bleed gray band as its last layout child', async () => {
     await renderCard();
 

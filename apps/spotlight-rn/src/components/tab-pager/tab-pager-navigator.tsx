@@ -58,9 +58,9 @@ import {
   type TabPagerPageApi,
 } from '@/components/tab-pager/tab-pager-page-context';
 import { TabsPageContext } from '@/contexts/tabs-page-context';
+import { tabSwitchHaptic } from '@/lib/haptics';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
-import { TabBarBackdrop } from '@/components/tab-pager/tab-bar-backdrop';
 import { TabScreenProvider } from '@/lib/tab-bar-insets';
 import {
   SCAN_PAGE_INDEX,
@@ -317,12 +317,6 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   const setPageBarHidden = useCallback((page: number, key: string, hidden: boolean) => {
     setBarHiddenKeys((current) => togglePageKey(current, page, key, hidden));
   }, []);
-  // Pages can also stand the blur/fade under the bar down while their own
-  // footer sits above the bar (edit-mode action bars).
-  const [backdropHiddenKeys, setBackdropHiddenKeys] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
-  const setPageBackdropHidden = useCallback((page: number, key: string, hidden: boolean) => {
-    setBackdropHiddenKeys((current) => togglePageKey(current, page, key, hidden));
-  }, []);
   const coveredEpoch = useCoveredEpoch(parentFocused);
 
   const focusedPage = pageIndexForState(state);
@@ -436,10 +430,9 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
         next[page] = keys.size > 0;
         lockedPages.value = next;
       },
-      setBackdropHidden: (key: string, hidden: boolean) => setPageBackdropHidden(page, key, hidden),
       setBarHidden: (key: string, hidden: boolean) => setPageBarHidden(page, key, hidden),
     })),
-    [guardedAt, guardedStep, innerPositions, lockedPages, setPageBackdropHidden, setPageBarHidden],
+    [guardedAt, guardedStep, innerPositions, lockedPages, setPageBarHidden],
   );
 
   // ── Guests on a signed-in-only tab ─────────────────────────────────────────
@@ -593,6 +586,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
       return;
     }
     settledBySwipeRef.current = page;
+    // The swipe's one tick, at commit (a tap ticks in `handleSelectPage` instead).
+    tabSwitchHaptic();
     current.navigation.dispatch({ ...TabActions.jumpTo(name), target: current.state.key });
     capturePostHogEvent(AnalyticsEvent.tabSwipeNavigated, {
       direction: page > fromPage ? 'next' : 'previous',
@@ -622,6 +617,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     if (!route) {
       return;
     }
+    // One tick per tap: a switch, or a reselect (which scrolls the page to top).
+    tabSwitchHaptic();
     const event = current.navigation.emit({ canPreventDefault: true, target: route.key, type: 'tabPress' });
     if (page !== current.focusedPage && !event.defaultPrevented) {
       current.navigation.dispatch({ ...TabActions.jumpTo(route.name, route.params), target: current.state.key });
@@ -785,9 +782,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
               <TabPagerPage
                 active={isPageLive({ focusedPage, page, parentFocused, settledPage })}
                 api={pageApis[page]!}
-                backdropHidden={(backdropHiddenKeys.get(page)?.size ?? 0) > 0}
                 barHeight={barHidden ? 0 : barHeight}
-                coveredEpoch={coveredEpoch}
                 focused={focusedPage === page}
                 insets={insets}
                 key={TAB_PAGER_ORDER[page]}
@@ -830,11 +825,7 @@ type TabPagerPageProps = {
   /** Focused route AND the strip at rest on it AND not covered by a pushed screen. */
   active: boolean;
   api: TabPagerPageApi;
-  /** The page asked for no blur/fade under the bar (its own footer is up). */
-  backdropHidden: boolean;
   barHeight: number;
-  /** See `useCoveredEpoch`: re-keys the backdrop's effect views. */
-  coveredEpoch: number;
   focused: boolean;
   insets: ReturnType<typeof useSafeAreaInsets>;
   /** Two or more pages from where the strip rests: can't be revealed by a drag. */
@@ -854,9 +845,7 @@ type TabPagerPageProps = {
 const TabPagerPage = memo(function TabPagerPage({
   active,
   api,
-  backdropHidden,
   barHeight,
-  coveredEpoch,
   focused,
   frozen,
   insets,
@@ -921,16 +910,8 @@ const TabPagerPage = memo(function TabPagerPage({
         <TabsPageContext.Provider value={tabsPageValue}>
           {/* Off-screen pages stop re-rendering until they could be seen again. */}
           {/* No `autoFocus` inside tab pages: unfreezing rebuilds native views and re-fires it (keyboard over Scan, 2026-11-16). */}
-          {/* Content and backdrop share one box, so the backdrop's `bottom: 0`
-              is the bar's top on Android (page pre-inset) and the screen's
-              bottom on iOS (full-bleed) without re-deriving either. */}
           <View style={styles.pageContent}>
             <Freeze freeze={frozen}>{content}</Freeze>
-            {/* Every non-Scan page gets the SAME treatment under the bar, so
-                the bar reads identically on all of them. Scan is the camera. */}
-            {!isScan && content && !backdropHidden ? (
-              <TabBarBackdrop barHeight={barHeight} epoch={coveredEpoch} />
-            ) : null}
           </View>
         </TabsPageContext.Provider>
       </TabPagerPageContext.Provider>

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import { SpotlightThemeProvider, Switch } from '@spotlight/design-system';
 
@@ -31,5 +32,19 @@ describe('Switch', () => {
     const onValueChange = renderSwitch({ disabled: true });
     fireEvent.press(screen.getByTestId('switch'));
     expect(onValueChange).not.toHaveBeenCalled();
+  });
+
+  it('draws the 48×24 track with a 21pt knob at a 1.5pt inset (Figma 7108:40233)', () => {
+    renderSwitch();
+    const [track, knob] = screen.getByTestId('switch').children as unknown as { props: { style: unknown } }[];
+    const trackStyle = StyleSheet.flatten(track.props.style as never) as { width: number; height: number };
+    const knobStyle = StyleSheet.flatten(knob.props.style as never) as {
+      width: number;
+      height: number;
+      left: number;
+      top: number;
+    };
+    expect(trackStyle).toEqual(expect.objectContaining({ height: 24, width: 48 }));
+    expect(knobStyle).toEqual(expect.objectContaining({ height: 21, left: 1.5, top: 1.5, width: 21 }));
   });
 });

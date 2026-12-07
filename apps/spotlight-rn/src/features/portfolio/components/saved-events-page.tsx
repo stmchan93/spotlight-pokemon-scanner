@@ -67,6 +67,7 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
           past={past}
           pastAction={{ label: 'View all', onPress: () => router.push(allShowsHref({ saved: true, past: true }) as never) }}
           rowGap={spacing.xxs}
+          rowTimingTone="muted"
           rows={upcoming.slice(0, PROFILE_SHOW_ROW_LIMIT)}
           testID={`${testID}-sections`}
           upcomingAction={{ label: 'View all', onPress: () => router.push(allShowsHref({ saved: true }) as never) }}

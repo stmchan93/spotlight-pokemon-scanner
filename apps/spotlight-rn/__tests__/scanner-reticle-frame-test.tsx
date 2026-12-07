@@ -49,13 +49,13 @@ function renderSurface(pageGrid: { columns: number; rows: number } | null) {
 }
 
 describe('the scanner frame', () => {
-  it('is one closed rounded outline, per Figma 5559:7112', () => {
+  it('is one closed rounded outline, per Figma 5559:7112 (radius 16, 7174:11583)', () => {
     renderSurface(null);
 
     const outline = StyleSheet.flatten(screen.getByTestId('frame-reticle-outline').props.style);
     expect(outline).toMatchObject({
       borderColor: colors.purple500,
-      borderRadius: 12,
+      borderRadius: 16,
       borderWidth: scannerReticleOutlineStrokeWidth,
     });
     // No translucent fill: Figma composites one over flat artwork, but over a

@@ -159,6 +159,21 @@ describe('NewsArticleRow', () => {
     expect(node('home-title').props.numberOfLines).toBe(2);
   });
 
+  it('Home feed (Figma 7127:4964 / 7172:10103): text rows drop reactions; every row pads 8', () => {
+    renderWithProviders(
+      <>
+        <NewsArticleRow homeFeed item={article({ id: 't', imageUrl: null })} testID="text" />
+        <NewsArticleRow homeFeed item={article({ id: 'l' })} lead testID="lead" />
+      </>,
+    );
+
+    expect(screen.queryByTestId('text-metrics')).toBeNull();
+    expect(screen.getByTestId('lead-metrics')).toBeTruthy();
+    expect(screen.getByTestId('lead-title').props.numberOfLines).toBe(2);
+    const card = StyleSheet.flatten(screen.getByTestId('lead-card').props.style);
+    expect(card).toMatchObject({ paddingVertical: 8, gap: 8 });
+  });
+
   it('shows a play badge on videos and no image frame without an image', () => {
     renderWithProviders(
       <>

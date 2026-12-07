@@ -59,24 +59,10 @@ export const LAST_CARD_TO_TAB_BAR_GAP = layout.pageBottomPadding;
  * visible portion, so the two platforms show the same fade above the bar.
  */
 /**
- * Pages never draw their own fade under the bar: the pager draws Figma
- * 5938:16991 (blur + white wash) for every tab page — `TabBarBackdrop`.
- * Kept for Android-only callers that still read it.
+ * Nothing draws a fade under the bar any more: pages show through clear
+ * (owner 2026-12-06). Kept for Android-only callers that still read it.
  */
 export const tabBarBottomFadeVisible = Platform.OS === 'android';
-
-/**
- * expo-blur strength for Figma 5938:16991's 4px backdrop blur: a light blur
- * (intensity is a 0-100 fraction of the system material, not a radius).
- */
-export const TAB_BAR_BACKDROP_BLUR_INTENSITY = 12;
-
-export const TAB_BAR_BOTTOM_FADE_DESIGN_HEIGHT = 95;
-const IOS_HOME_INDICATOR_INSET_IN_MOCK = 34;
-export const tabBarBottomFadeHeight =
-  Platform.OS === 'android'
-    ? TAB_BAR_BOTTOM_FADE_DESIGN_HEIGHT - IOS_HOME_INDICATOR_INSET_IN_MOCK
-    : TAB_BAR_BOTTOM_FADE_DESIGN_HEIGHT;
 
 /**
  * True on a tab page of the pager (Home, Watchlist, Events, Social).

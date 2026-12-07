@@ -209,6 +209,7 @@ export function YourPostsPage({ page, scrollRef, testID = 'your-posts' }: YourPo
             <PostCard
               accessToken={accessToken}
               apiBaseUrl={apiBaseUrl}
+              feedLayout
               onPressCard={handleOpenCard}
               // Only your OWN post is deletable; un-reposting is the repost glyph's job.
               onRequestDelete={item.repostedAt ? undefined : requestDelete}

@@ -173,7 +173,8 @@ const styles = StyleSheet.create({
     marginHorizontal: -spacing.sm,
   },
   railContent: {
-    gap: spacing.xs,
+    // Figma 7132:5146: tiles 16 apart.
+    gap: spacing.sm,
     paddingHorizontal: spacing.sm,
   },
 });
