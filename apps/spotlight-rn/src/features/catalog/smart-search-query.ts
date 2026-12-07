@@ -44,6 +44,36 @@ const CUES = [
 const RANKING_WEAK_CUE = /\b(?:rising|falling)\b/;
 
 /**
+ * Words that describe a card's ART, from the server's art vocabulary (backend/art_search.py:
+ * mood, activity, weather_time, scene, art_style, themes). One or two words with one of
+ * these ("cute", "sleeping snorlax") go to the smart search's art filter instead of a name
+ * match ("cute" alone matched only Exeggcute). Left out on purpose: words that are also
+ * card names or rarities ("night" Night March, "rainbow" Rainbow Energy / rainbow rare,
+ * "storm").
+ */
+const ART_WORDS = new Set([
+  // mood
+  'cute', 'cozy', 'funny', 'dramatic', 'fierce', 'peaceful', 'spooky', 'melancholy', 'festive', 'majestic',
+  'cheerful', 'adventurous', 'sad', 'happy', 'scary', 'creepy',
+  // activity
+  'sleeping', 'asleep', 'sleepy', 'eating', 'cooking', 'playing', 'swimming', 'flying', 'running', 'battling',
+  'reading', 'celebrating', 'resting', 'hugging', 'hiding',
+  // weather / time
+  'rain', 'rainy', 'snow', 'snowy', 'foggy', 'sunset', 'sunrise',
+  // scene
+  'beach', 'underwater', 'ocean', 'forest', 'jungle', 'meadow', 'garden', 'flowers', 'mountain', 'cave',
+  'desert', 'volcano', 'clouds', 'space', 'city', 'village', 'bedroom', 'kitchen', 'cafe', 'library', 'festival',
+  // style
+  'watercolor', 'pixel', 'painterly', 'sketch', 'papercraft', 'clay',
+  // themes
+  'halloween', 'christmas',
+]);
+
+function hasArtWord(words: string[]): boolean {
+  return words.some((word) => ART_WORDS.has(word.replace(/[^a-z]/g, '')));
+}
+
+/**
  * `rankings`: the Market tab also sends % change rankings to the smart search
  * (the Search tab does not show them).
  */
@@ -66,6 +96,10 @@ export function classifySearchQuery(text: string, options: { rankings?: boolean 
     return 'question';
   }
   if (words.length >= 2 && STRONG_CUES.some((cue) => cue.test(normalized))) {
+    return 'natural';
+  }
+  // "cute", "sleeping snorlax": an art description, not a card name.
+  if (words.length <= 2 && hasArtWord(words)) {
     return 'natural';
   }
   if (words.length >= 3 && CUES.some((cue) => cue.test(normalized))) {

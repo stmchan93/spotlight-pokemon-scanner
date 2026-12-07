@@ -113,3 +113,19 @@ describe('smart search wire', () => {
     });
   });
 });
+
+describe('art words', () => {
+  it('sends a one- or two-word art description to the smart search', () => {
+    expect(classifySearchQuery('cute')).toBe('natural');
+    expect(classifySearchQuery('Spooky')).toBe('natural');
+    expect(classifySearchQuery('sleeping snorlax')).toBe('natural');
+    expect(classifySearchQuery('cute eevee')).toBe('natural');
+  });
+
+  it('keeps names that merely contain an art word on the name search', () => {
+    expect(classifySearchQuery('exeggcute')).toBe('plain');
+    expect(classifySearchQuery('night march')).toBe('plain');
+    expect(classifySearchQuery('rainbow energy')).toBe('plain');
+    expect(classifySearchQuery('charizard 199')).toBe('plain');
+  });
+});
