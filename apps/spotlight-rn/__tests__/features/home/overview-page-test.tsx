@@ -24,9 +24,10 @@ jest.mock('@/lib/observability/posthog', () => ({
 }));
 
 const mockPush = jest.fn();
+const mockNavigate = jest.fn();
 jest.mock('expo-router', () => ({
   useFocusEffect: jest.fn(),
-  useRouter: () => ({ back: jest.fn(), push: mockPush, replace: jest.fn() }),
+  useRouter: () => ({ back: jest.fn(), navigate: mockNavigate, push: mockPush, replace: jest.fn() }),
 }));
 
 jest.mock('@spotlight/design-system', () => {
@@ -308,6 +309,44 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByTestId('home-overview-card-sv8-238', {}, WAIT)).toBeTruthy();
     expect(screen.getByTestId('home-overview-card-sv8-238-quality')).toHaveTextContent('NEAR MINT');
+  });
+
+  it('FINISH YOUR SETS replaces SEALED: unfinished sets, closest first, top 3; VIEW ALL opens MASTER SET', async () => {
+    mockFeeds();
+    jest.spyOn(MockSpotlightRepository.prototype, 'getSetProgress').mockImplementation(async (game) => ({
+      game,
+      sets: game === 'pokemon'
+        ? [
+            { expansionId: 'done', ownedCount: 10 },
+            { expansionId: 'near', ownedCount: 9 },
+            { expansionId: 'half', ownedCount: 5 },
+            { expansionId: 'low', ownedCount: 2 },
+            { expansionId: 'tiny', ownedCount: 1 },
+          ]
+        : [],
+    }) as never);
+    const set = (id: string, name: string) => ({
+      id, name, series: null, code: null, releaseDate: '2023-01-01', imageUrl: null, cardCount: 10, setValue: 100,
+    });
+    jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockImplementation(async (game) => (game === 'pokemon'
+      ? [set('done', 'Done Set'), set('near', 'Near Set'), set('half', 'Half Set'), set('low', 'Low Set'), set('tiny', 'Tiny Set')]
+      : []) as never);
+    renderWithProviders(<OverviewPage />);
+
+    expect(await screen.findByText('FINISH YOUR SETS', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-sealed')).toBeNull();
+    expect(screen.queryByTestId('home-overview-finish-sets-pokemon:done')).toBeNull();
+    expect(screen.getByTestId('home-overview-finish-sets-pokemon:near')).toBeTruthy();
+    expect(screen.getByTestId('home-overview-finish-sets-pokemon:low')).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-finish-sets-pokemon:tiny')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('home-overview-finish-sets-pokemon:near'));
+    expect(mockPush).toHaveBeenLastCalledWith({
+      pathname: '/catalog/expansion/[expansionId]',
+      params: { expansionId: 'near', game: 'pokemon', name: 'Near Set' },
+    });
+    fireEvent.press(screen.getByTestId('home-overview-finish-sets-header-view-all'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('/profile?tab=masterset');
   });
 
   it('SEALED: the all-games total beside the title, tiles from the all-games browse', async () => {

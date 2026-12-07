@@ -26,6 +26,7 @@ import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
 import { saveCardDetailPreviewFromCatalogResult } from '@/features/cards/card-detail-preview-session';
 import { SearchRailTile } from '@/features/catalog/components/search-rail-tile';
 import { SearchSectionHeader } from '@/features/catalog/components/search-section-header';
+import { SearchSetCard } from '@/features/catalog/components/search-set-card';
 import { useGameExpansions } from '@/features/catalog/hooks/use-game-expansions';
 import { useSinglesRail } from '@/features/catalog/hooks/use-search-landing-previews';
 import { singlesSourceSets } from '@/features/catalog/search-landing';
@@ -44,6 +45,9 @@ import { useForYouCardActions } from '@/features/for-you/use-for-you-card-action
 import { useForYouCards } from '@/features/for-you/use-for-you-cards';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
 import { useOverviewSealed } from '@/features/home/hooks/use-overview-sealed';
+import { useMasterSetProgress } from '@/features/portfolio/hooks/use-master-set-progress';
+import type { MasterSetRow } from '@/features/portfolio/master-set';
+import { profileHref } from '@/lib/home-tab';
 import { OVERVIEW_TILE_COUNT, hotCardQuality, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
 import { displayableTrendingCards } from '@/features/market/trending-model';
@@ -58,6 +62,8 @@ const EVENT_CARD_WIDTH = 316;
 /** Grid tile height for the loading placeholders (art + three lines + price). */
 const TILE_SKELETON_HEIGHT = 240;
 const SEALED_SKELETON_HEIGHT = 220;
+// Closest-to-finished sets shown on Home; VIEW ALL opens MASTER SET.
+const FINISH_SETS_COUNT = 3;
 const OVERVIEW_TRENDING_QUERY = {
   direction: 'rising',
   window: '7d',
@@ -75,6 +81,8 @@ export type OverviewPageProps = {
   onViewAllForYou?: () => void;
   /** SEALED VIEW ALL. Default: the Search screen. */
   onViewAllSealed?: () => void;
+  /** FINISH YOUR SETS VIEW ALL. Default: Profile → MASTER SET. */
+  onViewAllMasterSets?: () => void;
   /** UPCOMING SHOWS VIEW ALL. Default: `/events` (redirects to Home → Events). */
   onViewAllShows?: () => void;
 };
@@ -90,6 +98,7 @@ export function OverviewPage({
   onViewAllCards,
   onViewAllForYou,
   onViewAllSealed,
+  onViewAllMasterSets,
   onViewAllShows,
 }: OverviewPageProps) {
   const theme = useSpotlightTheme();
@@ -165,6 +174,16 @@ export function OverviewPage({
     || (needsFallback && !showHotCards && fallbackCards.length === 0 && (setsLoading || singles.isLoading));
 
   const sealed = useOverviewSealed();
+  // FINISH YOUR SETS replaces SEALED once you own cards from an unfinished set;
+  // no sets, an error or a guest keep SEALED.
+  const masterSets = useMasterSetProgress(true);
+  const finishSets = useMemo(
+    () => (masterSets.rows ?? [])
+      .filter((row) => row.completion != null && row.completion.fraction < 1)
+      .slice(0, FINISH_SETS_COUNT),
+    [masterSets.rows],
+  );
+  const finishSetsPending = masterSets.rows === null && masterSets.status !== 'error';
   const { events, refresh: refreshEvents } = useSpotlightEvents();
   const shows = useMemo(() => upcomingShows(events), [events]);
 
@@ -210,6 +229,13 @@ export function OverviewPage({
   };
   const viewAllSealed = onViewAllSealed ?? (() => router.push('/search' as never));
   const viewAllShows = onViewAllShows ?? (() => router.push('/events' as never));
+  const viewAllMasterSets = onViewAllMasterSets ?? (() => router.navigate(profileHref('masterset') as never));
+  const openSet = useCallback((row: MasterSetRow) => {
+    router.push({
+      pathname: '/catalog/expansion/[expansionId]',
+      params: { expansionId: row.expansion.id, game: row.game, name: row.expansion.name },
+    });
+  }, [router]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -220,8 +246,9 @@ export function OverviewPage({
       hot.refresh(),
       refreshEvents(),
     ]);
+    masterSets.reload();
     setRefreshing(false);
-  }, [forYou, hot, refreshEvents, trendingRead]);
+  }, [forYou, hot, masterSets, refreshEvents, trendingRead]);
 
   const renderCardGrid = <T,>(items: readonly T[], key: (item: T) => string, tile: (item: T) => ReactNode) => (
     <CardTileGrid items={items} keyExtractor={key} renderTile={(item) => tile(item)} />
@@ -405,7 +432,30 @@ export function OverviewPage({
             </View>
           ) : null}
 
-          {sealed.results.length > 0 || sealed.isLoading ? (
+          {finishSets.length > 0 ? (
+            <View style={[styles.section, styles.gutter]} testID={`${testID}-finish-sets`}>
+              <SearchSectionHeader
+                onViewAll={viewAllMasterSets}
+                testID={`${testID}-finish-sets-header`}
+                title="FINISH YOUR SETS"
+                variant="home"
+              />
+              <View style={styles.setList}>
+                {finishSets.map((row) => (
+                  <SearchSetCard
+                    completion={row.completion}
+                    key={row.key}
+                    logoUrl={row.expansion.imageUrl}
+                    name={row.expansion.name}
+                    onPress={() => openSet(row)}
+                    releaseDate={row.expansion.releaseDate}
+                    setValue={row.expansion.setValue ?? null}
+                    testID={`${testID}-finish-sets-${row.key}`}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : finishSetsPending ? null : sealed.results.length > 0 || sealed.isLoading ? (
             <View style={[styles.section, styles.gutter]} testID={`${testID}-sealed`}>
               <SearchSectionHeader
                 countLabel={sealedCountLabel(sealed.total)}
@@ -499,6 +549,9 @@ const styles = StyleSheet.create({
   sections: {
     gap: spacing.lg,
     paddingTop: layout.sectionGap,
+  },
+  setList: {
+    gap: spacing.xxs,
   },
   sealedCell: {
     flexBasis: '45%',
