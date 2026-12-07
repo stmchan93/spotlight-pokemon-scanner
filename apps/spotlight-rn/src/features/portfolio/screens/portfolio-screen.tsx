@@ -137,7 +137,6 @@ import { withLoadDeadline } from '@/lib/load-deadline';
 import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAuth } from '@/providers/auth-provider';
-import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
 import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
 import {
   LIVE_SHOW_PILL_GAP,
@@ -556,12 +555,6 @@ export function PortfolioScreen({
   }, []);
 
   const model = usePortfolioScreenModel({ isCollectionScopeResolved, refetchOnForeground: true });
-  // Grading agent: "Plan my grading" (signed-in, non-guest only).
-  const gradingSignedIn = Boolean(currentUser) && !auth.isGuest;
-  const rawCardCount = useMemo(
-    () => model.dashboard.inventoryItems.filter((entry) => entry.kind === 'raw').length,
-    [model.dashboard.inventoryItems],
-  );
   const [isCollectionPickerVisible, setIsCollectionPickerVisible] = useState(false);
   const [collectionPendingDelete, setCollectionPendingDelete] = useState<Collection | null>(null);
   // An action to run only AFTER the collection picker's modal has fully gone —
@@ -1806,14 +1799,8 @@ export function PortfolioScreen({
               itself is still wired below — it just has no entry point on this
               row right now. */}
           {/* Figma 5938:21808: 8 from the search to the filter chips, not chrome's 16. */}
-          {gradingSignedIn ? (
-            <View style={styles.gradingActionsWrap}>
-              <GradingCollectionActions
-                onOpenPlan={() => router.push({ pathname: '/grading/plan', params: { source: 'collection', count: String(rawCardCount) } } as never)}
-                rawCardCount={rawCardCount}
-              />
-            </View>
-          ) : null}
+          {/* "Grade my collection" removed from Collection (owner, 12/6); the grading
+              plan screen itself still exists. */}
 
           <View onLayout={handleSearchRowLayout} style={styles.searchRowWrap}>
             <CollectionSearchRow
@@ -2510,9 +2497,6 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-  },
-  gradingActionsWrap: {
-    marginTop: spacing.sm,
   },
   wishlistToast: {
     position: 'absolute',
