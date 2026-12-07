@@ -638,3 +638,9 @@ jest.mock('@/features/scanner/tray-sqlite-module', () => ({
 beforeEach(() => {
   require('./test-support/fake-expo-sqlite').__resetFakeSQLite();
 });
+
+// The smart search remembers recent answers per query; every test starts empty.
+beforeEach(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: most suites never load search
+  require('@/features/catalog/hooks/use-smart-catalog-search').resetSmartResultCacheForTests();
+});

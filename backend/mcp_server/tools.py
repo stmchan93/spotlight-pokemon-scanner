@@ -480,6 +480,15 @@ def same_card_keys(card: dict[str, Any], art_group: str | None = None) -> set[tu
     return keys
 
 
+_SEALED_WORDS = re.compile(
+    r"\b(?:box|boxes|booster|bundle|tin|tins|etb|collection|case|pack|packs|blister|display|sealed)\b", re.IGNORECASE
+)
+
+
+def _has_price_intent(card_filter: dict[str, Any], order: str) -> bool:
+    return order in PRICE_SORTS or "price_min_usd" in card_filter or "price_max_usd" in card_filter
+
+
 class CollectionTools:
     def __init__(self, service: Any, *, app_url_scheme: str = "spotlight") -> None:
         self.service = service
@@ -799,10 +808,13 @@ class CollectionTools:
         return True
 
     @staticmethod
-    def _is_structured(card_filter: dict[str, Any], order: str = "relevance") -> bool:
-        """No text: answer straight from SQL. Text needs relevance search."""
+    def _is_structured(card_filter: dict[str, Any], order: str = "relevance", *, text_price: bool = False) -> bool:
+        """No text: answer straight from SQL. Text needs relevance search, except
+        with a price bound or price sort: the relevance pool (200 by text score)
+        never reached "Pikachu over $1,000" among thousands of Pikachu, so a name
+        plus a price is answered from SQL by name match (owner, 2026-12-07)."""
         if card_filter.get("text"):
-            return False
+            return text_price and _has_price_intent(card_filter, order)
         return order in PRICE_SORTS or any(
             card_filter.get(field) is not None
             for field in ("artist", "set", "rarity_bucket", "game", "product", "price_min_usd", "price_max_usd")
@@ -817,14 +829,14 @@ class CollectionTools:
         return [str(row[0]) for row in rows if row[0] is not None and rarity_bucket(row[0], game) in buckets]
 
     def _structured_rows(
-        self, card_filter: dict[str, Any], *, order: str, price_ranked: bool = False
+        self, card_filter: dict[str, Any], *, order: str, price_ranked: bool = False, text_price: bool = False
     ) -> tuple[list[Any], bool] | None:
         """Every catalog row matching the non-text filters (+ a loose price window),
         straight from SQL, or None when the filter needs relevance search (text).
         Relevance search caps its pool by text score and breaks ties pricier-first,
         so filtering price/artist after it lost every cheap match of a prolific
         artist; this applies them before any cap."""
-        if not self._is_structured(card_filter, order):
+        if not self._is_structured(card_filter, order, text_price=text_price):
             return None
         # Japanese rows only count a TCGplayer (main lane) price: Scrydex raw-JP
         # numbers are yen anchors, sometimes stamped USD.
@@ -836,7 +848,15 @@ class CollectionTools:
         # Unary + keeps game/language off idx_cards_game (it selects the whole table).
         where = ["+c.game = ?"]
         params: list[Any] = [game]
+        text = str(card_filter.get("text") or "").strip()
+        for token in tokenize(text):
+            where.append("c.name LIKE ? COLLATE NOCASE")
+            params.append(f"%{token}%")
         product = card_filter.get("product")
+        if text and product is None and not _SEALED_WORDS.search(text):
+            # A name + price search means cards: sealed boxes named after a card
+            # ("Pikachu GX & Eevee GX ... Collection") only when the words ask.
+            product = "single"
         if product == "sealed":
             where.append("c.supertype = ?")
             params.append(SEALED_SUPERTYPE)
@@ -919,13 +939,14 @@ class CollectionTools:
         owned_mode: str = "any",
         keep_owned: bool = False,
         price_ranked: bool = False,
+        text_price: bool = False,
     ) -> tuple[list[dict[str, Any]], bool, int | None]:
         """Catalog candidates passing the non-price filters, plus (capped, exact
         total). `exact_total` is the full match count when it is known exactly
         (structured filter, no price filter), else None. Structured pools apply
         `owned_mode` before the cap; `keep_owned` adds every owned match on top
         of the capped not-owned side (find_missing counts owned exactly)."""
-        structured = self._structured_rows(card_filter, order=order, price_ranked=price_ranked)
+        structured = self._structured_rows(card_filter, order=order, price_ranked=price_ranked, text_price=text_price)
         if structured is not None:
             return self._structured_pool(
                 card_filter, structured, size=size, order=order,
@@ -1333,7 +1354,7 @@ class CollectionTools:
         offset = self._offset_from_cursor(cursor, kind="search", query_hash=query_hash)
         pool, capped, exact_total = self._catalog_pool(
             card_filter, size=SEARCH_POOL_SIZE, order=sort, owned_ids=owned_ids, owned_mode=owned,
-            price_ranked=price_ranked,
+            price_ranked=price_ranked, text_price=True,
         )
         if owned_ids is not None:
             pool = [card for card in pool if (card["id"] in owned_ids) == (owned == "owned")]

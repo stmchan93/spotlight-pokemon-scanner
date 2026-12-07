@@ -9,6 +9,7 @@ import {
   type SmartSearchIntent,
   type SmartSearchInterpretation,
   type SmartSearchRequest,
+  type SmartSearchResult,
 } from '@spotlight/api-client';
 
 import { DEBOUNCE_MS, type CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-card-search';
@@ -107,6 +108,53 @@ export type SmartSearchDirectRanking = {
   name?: string;
 };
 
+/**
+ * First pages of recent query searches (`scope::text`), so the same search
+ * asked again (a remount, the screen re-running its query) shows at once with
+ * no loader and no second request (owner, 2026-12-07: "it searched again").
+ */
+const SMART_RESULT_TTL_MS = 5 * 60 * 1000;
+const SMART_RESULT_CACHE_MAX = 30;
+const smartResultCache = new Map<string, { at: number; result: SmartSearchResult }>();
+
+function cachedSmartResult(key: string): SmartSearchResult | null {
+  const hit = smartResultCache.get(key);
+  if (!hit || Date.now() - hit.at > SMART_RESULT_TTL_MS) {
+    smartResultCache.delete(key);
+    return null;
+  }
+  return hit.result;
+}
+
+function rememberSmartResult(key: string, result: SmartSearchResult) {
+  smartResultCache.delete(key);
+  smartResultCache.set(key, { at: Date.now(), result });
+  while (smartResultCache.size > SMART_RESULT_CACHE_MAX) {
+    smartResultCache.delete(smartResultCache.keys().next().value as string);
+  }
+}
+
+/** Tests only. */
+export function resetSmartResultCacheForTests() {
+  smartResultCache.clear();
+}
+
+function stateFromResult(result: SmartSearchResult, key: string): SmartState {
+  const isSearch = result.intent === 'search' && result.interpretation != null;
+  return isSearch
+    ? {
+      chips: result.chips,
+      interpretation: result.interpretation,
+      isQuestion: false,
+      key,
+      nextCursor: result.nextCursor,
+      relaxedMessage: result.relaxedMessage ?? null,
+      results: result.results,
+      status: 'search',
+    }
+    : { ...IDLE, isQuestion: result.intent === 'question', key, status: 'fallback' };
+}
+
 export function useSmartCatalogSearch({
   enabled,
   query,
@@ -168,18 +216,10 @@ export function useSmartCatalogSearch({
           resultCount: isSearch ? capToCount(result.results, result.interpretation).length : 0,
           trigger,
         });
-        setState(isSearch
-          ? {
-            chips: result.chips,
-            interpretation: result.interpretation,
-            isQuestion: false,
-            key,
-            nextCursor: result.nextCursor,
-            relaxedMessage: result.relaxedMessage ?? null,
-            results: result.results,
-            status: 'search',
-          }
-          : { ...IDLE, isQuestion: result.intent === 'question', key, status: 'fallback' });
+        if (trigger === 'query' && key) {
+          rememberSmartResult(key, result);
+        }
+        setState(stateFromResult(result, key));
       } catch {
         if (requestId !== requestRef.current) {
           return;
@@ -231,6 +271,19 @@ export function useSmartCatalogSearch({
     if (kind !== 'natural') {
       inFlightRef.current = null;
       setState(IDLE);
+      return undefined;
+    }
+    const cached = revision === 0 ? cachedSmartResult(naturalKey) : null;
+    if (cached) {
+      inFlightRef.current = null;
+      const isSearch = cached.intent === 'search' && cached.interpretation != null;
+      onSettledRef.current?.({
+        intent: cached.intent,
+        interpretation: isSearch ? cached.interpretation : null,
+        resultCount: isSearch ? capToCount(cached.results, cached.interpretation).length : 0,
+        trigger: 'query',
+      });
+      setState(stateFromResult(cached, naturalKey));
       return undefined;
     }
     setState({ ...IDLE, key: naturalKey, status: 'loading' });

@@ -192,10 +192,12 @@ export type SearchScreenProps = {
  * Search (Figma 6813:16067 flow, 6813:15189 filters):
  * 1. LANDING: the field + filter button, then RECENT SEARCHES, TRENDING
  *    SEARCHES, CARDS, SEALED and UPCOMING SHOWS.
- * 2. FOCUSED (Figma 7021:18626): back bubble, AI field, filter bubble, then
- *    the ALL · SINGLES · SEALED · COLLECTORS text rail over an empty body.
- * 3. TYPING (Figma 6986:16991): card rows, a rule, then collector rows; the
- *    rail narrows them. A row opens the card or profile; return searches.
+ * 2. FOCUSED (field focused, still empty): back bubble, AI field, filter
+ *    bubble over the LANDING content, so tapping into search shows the master
+ *    search page first (owner, 12/7). No rail yet.
+ * 3. TYPING (Figma 6986:16991): from the first character, the ALL · SINGLES ·
+ *    SEALED · COLLECTORS text rail over card rows, a rule, then collector rows;
+ *    the rail narrows them. A row opens the card or profile; return searches.
  * 4. RESULTS: the applied-filter chips, then the same tabs on the underline
  *    rail. The filter sheet holds sort, games + rarity, condition and price;
  *    its choices last for the app session.
@@ -332,13 +334,14 @@ export function SearchScreen({
     label: submitted.trim() ? `Search: ${submitted.trim()}` : null,
   }));
 
-  // LANDING reads.
-  const { events } = useSpotlightEvents(phase === 'landing');
+  // LANDING reads: the landing also shows under an empty focused field.
+  const landingShown = phase === 'landing' || phase === 'focused';
+  const { events } = useSpotlightEvents(landingShown);
   const today = new Date().toISOString().slice(0, 10);
   const upcoming = useMemo(() => events.filter((event) => isUpcoming(event, today)), [events, today]);
-  const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: phase === 'landing' });
+  const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: landingShown });
   const hotCards = (hot.data?.items ?? []).slice(0, LANDING_TILE_COUNT);
-  const sealedRail = useSealedRail(scope, phase === 'landing');
+  const sealedRail = useSealedRail(scope, landingShown);
   const { byGame, games } = useGameExpansions();
   // CARDS is trending cards, or with no trending data yet (hot cards need enough
   // traffic) the newest set's priciest cards, so the landing always shows cards.
@@ -352,7 +355,7 @@ export function SearchScreen({
   }, [byGame, games, scope]);
   const singles = useSinglesRail(
     gameOrNull ?? games[0] ?? DEFAULT_CARD_GAME,
-    phase === 'landing' && hotCards.length < LANDING_TILE_COUNT ? singlesSourceSets(landingSets) : [],
+    landingShown && hotCards.length < LANDING_TILE_COUNT ? singlesSourceSets(landingSets) : [],
     gameBySet,
   );
   const fallbackCards = singles.results.slice(0, LANDING_TILE_COUNT);
@@ -483,7 +486,7 @@ export function SearchScreen({
   // One per applied-filter chip, so the badge and the chips agree.
   const filterCount = filterChips.length;
   const fieldActive = phase === 'focused' || phase === 'typing';
-  const showAppliedFilters = !fieldActive && filterChips.length > 0;
+  const showAppliedFilters = phase !== 'typing' && filterChips.length > 0;
   // Tab only, and not while typing: the header is in flow, so content follows it down.
   const liveShowPill = useLiveShowPill();
   const showLivePill = mode === 'tab' && !fieldActive && liveShowPill.visible;
@@ -580,7 +583,7 @@ export function SearchScreen({
           />
         </PageSwipeGuard>
       ) : null}
-      {fieldActive ? (
+      {phase === 'typing' ? (
         // Figma 7021:18626: the bare text rail 24 under the field; it narrows the suggestions.
         <View style={styles.textRail}>
           <PageTabs
@@ -596,7 +599,7 @@ export function SearchScreen({
         </View>
       ) : null}
       {/* 8 under the field so scrolled content never butts against it (owner, 2026-11-30). */}
-      {phase === 'landing' ? <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} /> : null}
+      {landingShown ? <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} /> : null}
       {phase === 'results' ? (
         <>
           <View style={filterChips.length > 0 ? styles.tabsUnderChips : styles.tabsUnderField}>
@@ -715,6 +718,8 @@ export function SearchScreen({
   const renderLanding = () => (
     <ScrollView
       contentContainerStyle={[styles.landing, { paddingBottom: bottomPadding }]}
+      // Under a focused field the keyboard is up: a drag puts it away, taps still land.
+      keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       testID={`${testID}-landing`}
@@ -836,8 +841,8 @@ export function SearchScreen({
     </ScrollView>
   );
 
-  // FOCUSED is an empty body (Figma 7021:18626); TYPING lists cards, a rule, then collectors.
-  const renderFieldActive = () => (
+  // TYPING lists cards, a rule, then collectors.
+  const renderSuggestions = () => (
     <ScrollView
       contentContainerStyle={[styles.fieldActive, { paddingBottom: bottomPadding }]}
       keyboardDismissMode="on-drag"
@@ -845,35 +850,31 @@ export function SearchScreen({
       style={styles.body}
       testID={`${testID}-suggestions`}
     >
-      {phase === 'typing' ? (
-        <>
-          {tab === 'sealed' ? (
-            <SealedSuggestions onOpenResult={openResult} query={text} scope={scope} testID={testID} />
-          ) : null}
-          {cardSuggestions.map((result) => (
-            <CardSuggestionRow key={result.id} onPress={openResult} result={result} testID={testID} />
-          ))}
-          {cardSuggestions.length > 0 && peopleSuggestions.length > 0 ? (
-            <View style={[styles.divider, { backgroundColor: theme.colors.gray200 }]} testID={`${testID}-suggestion-rule`} />
-          ) : null}
-          {peopleSuggestions.map((profile) => {
-            const name = profile.displayName || (profile.handle ? `@${profile.handle}` : 'Collector');
-            return (
-              <SearchSuggestionRow
-                accessibilityLabel={`Open ${name}'s profile`}
-                key={profile.userID}
-                leading={<Avatar initials={initialsOf(profile)} size={SUGGESTION_AVATAR} uri={profile.avatarURL} />}
-                onPress={() => openProfile(profile)}
-                subtitle={profile.handle && profile.displayName ? `@${profile.handle}` : null}
-                testID={`${testID}-suggestion-person-${profile.userID}`}
-                title={name}
-              />
-            );
-          })}
-          {suggestLoading && cardSuggestions.length === 0 && peopleSuggestions.length === 0 ? (
-            <InlineLoader testID={`${testID}-suggest-loading`} />
-          ) : null}
-        </>
+      {tab === 'sealed' ? (
+        <SealedSuggestions onOpenResult={openResult} query={text} scope={scope} testID={testID} />
+      ) : null}
+      {cardSuggestions.map((result) => (
+        <CardSuggestionRow key={result.id} onPress={openResult} result={result} testID={testID} />
+      ))}
+      {cardSuggestions.length > 0 && peopleSuggestions.length > 0 ? (
+        <View style={[styles.divider, { backgroundColor: theme.colors.gray200 }]} testID={`${testID}-suggestion-rule`} />
+      ) : null}
+      {peopleSuggestions.map((profile) => {
+        const name = profile.displayName || (profile.handle ? `@${profile.handle}` : 'Collector');
+        return (
+          <SearchSuggestionRow
+            accessibilityLabel={`Open ${name}'s profile`}
+            key={profile.userID}
+            leading={<Avatar initials={initialsOf(profile)} size={SUGGESTION_AVATAR} uri={profile.avatarURL} />}
+            onPress={() => openProfile(profile)}
+            subtitle={profile.handle && profile.displayName ? `@${profile.handle}` : null}
+            testID={`${testID}-suggestion-person-${profile.userID}`}
+            title={name}
+          />
+        );
+      })}
+      {suggestLoading && cardSuggestions.length === 0 && peopleSuggestions.length === 0 ? (
+        <InlineLoader testID={`${testID}-suggest-loading`} />
       ) : null}
     </ScrollView>
   );
@@ -1083,7 +1084,7 @@ export function SearchScreen({
   const screen = (
     <Reanimated.View style={[styles.screen, { backgroundColor: theme.colors.gray0 }, inPageBack.style]} testID={testID}>
       {renderHeader()}
-      {fieldActive ? renderFieldActive() : phase === 'results' ? renderResults() : renderLanding()}
+      {phase === 'typing' ? renderSuggestions() : phase === 'results' ? renderResults() : renderLanding()}
       <CatalogSearchFilterSheet
         active={filters}
         games={games.length > 0 ? games : CARD_GAMES}

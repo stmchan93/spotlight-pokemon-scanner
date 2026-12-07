@@ -326,6 +326,29 @@ class StructuredFilterTests(McpToolsCase):
         self.price("other-1", 2.0)
         self.conn.commit()
 
+    def test_name_with_price_bound_finds_the_rare_expensive_card(self) -> None:
+        # "pikachu over $1000" (owner, 2026-12-07): the relevance pool (200 by text
+        # score) never reached the 3 Pikachu over $1,000 among thousands. A name
+        # plus a price is answered from SQL; sealed only when the words ask for it.
+        for i in range(30):
+            self.card(f"pk-{i}", "Pikachu", number=str(i), set_name="Common Set", set_code="CS")
+            self.main_price(f"pk-{i}", 1.0 + i)
+        self.card("pk-star", "Pikachu ☆", number="104", set_name="Holon Phantoms", set_code="HP")
+        self.main_price("pk-star", 3200.0)
+        self.card("tcgp-sealed-1", "Pikachu GX & Eevee GX Special Collection", set_name="Sealed Set", set_code="SEA")
+        self.conn.execute("UPDATE cards SET supertype = 'Sealed' WHERE id = 'tcgp-sealed-1'")
+        self.main_price("tcgp-sealed-1", 1500.0)
+        self.conn.commit()
+        with mock.patch.object(tools_module, "SEARCH_POOL_SIZE", 5), \
+                mock.patch.object(tools_module, "CATALOG_SEARCH_MAX_RESULTS", 5):
+            over = self.call("search_cards", card_filter={"text": "pikachu", "price_min_usd": 1000})
+            priciest = self.call("search_cards", card_filter={"text": "pikachu"}, sort="price_desc", limit=3)
+            boxes = self.call("search_cards", card_filter={"text": "pikachu collection", "price_min_usd": 1000})
+        self.assertEqual(self.ids(over["results"]), ["pk-star"])
+        self.assertEqual(self.ids(priciest["results"])[0], "pk-star")
+        self.assertNotIn("tcgp-sealed-1", self.ids(priciest["results"]))
+        self.assertEqual(self.ids(boxes["results"]), ["tcgp-sealed-1"])
+
     def test_artist_with_price_max_finds_cheap_cards_among_many_expensive(self) -> None:
         self.seed_prolific_artist()
         result = self.call("search_cards", card_filter={"artist": "Mitsuhiro Arita", "price_max_usd": 20})

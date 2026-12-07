@@ -285,10 +285,13 @@ describe('Search', () => {
 
     const field = await screen.findByTestId('search-field');
     fireEvent(field, 'focus');
-    expect(screen.getByTestId('search-suggestions')).toBeTruthy();
-    expect(screen.queryByTestId('search-landing')).toBeNull();
+    // Empty and focused: still the landing, no suggestion list.
+    expect(screen.getByTestId('search-landing')).toBeTruthy();
+    expect(screen.queryByTestId('search-suggestions')).toBeNull();
 
     fireEvent.changeText(field, 'gen');
+    expect(screen.getByTestId('search-suggestions')).toBeTruthy();
+    expect(screen.queryByTestId('search-landing')).toBeNull();
     const card = await screen.findByTestId('search-suggestion-card-gengar-193', {}, WAIT);
     expect(within(card).getByText('Gengar · 193/162 · Perfect Order')).toBeTruthy();
     expect(within(card).getByText('$1,200.00')).toBeTruthy();
@@ -351,8 +354,8 @@ describe('Search', () => {
     renderWithProviders(<SearchSurface mode="tab" />);
     const field = await screen.findByTestId('search-field');
     fireEvent(field, 'focus');
-    fireEvent.press(screen.getByTestId('search-rail-tab-people'));
     fireEvent.changeText(field, 'gen');
+    fireEvent.press(screen.getByTestId('search-rail-tab-people'));
     await act(async () => {
       fireEvent(field, 'submitEditing');
     });
@@ -459,9 +462,12 @@ describe('Search', () => {
     expect(screen.getByTestId('search-landing')).toBeTruthy();
     expect(screen.getByLabelText('Filters, 1 on')).toBeTruthy();
 
-    // Focusing the field hides the filter button, so the chips go with it.
+    // An empty focused field keeps the landing and its chips; typing hides them.
     fireEvent(screen.getByTestId('search-field'), 'focus');
+    expect(screen.getByTestId('search-applied-filters-game:onepiece')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('search-field'), 'g');
     expect(screen.queryByTestId('search-applied-filters')).toBeNull();
+    fireEvent.changeText(screen.getByTestId('search-field'), '');
     fireEvent(screen.getByTestId('search-field'), 'blur');
     expect(await screen.findByTestId('search-applied-filters-game:onepiece')).toBeTruthy();
 
@@ -526,7 +532,7 @@ describe('Search', () => {
     expect(await screen.findByTestId('search-cards-empty', {}, WAIT)).toBeTruthy();
   });
 
-  it('focused (Figma 7021:18626): back bubble, AI field with flare, filter bubble and the text rail; no RECENT or TRENDING', async () => {
+  it('focused + empty: back bubble, AI field with flare, filter bubble over the LANDING; the rail waits for a character', async () => {
     mockCatalog();
     act(() => addRecentSearch('anonymous', 'gengar psa 10'));
     renderWithProviders(<SearchSurface mode="tab" />);
@@ -542,10 +548,20 @@ describe('Search', () => {
     expect(screen.getByTestId('search-field-flare')).toBeTruthy();
     // The single outlined star, not Social's star-plus-spark.
     expect(within(screen.getByTestId('search-field-flare')).getByTestId('ekalight-ai-sparkle')).toBeTruthy();
-    expect(screen.queryByTestId('search-recent')).toBeNull();
-    expect(screen.queryByTestId('search-trending')).toBeNull();
-    expect(screen.queryByText('UPCOMING SHOWS')).toBeNull();
+    // Owner, 12/7: tapping into search shows the landing first, not an empty body.
+    expect(screen.getByTestId('search-landing')).toBeTruthy();
+    expect(screen.getByTestId('search-recent-gengar psa 10')).toBeTruthy();
+    expect(screen.getByText('UPCOMING SHOWS')).toBeTruthy();
+    expect(screen.queryByTestId('search-rail')).toBeNull();
+    expect(screen.queryByTestId('search-suggestions')).toBeNull();
+    // Keyboard up over the landing: a drag puts it away, taps still land.
+    expect(screen.getByTestId('search-landing').props.keyboardDismissMode).toBe('on-drag');
+    expect(screen.getByTestId('search-landing').props.keyboardShouldPersistTaps).toBe('handled');
 
+    // One character: the rail and the suggestion list.
+    fireEvent.changeText(field, 'g');
+    expect(screen.queryByTestId('search-landing')).toBeNull();
+    expect(screen.getByTestId('search-suggestions')).toBeTruthy();
     const rail = screen.getByTestId('search-rail');
     const tabs = within(rail).getAllByTestId(/^search-rail-tab-[a-z]+$/).map((node) => node.props.testID);
     expect(tabs).toEqual(['search-rail-tab-all', 'search-rail-tab-cards', 'search-rail-tab-sealed', 'search-rail-tab-people']);
@@ -557,9 +573,32 @@ describe('Search', () => {
     expect(active).toMatchObject({ fontFamily: 'SpotlightBodySemiBold', fontSize: 14, color: '#1A1A1A' });
     expect(inactive).toMatchObject({ fontFamily: 'SpotlightBodyMedium', fontSize: 14, color: '#A0A0A0' });
 
+    // Cleared back to empty: the landing again, no rail.
+    fireEvent.changeText(field, '');
+    expect(screen.getByTestId('search-landing')).toBeTruthy();
+    expect(screen.queryByTestId('search-rail')).toBeNull();
+    expect(screen.getByTestId('search-back')).toBeTruthy();
+
     fireEvent.press(screen.getByTestId('search-back'));
     expect(await screen.findByText('UPCOMING SHOWS')).toBeTruthy();
+    expect(screen.queryByTestId('search-back')).toBeNull();
     expect(screen.getByTestId('search-field').props.value).toBe('');
+  });
+
+  it('a recent chip tapped with the field focused and empty runs that search', async () => {
+    const { searchPage } = mockCatalog();
+    act(() => addRecentSearch('anonymous', 'umbreon'));
+    renderWithProviders(<SearchSurface mode="tab" />);
+    const field = await screen.findByTestId('search-field');
+    fireEvent(field, 'focus');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('search-recent-umbreon'));
+    });
+    expect(await screen.findByTestId('search-tabs')).toBeTruthy();
+    expect(screen.getByTestId('search-field').props.value).toBe('umbreon');
+    await waitFor(() =>
+      expect(searchPage).toHaveBeenCalledWith('umbreon', expect.any(Number), 0, expect.objectContaining({ game: 'all' })),
+    );
   });
 
   it('header metrics: 16 between back, field and filter; rows 20 apart, 24 under the rail', async () => {
@@ -567,6 +606,7 @@ describe('Search', () => {
     renderWithProviders(<SearchSurface mode="tab" />);
     const field = await screen.findByTestId('search-field');
     fireEvent(field, 'focus');
+    fireEvent.changeText(field, 'g');
     expect(StyleSheet.flatten(screen.getByTestId('search-search-row').props.style).gap).toBe(16);
     expect(StyleSheet.flatten(screen.getByTestId('search-suggestions').props.contentContainerStyle)).toMatchObject({
       gap: 20,
