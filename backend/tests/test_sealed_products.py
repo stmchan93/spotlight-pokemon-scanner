@@ -228,17 +228,19 @@ class SealedCatalogTests(unittest.TestCase):
         self.assertFalse(any(card_id.startswith("tcgp-sealed-") for card_id in ids))
 
 
-    def test_presale_without_a_photo_gets_no_image_and_sorts_last(self):
+    def test_presale_without_a_photo_is_never_listed_until_it_has_one(self):
         presale = {**_product(736730, "Prismatic Evolutions Booster Box", "CardText"), "imageCount": 0}
         upsert_sealed_products(self.connection, [(3, PRE_GROUP, ETB), (3, PRE_GROUP, presale)])
         self.connection.commit()
         box = card_by_id(self.connection, sealed_card_id(736730))
         self.assertFalse(box["imageURL"])
         found = search_sealed_products(self.connection, "prismatic", game=None)
-        self.assertEqual([row["id"] for row in found], [sealed_card_id(593355), sealed_card_id(736730)])
+        self.assertEqual([row["id"] for row in found], [sealed_card_id(593355)])
         # Once TCGplayer has a photo, the next sync fills the URL in.
         upsert_sealed_products(self.connection, [(3, PRE_GROUP, {**presale, "imageCount": 1})])
         self.assertIn("736730_in_1000x1000.jpg", card_by_id(self.connection, sealed_card_id(736730))["imageURL"])
+        found = search_sealed_products(self.connection, "prismatic", game=None)
+        self.assertIn(sealed_card_id(736730), [row["id"] for row in found])
 
     def test_sealed_gainers_stay_out_of_top_trends(self):
         from datetime import date, timedelta

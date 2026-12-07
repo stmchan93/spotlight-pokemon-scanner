@@ -300,6 +300,7 @@ class ExpansionDedupeServiceTests(unittest.TestCase):
                 self.connection, card_id=sealed_card_id(product_id), name=f"Box {product_id}",
                 set_name=set_name, number="", rarity="", variant="Normal", language="English",
                 game=GAME_ONE_PIECE, source_provider="tcgplayer", supertype="Sealed",
+                image_url=f"https://img.example/{product_id}.jpg",
                 source_payload=payload,
             )
         self.connection.commit()

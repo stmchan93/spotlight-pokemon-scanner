@@ -471,7 +471,10 @@ class RankingCorrectnessTests(McpToolsCase):
             self.conn, card_id=card_id, name=name, set_name=set_name, number="1", rarity=rarity, variant="Raw",
             language=language, source_provider="scrydex", source_record_id=card_id, set_id=set_code.lower(),
             set_ptcgo_code=set_code, set_release_date="2022-12-02", artist=None, supertype=supertype,
-            national_pokedex_numbers=[], image_url=None, source_payload={"id": card_id}, game=game,
+            national_pokedex_numbers=[],
+            # Sealed rows are only listed with a photo (sealed_products._sealed_where).
+            image_url=f"https://img.example/{card_id}.jpg" if supertype == "Sealed" else None,
+            source_payload={"id": card_id}, game=game,
         )
 
     def graded_cell(self, card_id, grader, grade, market, *, days_ago=0, currency="USD", signed=0):

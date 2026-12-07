@@ -333,6 +333,7 @@ def sealed_set_index(
     rows = connection.execute(
         "SELECT id, set_name, language, source_payload_json FROM cards "
         "WHERE id >= ? AND id < ? AND supertype = ? AND +game = ? "
+        "AND image_url IS NOT NULL AND image_url != '' "
         "ORDER BY set_release_date DESC, name ASC, id ASC",
         (SEALED_CARD_ID_PREFIX, _SEALED_ID_UPPER, SEALED_SUPERTYPE, normalized_game),
     ).fetchall()
@@ -360,7 +361,10 @@ def sealed_set_index(
 def _sealed_where(query: str, *, games: tuple[str, ...] | None) -> tuple[list[str], list[Any]]:
     """WHERE clauses shared by the sealed search, its filtered form and its count."""
     tokens = [token for token in re.split(r"\s+", str(query or "").strip().lower()) if token]
-    where = ["supertype = ?"]
+    # A product with no photo yet (presale) is never listed: an empty gray
+    # tile reads as broken (owner, 2026-12-06). It appears once the daily sync
+    # stores its photo.
+    where = ["supertype = ?", "image_url IS NOT NULL", "image_url != ''"]
     params: list[Any] = [SEALED_SUPERTYPE]
     if games is not None:
         where.append(f"+game IN ({','.join('?' for _ in games)})")
@@ -397,8 +401,7 @@ def search_sealed_products(
         f"SELECT id FROM cards WHERE {' AND '.join(where)} "
         # Newest sets first, then by name, so "prismatic" leads with the set's
         # own boxes rather than an alphabetical mix.
-        # Products without a photo yet (presale) go last.
-        "ORDER BY (image_url IS NULL), set_release_date DESC, name ASC, id ASC LIMIT ? OFFSET ?",
+        "ORDER BY set_release_date DESC, name ASC, id ASC LIMIT ? OFFSET ?",
         params,
     ).fetchall()
     ids = [str(row[0]) for row in rows]
@@ -473,7 +476,7 @@ def search_sealed_products_filtered_with_total(
         str(row[0])
         for row in connection.execute(
             f"SELECT id FROM cards WHERE {' AND '.join(where)} "
-            "ORDER BY (image_url IS NULL), set_release_date DESC, name ASC, id ASC",
+            "ORDER BY set_release_date DESC, name ASC, id ASC",
             params,
         )
     ]
