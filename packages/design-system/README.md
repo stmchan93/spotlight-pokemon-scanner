@@ -256,7 +256,7 @@ Current API concepts:
   `glassFallback` fill + `glassPill` lift and no stroke where real glass is
   unavailable. The profile (You) top bar uses `glass`; `ai` — the new Home
   search (Figma 6977:9951): white fill, 1pt `gradients.ekalightAi` border (an
-  SVG ring sized from layout), 20pt search glyph, `placeholder` (Light 13)
+  SVG ring sized from layout), 20pt search glyph, `searchPlaceholder` (Light 15)
   label in `gray500`, 10pt insets with 8 between glyph and label
 - `trailing`: optional node pinned to the trailing edge (the label flexes to
   push it there) — Home passes the 20pt `EkalightAiFlare` (Figma 7118:45358)

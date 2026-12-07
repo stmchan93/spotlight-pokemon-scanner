@@ -82,7 +82,8 @@ const PILL_HEIGHT = 44;
  * shadow could never be. It is the token the design system already keeps for
  * exactly this (`SearchField`'s `compact` variant uses it at the same width).
  *
- * The label is `body` (Figma Body, 14 Regular) in `gray600` for the same
+ * The label is `searchPillLabel` (15 Regular; Figma Body 14, one size up for the
+ * main search entry, owner 2026-12-07) in `gray600` for the same
  * reason: the frame specifies 14pt Regular `#717171`. The `label`/`gray500` it
  * drifted to measured 2.44:1, under WCAG AA. The design was already right.
  */
@@ -157,7 +158,7 @@ export function SearchEntryPill({
       <Text
         numberOfLines={1}
         style={[
-          ai ? theme.typography.placeholder : theme.typography.body,
+          ai ? theme.typography.searchPlaceholder : theme.typography.searchPillLabel,
           styles.label,
           trailing ? styles.labelFill : null,
           { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },

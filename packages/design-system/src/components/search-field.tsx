@@ -148,7 +148,10 @@ export const SearchField = forwardRef<TextInput, SearchFieldProps>(function Sear
   // so each wrapped line, and the grown field, has a predictable height.
   const inputTextStyle = isMultiline ? inputTypography : { ...inputTypography, lineHeight: undefined };
 
-  const { onChangeText, placeholderStyle } = usePlaceholderTypography(inputProps);
+  const { onChangeText, placeholderStyle } = usePlaceholderTypography({
+    ...inputProps,
+    size: isAi ? 'search' : 'default',
+  });
 
   const iconColor = isMuted || isAi ? theme.colors.gray500 : theme.colors.gray400;
   const placeholderColor = placeholderTextColor ?? (isMuted || isAi ? theme.colors.gray500 : theme.colors.gray400);

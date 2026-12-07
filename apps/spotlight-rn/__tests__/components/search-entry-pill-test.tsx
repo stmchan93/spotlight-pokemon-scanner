@@ -66,7 +66,7 @@ describe('SearchEntryPill', () => {
       fontSize?: number;
     };
     expect(label.color).toBe(colors.gray600);
-    expect(label.fontSize).toBe(14);
+    expect(label.fontSize).toBe(15);
   });
 
   // The pill is a BUTTON that looks like a field — pressing it opens search

@@ -676,6 +676,21 @@ export const textStyles = {
     fontSize: 13,
     lineHeight: 17,
   } satisfies TextStyle,
+  // "Search or ask anything" (AI search field + Home search pill): a notch above the
+  // 13pt field placeholder so the main entry point reads at a glance (owner, 2026-12-07).
+  searchPlaceholder: {
+    fontFamily: fontFamilies.bodyLight,
+    fontSize: 15,
+    lineHeight: 20,
+  } satisfies TextStyle,
+  // The same entry on a solid pill: Regular for contrast (body's family, one size up).
+  searchPillLabel: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyRegular,
+    fontSize: 15,
+    lineHeight: 20,
+    color: colors.textPrimary,
+  } satisfies TextStyle,
   // Bold 12 inventory-tile price
   priceCaption: {
     ...numericFontVariant,
