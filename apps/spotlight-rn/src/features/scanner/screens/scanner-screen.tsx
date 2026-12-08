@@ -4967,14 +4967,23 @@ export function ScannerScreen({
             },
           ]}
         >
-          {/* Figma 7189:12203: only the collection selector, centered above the frame. */}
-          <ScanTargetPill
-            flag={scanTargetFlag(scanLane)}
-            label={scanTargetPillLabel(scanLane)}
-            onPress={gate(() => setIsScanTargetSheetOpen(true))}
-            testID="scanner-target-pill"
-            variant="plain"
-          />
+          {/* Figma 7189:12203: only the collection selector, centered above the frame.
+              Locked (dimmed, no taps) while the tray is open: switching what you
+              scan for mid-review is confusing (owner, 2026-12-08). */}
+          <View
+            accessibilityState={{ disabled: isTrayExpanded }}
+            pointerEvents={isTrayExpanded ? 'none' : 'auto'}
+            style={isTrayExpanded ? styles.scanTargetLocked : null}
+            testID="scanner-target-pill-wrap"
+          >
+            <ScanTargetPill
+              flag={scanTargetFlag(scanLane)}
+              label={scanTargetPillLabel(scanLane)}
+              onPress={gate(() => setIsScanTargetSheetOpen(true))}
+              testID="scanner-target-pill"
+              variant="plain"
+            />
+          </View>
         </View>
 
         {scannerSmokeEnabled ? (
@@ -5550,6 +5559,9 @@ function ScanModeChevron() {
 }
 
 const styles = StyleSheet.create({
+  scanTargetLocked: {
+    opacity: 0.4,
+  },
   scanNotice: {
     left: spacing.sm,
     position: 'absolute',

@@ -474,6 +474,30 @@ describe('ScannerScreen', () => {
     expect(screen.queryByText('$0.00')).toBeNull();
   });
 
+  it('locks the POKÉMON EN picker while the tray is open, and unlocks it when it closes', async () => {
+    const spotlightRepository = createTestSpotlightRepository({
+      matchScannerCapture: async () => ({
+        scanID: 'scan-lock',
+        candidates: [{
+          id: 'xy-promo-poncho-pikachu', cardId: 'xy-promo-poncho-pikachu', name: 'Poncho Pikachu',
+          cardNumber: '#202/XY-P', setName: 'XY Promo', imageUrl: 'https://images.pokemontcg.io/xyp/202.png',
+          marketPrice: 10, currencyCode: 'USD',
+        }],
+      }),
+    });
+    renderScannerScreen({ spotlightRepository });
+    await waitForScannerReady();
+    fireEvent.press(screen.getByTestId('scanner-preview'));
+    await waitFor(() => expect(trayRow(0)).toBeTruthy());
+
+    const wrap = () => screen.getByTestId('scanner-target-pill-wrap', { includeHiddenElements: true });
+    expect(wrap().props.pointerEvents).toBe('auto');
+    fireEvent.press(screen.getByTestId('scanner-tray-header'));
+    await waitFor(() => expect(wrap().props.pointerEvents).toBe('none'));
+    fireEvent.press(screen.getByTestId('scanner-tray-header'));
+    await waitFor(() => expect(wrap().props.pointerEvents).toBe('auto'));
+  });
+
   it('sends a normalized reticle target to scanner matching', async () => {
     const payloads: {
       height: number;
