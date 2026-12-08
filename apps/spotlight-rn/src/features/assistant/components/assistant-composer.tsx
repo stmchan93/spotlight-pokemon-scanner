@@ -2,7 +2,7 @@ import { ArrowUp, Plus } from 'iconoir-react-native';
 import { forwardRef, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { MAX_FONT_SIZE_MULTIPLIER, radii, spacing, textStyles, useSpotlightTheme } from '@spotlight/design-system';
+import { MAX_FONT_SIZE_MULTIPLIER, Text, radii, spacing, textStyles, useSpotlightTheme } from '@spotlight/design-system';
 
 import type { AssistantPhotoSource } from '@/features/assistant/assistant-photo-scan';
 import { AssistantPhotoMenu } from '@/features/assistant/components/assistant-photo-attachment';
@@ -68,6 +68,16 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
   // text that wraps narrow but fits wide flip row<->stacked every frame
   // (owner, 2026-11-22: pasting flickers the screen).
   const [wrapLength, setWrapLength] = useState<number | null>(null);
+  // The one-row field's width, for the hidden copy of the text below that
+  // measures wrapping. On iOS a multiline input capped at one line reports a
+  // one-line content height, so wrapped text stayed hidden on a single line
+  // (owner, 2026-12-07: "i only see the 'my wishlist' part").
+  const [rowInputWidth, setRowInputWidth] = useState(0);
+  const noteRowWraps = (rowWraps: boolean) => {
+    if (rowWraps) {
+      setWrapLength(latestText.current.length);
+    }
+  };
   const latestText = useRef(value);
   latestText.current = value;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -142,8 +152,12 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
           if (expanded) {
             return;
           }
-          const rowWraps = event.nativeEvent.contentSize.height > LINE_HEIGHT * 1.5;
-          setWrapLength(rowWraps ? latestText.current.length : null);
+          noteRowWraps(event.nativeEvent.contentSize.height > LINE_HEIGHT * 1.5);
+        }}
+        onLayout={(event) => {
+          if (!expanded) {
+            setRowInputWidth(event.nativeEvent.layout.width);
+          }
         }}
         onFocus={onFocus}
         // Figma 6607:11726 (owner, 2026-11-21).
@@ -159,6 +173,20 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
         testID="assistant-input"
         value={value}
       />
+      {!expanded && hasText && rowInputWidth > 0 ? (
+        // Invisible, same font and width as the one-row field: its height says
+        // whether the text wraps, whatever the input itself reports.
+        <Text
+          aria-hidden
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
+          onLayout={(event) => noteRowWraps(event.nativeEvent.layout.height > LINE_HEIGHT * 1.5)}
+          pointerEvents="none"
+          style={[theme.typography.chatBody, styles.measure, { width: rowInputWidth }]}
+          testID="assistant-input-measure"
+        >
+          {value}
+        </Text>
+      ) : null}
       <View style={expanded ? [styles.sendRow, attachButton ? styles.sendRowSplit : null] : null}>
         {expanded ? attachButton : null}
         <Pressable
@@ -234,6 +262,12 @@ const styles = StyleSheet.create({
   inputFilled: {
     marginHorizontal: spacing.xs - FILLED_ROW_INSET,
     minHeight: LINE_HEIGHT,
+  },
+  measure: {
+    left: 0,
+    opacity: 0,
+    position: 'absolute',
+    top: 0,
   },
   sendRow: {
     alignItems: 'flex-end',

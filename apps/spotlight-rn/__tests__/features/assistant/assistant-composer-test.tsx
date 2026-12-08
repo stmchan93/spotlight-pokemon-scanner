@@ -55,6 +55,20 @@ describe('AssistantComposer', () => {
     expect(direction()).toBe('row');
   });
 
+  // Regression (2026-12-07): on iOS the one-line field reports a one-line content
+  // height even when the text wraps, so only the last line showed.
+  it('expands when the hidden measure wraps even if the field reports one line', () => {
+    renderComposer('hey can you please add all the geodudes to my wishlist');
+    const input = screen.getByTestId('assistant-input');
+    fireEvent(input, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 220, height: LINE } } });
+    fireEvent(input, 'contentSizeChange', { nativeEvent: { contentSize: { width: 220, height: LINE } } });
+    expect(direction()).toBe('row');
+    fireEvent(screen.getByTestId('assistant-input-measure', { includeHiddenElements: true }), 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 220, height: LINE * 2 } },
+    });
+    expect(direction()).toBe('column');
+  });
+
   it('opens stacked straight away for pasted multi-paragraph text', () => {
     renderComposer('First paragraph.\n\nSecond paragraph.');
     expect(direction()).toBe('column');
