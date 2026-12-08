@@ -559,7 +559,8 @@ export function ChangeCardPicker({
                 onPress={dismissWithAnimation}
                 size="lg"
                 testID={`${testID}-use-card`}
-                variant="primary"
+                // The app's Ekalight purple (purple500), like ADD and the check above.
+                variant="accent"
               />
             </View>
           </View>

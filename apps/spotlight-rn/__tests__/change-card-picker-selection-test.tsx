@@ -1,7 +1,9 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 import * as Haptics from 'expo-haptics';
 
 import type { CatalogSearchResult } from '@spotlight/api-client';
+import { colors } from '@spotlight/design-system';
 
 import { ChangeCardPicker } from '@/features/scanner/screens/change-card-picker';
 
@@ -102,6 +104,12 @@ describe('change card picker selection', () => {
       .toEqual(expect.objectContaining({ selected: true }));
     expect(screen.getByTestId('change-card-picker-variant-normal').props.accessibilityState)
       .toEqual(expect.objectContaining({ selected: false }));
+  });
+
+  it('"Use this card" is the app\'s Ekalight purple (purple500), like ADD', () => {
+    renderPicker({ mode: 'slabs' });
+    const style = StyleSheet.flatten(screen.getByTestId('change-card-picker-use-card').props.style);
+    expect(style.backgroundColor).toBe(colors.purple500);
   });
 
   it('"Use this card" closes the sheet', async () => {
