@@ -298,6 +298,13 @@ export const cardGrid = {
    */
   ownedBadgeSize: 20,
   ownedBadgeInset: 4,
+  /**
+   * Opacity of a tile while a finger is on it. 0.92 was invisible on a white
+   * tile, so an Android tap that took a beat to open the card page looked
+   * ignored and got tapped again (session replay, 1.3.4). Matches the other
+   * card tiles (rail, top movers).
+   */
+  pressedOpacity: 0.7,
 } as const;
 
 export const layout = {

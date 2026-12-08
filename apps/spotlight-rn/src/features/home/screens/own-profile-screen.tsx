@@ -8,6 +8,7 @@ import {
   defaultLaneFromPreview,
   prefetchCardDetail,
 } from '@/features/cards/card-detail-prefetch';
+import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAppServices } from '@/providers/app-providers';
@@ -30,6 +31,10 @@ export function OwnProfileScreen({
       onRequestedProfileTabHandled={onRequestedProfileTabHandled}
       requestedProfileTab={requestedProfileTab}
       onOpenInventoryEntry={(entry) => {
+        // A repeat tap while the page is still opening would stack a second one.
+        if (!claimCardDetailOpen(entry.cardId)) {
+          return;
+        }
         const preview = cardDetailPreviewFromInventoryEntry(entry);
         prefetchCardDetail(
           spotlightRepository,

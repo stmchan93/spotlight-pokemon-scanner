@@ -332,7 +332,7 @@ export function InventoryCardTile({
           borderWidth: bordered ? 1 : 0,
           borderCurve: 'continuous',
           borderRadius: bordered ? theme.radii.md : 0,
-          opacity: pressed ? 0.92 : 1,
+          opacity: pressed ? cardGrid.pressedOpacity : 1,
         },
       ]}
       testID={testID}

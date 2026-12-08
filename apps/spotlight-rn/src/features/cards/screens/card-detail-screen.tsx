@@ -136,6 +136,8 @@ import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { isNewTargetPastFreeAlerts, PAYWALL_AFTER_SHEET_MS } from '@/features/monetization/pro-gates';
 import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useAppServices } from '@/providers/app-providers';
+import { useScreenTransitionSettled } from '@/lib/use-screen-transition-settled';
+import { releaseCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 
 // Identity block shows the bare number (Figma 992-7373 / 1080-3404: "095/094",
 // no "#" prefix). Null when the card has none — blank, or the "--" placeholder
@@ -276,6 +278,19 @@ export function CardDetailScreen({
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const router = useRouter();
+  // First frame = hero, identity, configurator and skeletons; the chart, Price
+  // Trend rows, card text and Similar cards mount once the push has finished.
+  // A warm cache answers within a frame of mount, and building those views
+  // mid-transition stalled Android's slide-in (session replay, 1.3.4).
+  const transitionSettled = useScreenTransitionSettled();
+  // The page is now in front of the tile that opened it: further taps on that
+  // tile are impossible, so the double-push guard can let go.
+  useEffect(() => {
+    if (transitionSettled) {
+      releaseCardDetailOpen(cardId);
+    }
+  }, [cardId, transitionSettled]);
+  useEffect(() => () => releaseCardDetailOpen(cardId), [cardId]);
   const { gate } = useGuestGate();
   // Ekalight Pro: a target past the free alert cards (inert while the flag is off).
   const { gateActive: proGateActive, limits: proLimits, usage: proUsage, noteWouldHit, openGate: openProGate } = useProGate();
@@ -3262,6 +3277,7 @@ export function CardDetailScreen({
             testID="detail-price-chart"
             variantLabel={selectedVariantLabel}
             watchTargetUsd={selectedWatchTargetUsd}
+            deferRender={!transitionSettled}
           />
         )}
 
@@ -3370,7 +3386,7 @@ export function CardDetailScreen({
             </View>
           ) : null}
 
-          {displayedPriceTrends && displayedPriceTrends.rows.length > 0 ? (
+          {displayedPriceTrends && displayedPriceTrends.rows.length > 0 && transitionSettled ? (
             <View style={styles.trendBlock}>
               <CardPriceTrendList
                 expandedContent={expandedTrendContent}
@@ -3384,14 +3400,14 @@ export function CardDetailScreen({
                 testID="detail-price-trends"
               />
             </View>
-          ) : priceTrendsLoading ? (
+          ) : priceTrendsLoading || (displayedPriceTrends && displayedPriceTrends.rows.length > 0) ? (
             <View style={styles.trendBlock}>
               <CardPriceTrendSkeleton testID="detail-price-trends-skeleton" />
             </View>
           ) : null}
         </View>
 
-        {detail?.cardText ? (
+        {detail?.cardText && transitionSettled ? (
           <CardProductDetails
             cardText={detail.cardText}
             style={styles.section}
@@ -3404,7 +3420,7 @@ export function CardDetailScreen({
         {isSealed ? null : (
           <CardSimilarSection
             cardId={activeCardId}
-            enabled={detail != null}
+            enabled={detail != null && transitionSettled}
             onPressCard={handlePressSimilarCard}
             repository={spotlightRepository}
             style={styles.section}

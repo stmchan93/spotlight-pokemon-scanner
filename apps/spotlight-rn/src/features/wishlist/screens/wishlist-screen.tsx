@@ -60,6 +60,7 @@ import { CardActionsSheet, type CardActionsSheetAction } from '@/features/cards/
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
 import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
+import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 import {
   WISHLIST_HEADER_BAR_HEIGHT,
   WISHLIST_TITLE_HIDE_DISTANCE,
@@ -644,6 +645,10 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
 
   const handleOpenDetail = useCallback((entry: CardFavoriteEntry) => {
+    // A repeat tap while the page is still opening would stack a second one.
+    if (!claimCardDetailOpen(entry.cardId)) {
+      return;
+    }
     // Favorites carry no owned slab → warm the default raw lane + hero image.
     prefetchCardDetail(
       spotlightRepository,

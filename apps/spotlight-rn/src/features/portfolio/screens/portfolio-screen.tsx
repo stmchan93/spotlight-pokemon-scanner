@@ -133,6 +133,7 @@ import { YourPostsPage } from '@/features/social/screens/your-posts-page';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
+import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 import { getCardImageUrl } from '@/lib/card-images';
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
@@ -1057,7 +1058,7 @@ export function PortfolioScreen({
   // A watch opens its card page, where it is edited or removed.
   const handleOpenWatch = useCallback((entry: InventoryCardEntry) => {
     const favorite = favoritesByRowId.get(entry.id);
-    if (!favorite) {
+    if (!favorite || !claimCardDetailOpen(favorite.cardId)) {
       return;
     }
     prefetchCardDetail(

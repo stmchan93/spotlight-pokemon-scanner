@@ -649,3 +649,9 @@ beforeEach(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: most suites never load search
   require('@/features/catalog/hooks/use-smart-catalog-search').resetSmartResultCacheForTests();
 });
+
+// A card-page open claims its card until the page appears; with a mocked
+// router no page ever does, so every test starts unclaimed.
+beforeEach(() => {
+  require('@/features/cards/card-detail-open-guard').resetCardDetailOpenGuard();
+});

@@ -315,6 +315,14 @@ describe('Search', () => {
     expect(mockPush).toHaveBeenLastCalledWith(
       expect.objectContaining({ pathname: '/cards/[cardId]', params: expect.objectContaining({ cardId: 'gengar-193' }) }),
     );
+
+    // A second tap while that page is still opening must not stack another one.
+    const cardPushes = () => mockPush.mock.calls.filter(([href]) => href?.pathname === '/cards/[cardId]').length;
+    const pushesAfterFirstTap = cardPushes();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('search-suggestion-card-gengar-193'));
+    });
+    expect(cardPushes()).toBe(pushesAfterFirstTap);
   });
 
   it('a collector row opens the profile; the rail narrows suggestions', async () => {
