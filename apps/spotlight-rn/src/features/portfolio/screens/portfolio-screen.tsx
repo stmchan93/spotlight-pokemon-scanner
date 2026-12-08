@@ -129,6 +129,7 @@ import {
   WATCHLIST_ENTRY_ID_PREFIX,
   watchlistCollectionEntries,
 } from '@/features/portfolio/watchlist-collection-entries';
+import { WatchlistPage } from '@/features/wishlist/screens/wishlist-screen';
 import { YourPostsPage } from '@/features/social/screens/your-posts-page';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
@@ -161,7 +162,7 @@ const HOME_AVATAR_TOP = 69;
 // Home's profile tabs (Figma 6775:16424): COLLECTION | MASTER SET. Watchlist and
 // Market Analytics live on the WATCHLIST bottom tab. For Sale still renders a
 // gated "Coming soon" behind its flag.
-type ProfileTab = 'collection' | 'masterset' | 'forsale' | 'post' | 'events';
+type ProfileTab = 'collection' | 'watchlist' | 'masterset' | 'forsale' | 'post' | 'events';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'masterset', label: 'Master Set' },
@@ -169,7 +170,7 @@ const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
 ];
 // Mounts on first visit rather than with Home, so its set-catalog reads are
 // paid only once you open it.
-const LAZY_PROFILE_TABS: ReadonlySet<ProfileTab> = new Set(['masterset', 'post', 'events']);
+const LAZY_PROFILE_TABS: ReadonlySet<ProfileTab> = new Set(['watchlist', 'masterset', 'post', 'events']);
 // For Sale is hidden until the feature exists — see `FOR_SALE_TAB_ENABLED` for
 // why this is a filter rather than a deleted line. Every For Sale render path
 // below stays live and type-checked.
@@ -182,6 +183,8 @@ const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
 // New tab layout (Figma 6977:2159): this screen is the PROFILE tab.
 const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
+  // The Watchlist page itself, beside the Collection it feeds (owner 2026-12-07).
+  { value: 'watchlist', label: 'Watchlist' },
   { value: 'post', label: 'Post' },
   // Figma 7104:36196 labels, but MASTER SET stays two words (owner 2026-12-06);
   // values stay for /profile?tab= links.
@@ -439,19 +442,14 @@ export function PortfolioScreen({
     if (!requestedProfileTab) {
       return;
     }
-    // Watchlist / Market links belong to the WATCHLIST bottom tab now; Home
-    // ignores them rather than selecting a tab it no longer has.
+    // Old layout: Watchlist / Market links belong to the WATCHLIST bottom tab;
+    // Home ignores a tab it doesn't have. New layout: WATCHLIST is a tab here.
     const requested = profileTabOrder.find((tab) => tab === requestedProfileTab);
     if (requested) {
       setActiveProfileTab(requested);
-    } else if (newTabLayout && requestedProfileTab === 'watchlist') {
-      // New layout: the watchlist is Collection's WATCHLIST chip.
-      setActiveProfileTab('collection');
-      setActiveFilter('watchlist');
-      setSortDirection('desc');
     }
     onRequestedProfileTabHandled?.();
-  }, [newTabLayout, onRequestedProfileTabHandled, profileTabOrder, requestedProfileTab]);
+  }, [onRequestedProfileTabHandled, profileTabOrder, requestedProfileTab]);
   useInPageTabViewed(AnalyticsEvent.profileTabViewed, activeProfileTab);
   // The bottom-tab pager reads this to hand a drag past the last tab to the outer strip.
   useTabPagerInnerPosition({
@@ -620,11 +618,15 @@ export function PortfolioScreen({
   const masterSetScrollRef = useRef<CollapsibleScrollTarget>(null);
   const postScrollRef = useRef<CollapsibleScrollTarget>(null);
   const eventsScrollRef = useRef<CollapsibleScrollTarget>(null);
+  const watchlistScrollRef = useRef<CollapsibleScrollTarget>(null);
+  // The Watchlist page's edit mode owns every gesture; the profile pager stands down.
+  const [isWatchlistEditing, setIsWatchlistEditing] = useState(false);
   const pageScrollRefs = useMemo<
     Partial<Record<ProfileTab, { readonly current: CollapsibleScrollTarget | null }>>
   >(
     () => ({
       collection: scrollRef,
+      watchlist: watchlistScrollRef,
       forsale: forSaleScrollRef,
       masterset: masterSetScrollRef,
       post: postScrollRef,
@@ -1731,6 +1733,8 @@ export function PortfolioScreen({
       <PageTabs
         align="gutter-flush"
         onChange={setActiveProfileTab}
+        // Five labels outrun a phone's width in the new layout; the rail scrolls.
+        scrollable={newTabLayout}
         tabs={profileTabs}
         testID="portfolio-profile-tabs"
         uppercase
@@ -1973,6 +1977,18 @@ export function PortfolioScreen({
       );
     }
 
+    if (tab === 'watchlist') {
+      // The WATCHLIST bottom tab's page, reading the shared watchlist store.
+      return (
+        <WatchlistPage
+          isActive={isPortfolioPageActive && activeProfileTab === 'watchlist'}
+          onEditModeChange={setIsWatchlistEditing}
+          page={page}
+          scrollRef={watchlistScrollRef}
+        />
+      );
+    }
+
     if (tab === 'post') {
       return <YourPostsPage page={page} scrollRef={postScrollRef} testID="portfolio-posts" />;
     }
@@ -2188,7 +2204,7 @@ export function PortfolioScreen({
         // padding reserved the same status bar again and opened a second one of
         // white between the tab bar and the Portfolio balance.
         contentInsetTop={Platform.OS === 'ios' ? insets.top : 0}
-        disabled={editMode}
+        disabled={editMode || isWatchlistEditing}
         header={pagerHeader}
         // Fades the profile block across exactly the strip it would park in, so
         // scrolled down you see only the bubbles and the tabs. Same expression as

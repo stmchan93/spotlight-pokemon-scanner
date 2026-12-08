@@ -14,7 +14,7 @@ import { useAuth } from '@/providers/auth-provider';
  * MARKET ANALYTICS. `/wishlist?tab=market` opens on MARKET ANALYTICS. The route
  * keeps its internal `wishlist` name so pushes already sent still land here.
  *
- * New tab layout: not a tab; the watchlist is a chip of PROFILE → Collection.
+ * New tab layout: not a tab; it forwards to PROFILE's WATCHLIST tab.
  */
 export default function WatchlistRoute() {
   return NEW_TAB_LAYOUT ? <Redirect href={WISHLIST_REDIRECT_HREF as never} /> : <WatchlistTab />;
