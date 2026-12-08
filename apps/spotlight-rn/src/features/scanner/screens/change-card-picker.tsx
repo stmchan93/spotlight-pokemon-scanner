@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { Search as SearchIcon } from 'iconoir-react-native';
 import { BlurView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type {
@@ -20,7 +21,15 @@ import type {
   DeckConditionCode,
   RawPricingMatrixVariant,
 } from '@spotlight/api-client';
-import { PillButton, Text, colors, textStyles } from '@spotlight/design-system';
+import {
+  Button,
+  PillButton,
+  SelectionCheckCircle,
+  Text,
+  colors,
+  spacing,
+  textStyles,
+} from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
 
@@ -81,6 +90,12 @@ type ChangeCardPickerProps = {
   onSelectCandidate: (candidateIndex: number) => void;
   /** Tap the matched (hero) card image → open that card's detail page. */
   onOpenMatchedCard?: (candidate: CatalogSearchResult) => void;
+  /**
+   * Height of chrome drawn OVER the sheet's bottom edge (the tab pager's bar on
+   * the Scan tab, which also owns the home-indicator inset). Defaults to the
+   * bottom safe-area inset.
+   */
+  bottomInset?: number;
   testID?: string;
 };
 
@@ -107,6 +122,7 @@ export function ChangeCardPicker({
   onSelectCandidate,
   onSelectVariant,
   onOpenMatchedCard,
+  bottomInset,
   testID = 'change-card-picker',
 }: ChangeCardPickerProps) {
   const insets = useSafeAreaInsets();
@@ -207,6 +223,12 @@ export function ChangeCardPicker({
   }, [candidates.length]);
 
   const handleSelect = (index: number) => {
+    // Re-tapping the selected row is a no-op: it would re-send
+    // scan_match_corrected for a pick that didn't change.
+    if (index === selectedIndex) {
+      return;
+    }
+    void Haptics.selectionAsync().catch(() => undefined);
     setPendingSelection(index);
     onSelectCandidate(index);
   };
@@ -409,10 +431,7 @@ export function ChangeCardPicker({
             </View>
 
             <ScrollView
-              contentContainerStyle={[
-                styles.listContent,
-                { paddingBottom: 16 + Math.max(insets.bottom, 0) },
-              ]}
+              contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
               testID={`${testID}-list`}
             >
@@ -436,6 +455,7 @@ export function ChangeCardPicker({
                       styles.cardRow,
                       isSelected ? styles.cardRowSelected : styles.cardRowUnselected,
                     ]}
+                    testID={isSelected ? `${testID}-row-${index}-selected` : undefined}
                   >
                     <Pressable
                       accessibilityRole="button"
@@ -468,6 +488,9 @@ export function ChangeCardPicker({
                           </Text>
                         ) : null}
                       </View>
+                      {isSelected ? (
+                        <SelectionCheckCircle selected testID={`${testID}-row-${index}-check`} />
+                      ) : null}
                     </Pressable>
 
                     {showVariants ? (
@@ -521,6 +544,24 @@ export function ChangeCardPicker({
                 </Pressable>
               ) : null}
             </ScrollView>
+
+            {/* Pinned commit: Android users don't discover swipe-down or
+                tap-outside, so the sheet needs an explicit way to finish. */}
+            <View
+              style={[
+                styles.footer,
+                { paddingBottom: spacing.xs + Math.max(bottomInset ?? insets.bottom, 0) },
+              ]}
+            >
+              <Button
+                label="Use this card"
+                labelStyleVariant="control"
+                onPress={dismissWithAnimation}
+                size="lg"
+                testID={`${testID}-use-card`}
+                variant="primary"
+              />
+            </View>
           </View>
         </Animated.View>
     </View>
@@ -664,6 +705,7 @@ const styles = StyleSheet.create({
   listContent: {
     flexGrow: 1,
     gap: 12,
+    paddingBottom: spacing.sm,
     // 16px between the Your Photo / match hero and the first candidate row
     // (Figma 1054:3285 card-info spacing).
     paddingTop: 16,
@@ -680,7 +722,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
+  // Tinted fill + check (not just an outline) so a tap visibly lands.
   cardRowSelected: {
+    backgroundColor: colors.scannerGlow,
     borderColor: colors.purple300,
     borderWidth: 1.5,
   },
@@ -722,6 +766,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 10,
+  },
+  footer: {
+    borderTopColor: colors.scannerOutline,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.xs,
   },
   loadMoreButton: {
     alignSelf: 'center',
