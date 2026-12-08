@@ -105,5 +105,51 @@ class FilterVisualMatchesByScanLanguageTests(unittest.TestCase):
         self.assertEqual(len(filtered), 3)
 
 
+def _match(card_id: str, similarity: float, adjustment: float) -> SimpleNamespace:
+    return SimpleNamespace(
+        similarity=similarity,
+        entry={"providerCardId": card_id, "_visualLanguageAdjustment": adjustment},
+    )
+
+
+class PromoteCrossLanguageMatchesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # EN toggle: EN rows carry +0.01, JP rows -0.08.
+        self.main = [_match(f"en-{i}", 0.80 - 0.01 * i, 0.01) for i in range(6)]
+
+    def test_switch_row_that_outscores_top1_moves_to_slot_and_top1_is_kept(self) -> None:
+        other = [_match("jp-1", 0.82 - 0.08, -0.08), _match("jp-2", 0.60, -0.08)]
+        reordered, tail = SpotlightScanService._promote_cross_language_matches(
+            self.main, other, slot=4, margin=0.0
+        )
+        ids = [m.entry["providerCardId"] for m in reordered]
+        self.assertEqual(ids, ["en-0", "en-1", "en-2", "jp-1", "en-3", "en-4"])
+        self.assertEqual([m.entry["providerCardId"] for m in tail], ["jp-2"])
+
+    def test_switch_row_below_top1_stays_on_tail(self) -> None:
+        other = [_match("jp-1", 0.78 - 0.08, -0.08)]
+        reordered, tail = SpotlightScanService._promote_cross_language_matches(
+            self.main, other, slot=4, margin=0.0
+        )
+        self.assertIs(reordered, self.main)
+        self.assertEqual(len(tail), 1)
+
+    def test_slot_zero_disables(self) -> None:
+        other = [_match("jp-1", 0.90, -0.08)]
+        reordered, tail = SpotlightScanService._promote_cross_language_matches(
+            self.main, other, slot=0, margin=0.0
+        )
+        self.assertIs(reordered, self.main)
+        self.assertEqual(tail, other)
+
+    def test_short_list_keeps_switch_rows_on_tail(self) -> None:
+        other = [_match("jp-1", 0.90, -0.08)]
+        reordered, tail = SpotlightScanService._promote_cross_language_matches(
+            self.main[:2], other, slot=4, margin=0.0
+        )
+        self.assertEqual(len(reordered), 2)
+        self.assertEqual(tail, other)
+
+
 if __name__ == "__main__":
     unittest.main()

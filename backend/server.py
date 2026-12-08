@@ -2283,6 +2283,13 @@ def _art_filter_from_query(query_params: dict[str, list[str]]) -> dict[str, Any]
 # as top-1 (ranking unchanged) but append the top 1-2 other-language matches to
 # the TAIL of the candidate list so a "Switch" can still reach the real card.
 SCAN_KEEP_CROSSLANG_CANDIDATES_MAX = 2
+# When a "Switch" row's language-unbiased visual score is at least the toggle-language
+# #1's (minus the margin), the user almost certainly has the wrong toggle on: move the
+# Switch rows up to this 1-based slot instead of the tail. Top-1 never changes.
+# Real-user holdout 2026-12-07: EN-toggle/JP-card top-5 0/45 -> 44/45, EN/EN top-1
+# unchanged. 0 disables (tail only).
+SCAN_CROSSLANG_PROMOTE_SLOT = int(os.environ.get("SPOTLIGHT_SCAN_CROSSLANG_PROMOTE_SLOT", "4") or 0)
+SCAN_CROSSLANG_PROMOTE_MARGIN = float(os.environ.get("SPOTLIGHT_SCAN_CROSSLANG_PROMOTE_MARGIN", "0.0") or 0.0)
 
 
 # Startup portfolio-dashboard prewarm: after a reboot the OS page cache is empty
@@ -3558,8 +3565,41 @@ class SpotlightScanService:
                 if self._candidate_is_japanese(getattr(match, "entry", {}) or {}) != want_japanese
                 and str(getattr(match, "entry", {}).get("providerCardId") or "") not in kept_ids
             ][:SCAN_KEEP_CROSSLANG_CANDIDATES_MAX]
+            matches, other_language_matches = self._promote_cross_language_matches(
+                matches,
+                other_language_matches,
+                slot=SCAN_CROSSLANG_PROMOTE_SLOT,
+                margin=SCAN_CROSSLANG_PROMOTE_MARGIN,
+            )
         visual_match_ms = (perf_counter() - started_at) * 1000.0
         return matches, dict(debug or {}), visual_match_ms, other_language_matches
+
+    @staticmethod
+    def _promote_cross_language_matches(
+        matches: list[Any],
+        other_language_matches: list[Any],
+        *,
+        slot: int,
+        margin: float,
+    ) -> tuple[list[Any], list[Any]]:
+        """Move Switch rows that visually outscore the toggle-language #1 (language
+        bias removed) into `slot`; the rest stay on the tail. Length is preserved."""
+        if slot < 2 or len(matches) < slot or not other_language_matches:
+            return matches, other_language_matches
+
+        def unbiased(match: Any) -> float:
+            entry = getattr(match, "entry", {}) or {}
+            return float(getattr(match, "similarity", 0.0) or 0.0) - float(entry.get("_visualLanguageAdjustment") or 0.0)
+
+        bar = unbiased(matches[0]) - margin
+        promoted = [match for match in other_language_matches if unbiased(match) >= bar]
+        if not promoted:
+            return matches, other_language_matches
+        index = slot - 1
+        reordered = (list(matches[:index]) + promoted + list(matches[index:]))[: len(matches)]
+        kept_ids = {id(match) for match in reordered}
+        remaining = [match for match in other_language_matches if id(match) not in kept_ids]
+        return reordered, remaining
 
     def _build_raw_visual_only_response(
         self,

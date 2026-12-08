@@ -65,6 +65,10 @@ _LANGUAGE_PROBE_MIN_CONFIDENCE = 0.80
 # deliberately HIGHER than the soft-hint threshold to keep false positives
 # (a valid scan wrongly rejected) rare. Tunable via env.
 _LANGUAGE_MISMATCH_DEFAULT_MIN_CONFIDENCE = 0.90
+# Score bias for the requested scan language: candidates in that language get
+# the bonus, every other language gets the penalty. Env-tunable for replays.
+_LANGUAGE_BONUS_DEFAULT = 0.01
+_LANGUAGE_PENALTY_DEFAULT = 0.08
 
 
 def _emit_matcher_log(severity: str, event: str, **fields: Any) -> None:
@@ -417,6 +421,8 @@ class RawVisualMatcher:
             "SPOTLIGHT_VISUAL_LANGUAGE_MISMATCH_MIN_CONFIDENCE",
             _LANGUAGE_MISMATCH_DEFAULT_MIN_CONFIDENCE,
         )
+        self.language_bonus = _env_float("SPOTLIGHT_VISUAL_LANGUAGE_BONUS", _LANGUAGE_BONUS_DEFAULT)
+        self.language_penalty = _env_float("SPOTLIGHT_VISUAL_LANGUAGE_PENALTY", _LANGUAGE_PENALTY_DEFAULT)
 
         self._encoder: RawVisualFrozenEncoder | None = None
         self._adapter = None
@@ -993,6 +999,8 @@ class RawVisualMatcher:
         variant_name: str,
         variant_inset_ratio: float,
         alt_reference_penalty: float = 0.0,
+        language_bonus: float = _LANGUAGE_BONUS_DEFAULT,
+        language_penalty: float = _LANGUAGE_PENALTY_DEFAULT,
     ) -> list[RawVisualSearchMatch]:
         adjusted_matches: list[RawVisualSearchMatch] = []
         for match in raw_matches:
@@ -1009,13 +1017,15 @@ class RawVisualMatcher:
                 adjusted_similarity -= alt_reference_penalty
                 adjustment_reasons.append("alt_reference_penalty")
 
+            language_adjustment = 0.0
             if apply_language_bias and candidate_language:
                 if candidate_language == preferred_language:
-                    adjusted_similarity += 0.01
+                    language_adjustment = language_bonus
                     adjustment_reasons.append("language_bonus")
                 else:
-                    adjusted_similarity -= 0.08
+                    language_adjustment = -language_penalty
                     adjustment_reasons.append("language_penalty")
+                adjusted_similarity += language_adjustment
 
             adjusted_entry = dict(match.entry)
             adjusted_entry["_visualBaseSimilarity"] = round(float(match.similarity), 6)
@@ -1023,6 +1033,7 @@ class RawVisualMatcher:
             adjusted_entry["_visualLanguagePreference"] = preferred_language
             adjusted_entry["_visualLanguageConfidence"] = preferred_language_confidence
             adjusted_entry["_visualLanguageAdjustmentReasons"] = adjustment_reasons
+            adjusted_entry["_visualLanguageAdjustment"] = round(language_adjustment, 6)
             adjusted_entry["_visualQueryVariant"] = variant_name
             adjusted_entry["_visualQueryInsetRatio"] = round(variant_inset_ratio, 4)
             adjusted_matches.append(
@@ -1846,6 +1857,8 @@ class RawVisualMatcher:
                     alt_reference_penalty=float(
                         getattr(self, "alt_reference_penalty", DEFAULT_ALT_REFERENCE_PENALTY)
                     ),
+                    language_bonus=float(getattr(self, "language_bonus", _LANGUAGE_BONUS_DEFAULT)),
+                    language_penalty=float(getattr(self, "language_penalty", _LANGUAGE_PENALTY_DEFAULT)),
                 )
                 variant_matches.append(adjusted_matches)
                 top_match = adjusted_matches[0] if adjusted_matches else None
