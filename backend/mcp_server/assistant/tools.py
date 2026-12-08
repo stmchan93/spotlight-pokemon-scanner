@@ -2250,6 +2250,8 @@ class AssistantToolbox:
 
     def _bulk(self, name: str, args: dict[str, Any], owner_user_id: str, turn: TurnWrites | None) -> ToolOutcome:
         bulk = bool(turn is not None and turn.bulk and turn.client_message_id)
+        if name in bulk_actions.ADD_TOOLS and args.get("match") is not None:
+            return self._bulk_match(name, args, owner_user_id, turn, bulk=bulk)
         if name == bulk_actions.ADD_COLLECTION_TOOL:
             cards = [item if isinstance(item, dict) else {"card_id": item} for item in self._bulk_items(args, "cards")]
             if bulk:
@@ -2288,7 +2290,9 @@ class AssistantToolbox:
         assert turn is not None
         return self._bulk_remove_watchlist(card_ids, owner_user_id, turn)
 
-    def _bulk_add_collection(self, cards: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites) -> ToolOutcome:
+    def _bulk_add_collection(
+        self, cards: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites, *, noun: str | None = None
+    ) -> ToolOutcome:
         service = self.tools.service
         adder = DirectAdder(service)
         assert turn.client_message_id
@@ -2322,13 +2326,12 @@ class AssistantToolbox:
             return ToolOutcome({"added": False, "errors": errors or ["Nothing was added."]}, is_error=True)
         items = [item for _, item in done]
         card_ids = [item["card_id"] for item in items]
-        owned = {card_id: adder.total_owned(owner_user_id, card_id) for card_id in dict.fromkeys(card_ids)}
-        tiles = self._card_tiles(card_ids)
+        tiles = self._card_tiles(card_ids[: bulk_actions.MAX_BATCH_TILES])
         for tile in tiles:
-            tile["quantity_owned"] = owned.get(str(tile["card_id"]), tile.get("quantity_owned"))
+            tile["quantity_owned"] = adder.total_owned(owner_user_id, str(tile["card_id"]))
         return self._batch_done(
             "collection", [card for card, _ in done], items, tiles, errors, turn,
-            copies=sum(item["quantity_added"] for item in items),
+            copies=sum(item["quantity_added"] for item in items), noun=noun,
         )
 
     def _favorite_keys(self, owner_user_id: str, card_id: str) -> set[str]:
@@ -2340,7 +2343,9 @@ class AssistantToolbox:
             ).fetchall()
         }
 
-    def _bulk_watch(self, cards: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites) -> ToolOutcome:
+    def _bulk_watch(
+        self, cards: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites, *, noun: str | None = None
+    ) -> ToolOutcome:
         service = self.tools.service
         ledger = CollectionWriteTools(service)
         assert turn.client_message_id
@@ -2377,18 +2382,19 @@ class AssistantToolbox:
         if not done:
             return ToolOutcome({"added": False, "errors": errors or ["Nothing was added."]}, is_error=True)
         items = [item for _, item in done]
-        tiles = self._card_tiles([item["card_id"] for item in items])
-        return self._batch_done("watchlist", [card for card, _ in done], items, tiles, errors, turn)
+        tiles = self._card_tiles([item["card_id"] for item in items][: bulk_actions.MAX_BATCH_TILES])
+        return self._batch_done("watchlist", [card for card, _ in done], items, tiles, errors, turn, noun=noun)
 
     def _batch_done(
         self, target: str, cards: list[dict[str, Any]], items: list[dict[str, Any]], tiles: list[dict[str, Any]],
-        errors: list[str], turn: TurnWrites, *, copies: int | None = None,
+        errors: list[str], turn: TurnWrites, *, copies: int | None = None, noun: str | None = None,
     ) -> ToolOutcome:
         """One compact executed action for the whole batch, with one Undo."""
         where = bulk_actions.TARGET_NAMES[target]
-        noun = _card_label(cards[0]) if len(items) == 1 else bulk_actions.batch_noun(
-            [str(card.get("name") or "") for card in cards], len(items)
-        )
+        if len(items) == 1:
+            noun = _card_label(cards[0])
+        elif noun is None:
+            noun = bulk_actions.batch_noun([str(card.get("name") or "") for card in cards], len(items))
         summary = f"Added {noun} to your {where}"
         key = bulk_actions.batch_key(str(turn.client_message_id), f"add_{target}", items)
         turn.executed += 1
@@ -2415,9 +2421,94 @@ class AssistantToolbox:
         }
         if copies is not None and copies != len(items):
             content["copies"] = copies
+        if len(items) > len(tiles):
+            content["shown"] = len(tiles)  # the reply lists the first ones; say the full count
         if errors:
             content["not_added"] = errors
         return ToolOutcome(content, cards=tiles, action=action)
+
+    def _bulk_match(
+        self, name: str, args: dict[str, Any], owner_user_id: str, turn: TurnWrites | None, *, bulk: bool
+    ) -> ToolOutcome:
+        """"Add all the Geodudes": every printing with that card name, resolved here so the model
+        never writes out 150 card ids (owner 2026-12-08: that hit the output cap)."""
+        spec = args.get("match")
+        if not isinstance(spec, dict):
+            raise ToolInputError("match must be an object with name (and optional game, language).")
+        if args.get("cards"):
+            raise ToolInputError("Pass cards or match, not both.")
+        wanted = " ".join(str(spec.get("name") or "").split())
+        if not wanted or len(wanted) > 60:
+            raise ToolInputError("match.name must be the card name the user said, e.g. Geodude.")
+        game = spec.get("game")
+        if game is not None and str(game).lower() not in SUPPORTED_GAMES:
+            raise ToolInputError(f"match.game must be one of {', '.join(SUPPORTED_GAMES)} or null.")
+        game = str(game).lower() if game is not None else None
+        language_code = spec.get("language")
+        if language_code is not None and str(language_code).lower() not in bulk_actions.MATCH_LANGUAGES:
+            raise ToolInputError("match.language must be en, ja or null (every language).")
+        language = bulk_actions.MATCH_LANGUAGES[str(language_code).lower()] if language_code is not None else None
+
+        rows = bulk_actions.match_cards(self.conn, wanted, game=game, language=language)
+        if not rows:
+            return ToolOutcome(
+                {"added": False, "matched": 0,
+                 "error": f'No card is named "{wanted}". Fix the spelling (search_cards finds it) and call again.'},
+                is_error=True,
+            )
+        display = bulk_actions.match_display_name(rows, wanted)
+        if len(rows) > bulk_actions.MAX_MATCH_CARDS:
+            by_language = Counter(str(row["language"]) for row in rows)
+            return ToolOutcome(
+                {"added": False, "matched": len(rows), "by_language": dict(by_language),
+                 "error": f"{len(rows)} {display} printings match; one add takes at most "
+                          f"{bulk_actions.MAX_MATCH_CARDS}. Nothing was added: ask the user whether they want "
+                          "English only or Japanese only (give each count), then call again with match.language."},
+                is_error=True,
+            )
+        ids = [str(row["id"]) for row in rows]
+        target = "watchlist" if name == bulk_actions.ADD_WATCHLIST_TOOL else "collection"
+        if target == "watchlist":
+            have = {str(row[0]) for row in self.conn.execute(
+                "SELECT DISTINCT card_id FROM card_favorites WHERE owner_user_id = ?", (owner_user_id,)
+            ).fetchall()}
+        else:
+            have = {str(row[0]) for row in self.conn.execute(
+                "SELECT DISTINCT card_id FROM deck_entries WHERE owner_user_id = ? AND quantity > 0", (owner_user_id,)
+            ).fetchall()}
+        already = [card_id for card_id in ids if card_id in have]
+        fresh = [card_id for card_id in ids if card_id not in have]
+        where = bulk_actions.TARGET_NAMES[target]
+        already_key = "already_on_watchlist" if target == "watchlist" else "already_in_collection"
+        if not fresh:
+            return ToolOutcome({
+                "added": False, "matched": len(ids), already_key: len(already),
+                "note": f"All {len(ids)} {display} cards are already in the user's {where}; nothing changed. Say so.",
+            })
+        if not bulk:
+            if len(fresh) > bulk_actions.MAX_BULK_CARDS:
+                return ToolOutcome(
+                    {"added": False, "matched": len(ids),
+                     "error": f"Adding {len(fresh)} cards at once needs the latest Ekalight app. Tell the user to "
+                              "update the app."},
+                    is_error=True,
+                )
+            return self._bulk(name, {"cards": fresh}, owner_user_id, turn)
+        assert turn is not None
+        noun = f"{len(fresh)} {display} card{'s' if len(fresh) != 1 else ''}"
+        specs = [{"card_id": card_id} for card_id in fresh]
+        outcome = (
+            self._bulk_watch(specs, owner_user_id, turn, noun=noun) if target == "watchlist"
+            else self._bulk_add_collection(specs, owner_user_id, turn, noun=noun)
+        )
+        if isinstance(outcome.content, dict):
+            outcome.content.update({"matched": len(ids), already_key: len(already)})
+            if already and outcome.content.get("added"):
+                outcome.content["note"] = (
+                    f"{outcome.content['note']} {len(already)} more {display} cards were already in their {where}: "
+                    "say that too."
+                )
+        return outcome
 
     def _bulk_remove_collection(
         self, holdings: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites

@@ -35,6 +35,11 @@ BULK_TOOLS = (*ADD_TOOLS, *REMOVE_TOOLS)
 
 # One call writes at most this many cards; a longer list goes as several calls in one round.
 MAX_BULK_CARDS = 50
+# "Add all the Geodudes": a `match` add resolves the printings server-side, up to this many.
+MAX_MATCH_CARDS = 300
+# A batch reply lists at most this many tiles; the summary carries the full count.
+MAX_BATCH_TILES = 24
+MATCH_LANGUAGES = {"en": "English", "ja": "Japanese"}
 PENDING_TTL = timedelta(minutes=10)
 TARGET_NAMES = {"collection": "Collection", "watchlist": "Watchlist"}
 
@@ -79,6 +84,23 @@ _WATCH_CARD_SCHEMA = {
     "additionalProperties": False,
 }
 
+_MATCH_SCHEMA = {
+    "type": "object",
+    "description": (
+        "\"Add all the <name>s\" / \"every <name>\": the server adds every printing whose card name is that name "
+        "(e.g. Geodude, Alolan Geodude, Brock's Geodude; never Graveler or Golem). No search first, no card ids."
+    ),
+    "properties": {
+        "name": {"type": "string", "description": "The card name the user said, spelled as the card is "
+                                                   "('geo dudes' -> 'Geodude')."},
+        "game": {"type": ["string", "null"], "description": "Only if the user named a game; null = any."},
+        "language": {"anyOf": [{"type": "string", "enum": ["en", "ja"]}, {"type": "null"}],
+                     "description": "en/ja only if the user said English/Japanese; null = every language."},
+    },
+    "required": ["name"],
+    "additionalProperties": False,
+}
+
 # Non-strict (strict tools share one grammar with a hard size cap); the server validates every value.
 BULK_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -89,13 +111,14 @@ BULK_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "Pass the quantity, condition (raw) or grader + grade (slab) and printing the user named; unnamed = "
             "1 copy, Near Mint. Result added=true: it's saved (the app shows Undo); say it's added. "
             "Result proposed=true (older app): say it's ready to confirm. Never ask the user to confirm an add. "
-            "Scan tray cards go through tray_propose_add instead. Never one call per card."
+            "Scan tray cards go through tray_propose_add instead. Never one call per card. \"Add all the "
+            "<name>s\": pass match instead of cards (1 Near Mint copy of each printing not already owned)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {"cards": {"type": "array", "items": {"anyOf": [{"type": "string"}, _ADD_CARD_SCHEMA]},
-                                     "description": "A plain card_id string = 1 copy, Near Mint, main printing."}},
-            "required": ["cards"],
+                                     "description": "A plain card_id string = 1 copy, Near Mint, main printing."},
+                           "match": _MATCH_SCHEMA},
             "additionalProperties": False,
         },
     },
@@ -106,13 +129,14 @@ BULK_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             f"optionally with a price alert each: every card in ONE call, up to {MAX_BULK_CARDS} per call (more: "
             "several calls in the same message). Result added=true: it's saved (the app shows Undo); say it's added. "
             "Result proposed=true (older app): say it's ready to confirm. Never ask the user to confirm an add. "
-            "Never one call per card."
+            "Never one call per card. \"Add all the <name>s\" / \"watch every <name>\": pass match instead of "
+            "cards (one call, no search first)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {"cards": {"type": "array", "items": {"anyOf": [{"type": "string"}, _WATCH_CARD_SCHEMA]},
-                                     "description": "A plain card_id string = watch its main printing, no alert."}},
-            "required": ["cards"],
+                                     "description": "A plain card_id string = watch its main printing, no alert."},
+                           "match": _MATCH_SCHEMA},
             "additionalProperties": False,
         },
     },
@@ -159,6 +183,74 @@ BULK_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
 ]
+
+# --- "add all the <name>s": every printing named that --------------------------------
+
+# Not cards of that Pokémon: a "Pikachu" Trainer/Energy card or a sealed product.
+_NOT_THE_CARD = {"pokemon": ("Trainer", "Energy")}
+_SEALED = "Sealed"
+_ALNUM = "a-z0-9"
+
+
+def _name_forms(name: str) -> list[str]:
+    """As typed, then singular ("geodudes" -> "geodude"), then unspaced ("geo dude" -> "geodude")."""
+    key = " ".join(str(name or "").replace("\u2019", "'").lower().split())
+    forms = [key]
+    for suffix in ("s", "es"):
+        if key.endswith(suffix) and len(key) > len(suffix) + 2:
+            forms.append(key[: -len(suffix)])
+    forms.extend(form.replace(" ", "") for form in list(forms) if " " in form)
+    return list(dict.fromkeys(form for form in forms if form))
+
+
+def _match_rows(
+    conn: sqlite3.Connection, key: str, *, game: str | None, language: str | None
+) -> list[sqlite3.Row]:
+    # Same word-start GLOB as search's card-name match (art_search._text_clause, 37b6bcdd), then a
+    # whole-word check: "Geodude" finds "Brock's Geodude" and "Geodude δ", never "Graveler" or "Geodudes".
+    from art_search import _glob_escape
+
+    where = ["(' ' || LOWER(name)) GLOB ?", "COALESCE(supertype, '') != ?"]
+    params: list[Any] = [f"*[^{_ALNUM}]{_glob_escape(key)}*", _SEALED]
+    if game:
+        where.append("+game = ?")
+        params.append(game)
+    if language:
+        where.append("language = ?")
+        params.append(language)
+    rows = conn.execute(
+        f"SELECT id, name, game, language, COALESCE(supertype, '') AS supertype FROM cards "
+        f"WHERE {' AND '.join(where)} ORDER BY COALESCE(set_release_date, '') DESC, id",
+        params,
+    ).fetchall()
+    whole_word = re.compile(rf"(?<![{_ALNUM}]){re.escape(key)}(?![{_ALNUM}])")
+    return [
+        row for row in rows
+        if whole_word.search(str(row["name"]).replace("\u2019", "'").lower())
+        and row["supertype"] not in _NOT_THE_CARD.get(str(row["game"]), ())
+    ]
+
+
+def match_cards(
+    conn: sqlite3.Connection, name: str, *, game: str | None = None, language: str | None = None
+) -> list[sqlite3.Row]:
+    """Every printing whose card name is `name` (whole word, any case), newest set first.
+    `language` is a catalog language ("English"/"Japanese"); None = all."""
+    for key in _name_forms(name):
+        rows = _match_rows(conn, key, game=game, language=language)
+        if rows:
+            return rows
+    return []
+
+
+def match_display_name(rows: list[Any], fallback: str) -> str:
+    """The catalog's own spelling of the matched name ("geodude" -> "Geodude")."""
+    wanted = {form for form in _name_forms(fallback)}
+    for row in rows:
+        if str(row["name"]).lower() in wanted:
+            return str(row["name"])
+    return " ".join(str(fallback).split())
+
 
 # --- confirming a pending removal --------------------------------------------------
 

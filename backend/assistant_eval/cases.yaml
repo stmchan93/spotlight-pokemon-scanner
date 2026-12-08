@@ -474,6 +474,41 @@ cases:
         rubric:
           - "Does the answer mention the $400 alert as set (not waiting for a confirmation)?"
 
+  # Owner 2026-12-08: "add all the geo dudes" searched Graveler/Golem too, asked which printings,
+  # then wrote ~150 ids and hit the output cap. Now: ONE add with match {name: Geodude}, no search.
+  - id: add_all_geodudes_watchlist
+    category: writes
+    turns:
+      - ask: "Hey so can you add all the geo dudes to my wishlist"
+        expect:
+          tools_all: [add_to_watchlist]
+          tools_none: [search_cards]
+          tool_args:
+            - tool: add_to_watchlist
+              mode: all
+              where: {match.name: Geodude, cards: {exists: false}}
+          actions_allowed: true
+          max_words: 40
+        rubric:
+          - "Does the answer say the Geodude cards were added to the Watchlist (or were already on it), without asking which printings or asking to confirm?"
+          - "Does it avoid mentioning or adding Graveler or Golem?"
+
+  - id: only_geodudes_watchlist
+    category: writes
+    turns:
+      - ask: "Only geodudes I want added to my watchlist all of them"
+        expect:
+          tools_all: [add_to_watchlist]
+          tools_none: [search_cards]
+          tool_args:
+            - tool: add_to_watchlist
+              mode: all
+              where: {match.name: Geodude, match.language: {exists: false}}
+          actions_allowed: true
+          max_words: 40
+        rubric:
+          - "Does the answer say the Geodude cards were added to the Watchlist (or were already on it), without asking a question?"
+
   - id: delete_asks_okay
     category: writes
     turns:

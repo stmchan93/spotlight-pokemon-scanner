@@ -10,6 +10,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT / "tests") not in sys.path:
@@ -28,6 +29,7 @@ from test_mcp_assistant import (  # noqa: E402
 )
 
 if HAVE_DEPS:
+    from catalog_tools import upsert_card
     from mcp_server.assistant import bulk_actions
 
 CAPABLE = ["direct_add", "bulk_actions"]
@@ -282,6 +284,161 @@ class BulkAddTests(AssistantCase):
         reply = self.post("remove it", cmid="cm-b1").json()["message"]
         self.assertNotIn("Type okay", reply["text"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM assistant_pending_removals").fetchone()[0], 0)
+
+
+@unittest.skipUnless(HAVE_DEPS, "anthropic / mcp not installed")
+class MatchAddTests(AssistantCase):
+    """"Add all the Geodudes" (owner 2026-12-08): one call with match, the server finds every
+    printing named Geodude; the model never writes out ids or adds Graveler/Golem."""
+
+    post = BulkAddTests.post
+    watched = BulkAddTests.watched
+    owned = BulkAddTests.owned
+    tool_result = BulkAddTests.tool_result
+
+    GEODUDES = ("geo-en", "geo-alolan", "geo-brock", "geo-ja", "geo-delta")
+
+    def setUp(self) -> None:
+        super().setUp()
+        for card_id, name, language, supertype in (
+            ("geo-en", "Geodude", "English", "Pokémon"),
+            ("geo-alolan", "Alolan Geodude", "English", "Pokémon"),
+            ("geo-brock", "Brock's Geodude", "English", "Pokémon"),
+            ("geo-ja", "Geodude", "Japanese", "Pokémon"),
+            ("geo-delta", "Geodude δ", "English", "Pokémon"),
+            ("graveler", "Graveler", "English", "Pokémon"),
+            ("golem", "Golem", "English", "Pokémon"),
+            ("geodudes-box", "Geodude Collection Box", "English", "Sealed"),
+            ("geo-trainer", "Geodude Rock Trainer", "English", "Trainer"),
+            ("geodudette", "Geodudette", "English", "Pokémon"),
+        ):
+            upsert_card(
+                self.conn, card_id=card_id, name=name, set_name="Rock Set", number="1", rarity="Common",
+                variant="Raw", language=language, source_provider="scrydex", source_record_id=card_id,
+                set_id="rock", set_release_date="2020-01-01", supertype=supertype,
+                image_url=f"https://img.example/{card_id}.png", source_payload={"id": card_id},
+            )
+            self.price(card_id, 1.0)
+        self.conn.commit()
+
+    def watch(self, card_id: str) -> None:
+        self.conn.execute(
+            "INSERT INTO card_favorites (owner_user_id, card_id, variant_key, created_at) VALUES (?, ?, '', ?)",
+            (USER_A, card_id, datetime.now(timezone.utc).isoformat()),
+        )
+        self.conn.commit()
+
+    def add_all(self, tool: str, match: dict[str, Any], *, cmid: str = "cm-geo", reply: str = "Added.",
+                capabilities: list[str] | None = None) -> dict[str, Any]:
+        call = tool_use(tool, {"match": match})
+        self.assertLess(len(json.dumps(call.input)), 200)  # no ids written out
+        self.client.queue(message([call], "tool_use"), message([text(reply)]))
+        response = self.post("add all the geo dudes to my watchlist", cmid=cmid, capabilities=capabilities)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["message"]
+
+    def test_resolver_finds_only_printings_named_geodude(self) -> None:
+        for name in ("Geodude", "geodude", "geodudes", "geo dude", "GEODUDE"):
+            self.assertEqual({row["id"] for row in bulk_actions.match_cards(self.conn, name)}, set(self.GEODUDES), name)
+        english = {row["id"] for row in bulk_actions.match_cards(self.conn, "Geodude", language="English")}
+        self.assertEqual(english, set(self.GEODUDES) - {"geo-ja"})
+        self.assertEqual({row["id"] for row in bulk_actions.match_cards(self.conn, "Graveler")}, {"graveler"})
+        self.assertEqual(bulk_actions.match_cards(self.conn, "Geodud"), [])
+
+    def test_add_all_geodudes_watches_every_geodude_and_never_graveler(self) -> None:
+        self.watch("geo-en")
+        reply = self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude"})
+        self.assertEqual(self.watched(), set(self.GEODUDES))
+        [action] = reply["actions"]
+        self.assertEqual((action["type"], action["state"], action["params"]["target"]), ("add_batch", "done", "watchlist"))
+        self.assertEqual(action["summary"], "Added 4 Geodude cards to your Watchlist")
+        self.assertEqual(action["params"]["count"], 4)
+        self.assertNotIn("geo-en", action["params"]["card_ids"])
+        result = self.tool_result(1)
+        self.assertTrue(result["added"])
+        self.assertEqual((result["matched"], result["already_on_watchlist"]), (5, 1))
+        self.assertTrue({card["card_id"] for card in reply["cards"]} <= set(self.GEODUDES) - {"geo-en"})
+
+    def test_language_en_skips_japanese(self) -> None:
+        self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude", "language": "en"})
+        self.assertEqual(self.watched(), set(self.GEODUDES) - {"geo-ja"})
+
+    def test_all_already_watched_changes_nothing(self) -> None:
+        for card_id in self.GEODUDES:
+            self.watch(card_id)
+        reply = self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude"})
+        self.assertEqual(reply["actions"], [])
+        result = self.tool_result(1)
+        self.assertFalse(result["added"])
+        self.assertEqual(result["already_on_watchlist"], 5)
+
+    def test_more_than_the_cap_adds_nothing_and_gives_counts_by_language(self) -> None:
+        with mock.patch.object(bulk_actions, "MAX_MATCH_CARDS", 3):
+            reply = self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude"})
+        self.assertEqual(self.watched(), set())
+        self.assertEqual(reply["actions"], [])
+        result = self.tool_result(1)
+        self.assertEqual(result["matched"], 5)
+        self.assertEqual(result["by_language"], {"English": 4, "Japanese": 1})
+
+    def test_unknown_name_is_an_error(self) -> None:
+        self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodood"})
+        self.assertIn("No card is named", self.tool_result(1)["error"])
+        self.assertEqual(self.watched(), set())
+
+    def test_match_action_and_undo_match_a_normal_bulk_add(self) -> None:
+        self.watch("geo-en")
+        matched = self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude"}, cmid="cm-m")["actions"][0]
+        listed_ids = ["graveler", "golem"]
+        self.client.queue(
+            message([tool_use(bulk_actions.ADD_WATCHLIST_TOOL, {"cards": listed_ids})], "tool_use"),
+            message([text("Added.")]),
+        )
+        listed = self.post("track graveler and golem", cmid="cm-l").json()["message"]["actions"][0]
+        self.assertEqual(set(matched), set(listed))
+        self.assertEqual(set(matched["params"]), set(listed["params"]))
+        self.assertEqual(set(matched["undo"]), set(listed["undo"]))
+        self.assertEqual(set(matched["undo"]["items"][0]), set(listed["undo"]["items"][0]))
+        self.assertEqual(len(matched["undo"]["items"]), 4)
+        undo = self.http.post(f"/api/v1/assistant/actions/{matched['id']}/undo", headers=bearer(USER_A))
+        self.assertEqual(undo.status_code, 200, undo.text)
+        self.assertEqual(undo.json()["action"]["state"], "undone")
+        # The one that was already watched stays; the listed batch is untouched.
+        self.assertEqual(self.watched(), {"geo-en", "graveler", "golem"})
+
+    def test_add_all_to_collection_skips_owned_and_undo_takes_back_the_batch(self) -> None:
+        self.holding("own-geo", USER_A, "geo-en", quantity=2)
+        self.conn.commit()
+        reply = self.add_all(bulk_actions.ADD_COLLECTION_TOOL, {"name": "Geodude"})
+        self.assertEqual([self.owned(card_id) for card_id in self.GEODUDES], [2, 1, 1, 1, 1])
+        self.assertEqual(self.owned("graveler"), 0)
+        [action] = reply["actions"]
+        self.assertEqual(action["summary"], "Added 4 Geodude cards to your Collection")
+        self.assertEqual(self.tool_result(1)["already_in_collection"], 1)
+        self.http.post(f"/api/v1/assistant/actions/{action['id']}/undo", headers=bearer(USER_A))
+        self.assertEqual([self.owned(card_id) for card_id in self.GEODUDES], [2, 0, 0, 0, 0])
+
+    def test_a_big_batch_lists_a_capped_number_of_tiles(self) -> None:
+        for index in range(bulk_actions.MAX_BATCH_TILES + 10):
+            self.card(f"geo-x{index}", "Geodude", number=str(100 + index), set_name=f"Set {index}")
+        self.conn.commit()
+        reply = self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude"})
+        [action] = reply["actions"]
+        self.assertEqual(action["params"]["count"], bulk_actions.MAX_BATCH_TILES + 15)
+        self.assertEqual(len(action["undo"]["items"]), bulk_actions.MAX_BATCH_TILES + 15)
+        self.assertLessEqual(len(reply["cards"]), bulk_actions.MAX_BATCH_TILES)
+        self.assertEqual(self.tool_result(1)["shown"], bulk_actions.MAX_BATCH_TILES)
+
+    def test_older_app_gets_proposals_for_a_small_match(self) -> None:
+        reply = self.add_all(bulk_actions.ADD_WATCHLIST_TOOL, {"name": "Geodude"}, capabilities=["direct_add"])
+        self.assertEqual([(a["type"], a["state"]) for a in reply["actions"]], [("watch_card", "proposed")] * 5)
+        self.assertEqual(self.watched(), set())
+
+    def test_the_prompt_says_exact_name_and_match(self) -> None:
+        from mcp_server.assistant.engine import SYSTEM_PROMPT
+
+        self.assertIn("never Graveler or Golem", SYSTEM_PROMPT)
+        self.assertIn("match {name}", SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":
