@@ -44,7 +44,7 @@ const STUBS = {
 beforeEach(() => {
   mockIsGuest = false;
   mockReselected.mockClear();
-  jest.mocked(Haptics.selectionAsync).mockClear();
+  jest.mocked(Haptics.impactAsync).mockClear();
 });
 
 describe('tab pager, new tab layout', () => {
@@ -67,18 +67,18 @@ describe('tab pager, new tab layout', () => {
     fireEvent.press(screen.getByTestId('app-tab-index'));
     expect(mockReselected).toHaveBeenCalledTimes(1);
     expect(mockReselected).toHaveBeenLastCalledWith('index');
-    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(1);
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(1);
 
     // Switching tabs is not a reselect, and still one tick.
     fireEvent.press(screen.getByTestId('app-tab-profile'));
     await waitFor(() => expect(app.getPathname()).toBe('/profile'));
     expect(mockReselected).toHaveBeenCalledTimes(1);
-    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(2);
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(2);
 
     fireEvent.press(screen.getByTestId('app-tab-profile'));
     expect(mockReselected).toHaveBeenCalledTimes(2);
     expect(mockReselected).toHaveBeenLastCalledWith('profile');
-    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(3);
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -115,7 +115,7 @@ describe('tab pager, new tab layout', () => {
     fireEvent.press(screen.getByTestId('app-tab-chat'));
     await waitFor(() => expect(app.getPathname()).toBe('/login'));
     // Sign-in, not a tab switch: no tick.
-    expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+    expect(Haptics.impactAsync).not.toHaveBeenCalled();
     act(() => {
       router.back();
     });

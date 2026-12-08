@@ -161,17 +161,17 @@ describe('HomeScreen (new tab layout)', () => {
   it('ticks once per top-tab switch, never for the tab already shown', () => {
     renderWithProviders(<HomeScreen />);
     fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
-    expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+    expect(Haptics.impactAsync).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
-    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(1);
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(1);
     fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
-    expect(Haptics.selectionAsync).toHaveBeenCalledTimes(2);
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(2);
   });
 
   it('a link selecting a top tab does not tick', () => {
     renderWithProviders(<HomeScreen requestedTab="events" />);
     expect(screen.getByTestId('home-tabs-tab-events').props.accessibilityState).toEqual({ selected: true });
-    expect(Haptics.selectionAsync).not.toHaveBeenCalled();
+    expect(Haptics.impactAsync).not.toHaveBeenCalled();
   });
 
   it('lets only the visible page answer a HOME tab reselect', () => {
