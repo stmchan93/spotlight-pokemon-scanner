@@ -552,51 +552,18 @@ describe('AssistantScreen', () => {
       undo: { deckEntryId: 'entry-new', quantityAdded: 2, expiresAt: '2999-01-01T00:00:00Z' },
     };
 
-    it('renders "Added ✓" with Undo and no Confirm, and never writes from the app', async () => {
+    it('shows no result card or Undo (the reply says it), and never writes from the app', async () => {
       const createInventoryEntry = jest.fn();
-      const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(executed));
+      const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(executed, { text: 'Added 2 Celebi to your collection.' }));
       renderScreen({ sendAssistantMessage, createInventoryEntry });
       await ask('Add two near mint Celebi XY Promos 111');
 
-      expect(await screen.findByTestId('assistant-action-act_direct-done')).toBeTruthy();
-      expect(screen.getByText('Added Celebi (XY Promos 111) · NM · ×2')).toBeTruthy();
-      expect(screen.getByTestId('assistant-action-act_direct-undo')).toBeTruthy();
+      expect(await screen.findByText('Added 2 Celebi to your collection.')).toBeTruthy();
+      expect(screen.queryByTestId('assistant-action-act_direct')).not.toBeOnTheScreen();
+      expect(screen.queryByTestId('assistant-action-act_direct-undo')).not.toBeOnTheScreen();
       expect(screen.queryByTestId('assistant-action-act_direct-confirm')).not.toBeOnTheScreen();
       expect(createInventoryEntry).not.toHaveBeenCalled();
       expect(mockCapture).toHaveBeenCalledWith('assistant_action_confirmed', { type: 'add_to_collection', direct: true });
-    });
-
-    it('Undo calls the undo endpoint once and shows the undone state', async () => {
-      const undoAssistantAction = jest.fn(async () => ({ ...executed, state: 'undone' as const }));
-      renderScreen({ sendAssistantMessage: jest.fn(async () => reply(executed)), undoAssistantAction });
-      await ask('Add two near mint Celebi XY Promos 111');
-
-      fireEvent.press(await screen.findByTestId('assistant-action-act_direct-undo'));
-      expect(await screen.findByTestId('assistant-action-act_direct-undone')).toBeTruthy();
-      expect(undoAssistantAction).toHaveBeenCalledTimes(1);
-      expect(undoAssistantAction).toHaveBeenCalledWith('act_direct');
-      expect(screen.queryByTestId('assistant-action-act_direct-undo')).not.toBeOnTheScreen();
-      expect(mockCapture).toHaveBeenCalledWith('assistant_action_undone', { type: 'add_to_collection' });
-    });
-
-    it('a refused undo keeps the add and explains why', async () => {
-      const undoAssistantAction = jest.fn(async () => {
-        throw new AssistantRequestError('undo_expired', 'undo_expired', 409);
-      });
-      renderScreen({ sendAssistantMessage: jest.fn(async () => reply(executed)), undoAssistantAction });
-      await ask('Add two near mint Celebi XY Promos 111');
-
-      fireEvent.press(await screen.findByTestId('assistant-action-act_direct-undo'));
-      expect(await screen.findByText('Undo is only available for 24 hours.')).toBeTruthy();
-      expect(screen.getByTestId('assistant-action-act_direct-done')).toBeTruthy();
-    });
-
-    it('hides Undo once the window has passed', async () => {
-      const expired = { ...executed, undo: { ...executed.undo!, expiresAt: '2020-01-01T00:00:00Z' } };
-      renderScreen({ sendAssistantMessage: jest.fn(async () => reply(expired)) });
-      await ask('Add two near mint Celebi XY Promos 111');
-      expect(await screen.findByTestId('assistant-action-act_direct-done')).toBeTruthy();
-      expect(screen.queryByTestId('assistant-action-act_direct-undo')).not.toBeOnTheScreen();
     });
   });
 
@@ -615,7 +582,7 @@ describe('AssistantScreen', () => {
       undo: { deckEntryId: null, quantityAdded: 3, expiresAt: '2999-01-01T00:00:00Z' },
     };
 
-    it('a batch add keeps the found cards listed with ONE result row and one Undo, no Confirm cards', async () => {
+    it('a batch add lists the found cards with no result card, Undo or Confirm', async () => {
       const setCardFavorite = jest.fn();
       renderScreen({
         sendAssistantMessage: jest.fn(async () => reply(batch, { text: 'Added 3 Stunfisk to your Watchlist.', cards: stunfisk })),
@@ -623,35 +590,18 @@ describe('AssistantScreen', () => {
       });
       await ask('Find me all stunfisk and track them');
 
-      expect(await screen.findByTestId('assistant-action-act_batch-done')).toBeTruthy();
+      expect(await screen.findByText('Added 3 Stunfisk to your Watchlist.')).toBeTruthy();
       for (const card of stunfisk) {
         expect(screen.getByTestId(`assistant-card-${card.cardId}`)).toBeTruthy();
       }
-      expect(screen.getAllByTestId(/^assistant-action-act_[a-z]+$/)).toHaveLength(1);
-      expect(screen.getAllByTestId('assistant-action-act_batch-undo')).toHaveLength(1);
+      expect(screen.queryByTestId('assistant-action-act_batch')).not.toBeOnTheScreen();
+      expect(screen.queryByTestId('assistant-action-act_batch-undo')).not.toBeOnTheScreen();
       expect(screen.queryByText('Confirm')).not.toBeOnTheScreen();
-      expect(screen.queryByText('Dismiss')).not.toBeOnTheScreen();
       expect(setCardFavorite).not.toHaveBeenCalled();
       expect(mockCapture).toHaveBeenCalledWith('assistant_action_confirmed', { type: 'add_batch', direct: true });
     });
 
-    it('Undo on a batch undoes it once and the card list stays rendered', async () => {
-      const undoAssistantAction = jest.fn(async () => ({ ...batch, state: 'undone' as const }));
-      renderScreen({
-        sendAssistantMessage: jest.fn(async () => reply(batch, { cards: stunfisk })),
-        undoAssistantAction,
-      });
-      await ask('track all of them');
-
-      fireEvent.press(await screen.findByTestId('assistant-action-act_batch-undo'));
-      expect(await screen.findByText('Undone · removed from your Watchlist')).toBeTruthy();
-      expect(undoAssistantAction).toHaveBeenCalledTimes(1);
-      for (const card of stunfisk) {
-        expect(screen.getByTestId(`assistant-card-${card.cardId}`)).toBeTruthy();
-      }
-    });
-
-    it('a bulk removal asks once in text, and the okay reply shows one result with no Undo', async () => {
+    it('a bulk removal asks once in text, and the okay reply is just the text', async () => {
       const ask12 = 'Are you sure you want to remove these 12 cards from your Collection? Type okay to continue.';
       const removed: AssistantProposedAction = {
         id: 'act_removed',
@@ -674,8 +624,8 @@ describe('AssistantScreen', () => {
       expect(screen.queryByText('Remove')).not.toBeOnTheScreen();
 
       await ask('okay');
-      expect(await screen.findByTestId('assistant-action-act_removed-done')).toBeTruthy();
-      expect(screen.queryByTestId('assistant-action-act_removed-undo')).not.toBeOnTheScreen();
+      expect(await screen.findByText('Removed 12 cards from your Collection.')).toBeTruthy();
+      expect(screen.queryByTestId('assistant-action-act_removed')).not.toBeOnTheScreen();
       expect(sendAssistantMessage.mock.calls[1][0].text).toBe('okay');
     });
   });

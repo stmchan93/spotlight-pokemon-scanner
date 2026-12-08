@@ -55,25 +55,9 @@ function doneCopy(action: AssistantProposedAction): string {
   }
 }
 
-/** What Undo took back, under an undone add. */
-function undoneCopy(action: AssistantProposedAction): string {
-  if (action.type === 'add_batch' && action.params.target === 'watchlist') {
-    return 'Undone · removed from your Watchlist';
-  }
-  return 'Undone · removed from your collection';
-}
-
 /** Removes are destructive: red card and a red Remove button. */
 export function isDestructiveAction(action: AssistantProposedAction): boolean {
   return action.type === 'remove_holding' || action.type === 'remove_tray_card';
-}
-
-function undoAvailable(action: AssistantProposedAction, now = Date.now()): boolean {
-  if (!action.undo) {
-    return false;
-  }
-  const expiresAt = action.undo.expiresAt ? Date.parse(action.undo.expiresAt) : Number.NaN;
-  return Number.isNaN(expiresAt) || expiresAt > now;
 }
 
 type AssistantActionCardProps = {
@@ -84,55 +68,14 @@ type AssistantActionCardProps = {
   onUndo?: (action: AssistantProposedAction) => void;
 };
 
-/** A server-executed add: "✓ Added …" with Undo, no Confirm. */
-function ExecutedActionCard({ action, state, onUndo }: Omit<AssistantActionCardProps, 'onConfirm' | 'onDismiss'>) {
-  const theme = useSpotlightTheme();
-  const testID = `assistant-action-${action.id}`;
-  const undone = state.status === 'undone';
-  const canUndo = !undone && onUndo != null && undoAvailable(action);
-
-  return (
-    <View
-      style={[styles.card, styles.executed, { backgroundColor: theme.colors.purple50, borderColor: theme.colors.purple200 }]}
-      testID={testID}
-    >
-      <View style={styles.executedText}>
-        <View style={styles.resolved} testID={`${testID}-${undone ? 'undone' : 'done'}`}>
-          {undone ? null : <Check color={theme.colors.green500} height={16} strokeWidth={2} width={16} />}
-          <Text style={[theme.typography.bodyStrong, styles.shrink]}>{action.summary}</Text>
-        </View>
-        {undone ? (
-          <Text style={[theme.typography.captionMedium, { color: theme.colors.gray600 }]}>
-            {undoneCopy(action)}
-          </Text>
-        ) : null}
-        {state.status === 'failed' ? (
-          <Text style={[theme.typography.caption, { color: theme.colors.dangerStrong }]} testID={`${testID}-error`}>
-            {state.message}
-          </Text>
-        ) : null}
-      </View>
-      {canUndo ? (
-        <Button
-          disabled={state.status === 'undoing'}
-          label={state.status === 'undoing' ? 'Undoing…' : 'Undo'}
-          labelStyleVariant="control"
-          onPress={() => onUndo?.(action)}
-          size="sm"
-          testID={`${testID}-undo`}
-          variant="outline"
-        />
-      ) : null}
-    </View>
-  );
-}
-
 export function AssistantActionCard({ action, state, onConfirm, onDismiss, onUndo }: AssistantActionCardProps) {
   const theme = useSpotlightTheme();
   const testID = `assistant-action-${action.id}`;
 
+  // A write the server already made (adds, bulk removals): the chat reply says what
+  // happened, so no result card (owner 2026-12-07; ask the chat to undo).
   if (isExecutedAssistantAction(action)) {
-    return <ExecutedActionCard action={action} onUndo={onUndo} state={state} />;
+    return null;
   }
 
   const showButtons = state.status === 'proposed' || state.status === 'running' || state.status === 'failed';

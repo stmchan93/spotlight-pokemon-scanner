@@ -109,7 +109,7 @@ BULK_TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "Add cards to the user's collection: every card the user asked for in ONE call (\"add all of them\", "
             f"\"add these 3\"), up to {MAX_BULK_CARDS} per call (more: several calls in the same message). "
             "Pass the quantity, condition (raw) or grader + grade (slab) and printing the user named; unnamed = "
-            "1 copy, Near Mint. Result added=true: it's saved (the app shows Undo); say it's added. "
+            "1 copy, Near Mint. Result added=true: it's saved; say it's added (no Undo button: the user asks you to remove them). "
             "Result proposed=true (older app): say it's ready to confirm. Never ask the user to confirm an add. "
             "Scan tray cards go through tray_propose_add instead. Never one call per card. \"Add all the "
             "<name>s\": pass match instead of cards (1 Near Mint copy of each printing not already owned)."
@@ -127,7 +127,7 @@ BULK_TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Add cards to the user's Watchlist (\"watch/track these\", \"add all of them to my Watchlist\"), "
             f"optionally with a price alert each: every card in ONE call, up to {MAX_BULK_CARDS} per call (more: "
-            "several calls in the same message). Result added=true: it's saved (the app shows Undo); say it's added. "
+            "several calls in the same message). Result added=true: it's saved; say it's added (no Undo button: the user asks you to remove them). "
             "Result proposed=true (older app): say it's ready to confirm. Never ask the user to confirm an add. "
             "Never one call per card. \"Add all the <name>s\" / \"watch every <name>\": pass match instead of "
             "cards (one call, no search first)."

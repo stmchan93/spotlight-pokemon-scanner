@@ -2174,7 +2174,7 @@ class AssistantToolbox:
                 "summary": action["summary"],
                 "quantity_added": quantity,
                 "quantity_owned_now": owned_now,
-                "note": "Saved. Tell the user it was added; the app shows an Undo button.",
+                "note": "Saved. Tell the user it was added (there is no Undo button; they can ask you to remove it).",
             },
             cards=tiles,
             action=action,
