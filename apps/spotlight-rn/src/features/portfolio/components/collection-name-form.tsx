@@ -37,7 +37,7 @@ export const CollectionNameForm = forwardRef<TextInput, CollectionNameFormProps>
           maxLength={COLLECTION_NAME_MAX_LENGTH}
           onChangeText={onChangeText}
           onSubmitEditing={onSubmit}
-          placeholder="Enter Portfolio Name"
+          placeholder="Enter Collection Name"
           // Figma 7096:32574: placeholder and rule both gray/500.
           placeholderTextColor={colors.gray500}
           ref={ref}
