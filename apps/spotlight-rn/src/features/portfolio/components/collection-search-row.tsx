@@ -1,18 +1,9 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { ReactNode, RefObject } from 'react';
 import type { TextInput, TextInputProps } from 'react-native';
-import { NavArrowDown, Search as SearchIcon } from 'iconoir-react-native';
+import { Check, EditPencil, NavArrowDown, Search as SearchIcon } from 'iconoir-react-native';
 
-import {
-  IconButton,
-  SearchField,
-  Text,
-  colors,
-  radii,
-  spacing,
-  textStyles,
-  useSpotlightTheme,
-} from '@spotlight/design-system';
+import { IconButton, SearchField, Text, colors, spacing, textStyles } from '@spotlight/design-system';
 
 import { GridViewIcon, ListViewIcon } from '../../../components/view-toggle-icons';
 
@@ -54,8 +45,8 @@ type CollectionSearchRowProps = {
    */
   trailingAction?: ReactNode;
   /**
-   * SELECT next to the view toggle (Apple's Photos/Files pattern): the visible way
-   * into multi-select. Reads DONE while selecting. Hidden when omitted.
+   * Pencil button left of the view toggle: the visible way into multi-select
+   * (Apple's Photos/Files "Select"). A check while selecting. Hidden when omitted.
    */
   onToggleSelect?: () => void;
   selecting?: boolean;
@@ -79,7 +70,6 @@ export function CollectionSearchRow({
   selecting = false,
   testID = 'collection-search-row',
 }: CollectionSearchRowProps) {
-  const theme = useSpotlightTheme();
   const showToggle = viewMode != null && onToggleViewMode != null;
   const toggleToList = viewMode === 'grid';
   const ToggleIcon = toggleToList ? ListViewIcon : GridViewIcon;
@@ -132,6 +122,25 @@ export function CollectionSearchRow({
             value={query}
           />
         </View>
+        {onToggleSelect ? (
+          // A user deleted a whole collection one hold-menu at a time: Select was
+          // only inside that menu (owner, 2026-12-07). Pencil = edit (select);
+          // a check while selecting = done. Left of the view toggle.
+          <IconButton
+            accessibilityLabel={selecting ? 'Done selecting' : 'Select cards'}
+            onPress={onToggleSelect}
+            shape="rounded"
+            size={40}
+            testID={`${testID}-select`}
+            variant="filled"
+          >
+            {selecting ? (
+              <Check color={colors.gray900} height={18} width={18} />
+            ) : (
+              <EditPencil color={colors.gray900} height={16} width={16} />
+            )}
+          </IconButton>
+        ) : null}
         {showToggle ? (
           <IconButton
             accessibilityLabel={toggleLabel}
@@ -143,26 +152,6 @@ export function CollectionSearchRow({
           >
             <ToggleIcon color={colors.gray900} height={16} width={16} />
           </IconButton>
-        ) : null}
-        {onToggleSelect ? (
-          // A user deleted a whole collection one hold-menu at a time: Select was
-          // only inside that menu (owner, 2026-12-07). Same 40pt gray-100 square
-          // shell as the view toggle, widened for the word.
-          <Pressable
-            accessibilityLabel={selecting ? 'Done selecting' : 'Select cards'}
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={onToggleSelect}
-            style={({ pressed }) => [
-              styles.selectButton,
-              { backgroundColor: theme.colors.gray100, opacity: pressed ? 0.84 : 1 },
-            ]}
-            testID={`${testID}-select`}
-          >
-            <Text style={[theme.typography.control, { color: theme.colors.gray900 }]}>
-              {selecting ? 'DONE' : 'SELECT'}
-            </Text>
-          </Pressable>
         ) : null}
         {onSearchCard ? (
           <IconButton
@@ -195,14 +184,6 @@ const styles = StyleSheet.create({
   },
   searchSlot: {
     flex: 1,
-  },
-  selectButton: {
-    alignItems: 'center',
-    borderCurve: 'continuous',
-    borderRadius: radii.sm,
-    height: 40,
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
   },
   collectionPicker: {
     alignItems: 'center',

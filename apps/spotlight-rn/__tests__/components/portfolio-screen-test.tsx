@@ -1606,7 +1606,7 @@ describe('PortfolioScreen', () => {
     expect(screen.queryByTestId('portfolio-edit-bar')).toBeNull();
   });
 
-  it('SELECT by the view toggle enters multi-select with nothing picked; it reads DONE and leaves', async () => {
+  it('the pencil left of the view toggle enters multi-select with nothing picked; its check leaves', async () => {
     const inventory = [
       buildInventoryEntry({ id: 'ms-1', name: 'Gengar VMAX', cardId: 'card-ms-1' }),
       buildInventoryEntry({ id: 'ms-2', name: 'Pikachu', cardId: 'card-ms-2' }),
@@ -1621,12 +1621,12 @@ describe('PortfolioScreen', () => {
 
     await screen.findByTestId('collection-masonry-grid-tile-ms-1');
     const select = screen.getByTestId('collection-search-row-select');
-    expect(select).toHaveTextContent('SELECT');
+    expect(select.props.accessibilityLabel).toBe('Select cards');
     await act(async () => {
       fireEvent.press(select);
     });
     expect(await screen.findByText('0 items selected')).toBeTruthy();
-    expect(screen.getByTestId('collection-search-row-select')).toHaveTextContent('DONE');
+    expect(screen.getByTestId('collection-search-row-select').props.accessibilityLabel).toBe('Done selecting');
 
     await act(async () => {
       fireEvent.press(screen.getByTestId('collection-masonry-grid-tile-ms-1'));
@@ -1640,7 +1640,7 @@ describe('PortfolioScreen', () => {
       fireEvent.press(screen.getByTestId('collection-search-row-select'));
     });
     expect(screen.queryByTestId('portfolio-edit-bar')).toBeNull();
-    expect(screen.getByTestId('collection-search-row-select')).toHaveTextContent('SELECT');
+    expect(screen.getByTestId('collection-search-row-select').props.accessibilityLabel).toBe('Select cards');
   });
 
   it('omits Duplicate from the card actions menu', async () => {
