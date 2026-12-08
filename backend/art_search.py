@@ -653,8 +653,9 @@ def _text_clause(conn: sqlite3.Connection, q: _Query, text: str, *, game: str = 
         # "fluffy" Wooloo (owner, 2026-12-07). GLOB is case-sensitive, hence LOWER.
         word_start = f"*[^a-z0-9]{_glob_escape(word)}*"
         pairs = list(_TEXT_INDEX.get(word, ()))
-        alts = ["(' ' || LOWER(g.alt_text)) GLOB ?", "c.name LIKE ?", "c.artist LIKE ?"]
-        alt_params: list[Any] = [word_start, like, like]
+        # The card name too: "luffy" must not find the "Fluffy Berry" card.
+        alts = ["(' ' || LOWER(g.alt_text)) GLOB ?", "(' ' || LOWER(c.name)) GLOB ?", "c.artist LIKE ?"]
+        alt_params: list[Any] = [word_start, word_start, like]
         if pairs:
             sql, params = q.tag_exists(pairs)
             q.where.append(f"(({sql}) IS NOT NULL OR {' OR '.join(alts)})")

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -435,9 +436,15 @@ def _subject(card_filter: dict[str, Any]) -> str:
 
 
 def relax_message(
-    original: dict[str, Any], applied: dict[str, Any], dropped: list[str], *, request_game: str | None
+    original: dict[str, Any], applied: dict[str, Any], dropped: list[str], *, request_game: str | None,
+    query: str | None = None,
 ) -> str:
-    """'No Pikachu over $10,000, showing the closest matches.' USD only."""
+    """'No "luffy eating", showing the closest matches.' for a typed search (owner,
+    2026-12-07: quote what they typed); a chip edit has no text, so it names the
+    filter: 'No Pikachus over $10,000, showing the closest matches.' USD only."""
+    typed = " ".join(str(query or "").split())
+    if typed:
+        return f'No "{typed}", showing the closest matches.'
     card_filter = original["filter"]
     labels = {chip["field"]: chip["label"] for chip in build_chips(original, request_game=request_game)}
     subject = _subject(card_filter)
@@ -534,6 +541,7 @@ class SmartSearch:
             return 400, {"error": "invalid_request", "detail": "cursor must be a string"}
 
         started = time.monotonic()
+        typed_query: str | None = None
         if isinstance(body.get("interpretation"), dict):
             source = "direct"
             interpretation = sanitize_interpretation(body["interpretation"])
@@ -542,6 +550,7 @@ class SmartSearch:
             query = body.get("query")
             if not isinstance(query, str) or not query.strip():
                 return 400, {"error": "invalid_request", "detail": "query or interpretation is required"}
+            typed_query = query.strip()
             if len(query) > MAX_QUERY_CHARS:
                 return 400, {"error": "invalid_request", "detail": f"query must be at most {MAX_QUERY_CHARS} characters"}
             ruled = await asyncio.to_thread(self._rules_parse, query.strip())
@@ -578,7 +587,8 @@ class SmartSearch:
                     continue
                 if found:
                     relaxed = {"dropped": dropped,
-                               "message": relax_message(interpretation, step, dropped, request_game=game)}
+                               "message": relax_message(interpretation, step, dropped, request_game=game,
+                                                        query=typed_query)}
                     interpretation, results, next_cursor = step, found, found_cursor
                     break
         logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d relaxed=%s latency_ms=%d",
@@ -668,10 +678,12 @@ class SmartSearch:
         cache = self.__dict__.setdefault("_name_game_cache", {})
         if key in cache:
             return cache[key]
+        # Word start, not substring: "luffy" is inside the Pokémon card "Fluffy Berry".
+        pattern = "*[^a-z0-9]" + re.sub(r"([*?\[])", r"[\1]", key) + "*"
         games = [
             game for game in SUPPORTED_GAMES
             if self.tools.conn.execute(
-                "SELECT 1 FROM cards WHERE +game = ? AND name LIKE ? COLLATE NOCASE LIMIT 1", (game, f"%{key}%")
+                "SELECT 1 FROM cards WHERE +game = ? AND (' ' || LOWER(name)) GLOB ? LIMIT 1", (game, pattern)
             ).fetchone()
         ]
         only = games[0] if len(games) == 1 else None

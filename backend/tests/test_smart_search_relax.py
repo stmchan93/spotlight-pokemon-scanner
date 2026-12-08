@@ -44,7 +44,8 @@ class RelaxTests(AssistantCase):
         self.assertEqual(self.ids(body), ["ssp-1", "ssp-9"])  # $120 then $30
         self.assertEqual(body["relaxed"], {
             "dropped": ["price_min_usd"],
-            "message": "No Pikachus over $10,000, showing the closest matches.",
+            # A typed search quotes what was typed (owner, 2026-12-07).
+            "message": 'No "pikachu over $10,000", showing the closest matches.',
         })
         # Interpretation + chips are the filter actually applied.
         self.assertEqual(body["interpretation"], {"filter": {"text": "Pikachu"}, "owned": "any", "sort": "price_desc"})
@@ -105,7 +106,7 @@ class RelaxTests(AssistantCase):
         self.assertEqual(self.ids(body), ["ssp-1", "ssp-9"])
         self.assertEqual(body["relaxed"]["dropped"], ["price_min_usd", "rarity_bucket"])
         self.assertEqual(body["relaxed"]["message"],
-                         "No Pikachus over $10,000 with SIR, showing the closest matches.")
+                         'No "pikachuu worth over $10,000 please", showing the closest matches.')
 
 
 @unittest.skipUnless(HAVE_DEPS, "anthropic / mcp not installed")

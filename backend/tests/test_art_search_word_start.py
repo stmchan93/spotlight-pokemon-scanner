@@ -52,6 +52,18 @@ class ArtTextWordStartTests(unittest.TestCase):
     def test_a_word_inside_another_word_does_not_match(self) -> None:
         self.assertEqual(self.ids({"text": "luffy", "activity": ["eating"]}), set())
 
+    def test_a_card_name_matches_at_a_word_start_too(self) -> None:
+        upsert_card(self.conn, card_id="berry", name="Fluffy Berry", set_name="Set", number="2", rarity="Common",
+                    variant="Raw", language="English", game="pokemon", supertype="Trainer",
+                    image_url="https://img.example/berry.png", source_payload={"id": "berry"})
+        self.conn.commit()
+        tag_card_art.write_tagged_groups(self.conn, [{
+            "art_group_id": "berry", "representative_card_id": "berry", "members": {"berry": "self"},
+            "tags": {}, "rows": [("activity", "eating", None, 0.9)], "alt_text": "A berry on a plate.",
+        }], model="claude-sonnet-5-5")
+        self.assertEqual(self.ids({"text": "luffy"}), set())
+        self.assertEqual(self.ids({"text": "berry"}) >= {"berry"}, True)
+
     def test_a_word_start_still_matches_any_case(self) -> None:
         self.assertEqual(self.ids({"text": "fluffy"}), {"wooloo", "snorlax"})
         self.assertEqual(self.ids({"text": "meadow"}), {"wooloo"})
@@ -74,6 +86,7 @@ class OnlyGameForNameTests(unittest.TestCase):
             apply_schema(conn, BACKEND_ROOT / "schema.sql")
             for card_id, name, game in (
                 ("onepiece~luffy", "Monkey.D.Luffy", "onepiece"),
+                ("fluffy-berry", "Fluffy Berry", "pokemon"),
                 ("pika", "Pikachu", "pokemon"),
                 ("lorcana~pika", "Pikachu Fan", "lorcana"),
             ):
