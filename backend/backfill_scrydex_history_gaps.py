@@ -482,6 +482,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plan-credits", type=int, default=DEFAULT_PLAN_CREDITS, help="Scrydex credits per billing cycle (all use).")
     parser.add_argument("--sync-reserve-per-day", type=int, default=DEFAULT_SYNC_RESERVE_PER_DAY)
     parser.add_argument("--plan-safety-credits", type=int, default=DEFAULT_PLAN_SAFETY_CREDITS)
+    parser.add_argument("--bonus-credits", type=int, default=0, help="One-off credits Scrydex granted for ONE cycle.")
+    parser.add_argument(
+        "--bonus-cycle-start",
+        default="",
+        help="The cycle (YYYY-MM-DD start) the bonus belongs to; any other cycle ignores it.",
+    )
     parser.add_argument("--cycle-grace-days", type=int, default=DEFAULT_CYCLE_GRACE_DAYS)
     parser.add_argument("--audit-db-path", default=None, help="Scrydex request audit DB (default: the adapter's).")
     args = parser.parse_args(argv)
@@ -499,7 +505,10 @@ def main(argv: list[str] | None = None) -> int:
         today=today,
         cycle_start=cycle_start,
         cycle_end=next_cycle_start(cycle_start, args.cycle_day),
-        plan_credits=args.plan_credits,
+        # A bonus counts only in the cycle it was granted for, so a stale
+        # setting can never inflate a later month.
+        plan_credits=args.plan_credits
+        + (max(0, args.bonus_credits) if args.bonus_cycle_start == cycle_start.isoformat() else 0),
         reserve_per_day=args.sync_reserve_per_day,
         safety_credits=args.plan_safety_credits,
     )
