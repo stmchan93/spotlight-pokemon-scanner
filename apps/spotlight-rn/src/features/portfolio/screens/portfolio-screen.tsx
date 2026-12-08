@@ -2066,6 +2066,9 @@ export function PortfolioScreen({
       >
         <AnimatedFlatList
           ref={scrollRef}
+          // Android's default clips off-screen rows and can leave grid/list rows
+          // unpainted after a view switch; the Collection list is short enough to keep them.
+          removeClippedSubviews={false}
           // Keyboard handling for the in-header search field: inset the scroll
           // content by the keyboard height so a small (e.g. single-result)
           // filtered list can still scroll clear of the keyboard instead of
