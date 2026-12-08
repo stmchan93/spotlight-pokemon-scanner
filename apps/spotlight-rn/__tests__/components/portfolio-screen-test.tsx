@@ -1521,9 +1521,9 @@ describe('PortfolioScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('card-list-row-card-trend-1')).toBeTruthy();
     });
-    expect(screen.getByText('+$142.00 since added')).toBeTruthy();
-    expect(screen.getByTestId('card-list-row-card-trend-1-sparkline')).toBeTruthy();
-    expect(screen.getByTestId('card-list-row-card-trend-1-sparkline-baseline')).toBeTruthy();
+    // List rows carry no "since added" line or sparkline (owner, 2026-12-07); the grid keeps its trend.
+    expect(screen.queryByText('+$142.00 since added')).toBeNull();
+    expect(screen.queryByTestId('card-list-row-card-trend-1-sparkline')).toBeNull();
   });
 
   it('long-pressing a card opens the actions menu; Wishlist toggles the favorite', async () => {

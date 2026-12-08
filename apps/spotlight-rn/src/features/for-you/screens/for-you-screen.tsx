@@ -7,7 +7,6 @@ import {
   CenteredToolbar,
   SkeletonBlock,
   StateCard,
-  Text,
   cardGrid,
   layout,
   radii,
@@ -25,7 +24,6 @@ import {
 } from '@/features/for-you/for-you-analytics';
 import {
   DEFAULT_FOR_YOU_MODE,
-  FOR_YOU_DISCLAIMER,
   FOR_YOU_LIST_LIMIT,
   displayableForYouCards,
   forYouEmptyCopy,
@@ -139,12 +137,6 @@ export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouS
         ListFooterComponent={
           <View>
             {ready ? <View style={styles.gridFooter} /> : null}
-            <Text
-              style={[theme.typography.caption, styles.disclaimer, { color: theme.colors.gray500 }]}
-              testID={`${testID}-disclaimer`}
-            >
-              {FOR_YOU_DISCLAIMER}
-            </Text>
           </View>
         }
         numColumns={2}
@@ -166,11 +158,6 @@ export function ForYouScreen({ onBack, onOpenCard, testID = 'for-you' }: ForYouS
 }
 
 const styles = StyleSheet.create({
-  disclaimer: {
-    paddingHorizontal: layout.pageGutter,
-    paddingTop: spacing.sm,
-    textAlign: 'center',
-  },
   gridBand: {
     backgroundColor: cardGrid.background,
   },

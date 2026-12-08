@@ -3,10 +3,6 @@ import type { InventoryCardEntry } from '@spotlight/api-client';
 
 import { getCardImageUrl } from '@/lib/card-images';
 import { PRICE_UNAVAILABLE_CAPTION } from '@/features/portfolio/components/portfolio-formatting';
-import {
-  COLLECTION_TREND_ACCESS,
-  SINCE_ADDED_SUFFIX,
-} from '@/features/portfolio/collection-trend-access';
 
 // "Variant · Condition" for raw ("Holofoil · NM") and "Variant · Grader Grade"
 // for slabs — the variant leads, then the dot, then the quality (user ask; the
@@ -77,14 +73,8 @@ export function CollectionListRow({
       selected={selected}
       setName={entry.setName}
       textPreset="collection"
-      // Since added: the % under the price, and a sparkline from the add date
-      // with the added-at price dashed across it (same as the Watchlist).
-      sparkBaseline={COLLECTION_TREND_ACCESS === 'full' ? entry.sinceAddedBaselinePrice ?? null : null}
-      sparkPoints={COLLECTION_TREND_ACCESS === 'full' ? entry.sinceAddedPoints ?? undefined : undefined}
-      sparkTrendPct={entry.sinceAddedChangePercent ?? null}
+      // No "since added" line or sparkline on list rows (owner, 2026-12-07).
       testID={`card-list-row-${entry.cardId}`}
-      trendChangeAmount={COLLECTION_TREND_ACCESS === 'hidden' ? null : entry.sinceAddedChangeAmount ?? null}
-      trendSuffix={SINCE_ADDED_SUFFIX}
     />
   );
 }

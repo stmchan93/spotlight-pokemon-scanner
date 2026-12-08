@@ -41,7 +41,8 @@ describe('ForYouScreen', () => {
 
     expect(await screen.findByTestId('for-you-tile-a', {}, WAIT)).toBeTruthy();
     expect(getForYouCards).toHaveBeenCalledWith({ mode: 'all', limit: 60 });
-    expect(screen.getByText(FOR_YOU_DISCLAIMER)).toBeTruthy();
+    // No "Prices from recent sales. Not financial advice." footer (owner, 2026-12-07).
+    expect(screen.queryByText(FOR_YOU_DISCLAIMER)).toBeNull();
     expect(screen.getByTestId('for-you-tile-a-trend-arrow-down')).toBeTruthy();
     expect(mockCapture).toHaveBeenCalledWith('for_you_viewed', { surface: 'all', mode: 'all', count: 3 });
 
