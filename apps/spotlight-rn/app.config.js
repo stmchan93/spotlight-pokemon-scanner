@@ -433,6 +433,10 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
         deploymentTarget: '15.5',
       },
       android: {
+        // R8 shrink + obfuscate release builds (Play flagged 1.3.4 for low
+        // obfuscation). Libraries ship their own consumer ProGuard rules.
+        enableMinifyInReleaseBuilds: true,
+        enableShrinkResourcesInReleaseBuilds: true,
         // async-storage 3.x ships its `storage-android` artifact in a bundled
         // local maven repo that Expo prebuild does not auto-register on Android
         // (iOS uses CocoaPods, so it's unaffected). Point Gradle at it via an
