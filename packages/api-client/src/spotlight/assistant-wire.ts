@@ -5,6 +5,7 @@
 import type {
   AssistantActionState,
   AssistantActionUndo,
+  AssistantCardCollection,
   AssistantCardRef,
   AssistantCardSparkline,
   AssistantCardsViewAll,
@@ -122,9 +123,26 @@ export function parseAssistantCardRef(value: unknown): AssistantCardRef | null {
     grader: asString(raw.grader),
     grade: asString(raw.grade),
     quantityOwned: asInt(raw.quantity_owned),
+    collections: parseAssistantCardCollections(raw.collections),
     appUrl: asString(raw.app_url),
     sparkline: parseAssistantCardSparkline(raw.sparkline),
   };
+}
+
+/** Each needs an id and a name; quantity defaults to 0. Missing or malformed = []. */
+export function parseAssistantCardCollections(value: unknown): AssistantCardCollection[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item) => {
+    const raw = asRecord(item);
+    const id = raw ? asString(raw.id) : null;
+    const name = raw ? asString(raw.name)?.trim() : null;
+    if (!raw || !id || !name) {
+      return [];
+    }
+    return [{ id, name, quantity: Math.max(0, asInt(raw.quantity) ?? 0) }];
+  });
 }
 
 const ASSISTANT_MAX_SPARKLINE_POINTS = 30;

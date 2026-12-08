@@ -76,6 +76,30 @@ describe('assistant wire normalization', () => {
     ]);
   });
 
+  it('parses tile collections: needs id + name, quantity defaults to 0, absent = []', () => {
+    const message = parseAssistantMessage({
+      ...wireAssistantMessage,
+      cards: [
+        {
+          ...wireAssistantMessage.cards[0],
+          quantity_owned: 2,
+          collections: [
+            { id: 'c-main', name: 'Main Collection', quantity: 1 },
+            { id: 'c-test', name: ' Test ', quantity: '1' }, // not a number: 0
+            { id: 'c-bad' },
+            { name: 'no id' },
+            'junk',
+          ],
+        },
+      ],
+    });
+    expect(message?.cards[0]?.collections).toEqual([
+      { id: 'c-main', name: 'Main Collection', quantity: 1 },
+      { id: 'c-test', name: 'Test', quantity: 0 },
+    ]);
+    expect(parseAssistantMessage(wireAssistantMessage)?.cards[0]?.collections).toEqual([]);
+  });
+
   it('parses update_holding and watch_card params', () => {
     expect(parseAssistantAction({ id: 'a', type: 'update_holding', summary: 's', params: { holding_id: 'entry-2', quantity: 3, condition: 'lp' }, state: 'confirmed' }))
       .toEqual({ id: 'a', type: 'update_holding', summary: 's', state: 'confirmed', params: { holdingId: 'entry-2', quantity: 3, condition: 'LP' } });

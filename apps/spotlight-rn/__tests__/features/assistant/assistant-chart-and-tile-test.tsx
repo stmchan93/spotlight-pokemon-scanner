@@ -9,7 +9,7 @@ import {
   type AssistantPriceChart,
 } from '@spotlight/api-client';
 
-import { AssistantCardTile } from '@/features/assistant/components/assistant-card-tile';
+import { AssistantCardTile, assistantOwnedLabel } from '@/features/assistant/components/assistant-card-tile';
 import { AssistantMessageBubble } from '@/features/assistant/components/assistant-message-bubble';
 import {
   assistantChartSeriesLabel,
@@ -190,6 +190,42 @@ describe('assistant card tile image fallback', () => {
       <AssistantCardTile card={{ ...mockAssistantCards.treecko, imageSmallUrl: null }} onPress={jest.fn()} testID="tile" />,
     );
     expect(screen.getByTestId('tile-placeholder')).toHaveTextContent('CARD');
+  });
+});
+
+describe('assistant tile owned label', () => {
+  const main = { id: 'c-main', name: 'Main Collection', quantity: 1 };
+  const test = { id: 'c-test', name: 'Test', quantity: 1 };
+
+  it('one collection (no names sent): just the count', () => {
+    renderWithProviders(
+      <AssistantCardTile card={{ ...mockAssistantCards.celebi, quantityOwned: 1, collections: [] }} onPress={jest.fn()} testID="tile" />,
+    );
+    expect(screen.getByTestId('tile-owned')).toHaveTextContent('Own ×1');
+  });
+
+  it('two collections: names the one holding it', () => {
+    renderWithProviders(
+      <AssistantCardTile card={{ ...mockAssistantCards.celebi, quantityOwned: 1, collections: [test] }} onPress={jest.fn()} testID="tile" />,
+    );
+    expect(screen.getByTestId('tile-owned')).toHaveTextContent('Own ×1 · Test');
+  });
+
+  it('owned in two: both names, "Collection" dropped; more than two collapse to +N', () => {
+    const card = { ...mockAssistantCards.celebi, quantityOwned: 2 };
+    expect(assistantOwnedLabel({ ...card, collections: [main, test] })).toBe('Own ×2 · Main, Test');
+    expect(
+      assistantOwnedLabel({ ...card, quantityOwned: 4, collections: [main, test, { id: 'c-3', name: 'Binder', quantity: 2 }] }),
+    ).toBe('Own ×4 · Main, Test +1');
+    expect(assistantOwnedLabel({ ...card, collections: [{ id: 'c', name: 'Collection', quantity: 2 }] })).toBe('Own ×2 · Collection');
+  });
+
+  it('not owned: no label', () => {
+    expect(assistantOwnedLabel({ ...mockAssistantCards.celebi, quantityOwned: 0, collections: [test] })).toBeNull();
+    renderWithProviders(
+      <AssistantCardTile card={{ ...mockAssistantCards.celebi, quantityOwned: null }} onPress={jest.fn()} testID="tile" />,
+    );
+    expect(screen.queryByTestId('tile-owned')).toBeNull();
   });
 });
 

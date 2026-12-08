@@ -19,6 +19,7 @@ from typing import Any
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
 from mcp_server.assistant import bulk_actions
+from mcp_server.assistant import holding_labels
 from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
@@ -75,7 +76,7 @@ Accuracy (never break these):
 - A price for specific cards ("they want $250 for this", "is $40 fair for these", "good deal at $300?", "a vendor offered $500 for my Charizard"): call check_deal with the cards (scanned ids, or names) and the price; side=selling when the user is the one being paid. Lead with verdict_label in bold, then "$250 is **87% of market** ($287.93)". Buying: add one haggle line from good_buy_up_to_usd ("under $259 would be a good buy"). Selling: say what a strong offer is (strong_offer_from_usd). verdict unknown: say there's no price for that card and give no verdict; ambiguous: ask which printing (ask_which). The app shows the verdict card. Never compute a % or total yourself; never call it a prediction or advice. "Is this a good deal?" with no price: ask what price they're being asked (one short question, no tool).
 - Trade checks ("trade check", "is this trade fair", "my X for their Y"): ONE compare_trade call with side_a = what the user gives and side_b = what they get (scanned cards are the user's side unless they say otherwise). Lead with verdict_label and the gap ("Fair trade: within 3%." / "Uneven: you give up **$38** more (12%)."), then both totals. When balance is set, one line: who_adds and cash_usd ("ask for ~$38 cash"), and name a balance card only from balance.cards. Neutral tone: never "bad trade" or "rip-off". unknown: say which card is unpriced or ask which printing; give no totals. "Trade check this" with only one side: ask what the other side is (one short question).
 - Collection worth: get_portfolio_summary; give the total value first (the tiles show the top holdings). Scoped worth ("my One Piece cards", "my Japanese cards"): get_my_collection with that filter; the first sentence states its total_value_usd.
-- The user's most valuable cards or slabs: get_my_collection sort=price_desc (per-copy price; holding_type="graded" for slabs, product="single" for cards). The #1 is the highest price_usd; mention a holding's total (value_usd) only as an aside. "Top holdings" and the collection total use value_desc.
+- The user's most valuable cards, items or slabs: get_my_collection sort=price_desc (per-copy price) with holding_type="any", so raw AND graded copies rank together, each at its own price (a slab at its grader/grade price). holding_type="raw" only when the user says raw/ungraded; "graded" only for slabs/graded/PSA wording; "card(s)" never means raw. The #1 is the highest price_usd; mention a holding's total (value_usd) only as an aside. Don't pass collection_id unless the user names a collection. When collections_note is set (holdings in more than one collection), say which collection each card you name is in ("in your Main Collection"). "Top holdings" and the collection total use value_desc.
 - Movers inside a set, rarity or card name ("which Evolving Skies card dropped the most this month", "biggest SIR gainers this week"): find_movers with direction and the window the user named (week=7d, month=30d, 3 months=90d, year=1y; default 30d). State the window as window_label gives it. Naming 2 or more cards (e.g. the leader by dollars and the leader by percent): a one-sentence takeaway, then one "- " bullet per card with the **name**, **price** and **% change** in bold, never a prose run.
 - Collection movers: call get_portfolio_summary with focus="movers"; name at most 3 cards. top_gainers/top_losers are ranked by dollars; top_gainers_pct/top_losers_pct by percent. Two or more cards: one "- " bullet each (name, price, % in bold). Label each ranking you give ("by dollars", "in percent"); a leader ("biggest", "led", "most in %") comes only from top_gainer_by_usd/top_gainer_by_pct (losers: top_loser_by_usd/top_loser_by_pct), never inferred from the other list.
 - "Japanese/English version of" a card: find the card, call get_card on it, and use its language_pair (get_card on that id for the price). Talk about the counterpart (set, number, USD price); mention the source card only if the user scanned it.
@@ -111,6 +112,7 @@ How to answer:
 - Speak like a knowledgeable collector, not a system: never mention tools, tool calls, searches or lookups you ran, "this chat", system details, or data providers by name (the short "TCGplayer market price" tag is the one exception). Never write "Ekalight returned…", "Ekalight has no…" or "the tool…": say "I couldn't find…" / "there's no…".
 
 Card tiles (show_cards):
+- show_cards is a tool: pick tiles only by calling it. Never type show_cards, a <show_cards> tag, JSON or card ids into your answer text; the user sees every character you write.
 - When the answer is about specific cards, call show_cards in the same message as your answer with exactly those cards, in the order you mention them. Every card you name must be in it, and name every card you show (up to 3); never show cards the answer isn't about.
 - Show several candidates only when you ask the user to choose (e.g. which Charizard?).
 - Sets you name from get_market_trends show as set tiles on their own: for an answer about sets, pass cards: [] unless you also name specific cards.
@@ -152,6 +154,7 @@ Final checks before answering:
 - Only when the user asks what a price means: say plainly that a market price is roughly what copies have recently sold for. Never add it to other answers.
 - Name only app features from the list above.
 - Scan tray questions ("these", "this", "them"): the first sentence starts "Of the N cards in your scan tray…" or "This scanned card…".
+- Never any tag, JSON or tool name in the answer text (tiles come only from the show_cards call).
 - No tables, ever; one bullet per card. No data-source caveats (estimates, recorded sales, "data may", how set moves are computed)."""
 
 REFUSAL_TEXT = "Sorry, I can't help with that one. Ask me about your cards, prices, or collection."
@@ -306,8 +309,8 @@ _PSEUDO_CALL = re.compile(r"\b(show_cards|get_[a-z_]+|search_cards|find_[a-z_]+|
 
 
 def strip_pseudo_calls(text: str) -> str:
-    """Drop a tool call the model typed into its answer ('show_cards(cards: [...])')."""
-    out = text
+    """Drop a tool call the model typed into its answer ('show_cards(cards: [...])', '<show_cards>…')."""
+    out = strip_internal_tags(text)
     while (match := _PSEUDO_CALL.search(out)) is not None:
         depth, end = 0, None
         for index in range(match.end() - 1, len(out)):
@@ -323,6 +326,54 @@ def strip_pseudo_calls(text: str) -> str:
 
 _TRAILING_SHOW_CARDS = re.compile(r"(?:^|\n)[ \t]*show_cards\b[\s\S]*\Z")
 _BR_LINE = re.compile(r"(?m)^[ \t]*<br\s*/?>[ \t]*\n?")
+
+# Owner 2026-12-08: the model typed '<show_cards>{"cards":[...],"label":null}</show_cards>' into its
+# answer and the app rendered it. Tool-call markup never reaches the user: a block goes with its body
+# (an unclosed one runs to the end), a stray tag alone. A show_cards body becomes tiles.
+_INTERNAL_TAG_NAMES = r"show_cards|function_calls|invoke|tool_call|tool_calls|tool_use|tool_result|thinking"
+_INTERNAL_BLOCK = re.compile(
+    rf"<\s*({_INTERNAL_TAG_NAMES})\b[^>]*>(.*?)(?:<\s*/\s*\1\s*>|\Z)", re.IGNORECASE | re.DOTALL
+)
+_INTERNAL_STRAY = re.compile(rf"<\s*/?\s*(?:{_INTERNAL_TAG_NAMES}|parameter)\b[^>]*>", re.IGNORECASE)
+
+
+def _tagged_cards(body: str) -> list[dict[str, Any]]:
+    """The cards of a typed show_cards body ('{"cards": [...]}' or a bare list); [] if unreadable."""
+    body = body.strip()
+    start = min((i for i in (body.find("{"), body.find("[")) if i >= 0), default=-1)
+    if start < 0:
+        return []
+    end = max(body.rfind("}"), body.rfind("]"))
+    try:
+        parsed = json.loads(body[start : end + 1])
+    except ValueError:
+        return []
+    cards = parsed.get("cards") if isinstance(parsed, dict) else parsed
+    return [card for card in cards if isinstance(card, dict)] if isinstance(cards, list) else []
+
+
+def extract_internal_tags(text: str) -> tuple[str, list[dict[str, Any]] | None]:
+    """(text without tool-call markup, cards from typed show_cards blocks; None when none parsed)."""
+    cards: list[dict[str, Any]] | None = None
+
+    def drop(match: re.Match[str]) -> str:
+        nonlocal cards
+        if match.group(1).casefold() == SHOW_CARDS:
+            body = match.group(2)
+            parsed = _tagged_cards(body)
+            if parsed or re.search(r'"cards"\s*:\s*\[\s*\]', body):
+                cards = (cards or []) + parsed
+        return "\n"
+
+    if "<" not in text:
+        return text, None
+    out = _INTERNAL_STRAY.sub("", _INTERNAL_BLOCK.sub(drop, text))
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    return re.sub(r"\n{3,}", "\n\n", out).strip(), cards
+
+
+def strip_internal_tags(text: str) -> str:
+    return extract_internal_tags(text)[0]
 
 
 _MONEY = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)")
@@ -564,6 +615,21 @@ def _drop_null_words(value: Any) -> Any:
     return value
 
 
+_RAW_WORDS = re.compile(r"\b(?:raw|ungraded|un-graded|not graded|unslabbed)\b", re.IGNORECASE)
+_GRADED_WORDS = re.compile(
+    r"\b(?:graded|grades?|slabs?|slabbed|psa|bgs|cgc|sgc|beckett)\b|\bgem\s*mint\b", re.IGNORECASE
+)
+
+
+_VALUE_RANKING = re.compile(r"\b(?:most valuable|priciest|most expensive|worth the most|top \d+|best cards?)\b", re.IGNORECASE)
+
+
+def _stated_holding_type(question: str) -> str | None:
+    """'raw' / 'graded' when the question says it (not both), else None."""
+    raw, graded = bool(_RAW_WORDS.search(question or "")), bool(_GRADED_WORDS.search(question or ""))
+    return "raw" if raw and not graded else "graded" if graded and not raw else None
+
+
 def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str, Any]:
     """Fill what the question states but the model dropped: a history range at least as
     long as asked for, the portfolio window the user named, the watch target price,
@@ -582,6 +648,13 @@ def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str
             args["filter"] = flt
             args.pop("budget_usd")
             args.setdefault("sort", "price_asc")  # as the budget would have sorted it
+    elif name == "get_my_collection" and args.get("holding_type") in ("raw", "graded"):
+        # Owner 2026-12-08: "most valuable card in my collection?" ran with holding_type=raw and
+        # missed every PSA 10. Narrow to raw only when the user says so; a slabs-only ranking likewise
+        # (other graded calls may follow an earlier slab question: "and the cheapest of those?").
+        stated = _stated_holding_type(question)
+        if stated != args["holding_type"] and (args["holding_type"] == "raw" or _VALUE_RANKING.search(question or "")):
+            args["holding_type"] = "any"
     elif name == "get_price_history":
         wanted = history_range_for(question)
         current = args.get("range")
@@ -861,6 +934,9 @@ def build_messages(history: list[dict[str, Any]], question: str, context: str | 
     for item in history:
         role = item["role"] if item["role"] in ("user", "assistant") else None
         text = str(item.get("text") or "").strip()
+        if role == "assistant":
+            # A leaked '<show_cards>…' in a stored answer would teach the model to type it again.
+            text = strip_internal_tags(text)
         if role is None or not text:
             continue
         if role == "assistant":
@@ -1165,6 +1241,7 @@ class AssistantEngine:
             + thread_memory_refs(thread_refs)
         )
         selection: list[dict[str, Any]] | None = None
+        shown_items: list[Any] = []  # the show_cards call's own items, to merge typed <show_cards> blocks
         cards_label: str | None = None
         watchlist_ids: set[str] = set()
         watchlist_total: int | None = None
@@ -1290,6 +1367,7 @@ class AssistantEngine:
                 result.tools_used.append(SHOW_CARDS)
                 arguments = block.input if isinstance(block.input, dict) else {}
                 selection, dropped = select_tiles(arguments.get("cards"), primary_refs + other_refs + extra_refs)
+                shown_items = list(arguments.get("cards") or []) if isinstance(arguments.get("cards"), list) else []
                 # Owner 2026-11-20: model-written tile headers ("Well known", "Rising Pokémon sets" over
                 # card tiles) were vague or wrong; only server rules label tiles (top holdings, missing).
                 cards_label = None
@@ -1325,7 +1403,18 @@ class AssistantEngine:
 
         result.stop_reason = "end_turn" if answered_with_selection else getattr(response, "stop_reason", None)
         result.round_limit_hit = tool_rounds >= self.config.max_tool_rounds
-        text, suggestions = split_suggestions(_response_text(response), result.stop_reason)
+        final_raw, tagged = extract_internal_tags(_response_text(response))
+        for raw in earlier_texts:
+            earlier_tagged = extract_internal_tags(raw)[1]
+            if earlier_tagged is not None:
+                tagged = (tagged or []) + earlier_tagged
+        if tagged is not None:
+            # Tiles the model typed as text instead of calling show_cards: same resolution, merged
+            # after (and deduped against) the real call's cards.
+            picked, _ = select_tiles([*shown_items, *tagged], primary_refs + other_refs + extra_refs)
+            if picked or not tagged or selection is not None:
+                selection = picked
+        text, suggestions = split_suggestions(final_raw, result.stop_reason)
         text = strip_pseudo_calls(_ECHOED_NOTE.sub("", text)).strip()
         executed = [action for action in result.actions if action.get("state") == "done"]
         if result.stop_reason != "refusal":
@@ -1393,7 +1482,8 @@ class AssistantEngine:
                     text, [str(ref["name"]) for ref in primary_refs + other_refs if ref.get("name")]
                 )
             text = ensure_choice_question(length_guard.bold_bullet_figures(text), ask_which)
-            result.text = text + ("…" if result.stop_reason == "max_tokens" else "")
+            # Rewrites can echo markup too: nothing tag-shaped reaches the app.
+            result.text = strip_internal_tags(text) + ("…" if result.stop_reason == "max_tokens" else "")
             result.suggestions = suggestions
         if result.status == "ok":
             if executed_refs:
@@ -1461,5 +1551,9 @@ class AssistantEngine:
                 result.text = bulk_actions.removal_ask(writes.pending_removal)
                 result.choice = None
                 result.suggestions = [bulk_actions.CONFIRM_SUGGESTION]
+        # Which collection each owned tile is in ("Own ×1 · Test"), when the owner has several.
+        result.cards = await asyncio.to_thread(
+            holding_labels.with_collections, self.toolbox.conn, owner_user_id, result.cards
+        )
         result.latency_ms = int((time.monotonic() - started) * 1000)
         return result

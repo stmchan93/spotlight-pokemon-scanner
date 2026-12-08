@@ -254,7 +254,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "holding_type='graded' = slabs only, 'raw' = ungraded only. total_value_usd covers all matching "
             "holdings, not just this page. top_by_unit_price is the single most valuable copy (answer 'my most "
             "valuable card/slab' from it, with grader/grade and price_usd); top_by_total_value is the largest "
-            "holding (value_usd). Hidden collections are excluded unless collection_id names one."
+            "holding (value_usd). holding_type defaults to 'any' (raw and graded rank together, each copy at "
+            "its own price: a slab at its grader/grade price). Every visible collection is included unless "
+            "collection_id names one (hidden collections are excluded unless named); each item has its "
+            "collection, and collections_note is set when the holdings span more than one."
         ),
         "input_schema": _obj(
             {

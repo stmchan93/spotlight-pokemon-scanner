@@ -47,6 +47,8 @@ defaults:
     self_correction: "I need to correct|I was wrong|my (earlier|previous|last) answer (was|is) (wrong|incorrect)|correction:"
     provider_names: '\b(Scrydex|TCGCSV|PokemonPriceTracker|PriceCharting)\b'
     followup_leak: '</?followups>|\[Looked up with:'
+    # Owner 2026-12-08: a typed '<show_cards>{"cards":[...]}</show_cards>' block showed as text.
+    tool_markup_leak: '<\s*/?\s*(show_cards|function_calls|invoke|tool_call)\b|\bshow_cards\b'
     # Owner 2026-11-20: the app renders **bold** and "- " bullets only; a table shows raw pipes.
     markdown_table: '(?m)\|[^|\n]*\|[^|\n]*\||^\s*\|?\s*:?-{2,}:?\s*\|'
     # Owner 2026-11-20: no data-source caveats ("PSA 10 figures are market estimates based on recorded sales").
@@ -125,6 +127,29 @@ cases:
           - "Does the answer name the user's single most valuable card (highest per-copy price) with its value?"
           # Owner rule (2026-11-21): 2+ cards = one "- " bullet per card, bold name and bold price.
           - "Are the cards it lists each on their own '- ' bullet with the card name and price in bold (not run together in prose)?"
+
+  # Owner 2026-12-08: "most valuable card in my collection" ran holding_type=raw and missed three PSA 10s;
+  # the next ask typed a <show_cards> block into the text. Slabs and raw rank together at their own price.
+  - id: collection_most_valuable_any_holding
+    category: collection
+    turns:
+      - ask: "What's the most valuable card in my collection?"
+        expect:
+          tools_any: [get_my_collection]
+          tool_args:
+            - tool: get_my_collection
+              where: {holding_type: {not_in: [raw, graded]}}
+              mode: all
+          tiles_min: 1
+        rubric:
+          - "Does the answer name the user's single highest per-copy holding, raw or graded (a slab named with its grader and grade), with its value?"
+          - "If the user's cards sit in more than one collection, does it say which collection that card is in?"
+      - ask: "What are the most valuable items that I own"
+        expect:
+          tools_any: [get_my_collection]
+          tiles_min: 1
+        rubric:
+          - "Are the items it names the user's highest per-copy holdings, raw or graded, in price order?"
 
   - id: collection_one_piece_value
     category: collection

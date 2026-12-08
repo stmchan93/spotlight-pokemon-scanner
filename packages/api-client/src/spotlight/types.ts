@@ -3256,9 +3256,17 @@ export type AssistantCardRef = {
   grader: string | null;
   grade: string | null;
   quantityOwned: number | null;
+  /** Collections holding the owned copies, largest first; only sent when the user has 2+ collections. */
+  collections?: AssistantCardCollection[];
   appUrl: string | null;
   /** Small stored-history series on "near lows"/"new highs" tiles; null otherwise. */
   sparkline?: AssistantCardSparkline | null;
+};
+
+export type AssistantCardCollection = {
+  id: string;
+  name: string;
+  quantity: number;
 };
 
 export type AssistantCardSparkline = {

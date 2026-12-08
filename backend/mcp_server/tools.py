@@ -1829,7 +1829,9 @@ class CollectionTools:
         next_offset = offset + limit
         priced = [item for item in items if item["price_usd"] is not None]
         top_keys = ("card_id", "name", "set", "number", "language", "holding_id", "quantity", "condition", "grader",
-                    "grade", "variant", "price_usd", "value_usd")
+                    "grade", "variant", "price_usd", "value_usd", "collection")
+        # Unscoped reads span every visible collection: with more than one, the answer says which.
+        collection_names = sorted({str(item["collection"]) for item in items if item.get("collection")})
 
         def top(key: str) -> dict[str, Any] | None:
             best = self._sort_by_price(priced, descending=True, key=key)[:1]
@@ -1843,6 +1845,14 @@ class CollectionTools:
             "top_by_total_value": top("value_usd"),
             "total_value_usd": round(total_value, 2),
             "total_count": len(items),
+            **(
+                {"collections_note": (
+                    f"These holdings span {len(collection_names)} collections ({', '.join(collection_names)}); "
+                    "each item's collection says which one it is in."
+                )}
+                if collection_id is None and len(collection_names) > 1
+                else {}
+            ),
             "unpriced_count": sum(1 for item in items if item["value_usd"] is None and not _quality_excluded(item)),
             **_quality_exclusion_counts(items),
             "value_basis": (
