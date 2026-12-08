@@ -212,7 +212,7 @@ class RulesEndpointTests(AssistantCase):
         self.conn.executemany(
             "INSERT INTO card_art_tags (art_group_id, facet, value, role, confidence) VALUES (?, ?, ?, ?, ?)",
             [("g1", "mood", "cute", None, 0.9), ("g2", "mood", "cute", None, 0.9), ("g9", "mood", "dramatic", None, 0.9),
-             ("g2", "activity", "sleeping", None, 0.4)],
+             ("g2", "activity", "sleeping", None, 0.3)],
         )
         self.conn.commit()
 
@@ -228,7 +228,7 @@ class RulesEndpointTests(AssistantCase):
         self.assertEqual([chip["label"] for chip in body["chips"]], ["Cute", "Under $20"])
         # Charizard ($8) is cute; Pikachu ($120) is over; "Under the Sea" / "20 Damage" never match by name.
         self.assertEqual([row["id"] for row in body["results"]], ["ssp-2"])
-        # A tag below the confidence floor never matches, with the tag-driven join too.
+        # A tag below even the loose retry's floor (0.4) never matches, with the tag-driven join too.
         self.assertEqual(self.search("sleeping cards").json()["results"], [])
 
     def test_name_price_sort_without_the_model(self) -> None:

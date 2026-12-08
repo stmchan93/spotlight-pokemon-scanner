@@ -1294,9 +1294,12 @@ class CollectionTools:
         cursor: str | None = None,
         window: str = DEFAULT_CHANGE_WINDOW,
         count: int | None = None,
+        min_confidence: float | None = None,
     ) -> dict[str, Any]:
         """``window`` applies to change sorts only; ``count`` caps a change
-        ranking's total ("top 50")."""
+        ranking's total ("top 50"). ``min_confidence`` lowers the art-tag floor
+        (art filters, non-change sorts); the next cursor carries it, so later
+        pages keep it without passing it again."""
         card_filter, set_resolved = self._resolve_set(normalize_card_filter(card_filter))
         if owned not in OWNED_MODES:
             raise ToolInputError(f"owned must be one of {', '.join(OWNED_MODES)}.")
@@ -1343,6 +1346,8 @@ class CollectionTools:
             payload = decode_cursor(cursor, kind="search_art")
             if payload is not None and payload.get("q") != query_hash:
                 raise ToolInputError("cursor belongs to a different query; start again without cursor.")
+            if min_confidence is None and payload is not None:
+                min_confidence = payload.get("m")
             result = self._art_call(
                 "search_card_ids",
                 self.conn,
@@ -1352,6 +1357,7 @@ class CollectionTools:
                 sort=sort,
                 limit=limit,
                 cursor=(payload or {}).get("c"),
+                min_confidence=min_confidence,
             )
             ids = [str(card_id) for card_id in (result.get("card_ids") or [])][:limit]
             summaries = self._summaries(ids)
@@ -1361,7 +1367,10 @@ class CollectionTools:
                 results = [distrust_japanese_anchor(item) for item in results if ranked_ok(item)]
             return {
                 "results": results,
-                "next_cursor": encode_cursor({"k": "search_art", "q": query_hash, "c": next_art})
+                "next_cursor": encode_cursor({
+                    "k": "search_art", "q": query_hash, "c": next_art,
+                    **({"m": min_confidence} if min_confidence is not None else {}),
+                })
                 if next_art
                 else None,
                 "total_estimate": int(result.get("total_estimate") or len(ids)),

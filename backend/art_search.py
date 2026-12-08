@@ -30,6 +30,9 @@ GAME_POKEMON = "pokemon"
 GAME_ALL = "all"
 # Tags below this are stored (for review) but never match a search.
 MIN_CONFIDENCE = 0.6
+# search_card_ids(min_confidence=...): the AI search's one retry before it drops
+# an art facet ("luffy eating": Luffy holding meat is tagged eating at 0.5).
+LOOSE_MIN_CONFIDENCE = 0.4
 MAX_LIMIT = 50
 
 PALETTE_COLORS: dict[str, tuple[int, int, int]] = {
@@ -542,7 +545,9 @@ def _decode_cursor(cursor: str, fingerprint: str) -> int:
 
 
 class _Query:
-    def __init__(self) -> None:
+    def __init__(self, min_confidence: float = MIN_CONFIDENCE) -> None:
+        # Tag confidence floor for every tag clause; a float literal in the SQL.
+        self.min_confidence = float(min_confidence)
         # A derived table that must drive the join (FTS hits), else None.
         self.lead_sql: str | None = None
         self.lead_params: list[Any] = []
@@ -569,7 +574,7 @@ class _Query:
             params.extend(roles)
         sql = (
             "SELECT MAX(t.confidence) FROM card_art_tags t WHERE t.art_group_id = m.art_group_id "
-            f"AND t.confidence >= {MIN_CONFIDENCE} AND ({clause}){role_sql}"
+            f"AND t.confidence >= {self.min_confidence} AND ({clause}){role_sql}"
         )
         return sql, params
 
@@ -1047,7 +1052,7 @@ def _character_clause(conn: sqlite3.Connection, q: _Query, values: list[Any], ro
             params.extend(roles)
         sql = (
             f"SELECT MAX(t.confidence * {weight}) FROM card_art_tags t WHERE t.art_group_id = m.art_group_id "
-            f"AND t.facet = 'character' AND t.confidence >= {MIN_CONFIDENCE} "
+            f"AND t.facet = 'character' AND t.confidence >= {q.min_confidence} "
             f"AND t.value IN ({','.join('?' for _ in resolved)}){role_sql}"
         )
         q.where.append(f"({sql}) IS NOT NULL")
@@ -1056,8 +1061,11 @@ def _character_clause(conn: sqlite3.Connection, q: _Query, values: list[Any], ro
         q.score_params.extend(params)
 
 
-def _build_query(conn: sqlite3.Connection, card_filter: dict, owned_card_ids: set[str] | None, owned_mode: str) -> _Query:
-    q = _Query()
+def _build_query(
+    conn: sqlite3.Connection, card_filter: dict, owned_card_ids: set[str] | None, owned_mode: str,
+    min_confidence: float = MIN_CONFIDENCE,
+) -> _Query:
+    q = _Query(min_confidence)
     unknown = set(card_filter) - {
         "text", "art_text", "pokemon", "pokemon_role", "artist", "scene", "weather_time", "activity",
         "objects", "mood", "art_style", "palette", "theme", "set", "rarity_bucket", "language",
@@ -1116,7 +1124,7 @@ def _build_query(conn: sqlite3.Connection, card_filter: dict, owned_card_ids: se
         ranges = [GENERATION_DEX_RANGES[g] for g in dict.fromkeys(generations)]
         q.where.append(
             "EXISTS (SELECT 1 FROM card_art_tags t WHERE t.art_group_id = m.art_group_id "
-            f"AND t.facet = 'pokemon' AND t.role = 'main' AND t.confidence >= {MIN_CONFIDENCE} AND ("
+            f"AND t.facet = 'pokemon' AND t.role = 'main' AND t.confidence >= {q.min_confidence} AND ("
             + " OR ".join("CAST(t.value AS INTEGER) BETWEEN ? AND ?" for _ in ranges) + "))"
         )
         q.params.extend(x for pair in ranges for x in pair)
@@ -1385,7 +1393,7 @@ def _lead_with_tag(conn: sqlite3.Connection, q: _Query) -> None:
     clause = " OR ".join("(facet = ? AND value = ?)" for _ in pairs)
     q.lead_sql = (
         "(SELECT art_group_id AS fts_group_id, MAX(confidence) AS lead_score FROM card_art_tags "
-        f"WHERE ({clause}) AND confidence >= {MIN_CONFIDENCE} GROUP BY art_group_id) ft"
+        f"WHERE ({clause}) AND confidence >= {q.min_confidence} GROUP BY art_group_id) ft"
     )
     q.lead_params.extend(x for pair in pairs for x in pair)
 
@@ -1400,13 +1408,18 @@ def search_card_ids(
     limit: int = 20,
     cursor: str | None = None,
     dedupe_art: bool | None = None,
+    min_confidence: float | None = None,
 ) -> dict:
     """{"card_ids", "next_cursor", "total_estimate"}; see module doc.
 
     dedupe_art (default: on unless owned_mode is "owned"): one card per artwork
     (_artwork_keys), the English printing else the priciest, so EN/JP twins and
     reprints do not fill a page; total_estimate then counts artworks. Off
-    returns every matching printing (owned lists, set-completion counts)."""
+    returns every matching printing (owned lists, set-completion counts).
+
+    min_confidence (default MIN_CONFIDENCE): the tag floor for pokemon /
+    character / facet / theme / generation clauses. The art_text index and
+    artwork dedupe keep MIN_CONFIDENCE."""
     card_filter = dict(card_filter or {})
     if sort not in SORTS:
         raise ArtFilterError(f"unknown sort {sort!r}; valid values: {', '.join(SORTS)}")
@@ -1416,10 +1429,17 @@ def search_card_ids(
         limit = 20
     limit = max(1, min(MAX_LIMIT, limit))
     dedupe = owned_mode != "owned" if dedupe_art is None else bool(dedupe_art)
-    fingerprint = _filter_fingerprint({**card_filter, "_dedupe": dedupe}, owned_mode, sort)
+    try:
+        floor = MIN_CONFIDENCE if min_confidence is None else float(min_confidence)
+    except (TypeError, ValueError):
+        floor = -1.0
+    if isinstance(min_confidence, bool) or not 0.0 <= floor <= 1.0:
+        raise ArtFilterError("min_confidence must be 0..1")
+    marker = {"_dedupe": dedupe, **({"_min_conf": floor} if floor != MIN_CONFIDENCE else {})}
+    fingerprint = _filter_fingerprint({**card_filter, **marker}, owned_mode, sort)
     offset = _decode_cursor(cursor, fingerprint) if cursor else 0
 
-    q = _build_query(conn, card_filter, owned_card_ids, owned_mode)
+    q = _build_query(conn, card_filter, owned_card_ids, owned_mode, floor)
     if not q.lead_sql and q.tag_leads:
         _lead_with_tag(conn, q)
     score_sql = " + ".join(q.score_terms) if q.score_terms else "0"

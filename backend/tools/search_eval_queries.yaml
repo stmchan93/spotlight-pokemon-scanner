@@ -1,0 +1,163 @@
+# Extra queries for tools/search_eval.py (the golden parse-test strings in
+# tests/test_search_golden_queries.py are loaded too, unless --no-golden).
+#
+# A row is a bare string or a mapping with `q` plus optional expectations:
+#   game: onepiece                 every result is from this game
+#   name_contains: Pikachu         each of the top 5 results' names has this at a word start (any case)
+#   min_results: 3                 at least this many results (first page)
+#   must_not_contain_names: [..]   no result's name contains any of these
+#   intent: search|plain|question  the pipeline's intent
+# Add a row for every search bug the owner finds by hand, with the expectation it broke.
+
+queries:
+  # --- owner-reported bugs (2026-12-07) ------------------------------------------
+  - q: luffy eating
+    game: onepiece
+    must_not_contain_names: [Fluffy]
+  - q: luffy
+    game: onepiece
+    must_not_contain_names: [Fluffy]
+  - q: pikachus over 1000
+    name_contains: Pikachu
+  - q: pikachu over 1000 dollars
+    name_contains: Pikachu
+  - q: pikachu over $500
+    name_contains: Pikachu
+  - q: cute cards under 20
+    must_not_contain_names: ["20 Damage", "Under the Sea"]
+
+  # --- names, numbers, sets --------------------------------------------------------
+  - q: charizard 4/102
+    name_contains: Charizard
+  - q: umbreon vmax
+    name_contains: Umbreon
+    min_results: 1
+  - q: evolving skies
+  - q: moonbreon
+  - q: charizard ex
+    name_contains: Charizard
+  - q: pikachu ex
+    name_contains: Pikachu
+  - q: mew ex
+    name_contains: Mew
+  - q: lugia v alt art
+    name_contains: Lugia
+  - q: giratina v alt art
+  - q: rayquaza vmax alt art
+  - q: gengar vmax alt art
+  - q: base set charizard
+  - q: 151 charizard
+  - q: prismatic evolutions eevee
+  - q: crown zenith pikachu
+  - q: team rocket mewtwo
+  - q: lillie's clefairy ex
+  - q: iono full art
+  - q: professor's research
+  - q: roronoa zoro
+    game: onepiece
+  - q: nami
+    game: onepiece
+  - q: elsa snow queen
+    game: lorcana
+  - q: stitch rock star
+    game: lorcana
+
+  # --- prices and ordering ----------------------------------------------------------
+  - q: most expensive pikachu
+    name_contains: Pikachu
+  - q: cheapest charizard ex
+    name_contains: Charizard
+  - q: charizard under 10
+    name_contains: Charizard
+  - q: charizard over 500
+    name_contains: Charizard
+  - q: umbreon under $100
+    name_contains: Umbreon
+  - q: eevee under 5 dollars
+    name_contains: Eevee
+  - q: gengar between 20 and 50
+  - q: pikachu over 1k
+    name_contains: Pikachu
+  - q: mewtwo over $2000
+  - q: priciest one piece cards
+    game: onepiece
+  - q: cheapest lorcana cards
+    game: lorcana
+  - q: luffy under $20
+    game: onepiece
+  - q: mickey mouse under 10
+    game: lorcana
+
+  # --- rarity / language ------------------------------------------------------------
+  - q: japanese pikachu alt arts under $50
+  - q: japanese charizard
+  - q: umbreon alt art
+  - q: eevee illustration rare
+  - q: charizard special illustration rare
+  - q: shiny charizard
+  - q: pikachu promos
+  - q: secret rare gardevoir
+  - q: japanese eevee under 10
+
+  # --- art / description search -----------------------------------------------------
+  - q: black colored pokemon
+  - q: eevee on the beach
+  - q: sleeping snorlax
+    name_contains: Snorlax
+  - q: zoro with swords
+    game: onepiece
+  - q: mickey mouse cute
+    game: lorcana
+  - q: pikachu in the rain
+  - q: pokemon eating food
+  - q: cute pokemon
+  - q: pokemon at night
+  - q: pikachu with a hat
+  - q: eevee with a green leaf
+  - q: psyduck with headache
+  - q: charizard breathing fire
+  - q: snorlax eating
+  - q: gengar smiling
+  - q: pokemon in the snow
+  - q: pokemon in space
+  - q: pokemon underwater
+  - q: kanto illustration rares
+  - q: gen 1 alt arts
+  - q: pokemon doing the nu-metal hands
+  - q: cards with a shiny pokemon hidden in the background
+  - q: luffy laughing
+    game: onepiece
+  - q: stitch eating
+    game: lorcana
+  - q: cozy pokemon cards
+  - q: pink pokemon cards
+  - q: pokemon with flowers
+  - q: halloween pokemon
+  - q: christmas pokemon cards
+
+  # --- sealed (sealed results allowed) ------------------------------------------------
+  - q: pikachu booster box
+  - q: evolving skies booster box
+  - q: prismatic evolutions etb
+  - q: 151 booster bundle
+  - q: charizard collection box
+  - q: one piece booster box
+  - q: sealed under 100
+
+  # --- rankings / ownership / questions ----------------------------------------------
+  - q: charizard gainers this week
+  - q: biggest movers this month
+  - q: top 10 pikachu
+  - q: what's dropping in evolving skies
+  - q: my cards under 20
+  - q: is charizard a good investment?
+    intent: question
+  - q: should i grade my umbreon
+    intent: question
+
+  # --- typos ---------------------------------------------------------------------------
+  - q: charzard
+  - q: pikachuu under 20
+  - q: japenese pikachu
+  - q: umbroen vmax
+  - q: gengr

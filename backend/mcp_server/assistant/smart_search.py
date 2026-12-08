@@ -18,7 +18,15 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from art_search import ART_FACETS, ART_POSES, GENERATION_LABELS, LIST_FILTER_FACETS, THEME_LABELS, art_text_words
+from art_search import (
+    ART_FACETS,
+    ART_POSES,
+    GENERATION_LABELS,
+    LIST_FILTER_FACETS,
+    LOOSE_MIN_CONFIDENCE,
+    THEME_LABELS,
+    art_text_words,
+)
 from catalog_tools import SUPPORTED_GAMES, cards_by_ids, game_display_name
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
@@ -390,6 +398,18 @@ _ANCHOR_FIELDS = tuple(f for f in SUBSTANTIVE_FIELDS if f not in PRICE_FIELDS an
 _ROLE_PHRASES = {"main": "as the main subject", "background_or_cameo": "as a cameo"}
 
 
+# Before any facet is dropped, the same filter retries once with low-confidence art
+# tags allowed (LOOSE_MIN_CONFIDENCE): a weak tag that matches beats dropping it.
+# Only fields matched through card_art_tags change under the looser floor.
+LOOSE_TAG_FIELDS = ("pokemon", "character", "generation", "theme", *LIST_FILTER_FACETS)
+
+
+def uses_loose_tags(interpretation: dict[str, Any]) -> bool:
+    return interpretation["sort"] not in CHANGE_SORTS and any(
+        field in interpretation["filter"] for field in LOOSE_TAG_FIELDS
+    )
+
+
 def relax_steps(interpretation: dict[str, Any]) -> list[tuple[dict[str, Any], list[str]]]:
     """Looser interpretations to try in order, each with every field dropped so far."""
     current = copy.deepcopy(interpretation)
@@ -576,6 +596,17 @@ class SmartSearch:
             logger.info("assistant_search unusable filter user=%s: %s", caller.user_id, error)
             return _fallback()
         relaxed = None
+        loose = False
+        if not results and cursor is None and uses_loose_tags(interpretation):
+            # Same filter, weaker tags. Normal results (no message); the cursor carries
+            # the floor, so page two stays loose without the app knowing.
+            try:
+                results, next_cursor = await asyncio.to_thread(
+                    self._search_sync, caller.user_id, interpretation, game, limit, None, LOOSE_MIN_CONFIDENCE
+                )
+            except ToolInputError:
+                results, next_cursor = [], None
+            loose = bool(results)
         if not results and cursor is None:
             # Paging sends back the applied (relaxed) interpretation with a cursor, so only page one relaxes.
             for step, dropped in relax_steps(interpretation):
@@ -591,9 +622,10 @@ class SmartSearch:
                                                         query=typed_query)}
                     interpretation, results, next_cursor = step, found, found_cursor
                     break
-        logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d relaxed=%s latency_ms=%d",
+        logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d relaxed=%s%s latency_ms=%d",
                     caller.user_id, source, ",".join(sorted(interpretation["filter"])) or "-", len(results),
-                    ",".join(relaxed["dropped"]) if relaxed else "-", int((time.monotonic() - started) * 1000))
+                    ",".join(relaxed["dropped"]) if relaxed else "-", " loose=1" if loose else "",
+                    int((time.monotonic() - started) * 1000))
         payload = {
             "intent": "search",
             "interpretation": interpretation,
@@ -693,7 +725,8 @@ class SmartSearch:
         return only
 
     def _search_sync(
-        self, user_id: str, interpretation: dict[str, Any], game: str | None, limit: int, cursor: str | None
+        self, user_id: str, interpretation: dict[str, Any], game: str | None, limit: int, cursor: str | None,
+        min_confidence: float | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
         card_filter = dict(interpretation["filter"])
         if game and "game" not in card_filter:
@@ -710,6 +743,7 @@ class SmartSearch:
                 user_id, card_filter, owned=interpretation["owned"], sort=interpretation["sort"],
                 limit=limit, cursor=cursor,
                 window=interpretation.get("window") or DEFAULT_CHANGE_WINDOW, count=interpretation.get("count"),
+                **({"min_confidence": min_confidence} if min_confidence is not None else {}),
             )
             found_rows = [item for item in found.get("results") or [] if item.get("card_id")]
             ids = [str(item["card_id"]) for item in found_rows]
