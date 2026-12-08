@@ -19,6 +19,8 @@ import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Compact rows under the hero before VIEW ALL (Figma 7085:28497 draws 3). */
 export const PROFILE_SHOW_ROW_LIMIT = 3;
+/** Unsaved upcoming shows listed under the saved ones. */
+const MORE_SHOWS_LIMIT = 4;
 
 type SavedEventsPageProps = {
   page: CollapsiblePageProps;
@@ -36,12 +38,20 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
   const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const { savedIds } = useSavedEvents();
   const hasSaved = savedIds.size > 0;
-  // No saves, no read: the empty state needs nothing from the server.
-  const { events, failed, loading, refresh } = useSpotlightEvents(hasSaved);
+  // Always read: under your saved shows (or FIND MORE SHOWS) the page lists
+  // upcoming shows you haven't saved, so the pager's screen-tall page has
+  // something in it instead of empty space (owner, 2026-12-08).
+  const { events, failed, loading, refresh } = useSpotlightEvents(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const saved = useMemo(() => events.filter((event) => savedIds.has(event.id)), [events, savedIds]);
   const { hero, upcoming, past } = useMemo(() => splitShows(saved), [saved]);
+  const suggestions = useMemo(() => {
+    const unsaved = splitShows(events.filter((event) => !savedIds.has(event.id)));
+    return [unsaved.hero, ...unsaved.upcoming]
+      .filter((event): event is SpotlightEvent => event != null)
+      .slice(0, MORE_SHOWS_LIMIT);
+  }, [events, savedIds]);
 
   const openEvent = useCallback(
     (event: SpotlightEvent) => router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never),
@@ -102,20 +112,13 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
     <AnimatedScrollView
       // `automatic`, like every page in the profile pager (its top math assumes UIKit's inset).
       contentInsetAdjustmentBehavior="automatic"
-      // Nothing saved: no pager minHeight and no bounce, so the lone FIND MORE
-      // SHOWS row has nothing to scroll down into (owner 2026-12-07). Height
-      // alone, never scrollEnabled — toggling that on iOS snaps the inset offset
-      // to 0 and slides the row under the tabs (b70824f6).
-      alwaysBounceVertical={hasSaved}
-      contentContainerStyle={[
-        page.contentContainerStyle,
-        hasSaved ? null : styles.noMinHeight,
-        { paddingBottom: bottomPadding },
-      ]}
+      // Keeps the pager's minHeight: dropping it (1d17a77e) or locking the
+      // scroll (b70824f6) slid FIND MORE SHOWS under the tabs.
+      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
       onScroll={page.onScroll}
       ref={scrollRef as unknown as RefObject<ScrollView>}
       refreshControl={
-        hasSaved ? (
+        events.length > 0 || hasSaved ? (
           <RefreshControl
             onRefresh={handleRefresh}
             progressViewOffset={page.progressViewOffset}
@@ -129,7 +132,24 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
       showsVerticalScrollIndicator={false}
       testID={`${testID}-page`}
     >
-      <View style={styles.body}>{renderBody()}</View>
+      <View style={styles.body}>
+        {renderBody()}
+        {suggestions.length > 0 ? (
+          <View style={styles.more}>
+            <ShowSections
+              hero={null}
+              onOpen={openEvent}
+              past={[]}
+              rowGap={spacing.xxs}
+              rowTimingTone="muted"
+              rows={suggestions}
+              testID={`${testID}-more`}
+              upcomingAction={{ label: 'View all', onPress: findMore }}
+              upcomingTitle="More upcoming shows"
+            />
+          </View>
+        ) : null}
+      </View>
     </AnimatedScrollView>
   );
 }
@@ -139,8 +159,8 @@ const styles = StyleSheet.create({
   body: {
     paddingTop: spacing.lg,
   },
-  noMinHeight: {
-    minHeight: 0,
+  more: {
+    paddingTop: spacing.lg,
   },
   padded: {
     paddingHorizontal: layout.pageGutter,

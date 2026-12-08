@@ -61,12 +61,14 @@ describe('Profile → SHOW (SavedEventsPage)', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/shows');
   });
 
-  it('nothing saved: the page ends at FIND MORE SHOWS (no pager minHeight, no bounce)', async () => {
+  it('nothing saved: FIND MORE SHOWS, then upcoming shows to save; the pager height stays', async () => {
     renderPage();
     await screen.findByTestId('portfolio-events-empty');
+    const more = await screen.findByTestId('portfolio-events-more');
+    expect(within(more).getByTestId('event-card-austin-2027-01')).toBeTruthy();
     const page = screen.getByTestId('portfolio-events-page');
-    expect(page.props.alwaysBounceVertical).toBe(false);
-    expect(StyleSheet.flatten(page.props.contentContainerStyle).minHeight).toBe(0);
+    // Dropping the pager minHeight slid FIND MORE SHOWS under the tabs (owner, 2026-12-08).
+    expect(StyleSheet.flatten(page.props.contentContainerStyle).minHeight).toBe(PAGE.contentContainerStyle.minHeight);
     expect(page.props.scrollEnabled).not.toBe(false);
   });
 
@@ -83,7 +85,9 @@ describe('Profile → SHOW (SavedEventsPage)', () => {
       'Remove from saved shows',
     );
     expect(within(screen.getByTestId('portfolio-events-sections-rows')).getByTestId('event-card-austin-2027-01')).toBeTruthy();
-    expect(screen.queryByTestId('event-card-dallas-2027-02')).toBeNull();
+    // Unsaved shows only appear under "More upcoming shows", never among the saved ones.
+    expect(within(screen.getByTestId('portfolio-events-sections')).queryByTestId('event-card-dallas-2027-02')).toBeNull();
+    expect(within(screen.getByTestId('portfolio-events-more')).getByTestId('event-card-dallas-2027-02')).toBeTruthy();
     expect(screen.getByTestId('portfolio-events-find-more')).toBeTruthy();
     expect(
       within(screen.getByTestId('portfolio-events-sections-past-rail')).getByTestId('event-card-ontario-2026-08'),
@@ -103,6 +107,7 @@ describe('Profile → SHOW (SavedEventsPage)', () => {
       toggleSavedEvent('anonymous', austin.id);
     });
     fireEvent.press(await screen.findByTestId('event-card-austin-2027-01-save'));
-    expect(screen.queryByTestId('event-card-austin-2027-01')).toBeNull();
+    // Gone from the saved shows (it moves down to "More upcoming shows").
+    expect(within(screen.getByTestId('portfolio-events-sections')).queryByTestId('event-card-austin-2027-01')).toBeNull();
   });
 });
