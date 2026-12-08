@@ -484,20 +484,21 @@ describe('Search', () => {
     expect(screen.getByLabelText('Filters')).toBeTruthy();
   });
 
-  it('applied filters last for the session: a remounted Search keeps them', async () => {
+  it('closing Search clears its filter chips: the next open starts with none', async () => {
     const { searchPage } = mockCatalog();
     const first = renderWithProviders(<SearchSurface mode="tab" />);
     fireEvent.press(await screen.findByTestId('search-filter'));
     fireEvent.press(await screen.findByTestId('search-filter-sheet-sort-newest'));
     fireEvent.press(screen.getByTestId('search-filter-sheet-confirm'));
+    expect(await screen.findByLabelText('Filters, 1 on')).toBeTruthy();
     first.unmount();
 
     renderWithProviders(<SearchSurface mode="tab" />);
-    expect(await screen.findByLabelText('Filters, 1 on')).toBeTruthy();
+    expect(await screen.findByLabelText('Filters')).toBeTruthy();
     await submit('gengar');
-    await waitFor(() =>
-      expect(searchPage).toHaveBeenCalledWith('gengar', expect.any(Number), 0, expect.objectContaining({ sort: 'newest' })),
-    );
+    await waitFor(() => expect(searchPage).toHaveBeenCalledWith('gengar', expect.any(Number), 0, expect.anything()));
+    const options = searchPage.mock.calls.filter((call) => call[0] === 'gengar').at(-1)?.[3];
+    expect(options?.sort).not.toBe('newest');
   });
 
   it('a result tile shows the matched price and what it is for; old payloads fall back to the market price', async () => {

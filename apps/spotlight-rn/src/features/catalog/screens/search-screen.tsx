@@ -86,6 +86,7 @@ import {
   removeAppliedFilter,
   searchFiltersScope,
   searchFiltersToOptions,
+  resetSessionSearchFilters,
   useSessionSearchFilters,
 } from '@/features/catalog/search-filters';
 import { resultsCountLabel, singlesSourceSets } from '@/features/catalog/search-landing';
@@ -251,6 +252,10 @@ export function SearchScreen({
   const submitSourceRef = useRef<SearchSubmitSource>('initial');
   const [visited, setVisited] = useState<ReadonlySet<SearchResultsTab>>(() => new Set(['all', initialTab]));
   const [filters, setFilters] = useSessionSearchFilters();
+  // Leaving Search clears its filter chips (sort, games, rarity, price…) so the
+  // next open starts clean; recent searches are stored separately and stay
+  // (owner, 2026-12-07).
+  useEffect(() => () => resetSessionSearchFilters(), []);
   const [filterOpen, setFilterOpen] = useState(false);
   const [setsExpanded, setSetsExpanded] = useState(false);
   // The submitted query whose smart search failed and the user chose its name matches.

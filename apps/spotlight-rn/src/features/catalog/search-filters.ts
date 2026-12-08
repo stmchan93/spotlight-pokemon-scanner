@@ -297,8 +297,8 @@ export function removeAppliedFilter(filters: SearchFilters, chipId: string): Sea
 }
 
 /*
-  The applied filters live for the app session: shared by the Search tab and
-  the /catalog/search sheet, kept across their remounts, gone on relaunch.
+  The applied filters live while Search is open (shared by its screens); the
+  search screen clears them when it closes, so each open starts with none.
 */
 let sessionFilters: SearchFilters = DEFAULT_SEARCH_FILTERS;
 const listeners = new Set<() => void>();
@@ -315,7 +315,7 @@ export function setSessionSearchFilters(next: SearchFilters) {
   listeners.forEach((listener) => listener());
 }
 
-/** Tests: back to no filters. */
+/** Back to no filters: Search calls this as it closes. */
 export function resetSessionSearchFilters() {
   setSessionSearchFilters(DEFAULT_SEARCH_FILTERS);
 }
