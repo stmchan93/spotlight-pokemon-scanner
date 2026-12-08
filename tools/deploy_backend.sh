@@ -661,6 +661,26 @@ echo "Syncing backend bundle to $INSTANCE ($ZONE)..."
 gcloud_cmd compute scp "$BUNDLE_ARCHIVE" "$INSTANCE:$REMOTE_BUNDLE_PATH" --zone "$ZONE" --tunnel-through-iap
 gcloud_cmd compute scp "$SECRETS_FILE" "$INSTANCE:$REMOTE_SECRET_PATH" --zone "$ZONE" --tunnel-through-iap
 
+# Staging: check search with the NEW code on the real catalog before it goes live;
+# a check that passed last time and fails now blocks the deploy
+# (backend/tools/search_eval_gate.sh). SEARCH_EVAL_SKIP=1 deploys anyway.
+SEARCH_GATE_RAN=0
+if [ "$ENVIRONMENT" = "staging" ] && [ "${SEARCH_EVAL_SKIP:-}" != "1" ]; then
+  REMOTE_CANDIDATE_DIR="/tmp/spotlight-search-candidate-$$"
+  REMOTE_GATE_COMMAND="rm -rf $REMOTE_CANDIDATE_DIR && mkdir -p $REMOTE_CANDIDATE_DIR && tar -C $REMOTE_CANDIDATE_DIR -xzf $REMOTE_BUNDLE_PATH && bash $REMOTE_CANDIDATE_DIR/tools/search_eval_gate.sh check $REMOTE_DIR $REMOTE_CANDIDATE_DIR; rc=\$?; rm -rf $REMOTE_CANDIDATE_DIR; exit \$rc"
+  echo "Checking search on the VM before going live..."
+  if gcloud_cmd compute ssh "$INSTANCE" --zone "$ZONE" --tunnel-through-iap --command "$REMOTE_GATE_COMMAND"; then
+    SEARCH_GATE_RAN=1
+  else
+    gate_rc=$?
+    if [ "$gate_rc" = 3 ]; then
+      echo "Search got worse (list above). Fix it, or deploy anyway with SEARCH_EVAL_SKIP=1." >&2
+      exit 1
+    fi
+    echo "Search check could not run (exit $gate_rc); continuing the deploy." >&2
+  fi
+fi
+
 REMOTE_SETUP_COMMAND="mkdir -p $REMOTE_DIR && tar -C $REMOTE_DIR -xzf $REMOTE_BUNDLE_PATH && find $REMOTE_DIR -maxdepth 1 -name '._*' -delete"
 echo "Extracting bundle on the VM..."
 gcloud_cmd compute ssh "$INSTANCE" --zone "$ZONE" --tunnel-through-iap --command "$REMOTE_SETUP_COMMAND"
@@ -694,6 +714,11 @@ if [ -n "$PUBLIC_BASE_URL" ]; then
     echo "Public health check never passed within the warm-up budget (~5m)." >&2
     exit 1
   fi
+fi
+
+if [ "$SEARCH_GATE_RAN" = "1" ]; then
+  gcloud_cmd compute ssh "$INSTANCE" --zone "$ZONE" --tunnel-through-iap \
+    --command "bash $REMOTE_DIR/tools/search_eval_gate.sh promote $REMOTE_DIR" || true
 fi
 
 echo

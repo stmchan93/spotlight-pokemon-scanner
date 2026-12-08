@@ -729,6 +729,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--floor-pairs", default=",".join(f"{a:g}:{b:g}" for a, b in DEFAULT_FLOOR_PAIRS))
     parser.add_argument("--floor-names", type=int, default=DEFAULT_FLOOR_NAMES)
     parser.add_argument("--fail-on-hard", action="store_true", help="exit 1 when any hard check fails")
+    parser.add_argument("--baseline", help="an earlier --out report: exit 3 when a check that passed there fails now")
     args = parser.parse_args(argv)
 
     db_path = Path(args.db)
@@ -766,7 +767,33 @@ def main(argv: list[str] | None = None) -> int:
             {"summary": summary, "queries": records, "price_floors": floors}, indent=2, default=str),
             encoding="utf-8")
         print(f"report written to {args.out}", file=sys.stderr)
+    if args.baseline and Path(args.baseline).exists():
+        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        regressions = find_regressions(baseline.get("queries") or [], records)
+        if regressions:
+            print(f"\nSEARCH REGRESSIONS ({len(regressions)}): passed in the baseline, fail now", file=sys.stderr)
+            for query, check, reason in regressions:
+                print(f"  {query!r}  {check}: {reason}", file=sys.stderr)
+            return 3
+        print("no search regressions against the baseline", file=sys.stderr)
     return 1 if args.fail_on_hard and summary["hard_failures"] else 0
+
+
+def find_regressions(baseline: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """(query, check, reason) for every check that passed in `baseline` and fails in `current`.
+    Known failures and new queries never count: only something that got worse."""
+    passed = {
+        (str(row.get("query")), str(check.get("check")))
+        for row in baseline
+        for check in row.get("checks") or []
+        if check.get("status") == PASS
+    }
+    return [
+        (str(row.get("query")), str(check.get("check")), str(check.get("reason") or ""))
+        for row in current
+        for check in row.get("checks") or []
+        if check.get("status") == FAIL and (str(row.get("query")), str(check.get("check"))) in passed
+    ]
 
 
 if __name__ == "__main__":

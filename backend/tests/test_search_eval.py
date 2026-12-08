@@ -296,3 +296,19 @@ class CliTests(CatalogCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_find_regressions_only_flags_checks_that_used_to_pass():
+    from tools.search_eval import find_regressions  # noqa: PLC0415
+
+    baseline = [
+        {"query": "mew ex", "checks": [{"check": "name", "status": "pass"}, {"check": "game", "status": "fail"}]},
+        {"query": "nami", "checks": [{"check": "name", "status": "pass"}]},
+    ]
+    current = [
+        {"query": "mew ex", "checks": [{"check": "name", "status": "fail", "reason": "Kuma"},
+                                       {"check": "game", "status": "fail", "reason": "known"}]},
+        {"query": "nami", "checks": [{"check": "name", "status": "pass"}]},
+        {"query": "brand new", "checks": [{"check": "name", "status": "fail", "reason": "new query"}]},
+    ]
+    assert find_regressions(baseline, current) == [("mew ex", "name", "Kuma")]
