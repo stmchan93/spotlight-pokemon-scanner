@@ -1278,14 +1278,8 @@ export type CatalogSearchResult = {
    * later added it. Null/absent otherwise.
    */
   canonicalCardId?: string | null;
-  /**
-   * True when `marketPrice` is a GRADED reference (a slab comp) rather than the
-   * raw/ungraded price — set for cards that have no raw price of their own. The
-   * UI must tag the price so it isn't read as the ungraded value.
-   */
+  /** Legacy, only on saved tray rows: `marketPrice` was a slab's. Never show it. */
   priceIsGradedReference?: boolean;
-  /** Grade tag to show next to a graded-reference price, e.g. "PSA 10"; null otherwise. */
-  gradedReferenceLabel?: string | null;
   /**
    * The printing the backend priced `marketPrice` from (its default raw
    * variant, e.g. "Holofoil", "Unlimited"). The scanner shows it on the tray

@@ -50,6 +50,10 @@ export function toPersistedCapture(capture: RecentCapture): PersistedCapture {
 export function fromPersistedCapture(persisted: PersistedCapture): RecentCapture {
   return {
     ...persisted,
+    // Rows saved by older versions may hold a slab's price; the tray is raw only.
+    candidates: persisted.candidates.map((candidate) => (
+      candidate.priceIsGradedReference ? { ...candidate, marketPrice: null } : candidate
+    )),
     // Defensive clamp: a row written by an older/partial code path (legacy
     // envelopes trimmed candidates) must never point past its own array.
     activeCandidateIndex: Math.min(

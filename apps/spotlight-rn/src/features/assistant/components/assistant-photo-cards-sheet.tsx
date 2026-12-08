@@ -39,10 +39,7 @@ function priceLabel(card: AssistantPhotoCard): string {
   if (selected.marketPrice == null || currency !== 'USD') {
     return 'No price';
   }
-  const price = formatCurrency(selected.marketPrice);
-  return selected.priceIsGradedReference && selected.gradedReferenceLabel
-    ? `${price} ${selected.gradedReferenceLabel}`
-    : price;
+  return formatCurrency(selected.marketPrice);
 }
 
 /** "Cards in your photo": every card the scanner found, its match and price; tap to fix, X to drop. */

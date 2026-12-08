@@ -3104,12 +3104,9 @@ function mapScannerMatchCandidates(
 
     const matchedVariant = normalizeScanMatchedVariant(entry?.matchedVariant);
     const printingImages = normalizePrintingImages(entry?.printingImages);
-    // When the card has no raw price, `market` is a graded slab comp shown as a
-    // reference; tag it so the UI reads it as "PSA 10", not the ungraded value.
-    const priceIsGradedReference = card.pricing.pricingMode === 'graded_reference';
-    const gradedReferenceLabel = priceIsGradedReference
-      ? (`${card.pricing.grader ?? ''} ${card.pricing.grade ?? ''}`.trim() || null)
-      : null;
+    // Older backends sent a slab's price for a card with no raw price. A raw
+    // scan never shows one: no raw price means no price.
+    const marketPrice = card.pricing.pricingMode === 'graded_reference' ? null : card.pricing.market;
 
     return [{
       id: card.id,
@@ -3121,7 +3118,7 @@ function mapScannerMatchCandidates(
       imageUrl: pickImageUrl([card.imageLargeURL, card.imageSmallURL], baseUrl),
       smallImageUrl: pickImageUrl([card.imageSmallURL], baseUrl) || null,
       largeImageUrl: pickImageUrl([card.imageLargeURL], baseUrl) || null,
-      marketPrice: card.pricing.market,
+      marketPrice,
       currencyCode: card.pricing.currencyCode,
       // The printing the backend priced this candidate from — the tray chip
       // shows it so a guessed 1st Edition / non-holo is never silent.
@@ -3135,8 +3132,6 @@ function mapScannerMatchCandidates(
       game: card.game,
       catalogSource: card.catalogSource,
       canonicalCardId: card.canonicalCardId,
-      priceIsGradedReference,
-      gradedReferenceLabel,
       // Only set when served, so candidates without one keep their old shape.
       ...(card.tcgPlayerProductId ? { tcgPlayerProductId: card.tcgPlayerProductId } : {}),
       ...(matchedVariant ? { matchedVariant } : {}),

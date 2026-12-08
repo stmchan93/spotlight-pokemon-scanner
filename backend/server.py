@@ -91,7 +91,6 @@ from catalog_tools import (
     card_tcgplayer_id,
     card_text_from_card,
     tcgplayer_variants_subset,
-    build_headline_graded_reference,
     collision_guard,
     suppressed_raw_variant_labels,
     filter_suppressed_raw_variants,
@@ -7134,24 +7133,6 @@ class SpotlightScanService:
                         pricing[_k] = None
                 pricing["suppressionReason"] = "phantom"
         return pricing
-
-    def _headline_graded_reference(
-        self,
-        card_id: str,
-        *,
-        snapshot_row: sqlite3.Row | None = None,
-    ) -> dict[str, Any] | None:
-        """Headline graded price for a graded-only card (no raw price), FX-decorated.
-        None when the card has raw pricing or no usable graded entry."""
-        row = snapshot_row if snapshot_row is not None else price_snapshot_row(self.connection, card_id)
-        if row is None:
-            return None
-        reference = build_headline_graded_reference(
-            card_id,
-            _raw_contexts_payload(row["raw_contexts_json"]),
-            _graded_contexts_payload(row["graded_contexts_json"]),
-        )
-        return decorate_pricing_summary_with_fx(self.connection, reference)
 
     def _raw_pricing_matches_context(
         self,
@@ -17918,12 +17899,7 @@ class SpotlightScanService:
                 pricing = self._display_pricing_summary_for_context(card_id, pricing_context=pricing_context)
                 pricing_lookup_ms += (perf_counter() - fallback_started_at) * 1000.0
 
-        # Graded-only grails (no raw/ungraded price) otherwise carry NO price on a
-        # scan candidate. Surface the headline graded value instead, flagged so the
-        # client tags it (e.g. "PSA 10") rather than reading it as the raw worth.
-        if pricing is None and card_id and not pricing_context.is_graded:
-            pricing = self._headline_graded_reference(card_id, snapshot_row=snapshot_row)
-
+        # No raw price stays no price: a raw scan never shows a graded value.
         candidate = self._candidate_base_payload(resolved_card, card)
         if pricing is not None:
             candidate["pricing"] = pricing
@@ -19923,16 +19899,8 @@ class SpotlightScanService:
         watch_market_prices = self._watch_market_prices(watched_keys, card_id)
         like_row = self._like_row(card_id, owner_user_id=owner_user_id)
         resolved_variant = pricing_context.preferred_variant or (str((pricing or {}).get("variant") or "").strip() or None)
-        # Graded-only grails have no raw price, so the raw-lane PDP would be blank.
-        # Surface the headline graded lane so the client can open ON it (non-null
-        # ONLY when the card has no raw price but does have graded pricing).
         catalog_source = catalog_source_for_card_id(resolved_card["id"])
         has_graded_data = catalog_source != CATALOG_SOURCE_TCGPLAYER
-        graded_reference = (
-            self._headline_graded_reference(card_id, snapshot_row=snapshot_row)
-            if pricing is None and not pricing_context.is_graded and has_graded_data
-            else None
-        )
         payload: dict[str, Any] = {
             "card": {
                 "id": resolved_card["id"],
@@ -20036,20 +20004,9 @@ class SpotlightScanService:
             "isLiked": like_row is not None,
             "likedAt": like_row["created_at"] if like_row is not None else None,
             "cardText": card_text_from_card(resolved_card),
-            # Non-null ONLY for graded-only cards (no raw price): the headline
-            # graded lane the PDP should default to so a chart shows instead of a
-            # blank raw lane.
-            "gradedReference": (
-                {
-                    "grader": graded_reference["grader"],
-                    "grade": graded_reference["grade"],
-                    "market": graded_reference.get("market"),
-                    "currencyCode": graded_reference.get("currencyCode"),
-                    "label": f"{graded_reference['grader']} {graded_reference['grade']}".strip(),
-                }
-                if graded_reference is not None
-                else None
-            ),
+            # Always null: a card opens on Raw even with no raw price (owner,
+            # 12/7). Kept because shipped apps read it to switch to graded.
+            "gradedReference": None,
         }
         if include_social_counts:
             payload["likeCount"] = self._card_like_count(card_id)

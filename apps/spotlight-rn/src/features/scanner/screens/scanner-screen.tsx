@@ -688,11 +688,6 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
       .join(' · ')
     : '';
   const thumbUri = scannerCaptureThumbUri(capture, candidate, rowPrintingLabel);
-  // When the shown RAW price is a graded slab comp (card has no raw price), tag
-  // it so "$24,824" reads as "$24,824  PSA 10", not the ungraded value.
-  const gradedReferenceLabel = candidate?.priceIsGradedReference && !grading.grader
-    ? candidate.gradedReferenceLabel
-    : null;
   const graderLabel = grading.grader ?? 'RAW';
   const detailLabel = grading.grader
     ? grading.grade ?? 'GRADE'
@@ -870,15 +865,6 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
                     ? formatCurrency(displayMarketPrice, currencyCode)
                     : '—'}
                 </Text>
-                {gradedReferenceLabel ? (
-                  <Text
-                    numberOfLines={1}
-                    style={styles.captureGradedRefChip}
-                    testID={`scanner-tray-graded-ref-${capture.id}`}
-                  >
-                    {gradedReferenceLabel}
-                  </Text>
-                ) : null}
               </View>
             </ArenaPressable>
             <ArenaPressable
@@ -5895,16 +5881,6 @@ const styles = StyleSheet.create({
   },
   captureChangeChipPressed: {
     opacity: 0.78,
-  },
-  captureGradedRefChip: {
-    ...textStyles.chipLabel,
-    backgroundColor: colors.scannerConditionPill,
-    borderCurve: 'continuous',
-    borderRadius: 4,
-    color: colors.scannerTextPrimary,
-    overflow: 'hidden',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
   },
   captureSubtitleSkeleton: {
     // The design-system default (light `field`) glares on the black tray.
