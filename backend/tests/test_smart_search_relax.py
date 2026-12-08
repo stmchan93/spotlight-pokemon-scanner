@@ -44,7 +44,7 @@ class RelaxTests(AssistantCase):
         self.assertEqual(self.ids(body), ["ssp-1", "ssp-9"])  # $120 then $30
         self.assertEqual(body["relaxed"], {
             "dropped": ["price_min_usd"],
-            "message": "No Pikachu over $10,000, showing the closest matches.",
+            "message": "No Pikachus over $10,000, showing the closest matches.",
         })
         # Interpretation + chips are the filter actually applied.
         self.assertEqual(body["interpretation"], {"filter": {"text": "Pikachu"}, "owned": "any", "sort": "price_desc"})
@@ -55,25 +55,25 @@ class RelaxTests(AssistantCase):
         body = self.search({"interpretation": {"filter": {"text": "Pikachu", "price_max_usd": 5}}})
         self.assertEqual(self.ids(body), ["ssp-9", "ssp-1"])
         self.assertEqual(body["relaxed"]["dropped"], ["price_max_usd"])
-        self.assertEqual(body["relaxed"]["message"], "No Pikachu under $5, showing the closest matches.")
+        self.assertEqual(body["relaxed"]["message"], "No Pikachus under $5, showing the closest matches.")
         self.assertEqual(body["interpretation"]["sort"], "price_asc")
         # An explicit price sort is kept.
         body = self.search({"interpretation": {"filter": {"text": "Pikachu", "price_max_usd": 5}, "sort": "price_desc"}})
         self.assertEqual(self.ids(body), ["ssp-1", "ssp-9"])
-        self.assertEqual(body["relaxed"]["message"], "No Pikachu under $5, showing the closest matches.")
+        self.assertEqual(body["relaxed"]["message"], "No Pikachus under $5, showing the closest matches.")
 
     def test_facet_relaxes_after_price(self) -> None:
         body = self.search({"interpretation": {"filter": {"text": "Pikachu", "language": "japanese"}}})
         self.assertEqual(sorted(self.ids(body)), ["ssp-1", "ssp-9"])
         self.assertEqual(body["relaxed"], {"dropped": ["language"],
-                                           "message": "No Pikachu in Japanese, showing the closest matches."})
+                                           "message": "No Pikachus in Japanese, showing the closest matches."})
         self.assertNotIn("language", [c["field"] for c in body["chips"]])
         body = self.search({"interpretation": {"filter": {"text": "Pikachu", "language": "japanese",
                                                           "price_min_usd": 10000}}})
         self.assertEqual(self.ids(body), ["ssp-1", "ssp-9"])
         self.assertEqual(body["relaxed"]["dropped"], ["price_min_usd", "language"])
         self.assertEqual(body["relaxed"]["message"],
-                         "No Pikachu over $10,000 in Japanese, showing the closest matches.")
+                         "No Pikachus over $10,000 in Japanese, showing the closest matches.")
 
     def test_name_is_never_dropped(self) -> None:
         body = self.search({"interpretation": {"filter": {"text": "Mewtwo", "language": "japanese",
@@ -105,7 +105,7 @@ class RelaxTests(AssistantCase):
         self.assertEqual(self.ids(body), ["ssp-1", "ssp-9"])
         self.assertEqual(body["relaxed"]["dropped"], ["price_min_usd", "rarity_bucket"])
         self.assertEqual(body["relaxed"]["message"],
-                         "No Pikachu over $10,000 with SIR, showing the closest matches.")
+                         "No Pikachus over $10,000 with SIR, showing the closest matches.")
 
 
 @unittest.skipUnless(HAVE_DEPS, "anthropic / mcp not installed")

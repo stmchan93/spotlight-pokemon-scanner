@@ -599,6 +599,10 @@ class RankingCorrectnessTests(McpToolsCase):
         self.assertEqual(self.ids(japanese["results"])[0], "jp-tcg")  # TCGplayer price ranks
         self.assertEqual(by_id["jp-tcg"]["price_usd"], 300.0)
         self.assertIsNone(by_id["jp-entei"]["price_usd"])  # Scrydex anchor: no fake number
+        # Priciest-first for a NAMED card keeps a TCGplayer-priced Japanese printing (Ooyama's
+        # Pikachu, owner 2026-12-07) but never a Scrydex anchor.
+        named = self.ids(self.call("search_cards", card_filter={"text": "lugia"}, sort="price_desc")["results"])
+        self.assertIn("jp-tcg", named)
         # Relevance search keeps Japanese cards (no ranking), and find_missing nulls the anchor.
         self.assertIn("jp-entei", self.ids(self.call("search_cards", card_filter={"text": "entei"})["results"]))
         missing = self.call("find_missing", card_filter={"set": "Unseen Forces JP"})

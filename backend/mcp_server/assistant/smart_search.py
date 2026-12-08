@@ -415,9 +415,19 @@ def relax_steps(interpretation: dict[str, Any]) -> list[tuple[dict[str, Any], li
     return steps
 
 
+def _plural(name: str) -> str:
+    """'Pikachu' -> 'Pikachus' (owner, 2026-12-07: "No Pikachus over $1,000"). Multi-word
+    names ("Charizard ex", "Pikachu with Grey Felt Hat") stay as they are."""
+    if " " in name or not name[-1:].isalpha():
+        return name
+    if name.lower().endswith(("s", "x", "z", "ch", "sh")):
+        return name + "es"
+    return name + "s"
+
+
 def _subject(card_filter: dict[str, Any]) -> str:
     if card_filter.get("text"):
-        return str(card_filter["text"])
+        return _plural(str(card_filter["text"]))
     for field in ("pokemon", "character"):
         if card_filter.get(field):
             return " or ".join(str(name).strip() for name in card_filter[field])

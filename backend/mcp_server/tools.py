@@ -863,7 +863,13 @@ class CollectionTools:
         elif product == "single":
             where.append("COALESCE(c.supertype, '') != ?")
             params.append(SEALED_SUPERTYPE)
-        if price_ranked and not self._price_ranked_japanese_ok(card_filter):
+        if (
+            price_ranked
+            and not self._price_ranked_japanese_ok(card_filter)
+            and not (card_filter.get("text") and order == "price_desc")
+        ):
+            # Broad price lists stay English. With a name, Japanese rows stay: `approx`
+            # counts only their TCGplayer price and ranked_ok checks the served one.
             where.append("COALESCE(c.language, '') != 'Japanese' COLLATE NOCASE")
         buckets = card_filter.get("rarity_bucket")
         if buckets:
@@ -1312,12 +1318,24 @@ class CollectionTools:
         query_hash = self._query_hash(card_filter, owned, sort)
         price_ranked = sort in PRICE_SORTS
         japanese_ok = self._price_ranked_japanese_ok(card_filter)
+        # Priciest-first for a named card keeps its TCGplayer-priced Japanese printings;
+        # cheapest-first stays English (cheap Japanese bulk would flood it).
+        named = sort == "price_desc" and bool(
+            card_filter.get("text") or card_filter.get("pokemon") or card_filter.get("character")
+        )
 
         def ranked_ok(item: dict[str, Any]) -> bool:
-            # Priciest/cheapest lists: no Japanese cards unless asked for, no stale/untrusted prices.
+            # Priciest/cheapest lists: no stale/untrusted prices, and a Japanese card only
+            # with a TCGplayer price (Scrydex raw-JP numbers are yen anchors). Dropping
+            # every Japanese card hid Ooyama's Pikachu ($999.99, TCGplayer) from "pikachu
+            # over $1000"'s closest matches while "over $500" showed it (owner, 2026-12-07).
             if _quality_excluded(item):
                 return False
-            return japanese_ok or not is_japanese_card(item["card_id"], item.get("language"))
+            if japanese_ok or not is_japanese_card(item["card_id"], item.get("language")):
+                return True
+            # Broad lists ("priciest cards") stay English; a named card keeps its
+            # TCGplayer-priced Japanese printings.
+            return named and item.get("price_source") == "tcgplayer"
 
         if uses_art_filters(card_filter):
             if card_filter.get("product") == "sealed":
