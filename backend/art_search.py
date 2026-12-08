@@ -621,6 +621,11 @@ def _resolve_pokemon_filter(conn: sqlite3.Connection, values: list[Any]) -> list
     return list(dict.fromkeys(dexes))
 
 
+def _glob_escape(word: str) -> str:
+    """GLOB treats * ? [ as wildcards; bracket them so they match literally."""
+    return re.sub(r"([*?\[])", r"[\1]", word)
+
+
 def _text_clause(conn: sqlite3.Connection, q: _Query, text: str, *, game: str = GAME_POKEMON) -> None:
     words = [w for w in re.findall(r"[\w']+", _norm_text(text)) if w not in _TEXT_STOPWORDS]
     if not words:
@@ -642,20 +647,23 @@ def _text_clause(conn: sqlite3.Connection, q: _Query, text: str, *, game: str = 
             i += 1
             continue
         like = f"%{word}%"
+        # The description matches at a word start only: "luffy" was finding
+        # "fluffy" Wooloo (owner, 2026-12-07). GLOB is case-sensitive, hence LOWER.
+        word_start = f"*[^a-z0-9]{_glob_escape(word)}*"
         pairs = list(_TEXT_INDEX.get(word, ()))
-        alts = ["g.alt_text LIKE ?", "c.name LIKE ?", "c.artist LIKE ?"]
-        alt_params: list[Any] = [like, like, like]
+        alts = ["(' ' || LOWER(g.alt_text)) GLOB ?", "c.name LIKE ?", "c.artist LIKE ?"]
+        alt_params: list[Any] = [word_start, like, like]
         if pairs:
             sql, params = q.tag_exists(pairs)
             q.where.append(f"(({sql}) IS NOT NULL OR {' OR '.join(alts)})")
             q.params.extend([*params, *alt_params])
-            q.score_terms.append(f"COALESCE(({sql}), CASE WHEN g.alt_text LIKE ? THEN 0.3 ELSE 0.1 END)")
-            q.score_params.extend([*params, like])
+            q.score_terms.append(f"COALESCE(({sql}), CASE WHEN (' ' || LOWER(g.alt_text)) GLOB ? THEN 0.3 ELSE 0.1 END)")
+            q.score_params.extend([*params, word_start])
         else:
             q.where.append(f"({' OR '.join(alts)})")
             q.params.extend(alt_params)
-            q.score_terms.append("(CASE WHEN g.alt_text LIKE ? THEN 0.3 ELSE 0.1 END)")
-            q.score_params.append(like)
+            q.score_terms.append("(CASE WHEN (' ' || LOWER(g.alt_text)) GLOB ? THEN 0.3 ELSE 0.1 END)")
+            q.score_params.append(word_start)
         i += 1
 
 

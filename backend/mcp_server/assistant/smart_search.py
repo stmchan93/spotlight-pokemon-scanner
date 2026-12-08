@@ -662,12 +662,36 @@ class SmartSearch:
         self._cache_put(key, value)
         return "model", value
 
+    def _only_game_for_name(self, text: str) -> str | None:
+        """The one game whose card names contain `text`, or None (several, or none)."""
+        key = " ".join(text.lower().split())
+        cache = self.__dict__.setdefault("_name_game_cache", {})
+        if key in cache:
+            return cache[key]
+        games = [
+            game for game in SUPPORTED_GAMES
+            if self.tools.conn.execute(
+                "SELECT 1 FROM cards WHERE +game = ? AND name LIKE ? COLLATE NOCASE LIMIT 1", (game, f"%{key}%")
+            ).fetchone()
+        ]
+        only = games[0] if len(games) == 1 else None
+        if len(cache) > 2000:
+            cache.clear()
+        cache[key] = only
+        return only
+
     def _search_sync(
         self, user_id: str, interpretation: dict[str, Any], game: str | None, limit: int, cursor: str | None
     ) -> tuple[list[dict[str, Any]], str | None]:
         card_filter = dict(interpretation["filter"])
         if game and "game" not in card_filter:
             card_filter["game"] = game
+        if "game" not in card_filter and card_filter.get("text"):
+            # "luffy eating" (owner, 2026-12-07): no game scoped the art search to
+            # Pokémon by default. A name found in exactly one game searches that game.
+            only = self._only_game_for_name(str(card_filter["text"]))
+            if only:
+                card_filter["game"] = only
         identity = RequestIdentity(user_id=user_id, auth_source="assistant")
         with self.tools.service.request_identity_context(identity):
             found = self.tools.search_cards(
