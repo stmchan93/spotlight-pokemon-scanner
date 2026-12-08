@@ -1196,6 +1196,17 @@ export function PortfolioScreen({
     setDeleteError(null);
   }, []);
 
+  // The SELECT button by the view toggle: in with nothing picked yet, DONE leaves.
+  const handleToggleSelectMode = useCallback(() => {
+    if (editMode) {
+      handleExitSelect();
+      return;
+    }
+    setSelectedIds(new Set());
+    setDeleteError(null);
+    setEditMode(true);
+  }, [editMode, handleExitSelect]);
+
   const selectedCount = selectedIds.size;
   const deleteMessage = `You're about to delete ${selectedCount} item${selectedCount === 1 ? '' : 's'} `
     + "from your Portfolio. This can't be undone, and your Portfolio value and Insights will be recalculated.";
@@ -1797,9 +1808,8 @@ export function PortfolioScreen({
           {/* The search row is the filter field + the view toggle only. The
               "Search Cards" magnifier that used to sit here went with the
               top-bar search bubble (Search is a bottom tab now), and the
-              Select / Done edit-mode toggle was removed alongside it. Edit mode
-              itself is still wired below — it just has no entry point on this
-              row right now. */}
+              Select / Done edit-mode toggle was removed alongside it; SELECT is
+              back by the view toggle (owner, 2026-12-07). */}
           {/* Figma 5938:21808: 8 from the search to the filter chips, not chrome's 16. */}
           {/* "Grade my collection" removed from Collection (owner, 12/6); the grading
               plan screen itself still exists. */}
@@ -1811,8 +1821,10 @@ export function PortfolioScreen({
               onChangeQuery={model.setSearchQuery}
               onFocus={handleSearchFocus}
               onPressCollection={handleOpenCollectionPicker}
+              onToggleSelect={handleToggleSelectMode}
               onToggleViewMode={toggleViewMode}
               query={model.searchQuery}
+              selecting={editMode}
               showSummary={!newTabLayout}
               totalValueLabel={collectionTotalLabel}
               viewMode={viewMode}
