@@ -81,7 +81,8 @@ import { useTrendingSearches } from '@/features/catalog/hooks/use-trending-searc
 import { useRecentSearches } from '@/features/catalog/recent-searches-store';
 import {
   appliedFilterChips,
-  hasServerOnlyFilters,
+  hasSmartIncompatibleFilters,
+  smartSearchRefine,
   removeAppliedFilter,
   searchFiltersScope,
   searchFiltersToOptions,
@@ -284,8 +285,10 @@ export function SearchScreen({
   // refocusing the field does not drop and re-ask the model. It cannot sort,
   // price-filter or grade-filter, so it stands down while those are on.
   const smart = useSmartCatalogSearch({
-    enabled: submitted.length > 0 && !hasServerOnlyFilters(filters),
+    // Sort and price range refine the smart search; only the rest drop to the name search.
+    enabled: submitted.length > 0 && !hasSmartIncompatibleFilters(filters),
     query: submitted,
+    refine: smartSearchRefine(filters),
     scope,
     submitted: true,
   });

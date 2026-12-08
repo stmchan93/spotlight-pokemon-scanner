@@ -10,6 +10,7 @@ import {
   type SmartSearchInterpretation,
   type SmartSearchRequest,
   type SmartSearchResult,
+  type SmartSearchSort,
 } from '@spotlight/api-client';
 
 import { DEBOUNCE_MS, type CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-card-search';
@@ -17,6 +18,35 @@ import { classifySearchQuery, type SearchQueryKind } from '@/features/catalog/sm
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
+
+/**
+ * Search-sheet choices layered on a smart search: the sort and price range
+ * re-run the SAME interpretation instead of dropping to a name search
+ * (owner 2026-12-07: "cute eevee under 20" sorted high→low showed $2,000 cards).
+ */
+export type SmartSearchRefine = {
+  sort?: SmartSearchSort | null;
+  priceMin?: number | null;
+  priceMax?: number | null;
+};
+
+export function refineSmartInterpretation(
+  base: SmartSearchInterpretation,
+  refine: SmartSearchRefine | null | undefined,
+): SmartSearchInterpretation {
+  if (!refine) {
+    return base;
+  }
+  const filter: Record<string, unknown> = { ...base.filter };
+  if (refine.priceMin != null) {
+    filter.price_min_usd = refine.priceMin;
+  }
+  if (refine.priceMax != null) {
+    filter.price_max_usd = refine.priceMax;
+  }
+  const sort = refine.sort && refine.sort !== 'relevance' ? refine.sort : base.sort;
+  return { ...base, filter, sort };
+}
 
 /** "Top 50": never show more rows than the interpretation asked for. */
 function capToCount(results: CatalogSearchResult[], interpretation: SmartSearchInterpretation | null) {
@@ -162,6 +192,7 @@ export function useSmartCatalogSearch({
   rankings = false,
   submitted: submittedQuery = false,
   direct = null,
+  refine = null,
   onSettled,
 }: {
   enabled: boolean;
@@ -173,6 +204,8 @@ export function useSmartCatalogSearch({
   submitted?: boolean;
   /** Plain queries: send this interpretation directly (no model) instead of staying idle. */
   direct?: SmartSearchDirectRanking | null;
+  /** Search-sheet sort / price range applied on top of the server's interpretation. */
+  refine?: SmartSearchRefine | null;
   /** Fires once per landed first page (query or chip), not on later pages. */
   onSettled?: (settled: SmartSearchSettled) => void;
 }): SmartCatalogSearch {
@@ -189,6 +222,9 @@ export function useSmartCatalogSearch({
   // Only the newest request may land.
   const requestRef = useRef(0);
   const inFlightRef = useRef<string | null>(null);
+  // The server's own reading of the query (chips applied), before any sheet refine.
+  const baseRef = useRef<SmartSearchInterpretation | null>(null);
+  const refinedKeyRef = useRef('');
 
   const run = useCallback(
     async (requestId: number, request: SmartSearchRequest, trigger: SmartSearchSettled['trigger'], key: string) => {
@@ -218,6 +254,10 @@ export function useSmartCatalogSearch({
         });
         if (trigger === 'query' && key) {
           rememberSmartResult(key, result);
+        }
+        if (trigger === 'query') {
+          baseRef.current = isSearch ? result.interpretation : null;
+          refinedKeyRef.current = '';
         }
         setState(stateFromResult(result, key));
       } catch {
@@ -283,6 +323,8 @@ export function useSmartCatalogSearch({
         resultCount: isSearch ? capToCount(cached.results, cached.interpretation).length : 0,
         trigger: 'query',
       });
+      baseRef.current = isSearch ? cached.interpretation : null;
+      refinedKeyRef.current = '';
       setState(stateFromResult(cached, naturalKey));
       return undefined;
     }
@@ -315,6 +357,9 @@ export function useSmartCatalogSearch({
         return;
       }
       const interpretation = removeSmartSearchChip(state.interpretation, chip);
+      if (baseRef.current) {
+        baseRef.current = removeSmartSearchChip(baseRef.current, chip);
+      }
       const requestId = ++requestRef.current;
       setIsLoadingMore(false);
       setState((previous) => ({
@@ -328,6 +373,28 @@ export function useSmartCatalogSearch({
     },
     [run, scope, state.interpretation, state.key, state.status],
   );
+
+  // A sheet sort / price change re-asks the server with the same reading plus the refine.
+  const refineKey = refine ? JSON.stringify([refine.sort ?? null, refine.priceMin ?? null, refine.priceMax ?? null]) : '';
+  const searchKey = state.status === 'search' ? state.key : '';
+  useEffect(() => {
+    const base = baseRef.current;
+    if (!searchKey || !base || refinedKeyRef.current === refineKey) {
+      return;
+    }
+    const firstLanding = refinedKeyRef.current === '' && !refineKey;
+    refinedKeyRef.current = refineKey;
+    if (firstLanding) {
+      return;
+    }
+    const interpretation = refineSmartInterpretation(base, refine);
+    const requestId = ++requestRef.current;
+    setIsLoadingMore(false);
+    setState((previous) => ({ ...previous, interpretation, nextCursor: null, relaxedMessage: null, status: 'loading' }));
+    void run(requestId, { game: scope, interpretation, limit: PAGE_SIZE }, 'chip', searchKey);
+    // refine is read through refineKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refineKey, run, scope, searchKey]);
 
   const capped = capToCount(state.results, state.interpretation);
   const reachedCount = state.interpretation?.count != null && capped.length >= state.interpretation.count;

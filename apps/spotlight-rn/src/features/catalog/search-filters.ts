@@ -18,6 +18,8 @@ import {
   type RarityFilterBucket,
 } from '@spotlight/api-client';
 
+import type { SmartSearchRefine } from '@/features/catalog/hooks/use-smart-catalog-search';
+
 import type { CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-card-search';
 
 /**
@@ -134,6 +136,28 @@ export function hasServerOnlyFilters(filters: SearchFilters): boolean {
     || filters.games.length > 1
     || filters.language != null
   );
+}
+
+/**
+ * Filters a smart (AI) search can't take, so the name search runs instead.
+ * Sort and price range ride on the smart search itself (see `smartSearchRefine`).
+ */
+export function hasSmartIncompatibleFilters(filters: SearchFilters): boolean {
+  return (
+    filters.sort === 'trending'
+    || filters.condition !== 'all'
+    || filters.games.length > 1
+    || filters.language != null
+  );
+}
+
+/** The sheet's sort + price range for a smart search (null when neither is set). */
+export function smartSearchRefine(filters: SearchFilters): SmartSearchRefine | null {
+  const sort = filters.sort === 'relevance' || filters.sort === 'trending' ? null : filters.sort;
+  if (sort == null && filters.priceMin == null && filters.priceMax == null) {
+    return null;
+  }
+  return { sort, priceMin: filters.priceMin ?? null, priceMax: filters.priceMax ?? null };
 }
 
 /**
