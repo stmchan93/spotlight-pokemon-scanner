@@ -3970,13 +3970,13 @@
     },
     "0.1.7": {
       "android": {
-        "gitCommit": "20fc07c05032518398fc03743d4853840f3013a8",
-        "hash": "34ce082b4db1095b4a960962e67ddbb4f243f92b",
+        "gitCommit": "0364822ee110ce803d3130cf366540918b51dac0",
+        "hash": "5aa7492330dd71a20341e589c875ac6ad45cd8b6",
         "method": 2,
-        "recordedAt": "2026-12-06T04:43:50+00:00",
+        "recordedAt": "2026-12-08T02:23:32+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:android": "a578b24da441b3e790ceebe585d46bd73c218e9d",
-          "contents:expoConfig": "f9c84b0eb5c532d700bc50c81cabc219bbc84abc",
+          "contents:expoConfig": "6845061f45a49ab9c32db84ddcd593b3d1ca6dfc",
           "contents:package:react-native": "c1007a46e17339cadbe2150f648dc12bba4e348c",
           "contents:rncoreAutolinkingConfig:android": "67fb3012fe3c70c8e8f9ff77a3d3afd275e7fb19",
           "dir:../../node_modules/@expo/dom-webview/android": "3b3f6b85b945004964805f74e7bfe4eda51a89a2",
@@ -4204,19 +4204,19 @@
           "file:assets/images/icon.png": "1fbc909945fd4a2dab484a32c065f0a3b00accb0",
           "file:assets/images/splash-icon-android.png": "79c4b982e657ed727e20b4a1696def2dafd1d8b0",
           "file:assets/images/splash-icon.png": "4cc803f1fb13cc395f2f42dea1321783470fe9d3",
-          "file:eas.json": "ec33de60e9d8daad8c4bfbac13371cf5ea711c79",
+          "file:eas.json": "4dfb1a11340a29a864972de76714142c4d8731b2",
           "file:targets/notification-service/expo-target.config.js": "3a703cd594ad920d7f5b553acbfd5f6ea64b7d5a"
         },
-        "via": "manual"
+        "via": "build"
       },
       "ios": {
-        "gitCommit": "20fc07c05032518398fc03743d4853840f3013a8",
-        "hash": "bc513c69ba7a57af2d332fb912b3bd5445629585",
+        "gitCommit": "0364822ee110ce803d3130cf366540918b51dac0",
+        "hash": "dedb40ed3c81ff3d3ea51e8249461f59eb1e32fd",
         "method": 2,
-        "recordedAt": "2026-12-06T04:33:21+00:00",
+        "recordedAt": "2026-12-08T01:58:41+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:ios": "f58e1a236e2eaf0c74fa5c1e2499ac20cf2abf93",
-          "contents:expoConfig": "f9c84b0eb5c532d700bc50c81cabc219bbc84abc",
+          "contents:expoConfig": "6845061f45a49ab9c32db84ddcd593b3d1ca6dfc",
           "contents:package:react-native": "c1007a46e17339cadbe2150f648dc12bba4e348c",
           "contents:rncoreAutolinkingConfig:ios": "008ae58c3c5d82fbdce87e0156ae2b9d4f6941f6",
           "dir:../../node_modules/@bacons/apple-targets/ios": "f0776e647db12b1c2235bf9054a9e38ace6520cd",
@@ -4443,9 +4443,9 @@
           "file:.easignore": "45db149273d05e2a38f98674673b7ed3b672f128",
           "file:assets/images/icon.png": "1fbc909945fd4a2dab484a32c065f0a3b00accb0",
           "file:assets/images/splash-icon.png": "4cc803f1fb13cc395f2f42dea1321783470fe9d3",
-          "file:eas.json": "ec33de60e9d8daad8c4bfbac13371cf5ea711c79"
+          "file:eas.json": "4dfb1a11340a29a864972de76714142c4d8731b2"
         },
-        "via": "manual"
+        "via": "build"
       }
     }
   }
