@@ -67,7 +67,7 @@ import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
 import { useAuth } from '@/providers/auth-provider';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { getAutomaticScrollInsetBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const PAGE_SIZE = 20;
 /** Articles per news read; the API caps a page at 50. */
@@ -792,6 +792,9 @@ function SocialHubFrame({
       testID={testID}
     >
       <CollapsibleTabPager
+        // UIKit's bottom (home-indicator) inset, netted out of the pages'
+        // minHeight floor like the top one below; see the prop.
+        contentInsetBottom={getAutomaticScrollInsetBottom()}
         // Pages run `contentInsetAdjustmentBehavior="automatic"`, so UIKit already
         // insets them by the top safe area; the chrome must not reserve it twice.
         contentInsetTop={Platform.OS === 'ios' ? insets.top : 0}

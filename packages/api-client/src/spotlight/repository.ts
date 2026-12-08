@@ -5475,6 +5475,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       actions: [],
       createdAt: now,
       status: 'ok',
+      ...(payload.context?.attachedCardIds?.length ? { photoCardCount: payload.context.attachedCardIds.length } : {}),
     };
     const message: AssistantMessage = {
       id: nextId('msg'),

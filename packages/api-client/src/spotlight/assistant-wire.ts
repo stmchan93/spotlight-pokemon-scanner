@@ -75,6 +75,10 @@ function asActionState(value: unknown): AssistantActionState {
 
 function parseActionUndo(value: unknown): AssistantActionUndo | null {
   const raw = asRecord(value);
+  if (raw?.batch === true) {
+    // A batch add: one Undo for every card; the server holds the per-card details.
+    return { deckEntryId: null, quantityAdded: Math.max(1, asInt(raw.count) ?? 1), expiresAt: asString(raw.expires_at) };
+  }
   const deckEntryId = raw ? asString(raw.deck_entry_id) : null;
   const quantityAdded = raw ? asInt(raw.quantity_added) : null;
   if (!raw || !deckEntryId || quantityAdded == null || quantityAdded < 1) {
@@ -363,6 +367,21 @@ export function parseAssistantAction(value: unknown): AssistantProposedAction | 
       }
       return { ...base, type: 'remove_tray_card', params: { row: asInt(params.row) ?? 0, rowRef, cardId } };
     }
+    case 'add_batch':
+    case 'remove_batch': {
+      const target = params.target === 'collection' || params.target === 'watchlist' ? params.target : null;
+      if (!target) {
+        return null;
+      }
+      const cardIds = Array.isArray(params.card_ids)
+        ? params.card_ids.map(asString).filter((cardId): cardId is string => cardId != null)
+        : [];
+      return {
+        ...base,
+        type: raw.type,
+        params: { target, cardIds, count: Math.max(cardIds.length, asInt(params.count) ?? 0) },
+      };
+    }
     default:
       return null;
   }
@@ -485,6 +504,7 @@ export function parseAssistantMessage(value: unknown): AssistantMessage | null {
     return null;
   }
   const role = raw.role === 'user' ? 'user' : 'assistant';
+  const photoCardCount = role === 'user' ? asInt(raw.photo_card_count) ?? 0 : 0;
   return {
     id,
     threadId: asString(raw.thread_id) ?? '',
@@ -503,6 +523,7 @@ export function parseAssistantMessage(value: unknown): AssistantMessage | null {
     choice: role === 'assistant' ? parseAssistantPrintingChoice(raw.choice) : null,
     feedback: role === 'assistant' ? parseAssistantFeedback(raw.feedback) : null,
     verdicts: role === 'assistant' ? parseList(raw.verdicts, parseAssistantVerdict).slice(0, ASSISTANT_MAX_VERDICTS) : [],
+    ...(photoCardCount > 0 ? { photoCardCount } : {}),
   };
 }
 
@@ -794,8 +815,9 @@ export function buildAssistantSendBody(payload: AssistantSendPayload): Record<st
     thread_id: payload.threadId ?? null,
     client_message_id: payload.clientMessageId,
     text: payload.text,
-    // Tells the server this build renders executed adds with Undo (direct add).
-    capabilities: ['direct_add'],
+    // Tells the server this build renders executed adds with Undo (direct add) and
+    // batch results (bulk_actions: adds run in the turn, removals ask "Type okay").
+    capabilities: ['direct_add', 'bulk_actions'],
   };
   const context: AssistantContext | null | undefined = payload.context;
   if (context) {

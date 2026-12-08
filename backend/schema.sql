@@ -1121,6 +1121,11 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_assistant_feedback_owner ON assistant_feedback(owner_user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_assistant_feedback_rating ON assistant_feedback(rating, updated_at DESC);
+-- Removal batches the assistant asked the user to confirm ("Type okay to continue"); one per thread, short-lived.
+CREATE TABLE IF NOT EXISTS assistant_pending_removals (
+    owner_user_id TEXT NOT NULL, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (owner_user_id, thread_id)
+);
 -- Market-wide assistant answers replayed across users (mcp_server/assistant/shared_answers.py).
 -- Not owner-scoped: rows hold only user-neutral answers, keyed by question + price data version.
 CREATE TABLE IF NOT EXISTS assistant_shared_answers (

@@ -225,7 +225,7 @@ async def run_case(
         if not (turn.get("retry") and body is not None):
             body = {
                 "thread_id": thread_id, "client_message_id": str(uuid.uuid4()), "text": turn["ask"],
-                "capabilities": ["direct_add"],
+                "capabilities": ["direct_add", "bulk_actions"],
             }
             if turn.get("card_ids"):
                 body["context"] = {"source": "scanner", "card_ids": turn["card_ids"]}

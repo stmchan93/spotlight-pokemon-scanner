@@ -26,7 +26,7 @@ from mcp_server.assistant.engine import (
     picked_cards_context,
 )
 from mcp_server.assistant.flags import flag_turn
-from mcp_server.assistant import game_scope, page_context, tray_actions
+from mcp_server.assistant import bulk_actions, game_scope, page_context, tray_actions
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
     FEEDBACK_RATINGS,
@@ -40,6 +40,7 @@ from mcp_server.assistant.tools import AssistantToolbox
 
 import client_day
 import pro_entitlements
+from request_auth import RequestIdentity
 
 logger = logging.getLogger("ekalight.assistant")
 
@@ -222,6 +223,8 @@ class AssistantService:
             # there would be added twice on Confirm, so they only get proposals.
             "direct_add": isinstance(capabilities := body.get("capabilities"), list)
             and DIRECT_ADD_CAPABILITY in capabilities,
+            # Builds that render batch results: adds write in the turn, removals ask "Type okay".
+            "bulk": isinstance(capabilities, list) and bulk_actions.BULK_CAPABILITY in capabilities,
         }, None
 
     async def send(self, caller: Caller, body: Any) -> tuple[int, dict[str, Any]]:
@@ -272,6 +275,16 @@ class AssistantService:
         thread_id = request["thread_id"]
         if thread_id is not None and await asyncio.to_thread(self.store.owned_thread, user_id, thread_id) is None:
             return NOT_FOUND
+
+        # A removal this thread asked about: "okay" runs it (no model call); anything else cancels it.
+        removal_note = None
+        if thread_id is not None:
+            pending = await asyncio.to_thread(lambda: bulk_actions.load_pending(self.store.conn, user_id, thread_id))
+            if pending is not None:
+                if bulk_actions.is_confirmation(request["text"]):
+                    return await self._confirm_removal(caller, request, thread_id, pending)
+                await asyncio.to_thread(lambda: bulk_actions.clear_pending(self.store.conn, user_id, thread_id))
+                removal_note = bulk_actions.CANCELLED_NOTE
 
         # The caller's local day: their question count + their own spend.
         day = caller.day
@@ -356,7 +369,8 @@ class AssistantService:
             await asyncio.to_thread(self.toolbox.thread_memory_context, thread_refs, shown_ids) if thread_refs else None
         )
         context = "\n\n".join(
-            part for part in (game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached) if part
+            part for part in (game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, removal_note)
+            if part
         )
         context_card_ids = list(dict.fromkeys(
             [*request["card_ids"], *page_ids, *attached_ids, *(row["card_id"] for row in tray_rows)]
@@ -374,7 +388,10 @@ class AssistantService:
                 self.engine.run_turn(
                     owner_user_id=user_id, history=history, question=request["text"], context=context,
                     context_card_ids=context_card_ids,
-                    client_message_id=request["client_message_id"] if request["direct_add"] else None,
+                    client_message_id=(
+                        request["client_message_id"] if request["direct_add"] or request.get("bulk") else None
+                    ),
+                    bulk=bool(request.get("bulk")),
                     game_scope=scope,
                     deadline=deadline,
                     thread_refs=thread_refs,
@@ -430,8 +447,8 @@ class AssistantService:
             "tool_calls": turn.tool_calls,
         }
         try:
-            if turn.choice is not None:
-                pass  # a pick-a-printing reply belongs to this user's write, never shared
+            if turn.choice is not None or getattr(turn, "pending_removal", None):
+                pass  # a pick-a-printing reply or a removal ask belongs to this user's write, never shared
             elif knowledge_key and shared_answers.knowledge_cacheable(request["text"], turn, flags):
                 await asyncio.to_thread(
                     self.shared.put, knowledge_key, question_norm=question_norm,
@@ -457,6 +474,10 @@ class AssistantService:
             game=scope.remembered or turn.scoped_game,
             context_cards=context_cards,
         )
+        if getattr(turn, "pending_removal", None) and turn.status == "ok":
+            await asyncio.to_thread(
+                lambda: bulk_actions.save_pending(self.store.conn, user_id, thread_id, turn.pending_removal)
+            )
         logger.info(
             "assistant_turn user=%s source=%s game=%s game_from=%s status=%s stop=%s rounds=%d tools=%s in=%d "
             "out=%d cache_read=%d cache_write=%d cache_hit=%.2f cost_usd=%.6f latency_ms=%d flags=%s",
@@ -625,6 +646,45 @@ class AssistantService:
             return NOT_FOUND
         return 200, {"action": action}
 
+    def _confirm_removal_sync(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Runs the thread's pending removal for its owner and saves the turn; no model call, not counted."""
+        user_id = caller.user_id
+        identity = RequestIdentity(user_id=user_id, auth_source="assistant")
+        with self.toolbox.tools.service.request_identity_context(identity):
+            removed, card_ids = bulk_actions.execute_removal(self.toolbox.tools.service, user_id, pending)
+        key = bulk_actions.batch_key(request["client_message_id"], "remove", pending)
+        actions = []
+        for target, count in removed.items():
+            actions.append({
+                "id": bulk_actions.action_id_for(f"{key}:{target}"),
+                "type": bulk_actions.REMOVE_BATCH,
+                "summary": f"Removed {count} card{'s' if count != 1 else ''} from your {bulk_actions.TARGET_NAMES[target]}",
+                "params": {"target": target, "card_ids": card_ids, "count": count},
+                "state": "done",
+            })
+        reply = {
+            "flags": [], "text": bulk_actions.removal_done_text(removed), "cards": [], "cards_label": None,
+            "cards_view_all": None, "actions": actions, "suggestions": [], "charts": [], "sets": [], "choice": None,
+            "verdicts": [], "status": "ok", "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+            "cache_write_tokens": 0, "cost_usd": 0.0, "tools_used": [], "tool_calls": [],
+        }
+        thread_id, question, message = self.store.save_turn(
+            user_id, thread_id=thread_id, client_message_id=request["client_message_id"], question=request["text"],
+            reply=reply, counted=False, day=caller.day,
+        )
+        bulk_actions.clear_pending(self.store.conn, user_id, thread_id)
+        logger.info("assistant_removal_confirmed user=%s removed=%s", user_id, removed)
+        return {"thread_id": thread_id, "user_message": question, "message": message}
+
+    async def _confirm_removal(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        payload = await asyncio.to_thread(self._confirm_removal_sync, caller, request, thread_id, pending)
+        payload["usage"] = await asyncio.to_thread(self._usage_sync, caller)
+        return 200, payload
+
     def _undo_sync(self, user_id: str, action_id: str) -> tuple[int, dict[str, Any]]:
         found = self.store.find_action(user_id, action_id)
         if found is None:
@@ -632,7 +692,8 @@ class AssistantService:
         message_id, actions, action = found
         if action.get("state") == "undone":
             return 200, {"action": action}
-        if action.get("state") != "done" or action.get("type") != "add_to_collection" or not action.get("undo"):
+        undoable = action.get("type") in ("add_to_collection", bulk_actions.ADD_BATCH)
+        if action.get("state") != "done" or not undoable or not action.get("undo"):
             return 409, {"error": "not_undoable", "detail": "Only an add the assistant made can be undone."}
         if undo_expired(action):
             return 409, {"error": "undo_expired", "detail": "Undo is only available for 24 hours."}

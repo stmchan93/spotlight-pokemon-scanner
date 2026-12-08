@@ -11,10 +11,12 @@ Only cards that belong to a tagged art group are searchable here; the regular
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import re
 import sqlite3
+import time
 import unicodedata
 from typing import Any, Iterable
 
@@ -1476,48 +1478,90 @@ def search_card_ids(
     return {"card_ids": card_ids, "next_cursor": next_cursor, "total_estimate": total}
 
 
+_FACETS_CACHE: dict[tuple[str, str, int], tuple[float, tuple[Any, ...], dict]] = {}
+# Tags change only when the offline tagger runs; the fingerprint catches most writes, the TTL the rest.
+FACETS_CACHE_TTL_SECONDS = 3600.0
+
+
+def _facets_fingerprint(conn: sqlite3.Connection) -> tuple[Any, ...]:
+    """Cheap (rowid-max, index-walk) change marker for the art tag tables."""
+    return tuple(
+        conn.execute(f"SELECT MAX(rowid) FROM {table}").fetchone()[0]
+        for table in ("card_art_tags", "card_art_groups", "art_themes")
+    )
+
+
 def list_facets(conn: sqlite3.Connection, *, game: str = GAME_POKEMON, max_characters: int = 50) -> dict:
     """{"facets": {facet: [{"value", "count"}]}, "themes": [{"id", "label", "count"}]}
     for one game (or "all"); other games add "characters" (most-tagged first).
-    Counts are art groups with a confident tag; zero-count values are omitted."""
-    facets: dict[str, list[dict[str, Any]]] = {facet: [] for facet in ART_FACETS}
-    themes: list[dict[str, Any]] = []
+    Counts are art groups with a confident tag; zero-count values are omitted.
+    Cached per (database file, game, max_characters) until the tag tables change."""
     game_key = _norm_text(game) or GAME_POKEMON
     if game_key == "any":
         game_key = GAME_ALL
     if game_key != GAME_ALL and game_key not in SUPPORTED_GAMES:
-        return {"facets": facets, "themes": themes}
-    scope_sql = "" if game_key == GAME_ALL else "AND c.game = ?"
+        return {"facets": {facet: [] for facet in ART_FACETS}, "themes": []}
+    try:
+        db_file = str(conn.execute("PRAGMA database_list").fetchone()[2] or "")
+    except (sqlite3.Error, TypeError, IndexError):
+        db_file = ""
+    key = (db_file, game_key, int(max_characters))
+    fingerprint = _facets_fingerprint(conn)
+    cached = _FACETS_CACHE.get(key) if db_file else None
+    if cached and cached[1] == fingerprint and time.monotonic() - cached[0] < FACETS_CACHE_TTL_SECONDS:
+        return copy.deepcopy(cached[2])
+    out = _compute_facets(conn, game_key, max_characters)
+    if db_file:
+        _FACETS_CACHE[key] = (time.monotonic(), fingerprint, out)
+    return copy.deepcopy(out)
+
+
+def _compute_facets(conn: sqlite3.Connection, game_key: str, max_characters: int) -> dict:
+    # One sequential pass over the tag table. The old GROUP BY walked the (facet, value)
+    # index and did a row + group + card lookup per tag, twice (facets, then themes):
+    # 15-20s+ cold on the staging box, past the chat's tool budget.
+    scope_sql = "" if game_key == GAME_ALL else "WHERE c.game = ?"
     scope_params: tuple[Any, ...] = () if game_key == GAME_ALL else (game_key,)
-    in_scope = (
-        "JOIN card_art_groups g ON g.art_group_id = t.art_group_id "
-        "JOIN cards c ON c.id = g.representative_card_id "
-    )
-    rows = conn.execute(
-        f"SELECT t.facet, t.value, COUNT(DISTINCT t.art_group_id) FROM card_art_tags t {in_scope}"
-        f"WHERE t.confidence >= {MIN_CONFIDENCE} {scope_sql} GROUP BY t.facet, t.value",
-        scope_params,
-    ).fetchall()
+    in_scope = {
+        str(row[0])
+        for row in conn.execute(
+            "SELECT g.art_group_id FROM card_art_groups g JOIN cards c ON c.id = g.representative_card_id "
+            f"{scope_sql}",
+            scope_params,
+        )
+    }
+    theme_pairs: dict[str, list[tuple[str, str]]] = {}
+    for theme, facet, value in conn.execute("SELECT theme, facet, value FROM art_themes ORDER BY theme"):
+        theme_pairs.setdefault(str(theme), []).append((str(facet), str(value)))
+    wanted_pairs = {pair for pairs in theme_pairs.values() for pair in pairs}
+    counts: dict[tuple[str, str], int] = {}
+    pair_groups: dict[tuple[str, str], set[str]] = {pair: set() for pair in wanted_pairs}
+    # (art_group_id, facet, value) is the primary key, so each row is one distinct group.
+    for group_id, facet, value in conn.execute(
+        f"SELECT art_group_id, facet, value FROM card_art_tags NOT INDEXED WHERE confidence >= {MIN_CONFIDENCE}"
+    ):
+        if group_id not in in_scope:
+            continue
+        pair = (facet, value)
+        counts[pair] = counts.get(pair, 0) + 1
+        if pair in pair_groups:
+            pair_groups[pair].add(group_id)
+    facets: dict[str, list[dict[str, Any]]] = {facet: [] for facet in ART_FACETS}
     characters: list[dict[str, Any]] = []
-    for facet, value, count in rows:
+    for (facet, value), count in counts.items():
         if facet in ART_FACETS and value in ART_FACETS[facet]:
-            facets[facet].append({"value": value, "count": int(count)})
+            facets[facet].append({"value": value, "count": count})
         elif facet == "character":
-            characters.append({"value": value, "count": int(count)})
+            characters.append({"value": value, "count": count})
     for facet in facets:
         order = {v: i for i, v in enumerate(ART_FACETS[facet])}
         facets[facet].sort(key=lambda item: (-item["count"], order[item["value"]]))
-    theme_rows = conn.execute(
-        "SELECT th.theme, COUNT(DISTINCT t.art_group_id) FROM art_themes th "
-        f"LEFT JOIN (SELECT t.art_group_id, t.facet, t.value FROM card_art_tags t {in_scope}"
-        f"WHERE t.confidence >= {MIN_CONFIDENCE} {scope_sql}) t ON t.facet = th.facet AND t.value = th.value "
-        "GROUP BY th.theme ORDER BY th.theme",
-        scope_params,
-    ).fetchall()
-    for theme, count in theme_rows:
+    themes: list[dict[str, Any]] = []
+    for theme, pairs in theme_pairs.items():
+        count = len(set().union(*(pair_groups[pair] for pair in pairs)))
         if game_key != GAME_POKEMON and not count:
             continue
-        themes.append({"id": theme, "label": THEME_LABELS.get(theme, theme.replace("_", " ").capitalize()), "count": int(count)})
+        themes.append({"id": theme, "label": THEME_LABELS.get(theme, theme.replace("_", " ").capitalize()), "count": count})
     themes.sort(key=lambda item: (-item["count"], item["id"]))
     out: dict[str, Any] = {"facets": facets, "themes": themes}
     if game_key != GAME_POKEMON:

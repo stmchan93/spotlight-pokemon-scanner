@@ -77,6 +77,7 @@ import { assistantPrintingChoiceMessage } from '@/features/assistant/assistant-p
 import type { AssistantActionUiState } from '@/features/assistant/components/assistant-action-card';
 import { AssistantComposer } from '@/features/assistant/components/assistant-composer';
 import {
+  AssistantPhotoBubblePlaceholder,
   AssistantPhotoBubbleThumb,
   AssistantPhotoChip,
 } from '@/features/assistant/components/assistant-photo-attachment';
@@ -112,6 +113,8 @@ const INTRO_MARK_HEIGHT = 48;
 // Mark + greeting sit 80pt under the toolbar (Figma 6607:11777); the list adds spacing.sm.
 const INTRO_TOP_OFFSET = 80 - spacing.sm;
 const COPIED_TOAST_MS = 1500;
+/** Replies with more action cards than this skip the entrance animation. */
+const MAX_ANIMATED_ACTIONS = 3;
 const REVEAL_FALLBACK_MS = 400;
 
 export type AssistantScreenProps = {
@@ -749,21 +752,22 @@ export function AssistantScreen({
   // same caches the Confirm path refreshes, once per action.
   const refreshedActionIdsRef = useRef(new Set<string>());
   const refreshData = services.refreshData;
+  const watchlistStore = services.watchlistStore;
   useEffect(() => {
     const reply = chat.messages.find((message) => message.id === chat.lastReplyId);
     for (const action of reply?.actions ?? []) {
       if (action.state === 'done' && !refreshedActionIdsRef.current.has(action.id)) {
         refreshedActionIdsRef.current.add(action.id);
-        refreshAfterExecutedAdd(action, { refreshData });
+        refreshAfterExecutedAdd(action, { refreshData, watchlistStore });
         capturePostHogEvent(AnalyticsEvent.assistantActionConfirmed, { type: action.type, direct: true });
       }
     }
-  }, [chat.lastReplyId, chat.messages, refreshData]);
+  }, [chat.lastReplyId, chat.messages, refreshData, watchlistStore]);
 
   const replaceChatAction = chat.replaceAction;
   const handleUndoAction = useCallback(async (action: AssistantProposedAction) => {
     setActionState(action.id, { status: 'undoing' });
-    const outcome = await undoExecutedAdd(action, { repository, refreshData });
+    const outcome = await undoExecutedAdd(action, { repository, refreshData, watchlistStore });
     if (outcome.status === 'failed') {
       setActionState(action.id, { status: 'failed', message: outcome.message });
       return;
@@ -771,7 +775,7 @@ export function AssistantScreen({
     setActionState(action.id, { status: 'undone' });
     replaceChatAction(outcome.action);
     capturePostHogEvent(AnalyticsEvent.assistantActionUndone, { type: action.type });
-  }, [refreshData, replaceChatAction, repository, setActionState]);
+  }, [refreshData, replaceChatAction, repository, setActionState, watchlistStore]);
 
   const handleDismissAction = useCallback((action: AssistantProposedAction) => {
     setActionState(action.id, { status: 'dismissed' });
@@ -811,7 +815,9 @@ export function AssistantScreen({
       const bubble = (
         <AssistantMessageBubble
           actionStates={actionStates}
-          animateEntrance={item.message.id === chat.lastReplyId}
+          // A reply with a stack of action cards runs several screens tall; its fade-in is the likely
+          // reason the card rail above them went blank (owner 2026-12-07), so it just appears.
+          animateEntrance={item.message.id === chat.lastReplyId && item.message.actions.length <= MAX_ANIMATED_ACTIONS}
           footer={isLatestReply ? (
             <AssistantPromptChips
               onSelect={(prompt) => void handleSend(prompt)}
@@ -833,9 +839,15 @@ export function AssistantScreen({
           onOpenWatchlist={onOpenWatchlist}
         />
       );
-      return sentPhoto ? (
+      // The local photo while this screen lives; a reloaded thread only knows one was sent.
+      const photoAbove = sentPhoto ? (
+        <AssistantPhotoBubbleThumb photoUri={sentPhoto.photoUri} />
+      ) : item.message.role === 'user' && (item.message.photoCardCount ?? 0) > 0 ? (
+        <AssistantPhotoBubblePlaceholder />
+      ) : null;
+      return photoAbove ? (
         <View style={styles.photoGroup}>
-          <AssistantPhotoBubbleThumb photoUri={sentPhoto.photoUri} />
+          {photoAbove}
           {bubble}
         </View>
       ) : bubble;

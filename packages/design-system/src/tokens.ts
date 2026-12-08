@@ -669,6 +669,13 @@ export const textStyles = {
     fontSize: 12,
     lineHeight: 16,
   } satisfies TextStyle,
+  // Raw Bold 12: the scanner's scan-mode dropdown (SINGLE / MULTI-SCAN) and its menu rows.
+  captionBold: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 12,
+    lineHeight: 16,
+  } satisfies TextStyle,
   // Light sibling of "label" — 13/300/normal, uppercase (profile bio, Figma 5938:19528)
   labelLight: {
     fontFamily: fontFamilies.bodyLight,

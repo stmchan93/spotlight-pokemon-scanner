@@ -212,3 +212,13 @@ export function usePageBottomPadding({
     0,
   );
 }
+
+/**
+ * Bottom inset UIKit itself adds to a `contentInsetAdjustmentBehavior="automatic"`
+ * scroll view: the window's home-indicator safe area on iOS (the JS tab bar is
+ * not a UIKit bar, so it is not part of it); 0 on Android, where the prop is a
+ * no-op. The same figure `usePageBottomPadding({ automaticInset: true })` nets out.
+ */
+export function getAutomaticScrollInsetBottom(os: typeof Platform.OS = Platform.OS): number {
+  return os === 'ios' ? Math.max(initialWindowMetrics?.insets.bottom ?? 0, 0) : 0;
+}

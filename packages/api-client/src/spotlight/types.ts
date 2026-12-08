@@ -3310,13 +3310,19 @@ export type AssistantActionType =
   | 'create_collection'
   | 'add_tray_to_collection'
   | 'swap_tray_card'
-  | 'remove_tray_card';
+  | 'remove_tray_card'
+  | 'add_batch'
+  | 'remove_batch';
 /** `done` / `undone`: an add the server already made (direct add); the rest are proposals. */
 export type AssistantActionState = 'proposed' | 'confirmed' | 'dismissed' | 'done' | 'undone';
 
-/** Present on a server-executed add: Undo takes back exactly `quantityAdded` copies. */
+/**
+ * Present on a server-executed add: Undo takes back exactly `quantityAdded` copies.
+ * A batch add (`add_batch`) has no single holding: `deckEntryId` is null and
+ * `quantityAdded` is the number of cards; the server keeps the per-card details.
+ */
 export type AssistantActionUndo = {
-  deckEntryId: string;
+  deckEntryId: string | null;
   quantityAdded: number;
   /** ISO-8601; Undo is refused after this. */
   expiresAt: string | null;
@@ -3407,6 +3413,17 @@ export type AssistantRemoveTrayCardParams = {
   cardId: string;
 };
 
+/**
+ * A whole batch the server already ran (bulk_actions capability): "Added 29 Stunfisk to
+ * your Watchlist" with one Undo, or "Removed 12 cards from your Collection" after the
+ * user typed okay. Never proposed, never confirmed.
+ */
+export type AssistantBatchParams = {
+  target: 'collection' | 'watchlist';
+  cardIds: string[];
+  count: number;
+};
+
 type AssistantProposedActionBase = {
   id: string;
   /** Server-built, shown on the confirm card. */
@@ -3424,7 +3441,8 @@ export type AssistantProposedAction =
   | (AssistantProposedActionBase & { type: 'create_collection'; params: AssistantCreateCollectionParams })
   | (AssistantProposedActionBase & { type: 'add_tray_to_collection'; params: AssistantTrayAddParams })
   | (AssistantProposedActionBase & { type: 'swap_tray_card'; params: AssistantSwapTrayCardParams })
-  | (AssistantProposedActionBase & { type: 'remove_tray_card'; params: AssistantRemoveTrayCardParams });
+  | (AssistantProposedActionBase & { type: 'remove_tray_card'; params: AssistantRemoveTrayCardParams })
+  | (AssistantProposedActionBase & { type: 'add_batch' | 'remove_batch'; params: AssistantBatchParams });
 
 /** One card in a deal or trade verdict card. All prices USD. */
 export type AssistantVerdictItem = {
@@ -3611,6 +3629,12 @@ export type AssistantMessage = {
   feedback?: AssistantFeedback | null;
   /** Deal / trade / grading cards under the reply. Optional: older servers and rows don't send it. */
   verdicts?: AssistantVerdict[];
+  /**
+   * User messages only: how many cards the chat photo sent with this question
+   * held. The image itself is never stored server-side, so a reloaded thread
+   * draws a placeholder. Absent = no photo (or an older server).
+   */
+  photoCardCount?: number;
 };
 
 export type AssistantFeedbackRating = 'up' | 'down';

@@ -130,6 +130,32 @@ export function AssistantPhotoBubbleThumb({ photoUri }: { photoUri: string }) {
   );
 }
 
+/**
+ * A photo sent in an earlier session: the image never leaves the phone (only
+ * its cards reach the assistant) and the local copy is gone, so a neutral
+ * stand-in keeps the turn from looking text-only.
+ */
+export function AssistantPhotoBubblePlaceholder() {
+  const theme = useSpotlightTheme();
+  return (
+    <View style={styles.bubbleColumn} testID="assistant-photo-bubble-placeholder">
+      <View
+        accessibilityLabel="Photo"
+        accessible
+        style={[styles.bubbleThumbFrame, styles.placeholder, { backgroundColor: theme.colors.gray100 }]}
+      >
+        <MediaImage
+          color={theme.colors.gray600}
+          height={MENU_GLYPH_SIZE}
+          strokeWidth={MENU_GLYPH_STROKE}
+          width={MENU_GLYPH_SIZE}
+        />
+        <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>Photo</Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   menu: {
     alignSelf: 'flex-start',
@@ -210,5 +236,10 @@ const styles = StyleSheet.create({
   bubbleThumb: {
     height: '100%',
     width: '100%',
+  },
+  placeholder: {
+    alignItems: 'center',
+    gap: spacing.xxxs,
+    justifyContent: 'center',
   },
 });

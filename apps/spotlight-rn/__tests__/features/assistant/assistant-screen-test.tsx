@@ -600,6 +600,86 @@ describe('AssistantScreen', () => {
     });
   });
 
+  describe('bulk writes (server-executed batches)', () => {
+    const stunfisk = [
+      { ...mockAssistantCards.celebi, cardId: 'stun-1', name: 'Stunfisk' },
+      { ...mockAssistantCards.celebi, cardId: 'stun-2', name: 'Stunfisk' },
+      { ...mockAssistantCards.celebi, cardId: 'stun-3', name: 'Stunfisk' },
+    ];
+    const batch: AssistantProposedAction = {
+      id: 'act_batch',
+      type: 'add_batch',
+      summary: 'Added 3 Stunfisk to your Watchlist',
+      state: 'done',
+      params: { target: 'watchlist', cardIds: stunfisk.map((card) => card.cardId), count: 3 },
+      undo: { deckEntryId: null, quantityAdded: 3, expiresAt: '2999-01-01T00:00:00Z' },
+    };
+
+    it('a batch add keeps the found cards listed with ONE result row and one Undo, no Confirm cards', async () => {
+      const setCardFavorite = jest.fn();
+      renderScreen({
+        sendAssistantMessage: jest.fn(async () => reply(batch, { text: 'Added 3 Stunfisk to your Watchlist.', cards: stunfisk })),
+        setCardFavorite,
+      });
+      await ask('Find me all stunfisk and track them');
+
+      expect(await screen.findByTestId('assistant-action-act_batch-done')).toBeTruthy();
+      for (const card of stunfisk) {
+        expect(screen.getByTestId(`assistant-card-${card.cardId}`)).toBeTruthy();
+      }
+      expect(screen.getAllByTestId(/^assistant-action-act_[a-z]+$/)).toHaveLength(1);
+      expect(screen.getAllByTestId('assistant-action-act_batch-undo')).toHaveLength(1);
+      expect(screen.queryByText('Confirm')).not.toBeOnTheScreen();
+      expect(screen.queryByText('Dismiss')).not.toBeOnTheScreen();
+      expect(setCardFavorite).not.toHaveBeenCalled();
+      expect(mockCapture).toHaveBeenCalledWith('assistant_action_confirmed', { type: 'add_batch', direct: true });
+    });
+
+    it('Undo on a batch undoes it once and the card list stays rendered', async () => {
+      const undoAssistantAction = jest.fn(async () => ({ ...batch, state: 'undone' as const }));
+      renderScreen({
+        sendAssistantMessage: jest.fn(async () => reply(batch, { cards: stunfisk })),
+        undoAssistantAction,
+      });
+      await ask('track all of them');
+
+      fireEvent.press(await screen.findByTestId('assistant-action-act_batch-undo'));
+      expect(await screen.findByText('Undone · removed from your Watchlist')).toBeTruthy();
+      expect(undoAssistantAction).toHaveBeenCalledTimes(1);
+      for (const card of stunfisk) {
+        expect(screen.getByTestId(`assistant-card-${card.cardId}`)).toBeTruthy();
+      }
+    });
+
+    it('a bulk removal asks once in text, and the okay reply shows one result with no Undo', async () => {
+      const ask12 = 'Are you sure you want to remove these 12 cards from your Collection? Type okay to continue.';
+      const removed: AssistantProposedAction = {
+        id: 'act_removed',
+        type: 'remove_batch',
+        summary: 'Removed 12 cards from your Collection',
+        state: 'done',
+        params: { target: 'collection', cardIds: ['xyp-111'], count: 12 },
+      };
+      const sendAssistantMessage = jest.fn()
+        .mockImplementationOnce(async () => reply(null, { text: ask12, suggestions: ['Okay'] }))
+        .mockImplementationOnce(async () => ({
+          ...reply(removed, { id: 'a2', text: 'Removed 12 cards from your Collection.', cards: [] }),
+          userMessage: { id: 'u2', threadId: 'thr_1', role: 'user' as const, text: 'okay', cards: [], actions: [],
+                         createdAt: '2026-11-17T10:01:00Z', status: 'ok' as const },
+        }));
+      renderScreen({ sendAssistantMessage });
+      await ask('remove all my Stunfisk');
+      expect(await screen.findByText(ask12)).toBeTruthy();
+      expect(screen.queryByText('Confirm')).not.toBeOnTheScreen();
+      expect(screen.queryByText('Remove')).not.toBeOnTheScreen();
+
+      await ask('okay');
+      expect(await screen.findByTestId('assistant-action-act_removed-done')).toBeTruthy();
+      expect(screen.queryByTestId('assistant-action-act_removed-undo')).not.toBeOnTheScreen();
+      expect(sendAssistantMessage.mock.calls[1][0].text).toBe('okay');
+    });
+  });
+
   it('shows the thinking row and a busy send button while waiting', async () => {
     let resolveSend: (value: AssistantSendResult) => void = () => undefined;
     const sendAssistantMessage = jest.fn(() => new Promise<AssistantSendResult>((resolve) => {

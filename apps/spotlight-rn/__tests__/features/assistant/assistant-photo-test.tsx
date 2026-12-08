@@ -183,6 +183,53 @@ describe('AssistantScreen photo in chat', () => {
     expect(screen.queryByTestId('assistant-photo-chip')).not.toBeOnTheScreen();
   });
 
+  it('the sent question keeps its photo thumbnail while sending and after the reply lands', async () => {
+    let resolveSend: (value: AssistantSendResult) => void = () => undefined;
+    const sendAssistantMessage = jest.fn(
+      (_payload: AssistantSendPayload) => new Promise<AssistantSendResult>((resolve) => { resolveSend = resolve; }),
+    );
+    renderScreen({ matchScannerCapture: async () => matchResult(), prepareBinderPage: async () => prepared(1), sendAssistantMessage });
+
+    await attachFromLibrary();
+    await screen.findByTestId('assistant-photo-ready');
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+
+    // Optimistic: the photo sits on the question before any answer.
+    expect(screen.getByTestId('assistant-pending-question')).toBeTruthy();
+    const pendingThumb = screen.getByTestId('assistant-photo-bubble');
+    const uri = screen.getAllByLabelText('Attached photo').at(-1)?.props.source?.uri;
+    expect(uri).toMatch(/^file:\/\//);
+    expect(pendingThumb).toBeTruthy();
+
+    // The server's user_message replaces the optimistic one; the local photo carries over.
+    await act(async () => resolveSend(reply('u-photo')));
+    expect(await screen.findByTestId('assistant-card-xyp-111')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-pending-question')).not.toBeOnTheScreen();
+    expect(screen.getByTestId('assistant-photo-bubble')).toBeTruthy();
+    expect(screen.getAllByLabelText('Attached photo').at(-1)?.props.source?.uri).toBe(uri);
+    expect(screen.queryByTestId('assistant-photo-bubble-placeholder')).not.toBeOnTheScreen();
+    // Never deleted while the bubble shows it.
+    expect(deleteAsync).not.toHaveBeenCalledWith(uri, expect.anything());
+  });
+
+  it('a thread reopened from history shows a Photo placeholder for a question sent with a photo', async () => {
+    const base = { threadId: 'thr_old', createdAt: '2026-11-21T10:00:00Z', status: 'ok' as const };
+    const getAssistantThreadMessages = jest.fn(async (_threadId: string) => [
+      { ...base, id: 'u-old', role: 'user' as const, text: 'What cards are in this photo?', cards: [], actions: [], photoCardCount: 2 },
+      { ...base, id: 'a-old', role: 'assistant' as const, text: 'Two cards.', cards: [], actions: [] },
+      { ...base, id: 'u-plain', role: 'user' as const, text: 'thanks', cards: [], actions: [] },
+    ]);
+    renderScreen({ getAssistantThreadMessages }, { initialThreadId: 'thr_old' });
+
+    expect(await screen.findByText('Two cards.')).toBeTruthy();
+    // One placeholder (the photo turn only), no stale local thumbnail.
+    expect(screen.getAllByTestId('assistant-photo-bubble-placeholder')).toHaveLength(1);
+    expect(screen.getByLabelText('Photo')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-photo-bubble')).not.toBeOnTheScreen();
+  });
+
   it('a photo can ride a FOLLOW-UP turn, beside nothing else', async () => {
     let sends = 0;
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(`u${(sends += 1)}`));

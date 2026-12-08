@@ -42,13 +42,14 @@ JUDGE_PRICES = {
 KNOWN_GAMES = ("pokemon", "onepiece", "lorcana", "riftbound", "gundam")
 SEALED_ID_PREFIX = "tcgp-sealed-"
 ACTION_TYPES = ("add_to_collection", "update_holding", "watch_card", "remove_holding", "move_holding",
-                "create_collection")
+                "create_collection", "add_batch", "remove_batch")
 # Tools other agents are adding; case files may name them before they exist.
 PLANNED_TOOLS = frozenset({
     "show_cards", "add_to_collection_now", "grading_upside", "check_deal", "compare_trade", "list_my_collections",
     "propose_remove_holding", "propose_move_holding", "propose_create_collection",
+    "add_to_collection", "add_to_watchlist", "remove_from_collection", "remove_from_watchlist",
 })
-WRITE_TOOLS = ("add_to_collection_now",)
+WRITE_TOOLS = ("add_to_collection_now", "add_to_collection", "add_to_watchlist")
 
 # Every key a turn's `expect` block may use (validated by cases.validate_cases).
 EXPECT_KEYS = frozenset(
@@ -204,6 +205,9 @@ def value_matches(actual: Any, spec: Any) -> bool:
 def _lookup(arguments: Any, path: str) -> Any:
     node = arguments
     for part in path.split("."):
+        if isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+            continue
         if not isinstance(node, dict) or part not in node:
             return _MISSING
         node = node[part]
@@ -926,8 +930,12 @@ def check_expect_write(record: dict[str, Any], spec: dict[str, Any], known_tools
         return _fail("expect_write", "no successful direct add")
     for call in writes:
         args = call.get("arguments") or {}
-        if all(value_matches(_lookup(args, path), matcher) for path, matcher in params.items()):
-            return _ok("expect_write")
+        # A bulk add carries its cards in a list: any one card may match.
+        for candidate in args["cards"] if isinstance(args.get("cards"), list) else [args]:
+            if isinstance(candidate, dict) and all(
+                value_matches(_lookup(candidate, path), matcher) for path, matcher in params.items()
+            ):
+                return _ok("expect_write")
     return _fail("expect_write", f"write args {[c.get('arguments') for c in writes]} do not match {params}")
 
 

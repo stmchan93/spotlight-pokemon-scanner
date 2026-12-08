@@ -568,10 +568,13 @@ class ToolLoopTests(AssistantCase):
         self.assertEqual(call["tools"][-1]["cache_control"], {"type": "ephemeral"})
         names = [tool["name"] for tool in call["tools"]]
         self.assertEqual(len(names), 29)
-        for name in ("check_deal", "compare_trade", "list_my_collections", "propose_remove_holding",
+        for name in ("check_deal", "compare_trade", "list_my_collections", "remove_from_collection",
+                     "remove_from_watchlist", "add_to_collection", "add_to_watchlist",
                      "propose_move_holding", "propose_create_collection"):
             self.assertIn(name, names)
-        self.assertIn("add_to_collection_now", names)
+        for retired in ("add_to_collection_now", "propose_add_to_collection", "propose_watch_card",
+                        "propose_remove_holding"):
+            self.assertNotIn(retired, names)
         self.assertIn("show_cards", names)
         self.assertIn("grading_upside", names)
         self.assertIn("find_top_graded", names)
@@ -592,7 +595,7 @@ class ToolLoopTests(AssistantCase):
         self.assertIn("find_new_highs", system)
         self.assertIn("Likely to go up", system)
         self.assertIn("get_market_trends", call["system"][-1]["text"])
-        self.assertTrue({"propose_add_to_collection", "propose_update_holding", "propose_watch_card"} <= set(names))
+        self.assertTrue({"add_to_collection", "propose_update_holding", "add_to_watchlist"} <= set(names))
         strict = [tool for tool in call["tools"] if tool.get("strict")]
         # The API caps strict schemas at 24 optional params per request.
         optional = sum(len(set(t["input_schema"]["properties"]) - set(t["input_schema"]["required"])) for t in strict)
@@ -763,7 +766,8 @@ class ProposeTests(AssistantCase):
 
     def test_descriptions_steer_quantity_and_watchlist(self) -> None:
         tools = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
-        self.assertIn("Always pass quantity", tools["propose_add_to_collection"]["description"])
+        self.assertIn("quantity", tools["add_to_collection"]["description"])
+        self.assertIn("ONE call", tools["add_to_watchlist"]["description"])
         self.assertIn("NEW TOTAL", tools["propose_update_holding"]["description"])
         self.assertIn("wishlist", tools["get_my_watchlist"]["description"])
         self.assertIn("at least", tools["find_missing"]["description"])
@@ -960,7 +964,8 @@ class SuggestionTurnTests(AssistantCase):
             "don't predict or promise gains",
             "find_price_lows",
             "get_market_trends",
-            "call a propose_* tool",
+            "Adds happen right away, with no confirmation",
+            "Never ask the user to confirm or tap anything for an add",
             "never invent others",
             "<followups>",
             "under 40 characters",

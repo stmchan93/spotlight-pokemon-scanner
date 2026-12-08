@@ -18,6 +18,7 @@ import grading_daily_caps
 import user_ai_settings
 
 from mcp_server.assistant.shared_answers import SCHEMA_SQL as SHARED_ANSWERS_SCHEMA_SQL
+from mcp_server.assistant.bulk_actions import PENDING_SCHEMA_SQL as PENDING_REMOVALS_SCHEMA_SQL
 
 # Mirrors backend/schema.sql (the main server creates them from there).
 SCHEMA_SQL = """
@@ -111,6 +112,8 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
     connection.executescript(SHARED_ANSWERS_SCHEMA_SQL)
     # Card grading checks the chat marks as done for the day (grading_daily_caps.py).
     grading_daily_caps.ensure_schema(connection)
+    # Removal batches waiting for the user's "okay" (bulk_actions.py).
+    connection.executescript(PENDING_REMOVALS_SCHEMA_SQL)
     for table, column, sql_type in COLUMN_PATCHES:
         columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in columns:
@@ -233,6 +236,9 @@ def message_payload(row: sqlite3.Row, feedback: dict[str, Any] | None = None) ->
         view_all = json.loads(raw_view_all) if raw_view_all else None
     except (TypeError, ValueError):
         view_all = None
+    # A chat photo's cards ride as context_cards.attached; the image itself is never stored.
+    raw_context = row["context_cards_json"] if role == "user" and "context_cards_json" in keys else None
+    attached = _json_dict(raw_context).get("attached")
     return {
         "id": row["id"],
         "thread_id": row["thread_id"],
@@ -255,6 +261,8 @@ def message_payload(row: sqlite3.Row, feedback: dict[str, Any] | None = None) ->
         "created_at": row["created_at"],
         "status": row["status"],
         "feedback": feedback if role == "assistant" else None,
+        # Cards found in the photo sent with this question (0 = no photo); history draws a placeholder.
+        "photo_card_count": len(attached) if isinstance(attached, list) else 0,
     }
 
 

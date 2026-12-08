@@ -332,6 +332,10 @@ export async function runAssistantAction(
       case 'swap_tray_card':
       case 'remove_tray_card':
         return await runTrayAction(action, deps);
+      case 'add_batch':
+      case 'remove_batch':
+        // The server already ran the batch; there is nothing to confirm.
+        break;
     }
     return { status: 'done' };
   } catch (error) {
@@ -347,13 +351,24 @@ export function isExecutedAssistantAction(action: AssistantProposedAction): bool
   return action.state === 'done' || action.state === 'undone';
 }
 
-/** After a server-side add or its undo: the cache work the Confirm path does after its write. */
+/**
+ * After a server-side write (a direct add, a batch add or removal) or its undo: the cache
+ * work the Confirm path does after its write. A Watchlist batch marks the Watchlist stale
+ * so its next focus re-reads it.
+ */
 export function refreshAfterExecutedAdd(
   action: AssistantProposedAction,
-  deps: Pick<AssistantActionDeps, 'refreshData'>,
+  deps: Pick<AssistantActionDeps, 'refreshData'> & { watchlistStore?: Pick<WatchlistStore, 'markStale'> },
 ) {
   if (action.type === 'add_to_collection') {
     invalidateCardDetailCache(action.params.cardId);
+  }
+  if (action.type === 'add_batch' || action.type === 'remove_batch') {
+    action.params.cardIds.forEach((cardId) => invalidateCardDetailCache(cardId));
+    if (action.params.target === 'watchlist') {
+      deps.watchlistStore?.markStale();
+      return;
+    }
   }
   deps.refreshData();
 }
@@ -371,7 +386,7 @@ export type AssistantUndoOutcome =
 /** Undo a server-executed add, then refresh like any collection write. Never throws. */
 export async function undoExecutedAdd(
   action: AssistantProposedAction,
-  deps: Pick<AssistantActionDeps, 'repository' | 'refreshData'>,
+  deps: Pick<AssistantActionDeps, 'repository' | 'refreshData'> & { watchlistStore?: Pick<WatchlistStore, 'markStale'> },
 ): Promise<AssistantUndoOutcome> {
   try {
     const updated = await deps.repository.undoAssistantAction(action.id);

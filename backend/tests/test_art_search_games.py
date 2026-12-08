@@ -155,6 +155,30 @@ class ArtSearchGameTests(unittest.TestCase):
         self.assertEqual(list_facets(self.conn, game="all")["facets"]["mood"][0], {"value": "cute", "count": 3})
         self.assertEqual(list_facets(self.conn, game="magic")["facets"]["mood"], [])
 
+    def test_list_facets_cache_follows_tag_writes(self) -> None:
+        first = list_facets(self.conn, game="lorcana")
+        first["facets"]["mood"].clear()  # a caller mutating its copy must not poison the cache
+        self.assertEqual(list_facets(self.conn, game="lorcana")["facets"]["mood"], [{"value": "cute", "count": 2}])
+        # A newly tagged group changes the fingerprint, so the next call recounts.
+        self.conn.execute(
+            "INSERT INTO card_art_tags (art_group_id, facet, value, role, confidence) VALUES (?, 'mood', 'cute', NULL, 0.9)",
+            ("onepiece~zoro",),
+        )
+        self.conn.commit()
+        self.assertEqual(list_facets(self.conn, game="onepiece")["facets"]["mood"][0], {"value": "cute", "count": 1})
+        self.assertEqual(list_facets(self.conn, game="all")["facets"]["mood"][0], {"value": "cute", "count": 4})
+
+    def test_list_facets_theme_counts_are_distinct_groups(self) -> None:
+        self.conn.execute("DELETE FROM art_themes")
+        self.conn.executemany(
+            "INSERT INTO art_themes (theme, facet, value) VALUES ('feast', ?, ?)",
+            [("activity", "eating"), ("objects", "food")],
+        )
+        self.conn.commit()
+        themes = {t["id"]: t["count"] for t in list_facets(self.conn, game="onepiece")["themes"]}
+        # luffy (eating) + crew (eating and food, counted once)
+        self.assertEqual(themes, {"feast": 2})
+
 
 if __name__ == "__main__":
     unittest.main()

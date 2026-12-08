@@ -286,6 +286,16 @@ type CollapsibleTabPagerProps<V extends string> = {
    */
   contentInsetTop?: number;
   /**
+   * Bottom counterpart of `contentInsetTop`: points UIKit already adds below
+   * every page's content (the home-indicator safe area under
+   * `contentInsetAdjustmentBehavior="automatic"`). Netted out of the pages'
+   * `minHeight` floor along with `contentInsetTop`; both count toward the
+   * scroll range, so leaving them in let a short page scroll that much PAST the
+   * full collapse and parked its last row above a band of blank page.
+   * Defaults to 0.
+   */
+  contentInsetBottom?: number;
+  /**
    * Extra stand-down check, evaluated at the moment of decision rather than at
    * render, for state the pager cannot see (e.g. "the collection search field
    * currently has focus", which is only knowable from the input's own
@@ -416,6 +426,7 @@ function scrollPageTo(node: CollapsibleScrollTarget, offset: number) {
 }
 
 export function CollapsibleTabPager<V extends string>({
+  contentInsetBottom = 0,
   contentInsetTop = 0,
   disabled = false,
   edgeGuardWidth = EDGE_SWIPE_GUARD_WIDTH,
@@ -1030,7 +1041,13 @@ export function CollapsibleTabPager<V extends string>({
         contentContainerStyle: {
           // Every page must be able to absorb the full collapse, or switching to
           // a short one (an empty Activity) would spring the header back open.
-          minHeight: (containerHeight || height) + collapseDistance,
+          // EXACTLY the full collapse, no more: the scroll range is content +
+          // the UIKit insets - viewport, so the insets come off the floor. Any
+          // extra is scroll past the collapse into blank page under the last row.
+          minHeight: Math.max(
+            (containerHeight || height) + collapseDistance - contentInsetTop - contentInsetBottom,
+            0,
+          ),
           paddingTop: chromePadding,
         },
         onScroll: scrollHandlers[page],
@@ -1047,7 +1064,7 @@ export function CollapsibleTabPager<V extends string>({
       };
     });
     return props;
-  }, [chromePadding, collapseDistance, containerHeight, height, order, scrollHandlers]);
+  }, [chromePadding, collapseDistance, containerHeight, contentInsetBottom, contentInsetTop, height, order, scrollHandlers]);
 
   return (
     <PageSwipeGuardContext.Provider value={guardApi}>

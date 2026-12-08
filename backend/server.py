@@ -100,6 +100,8 @@ from catalog_tools import (
     connect,
     contextual_pricing_summary_for_card,
     deck_entry_storage_key,
+    find_equivalent_deck_entry,
+    merge_duplicate_deck_entries,
     delete_card_transaction,
     delete_runtime_setting,
     finalize_raw_decision,
@@ -3096,6 +3098,20 @@ class SpotlightScanService:
             """,
             (owner_user_id, identity_key),
         ).fetchone()
+        if row is None:
+            # Same holding under a differently spelled key (e.g. a legacy
+            # printing-less row vs the printing the app shows) — the add path
+            # merges these, so resolution has to find them too.
+            row = find_equivalent_deck_entry(
+                self.connection,
+                owner_user_id=owner_user_id,
+                card_id=card_id,
+                grader=grader,
+                grade=grade,
+                cert_number=cert_number,
+                variant_name=variant_name,
+                condition=condition,
+            )
         return str(row["id"] or "").strip() or None if row is not None else None
 
     def _optional_owner_user_id(self) -> str | None:
@@ -11523,7 +11539,16 @@ class SpotlightScanService:
             inserted = self.connection.execute(
                 "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND identity_key = ? LIMIT 1",
                 (owner_user_id, identity_key),
-            ).fetchone() is None
+            ).fetchone() is None and find_equivalent_deck_entry(
+                self.connection,
+                owner_user_id=owner_user_id,
+                card_id=card_id,
+                grader=grader,
+                grade=grade,
+                cert_number=cert_number,
+                variant_name=variant_name,
+                condition=condition,
+            ) is None
             deck_entry_id = upsert_deck_entry(
                 self.connection,
                 owner_user_id=owner_user_id,
@@ -11727,6 +11752,9 @@ class SpotlightScanService:
                     # (EN/JP swap, grade, variant, condition) made the card
                     # vanish from the collection the user was looking at.
                     collection_id=target_collection_id,
+                    # The row being replaced is zeroed just below; merging the
+                    # new identity into it would zero the result too.
+                    exclude_deck_entry_id=previous_deck_entry_id,
                 )
                 self.connection.execute(
                     """
@@ -11891,6 +11919,21 @@ class SpotlightScanService:
             "AND id != ? LIMIT 1",
             (owner_user_id, row["identity_key"], target_id, source_id),
         ).fetchone()
+        if merge is None:
+            # Same holding filed under a differently spelled key (legacy
+            # printing-less row vs the printing it shows) — merge, as adds do.
+            merge = find_equivalent_deck_entry(
+                self.connection,
+                owner_user_id=owner_user_id,
+                card_id=card_id,
+                grader=row["grader"],
+                grade=row["grade"],
+                cert_number=row["cert_number"],
+                variant_name=row["variant_name"],
+                condition=row["condition"],
+                collection_id=target_id,
+                exclude_deck_entry_id=source_id,
+            )
         event_fields = {
             "owner_user_id": owner_user_id, "card_id": card_id, "event_kind": "replace", "created_at": now,
             "condition": str(row["condition"] or "").strip() or None,
@@ -23338,6 +23381,37 @@ class SpotlightScanService:
         )
         return summary
 
+    def merge_duplicate_holdings(
+        self,
+        *,
+        owner_user_id: str | None = None,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """Ops: fold duplicate holdings (same card + printing + condition/grade
+        in one collection, written under differently spelled identity keys)
+        into one row each. See `merge_duplicate_deck_entries`; dry-run by
+        default. Deleting rows moves the deck version token, so cached
+        Collection payloads refresh on the next read."""
+        started_at = perf_counter()
+        summary = merge_duplicate_deck_entries(
+            self.connection,
+            owner_user_id=owner_user_id,
+            dry_run=dry_run,
+        )
+        self._emit_structured_log(
+            {
+                "severity": "INFO",
+                "event": "merge_duplicate_holdings",
+                "ownerScoped": bool(str(owner_user_id or "").strip()),
+                "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
+                "dryRun": summary["dryRun"],
+                "ownersScanned": summary["ownersScanned"],
+                "groupsMerged": summary["groupsMerged"],
+                "rowsRemoved": summary["rowsRemoved"],
+            }
+        )
+        return summary
+
     def backfill_added_baselines(
         self,
         *,
@@ -31960,6 +32034,26 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                 return
             self._write_json(HTTPStatus.OK, alert_payload)
+            return
+
+        if parsed.path == "/api/v1/ops/merge-duplicate-holdings":
+            # Dry-run unless ?dryRun=0 is passed explicitly; ?ownerUserID= scopes
+            # it to one account. Synchronous: it is one indexed read + per-group
+            # writes, and the caller needs the merge report.
+            query = parse_qs(parsed.query)
+            expected_token = str(os.environ.get("SPOTLIGHT_OPS_REFRESH_TOKEN") or "").strip()
+            provided_token = query.get("token", [""])[0].strip()
+            if expected_token and provided_token != expected_token:
+                self._write_json(HTTPStatus.UNAUTHORIZED, {"error": "invalid ops token"})
+                return
+            dry_run = query.get("dryRun", ["1"])[0].strip().lower() not in {"0", "false", "no"}
+            owner_scope = query.get("ownerUserID", [""])[0].strip() or None
+            try:
+                summary = self.service.merge_duplicate_holdings(owner_user_id=owner_scope, dry_run=dry_run)
+            except sqlite3.Error as error:
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"merge failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, summary)
             return
 
         if parsed.path == "/api/v1/ops/backfill-added-baselines":

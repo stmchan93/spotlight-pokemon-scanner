@@ -10067,6 +10067,167 @@ def record_sale_event(
     return sale_id
 
 
+# --- holding equivalence ------------------------------------------------------
+#
+# `identity_key` spells the printing literally, so the same physical holding can
+# be written under two keys: rows from before clients sent a printing carry
+# variant_name NULL ("raw|<card>"), while today's scan/PDP adds send the printing
+# the row shows ("raw|<card>|Holofoil|near_mint"). Equivalence treats a
+# printing-less holding as the printing it DISPLAYS as (the card's main raw
+# printing), so those merge instead of becoming two holdings.
+
+
+def deck_printing_match_key(
+    variant_name: str | None,
+    *,
+    grader: str | None = None,
+    grade: str | None = None,
+) -> str:
+    """Spelling-insensitive printing key; '' = no printing. A grade label stored
+    as the variant ("PSA 10", an old slab bug) or "Raw" is not a printing."""
+    text = str(variant_name or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"\b1st\b", "First", text, flags=re.IGNORECASE)
+    key = re.sub(r"[^a-z0-9]+", "", text.lower())
+    if key in {"", "raw"}:
+        return ""
+    grade_label = re.sub(r"[^a-z0-9]+", "", f"{grader or ''}{grade or ''}".lower())
+    if grade_label and key == grade_label:
+        return ""
+    return key
+
+
+def card_main_printing_profile(connection: sqlite3.Connection, card_id: str) -> tuple[str, frozenset[str]]:
+    """(match key of the printing a printing-less holding displays as — the
+    TCGCSV main printing, else Scrydex's default — and every printing key the
+    card is known to have)."""
+    row = None
+    for columns in (
+        "default_raw_variant, main_raw_variant, raw_contexts_json, main_raw_printings_json",
+        "default_raw_variant, raw_contexts_json",
+    ):
+        try:
+            row = connection.execute(
+                f"SELECT {columns} FROM card_price_snapshots WHERE card_id = ? LIMIT 1",
+                (str(card_id or "").strip(),),
+            ).fetchone()
+            break
+        except sqlite3.OperationalError:
+            row = None
+    if row is None:
+        return "", frozenset()
+    keys = set(row.keys())
+    main_variant = row["main_raw_variant"] if "main_raw_variant" in keys else None
+    default_key = deck_printing_match_key(main_variant) or deck_printing_match_key(row["default_raw_variant"])
+    printings: set[str] = set()
+    raw_contexts = _json_load(row["raw_contexts_json"], {})
+    variants = raw_contexts.get("variants") if isinstance(raw_contexts, dict) else None
+    if isinstance(variants, dict):
+        printings.update(deck_printing_match_key(label) for label in variants)
+    if "main_raw_printings_json" in keys:
+        main_printings = _json_load(row["main_raw_printings_json"], {})
+        if isinstance(main_printings, dict):
+            printings.update(deck_printing_match_key(label) for label in main_printings)
+    printings.discard("")
+    if default_key:
+        printings.add(default_key)
+    return default_key, frozenset(printings)
+
+
+def printing_less_holding_matches(printing_key: str, profile: tuple[str, frozenset[str]]) -> bool:
+    """Does a holding with no printing stand for `printing_key` on this card?"""
+    default_key, printings = profile
+    if not printing_key:
+        return True
+    if default_key:
+        return printing_key == default_key
+    # No main/default printing on record: only unambiguous when the card has
+    # (at most) this one printing.
+    return printings <= {printing_key}
+
+
+def _deck_condition_match_key(condition: str | None) -> str:
+    return str(condition or "").strip().lower() or "near_mint"
+
+
+def _deck_slab_fields_key(row_or_values: Any) -> tuple[str, str, str]:
+    grader, grade, cert_number = row_or_values
+    return (
+        str(grader or "").strip().upper(),
+        str(grade or "").strip().upper(),
+        str(cert_number or "").strip().upper(),
+    )
+
+
+def find_equivalent_deck_entry(
+    connection: sqlite3.Connection,
+    *,
+    owner_user_id: str,
+    card_id: str,
+    grader: str | None = None,
+    grade: str | None = None,
+    cert_number: str | None = None,
+    variant_name: str | None = None,
+    condition: str | None = None,
+    collection_id: str | None = None,
+    exclude_deck_entry_id: str | None = None,
+) -> sqlite3.Row | None:
+    """The owner's existing holding that `(card, printing, condition, grade)`
+    denotes when its identity_key is spelled differently: printing case/spelling
+    ("holofoil" vs "Holofoil", "1st" vs "First"), a printing-less legacy row vs
+    the card's main printing, a grade label leaked into variant_name. Scoped to
+    the collection when one is given (same rule as the exact lookup). Active
+    holdings first, then the oldest."""
+    is_slab = any(str(value or "").strip() for value in (grader, grade, cert_number))
+    item_kind = "slab" if is_slab else "raw"
+    params: list[Any] = [str(owner_user_id or "").strip(), str(card_id or "").strip(), item_kind]
+    collection_clause = ""
+    normalized_collection_id = str(collection_id or "").strip()
+    if normalized_collection_id:
+        collection_clause = "AND collection_id = ?"
+        params.append(normalized_collection_id)
+    normalized_exclude_id = str(exclude_deck_entry_id or "").strip()
+    if normalized_exclude_id:
+        collection_clause += " AND id != ?"
+        params.append(normalized_exclude_id)
+    rows = connection.execute(
+        f"""
+        SELECT *
+        FROM deck_entries
+        WHERE owner_user_id = ?
+          AND card_id = ?
+          AND COALESCE(item_kind, 'raw') = ?
+          {collection_clause}
+        ORDER BY CASE WHEN quantity > 0 THEN 0 ELSE 1 END, added_at, id
+        """,
+        params,
+    ).fetchall()
+    if not rows:
+        return None
+    wanted_printing = deck_printing_match_key(variant_name, grader=grader, grade=grade)
+    wanted_slab = _deck_slab_fields_key((grader, grade, cert_number))
+    wanted_condition = _deck_condition_match_key(condition)
+    profile: tuple[str, frozenset[str]] | None = None
+    for row in rows:
+        if is_slab:
+            if _deck_slab_fields_key((row["grader"], row["grade"], row["cert_number"])) != wanted_slab:
+                continue
+        elif _deck_condition_match_key(row["condition"]) != wanted_condition:
+            # No condition means Near Mint, exactly as in deck_entry_storage_key.
+            continue
+        row_printing = deck_printing_match_key(row["variant_name"], grader=row["grader"], grade=row["grade"])
+        if row_printing == wanted_printing:
+            return row
+        if row_printing and wanted_printing:
+            continue
+        if profile is None:
+            profile = card_main_printing_profile(connection, card_id)
+        if printing_less_holding_matches(row_printing or wanted_printing, profile):
+            return row
+    return None
+
+
 def upsert_deck_entry(
     connection: sqlite3.Connection,
     *,
@@ -10089,7 +10250,13 @@ def upsert_deck_entry(
     added_market_price: float | None = None,
     added_market_date: str | None = None,
     collection_id: str | None = None,
+    exclude_deck_entry_id: str | None = None,
 ) -> str:
+    """Add copies to the owner's holding of this exact identity (merging into an
+    equivalent, differently spelled one — see `find_equivalent_deck_entry`), or
+    insert a new holding. `exclude_deck_entry_id` keeps a row out of the
+    equivalence match: an identity-changing replace must not merge into the row
+    it is replacing (which it then zeroes)."""
     normalized_owner_user_id = (
         str(owner_user_id or "").strip()
         or _runtime_default_owner_user_id()
@@ -10136,6 +10303,41 @@ def upsert_deck_entry(
             """,
             (normalized_owner_user_id, identity_key),
         ).fetchone()
+    # The row the update leaves behind keeps a real printing: a printing-less
+    # add into an explicit-printing holding must not blank it, and a legacy
+    # printing-less row adopts the printing it was displayed as.
+    stored_variant_name = variant_name
+    stored_identity_key = identity_key
+    if existing_row is None:
+        equivalent_row = find_equivalent_deck_entry(
+            connection,
+            owner_user_id=normalized_owner_user_id,
+            card_id=card_id,
+            grader=grader,
+            grade=grade,
+            cert_number=cert_number,
+            variant_name=variant_name,
+            condition=condition,
+            collection_id=normalized_collection_id,
+            exclude_deck_entry_id=exclude_deck_entry_id,
+        )
+        if equivalent_row is not None:
+            existing_row = equivalent_row
+            if not deck_printing_match_key(variant_name, grader=grader, grade=grade):
+                existing_variant = str(equivalent_row["variant_name"] or "").strip() or None
+                stored_variant_name = (
+                    existing_variant
+                    if deck_printing_match_key(existing_variant, grader=grader, grade=grade)
+                    else variant_name
+                )
+            stored_identity_key = deck_entry_storage_key(
+                card_id=card_id,
+                grader=grader,
+                grade=grade,
+                cert_number=cert_number,
+                variant_name=stored_variant_name,
+                condition=condition or (str(equivalent_row["condition"] or "").strip() or None),
+            )
     deck_entry_id = str(existing_row["id"] or "").strip() if existing_row is not None else f"deckentry:{uuid.uuid4().hex}"
     if existing_row is None:
         connection.execute(
@@ -10184,6 +10386,7 @@ def upsert_deck_entry(
                 grade = ?,
                 cert_number = ?,
                 variant_name = ?,
+                identity_key = ?,
                 condition = COALESCE(?, condition),
                 quantity = quantity + ?,
                 cost_basis_total = round(COALESCE(cost_basis_total, 0) + ?, 2),
@@ -10199,7 +10402,8 @@ def upsert_deck_entry(
                 grader,
                 grade,
                 cert_number,
-                variant_name,
+                stored_variant_name,
+                stored_identity_key,
                 str(condition or "").strip() or None,
                 normalized_quantity,
                 cost_basis_total,
@@ -10226,12 +10430,275 @@ def upsert_deck_entry(
         grader=grader,
         grade=grade,
         cert_number=cert_number,
-        variant_name=variant_name,
+        variant_name=stored_variant_name,
         source_scan_id=source_scan_id,
         source_confirmation_id=source_confirmation_id,
         created_at=added_at or utc_now(),
     )
     return deck_entry_id
+
+
+# Tables whose `deck_entry_id` must follow a merged-away holding to its survivor.
+_DECK_ENTRY_REFERENCING_TABLES = ("deck_entry_events", "sale_events", "scan_events", "scan_confirmations")
+
+
+def _deck_duplicate_clusters(
+    connection: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+) -> list[list[sqlite3.Row]]:
+    """Split one (owner, collection, card, kind, condition|grade) group into
+    holdings: one per printing, with printing-less rows folded into the
+    printing they display as (only when that is unambiguous)."""
+    buckets: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        key = deck_printing_match_key(row["variant_name"], grader=row["grader"], grade=row["grade"])
+        buckets.setdefault(key, []).append(row)
+    printing_less = buckets.pop("", [])
+    if printing_less:
+        target_key: str | None = None
+        if buckets:
+            profile = card_main_printing_profile(connection, str(rows[0]["card_id"]))
+            matching = [key for key in buckets if printing_less_holding_matches(key, profile)]
+            if len(matching) == 1:
+                target_key = matching[0]
+        if target_key is not None:
+            buckets[target_key].extend(printing_less)
+        else:
+            buckets[""] = printing_less
+    return [cluster for cluster in buckets.values() if len(cluster) > 1]
+
+
+def merge_duplicate_deck_entries(
+    connection: sqlite3.Connection,
+    *,
+    owner_user_id: str | None = None,
+    dry_run: bool = True,
+    now: str | None = None,
+    max_reported_merges: int = 200,
+) -> dict[str, Any]:
+    """Fold duplicate holdings — rows that `find_equivalent_deck_entry` would
+    treat as the same holding — into one row per owner + collection.
+
+    Only ACTIVE rows (quantity > 0) merge; sold-out rows are history. The
+    survivor is the earliest-added row: it keeps its id, added_at and "since you
+    added it" baseline; quantity and cost_basis_total are summed; the per-unit
+    cost_basis_cents becomes the quantity-weighted average over the copies that
+    had one; the printing becomes the explicit one. Events, sales, scan rows and
+    confirmations are re-pointed to the survivor before the others are deleted.
+
+    A NULL collection_id counts as the owner's default collection (the lazy
+    adoption would file it there on the next read anyway). Idempotent: a second
+    run finds nothing. `owner_user_id` scopes the pass to one account; None
+    walks every owner (each owner's rows only ever merge with their own).
+    `dry_run` (the default) reports what would change and writes nothing."""
+    if not _table_exists(connection, "deck_entries"):
+        return {"dryRun": bool(dry_run), "ownersScanned": 0, "groupsMerged": 0, "rowsRemoved": 0, "merges": []}
+    deck_columns = _table_columns(connection, "deck_entries")
+    timestamp = now or utc_now()
+    params: list[Any] = []
+    owner_clause = ""
+    normalized_owner = str(owner_user_id or "").strip()
+    if normalized_owner:
+        owner_clause = "AND owner_user_id = ?"
+        params.append(normalized_owner)
+    rows = connection.execute(
+        f"""
+        SELECT *
+        FROM deck_entries
+        WHERE quantity > 0
+          AND owner_user_id IS NOT NULL AND TRIM(owner_user_id) != ''
+          {owner_clause}
+        ORDER BY owner_user_id, card_id, added_at, id
+        """,
+        params,
+    ).fetchall()
+
+    default_collection_by_owner: dict[str, str] = {}
+    has_collections = _table_exists(connection, "collections")
+
+    def default_collection_for(owner: str) -> str:
+        if owner not in default_collection_by_owner:
+            found = None
+            if has_collections:
+                found = connection.execute(
+                    "SELECT id FROM collections WHERE owner_user_id = ? ORDER BY sort_order, created_at, id LIMIT 1",
+                    (owner,),
+                ).fetchone()
+            default_collection_by_owner[owner] = str(found["id"] or "").strip() if found is not None else ""
+        return default_collection_by_owner[owner]
+
+    groups: dict[tuple[Any, ...], list[sqlite3.Row]] = {}
+    owners: set[str] = set()
+    for row in rows:
+        owner = str(row["owner_user_id"]).strip()
+        owners.add(owner)
+        collection = (
+            str(row["collection_id"] or "").strip() if "collection_id" in deck_columns else ""
+        ) or default_collection_for(owner)
+        kind = str(row["item_kind"] or "raw").strip() or "raw"
+        if kind == "slab":
+            discriminator: tuple[str, ...] = _deck_slab_fields_key((row["grader"], row["grade"], row["cert_number"]))
+        else:
+            discriminator = (_deck_condition_match_key(row["condition"]),)
+        group_key = (owner, collection, str(row["card_id"]).strip(), kind, *discriminator)
+        groups.setdefault(group_key, []).append(row)
+
+    merges: list[dict[str, Any]] = []
+    groups_merged = 0
+    rows_removed = 0
+    referencing_tables = [
+        table
+        for table in _DECK_ENTRY_REFERENCING_TABLES
+        if _table_exists(connection, table) and "deck_entry_id" in _table_columns(connection, table)
+    ]
+    try:
+        for group_key, group_rows in groups.items():
+            if len(group_rows) < 2:
+                continue
+            owner, collection = group_key[0], group_key[1]
+            for cluster in _deck_duplicate_clusters(connection, group_rows):
+                cluster = sorted(cluster, key=lambda row: (str(row["added_at"] or ""), str(row["id"])))
+                survivor, losers = cluster[0], cluster[1:]
+                merged = _merged_deck_entry_values(cluster, deck_columns)
+                merged["collection_id"] = collection or None
+                merged["identity_key"] = deck_entry_storage_key(
+                    card_id=str(survivor["card_id"]),
+                    grader=survivor["grader"],
+                    grade=survivor["grade"],
+                    cert_number=survivor["cert_number"],
+                    variant_name=merged["variant_name"],
+                    condition=merged["condition"],
+                )
+                groups_merged += 1
+                rows_removed += len(losers)
+                if len(merges) < max_reported_merges:
+                    merges.append(
+                        {
+                            "ownerUserID": owner,
+                            "collectionID": collection or None,
+                            "cardID": str(survivor["card_id"]),
+                            "survivorID": str(survivor["id"]),
+                            "mergedIDs": [str(row["id"]) for row in losers],
+                            "variantName": merged["variant_name"],
+                            "condition": merged["condition"],
+                            "quantity": merged["quantity"],
+                        }
+                    )
+                if dry_run:
+                    continue
+                loser_ids = [str(row["id"]) for row in losers]
+                placeholders = ",".join("?" for _ in loser_ids)
+                for table in referencing_tables:
+                    connection.execute(
+                        f"UPDATE {table} SET deck_entry_id = ? WHERE deck_entry_id IN ({placeholders})",
+                        [str(survivor["id"]), *loser_ids],
+                    )
+                # Losers go first: the survivor's new identity_key may be a loser's.
+                connection.execute(
+                    f"DELETE FROM deck_entries WHERE owner_user_id = ? AND id IN ({placeholders})",
+                    [owner, *loser_ids],
+                )
+                assignments = {key: value for key, value in merged.items() if key in deck_columns}
+                # A sold-out (quantity 0) row outside the merge can already hold
+                # the target key; fall back rather than violate the unique index.
+                survivor_key = str(survivor["identity_key"] or "").strip()
+                survivor_collection = (
+                    str(survivor["collection_id"] or "").strip() or None if "collection_id" in deck_columns else None
+                )
+                for candidate_key, candidate_collection, candidate_variant in (
+                    (merged["identity_key"], merged["collection_id"], merged["variant_name"]),
+                    (survivor_key, merged["collection_id"], survivor["variant_name"]),
+                    (survivor_key, survivor_collection, survivor["variant_name"]),
+                ):
+                    taken = connection.execute(
+                        "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND identity_key = ? "
+                        "AND collection_id IS ? AND id != ? LIMIT 1",
+                        (owner, candidate_key, candidate_collection, str(survivor["id"])),
+                    ).fetchone()
+                    if taken is None:
+                        assignments["identity_key"] = candidate_key
+                        assignments["variant_name"] = candidate_variant
+                        if "collection_id" in assignments:
+                            assignments["collection_id"] = candidate_collection
+                        break
+                else:
+                    assignments.pop("identity_key", None)
+                    assignments.pop("variant_name", None)
+                    assignments.pop("collection_id", None)
+                assignments["updated_at"] = max(
+                    [str(row["updated_at"] or "") for row in cluster] + [timestamp]
+                )
+                set_clause = ", ".join(f"{column} = ?" for column in assignments)
+                connection.execute(
+                    f"UPDATE deck_entries SET {set_clause} WHERE id = ? AND owner_user_id = ?",
+                    [*assignments.values(), str(survivor["id"]), owner],
+                )
+        if not dry_run:
+            connection.commit()
+    except Exception:
+        if not dry_run:
+            connection.rollback()
+        raise
+    return {
+        "dryRun": bool(dry_run),
+        "ownersScanned": len(owners),
+        "groupsMerged": groups_merged,
+        "rowsRemoved": rows_removed,
+        "merges": merges,
+    }
+
+
+def _merged_deck_entry_values(cluster: list[sqlite3.Row], deck_columns: set[str]) -> dict[str, Any]:
+    """Column values for the surviving row of one duplicate cluster (oldest first)."""
+    survivor = cluster[0]
+
+    def first_present(column: str) -> Any:
+        if column not in deck_columns:
+            return None
+        for row in cluster:
+            value = row[column]
+            if value is not None and str(value).strip() != "":
+                return value
+        return None
+
+    explicit_variant = next(
+        (
+            str(row["variant_name"]).strip()
+            for row in cluster
+            if deck_printing_match_key(row["variant_name"], grader=row["grader"], grade=row["grade"])
+        ),
+        None,
+    )
+    quantity = sum(max(0, int(row["quantity"] or 0)) for row in cluster)
+    values: dict[str, Any] = {
+        "variant_name": explicit_variant,
+        "condition": first_present("condition"),
+        "quantity": quantity,
+        "cost_basis_total": round(sum(float(row["cost_basis_total"] or 0.0) for row in cluster), 2),
+        "cost_basis_currency_code": first_present("cost_basis_currency_code"),
+        "added_at": min(str(row["added_at"] or "") for row in cluster) or survivor["added_at"],
+        "source_scan_id": first_present("source_scan_id"),
+        "source_confirmation_id": first_present("source_confirmation_id"),
+    }
+    if "cost_basis_cents" in deck_columns:
+        priced = [row for row in cluster if row["cost_basis_cents"] is not None]
+        priced_quantity = sum(max(0, int(row["quantity"] or 0)) for row in priced)
+        values["cost_basis_cents"] = (
+            int(round(sum(int(row["cost_basis_cents"]) * max(0, int(row["quantity"] or 0)) for row in priced) / priced_quantity))
+            if priced_quantity > 0
+            else None
+        )
+    if "added_market_price" in deck_columns:
+        # The baseline travels with the add date it was captured for.
+        baseline_row = next((row for row in cluster if row["added_market_price"] is not None), None)
+        values["added_market_price"] = baseline_row["added_market_price"] if baseline_row is not None else None
+        values["added_market_date"] = baseline_row["added_market_date"] if baseline_row is not None else None
+    if "listing_url" in deck_columns:
+        listing_row = next((row for row in cluster if str(row["listing_url"] or "").strip()), None)
+        values["listing_url"] = listing_row["listing_url"] if listing_row is not None else None
+        values["listing_price_cents"] = listing_row["listing_price_cents"] if listing_row is not None else None
+        values["listed_at"] = listing_row["listed_at"] if listing_row is not None else None
+    return values
 
 
 def upsert_scan_confirmation(

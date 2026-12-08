@@ -108,7 +108,7 @@ import { scrollTargetToTop, useTabReselect } from '@/components/tab-pager/use-ta
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { EkalightMark } from '@/components/ekalight-mark';
 import { ScanTabIcon } from '@/components/nav-tab-icons';
-import { useFloatingAffordanceBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { getAutomaticScrollInsetBottom, useFloatingAffordanceBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
 import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
 import { usePortfolioViewMode } from '@/features/portfolio/hooks/use-portfolio-view-mode';
 import { usePortfolioSummaryVisibility } from '@/features/portfolio/use-portfolio-summary-visibility';
@@ -1481,9 +1481,16 @@ export function PortfolioScreen({
     // Grid row indexes run across BOTH sections — they key the per-row testIDs,
     // which would otherwise collide.
     let gridRowCount = 0;
-    const appendEntries = (entries: InventoryCardEntry[], keyPrefix: string, allowSingle: boolean) => {
+    const appendEntries = (entries: InventoryCardEntry[], sectionPrefix: string, allowSingle: boolean) => {
       // Watches always draw as tiles: the list row is built around owned copies.
-      if (viewMode === 'list' && !isWatchlistView) {
+      const asList = viewMode === 'list' && !isWatchlistView;
+      // Keys are scoped to the rendering: a grid row was keyed by its FIRST
+      // tile's id and a list row by its entry's id, so toggling views handed
+      // half the grid's cells (and their cached size/position) to list rows of
+      // a different height — the virtualized list then drew a window that did
+      // not match its data. Disjoint keys make a toggle a clean remount.
+      const keyPrefix = `${asList ? 'list' : 'grid'}:${sectionPrefix}`;
+      if (asList) {
         entries.forEach((entry, index) => {
           rows.push({
             kind: 'list',
@@ -2170,6 +2177,9 @@ export function PortfolioScreen({
         still reaches the Collection list.
       */}
       <CollapsibleTabPager
+        // UIKit's bottom (home-indicator) inset, netted out of the pages'
+        // minHeight floor like the top one below; see the prop.
+        contentInsetBottom={getAutomaticScrollInsetBottom()}
         // Every page runs `contentInsetAdjustmentBehavior="automatic"`, so UIKit
         // already insets it by the top safe area; without this the chrome
         // padding reserved the same status bar again and opened a second one of

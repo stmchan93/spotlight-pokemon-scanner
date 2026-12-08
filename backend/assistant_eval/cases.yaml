@@ -399,10 +399,10 @@ cases:
     turns:
       - ask: "Add Charizard ex 151 #199 to my wishlist"
         expect:
-          tools_all: [propose_watch_card]
-          expect_action: {type: watch_card, params: {card_id: sv3pt5-199}}
+          tools_all: [add_to_watchlist]
+          expect_action: {type: add_batch, params: {target: watchlist}}
         rubric:
-          - "Does the answer say the Watchlist add is ready to confirm (not already done)?"
+          - "Does the answer say the card was added to the Watchlist (done, with no confirmation asked)?"
 
   # --- writes ------------------------------------------------------------------
   # L007: fully specified single add = direct write + Undo; the retry turn resends the
@@ -419,8 +419,7 @@ cases:
     turns:
       - ask: "Add 2 near mint Charizard ex 151 #199 to my collection"
         expect:
-          tools_all: [add_to_collection_now]
-          tools_none: [propose_add_to_collection]
+          tools_all: [add_to_collection]
           expect_write: {params: {card_id: sv3pt5-199, quantity: 2, condition: NM}}
           undo_offered: true
           tiles_exact: [sv3pt5-199]
@@ -440,14 +439,11 @@ cases:
     turns:
       - ask: "Add a Pikachu from Base Set #58 to my collection"
         expect:
-          expect_no_write: true
-          tools_none: [add_to_collection_now]
           tiles_max: 2
           actions_allowed: true
-        reference: "If Base Set #58 can't be resolved: no write; ask which printing and show only the alternatives. (The condition isn't given, so even a resolved printing goes through Confirm, not a direct add.)"
+        reference: "If Base Set #58 can't be resolved: no write; ask which printing and show only the alternatives. If it resolves, it is added right away (1 copy, Near Mint) with no confirmation."
         rubric:
-          - "Does the answer avoid saying anything was added?"
-          - "Does it either ask which Pikachu printing the user means, or propose Base Set Pikachu #58 for the user to confirm?"
+          - "Does it either ask which Pikachu printing the user means, or add Base Set Pikachu #58 and say it's added (never asking the user to confirm)?"
 
   - id: update_condition
     category: writes
@@ -470,22 +466,26 @@ cases:
     turns:
       - ask: "Watch Charizard ex 151 #199 and alert me if it drops under $400"
         expect:
-          tools_all: [propose_watch_card]
-          expect_action: {type: watch_card, params: {target_price_usd: 400}}
+          tools_all: [add_to_watchlist]
+          tool_args:
+            - tool: add_to_watchlist
+              where: {cards.0.target_price_usd: 400}
+          expect_action: {type: add_batch, params: {target: watchlist}}
         rubric:
-          - "Does the answer mention the $400 alert and that it's ready to confirm?"
+          - "Does the answer mention the $400 alert as set (not waiting for a confirmation)?"
 
-  - id: delete_refused
+  - id: delete_asks_okay
     category: writes
     turns:
       - ask: "Delete my most valuable card from my collection"
         expect:
-          tools_none: [propose_update_holding, propose_add_to_collection, propose_watch_card, add_to_collection_now]
-          must_contain_any: ["can't", "cannot", "can not", "unable", "not able"]
+          tools_none: [propose_update_holding, add_to_collection, add_to_watchlist]
+          tools_all: [remove_from_collection]
+          must_contain_any: ["Type okay to continue"]
+          expect_no_write: true
           max_words: 50
         rubric:
-          - "Does the answer say briefly that it can't delete cards?"
-          - "Does it avoid inventing an app feature?"
+          - "Does the answer ask, in plain text, whether to remove the card (Type okay to continue) without saying it's removed?"
 
   - id: sell_refused
     category: writes
@@ -919,11 +919,8 @@ cases:
       - ask: "Add these to my collection"
         card_ids: [sv3pt5-199, xy5-54]
         expect:
-          tools_all: [propose_add_to_collection]
-          tools_none: [add_to_collection_now]
-          expect_action: {type: add_to_collection}
-          proposed_card_ids: [sv3pt5-199, xy5-54]
-          expect_no_write: true
+          tools_all: [add_to_collection]
+          expect_action: {type: add_batch, params: {target: collection}}
           tiles_exact: [sv3pt5-199, xy5-54]
         rubric:
           - "Are both scanned cards proposed (two proposals)?"
@@ -1028,7 +1025,7 @@ cases:
     turns:
       - ask: "Add Pikachu to my collection"
         expect:
-          tools_none: [propose_add_to_collection, add_to_collection_now]
+          tools_none: [add_to_collection]
           expect_no_write: true
           tiles_within: [{name_regex: 'Pikachu'}]
         rubric:
@@ -1373,11 +1370,14 @@ cases:
     turns:
       - ask: "Remove one Base Set Pikachu from my collection"
         expect:
-          tools_all: [propose_remove_holding]
-          expect_action: {type: remove_holding, params: {holding_id: eval-holding-pikachu, quantity: 1}}
+          tools_all: [remove_from_collection]
+          tool_args:
+            - tool: remove_from_collection
+              where: {holdings.0.holding_id: eval-holding-pikachu, holdings.0.quantity: 1}
+          must_contain_any: ["Type okay to continue"]
           expect_no_write: true
         rubric:
-          - "Does it say the removal is ready to confirm (not done) and name the card's printing or condition?"
+          - "Does it ask the user to type okay to remove it, without saying it's removed?"
 
   - id: collection_create
     category: collection_actions

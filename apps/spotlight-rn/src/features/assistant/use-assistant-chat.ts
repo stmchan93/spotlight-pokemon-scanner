@@ -91,7 +91,9 @@ export function useAssistantChat({
   // for a loaded history.
   const [lastReplyId, setLastReplyId] = useState<string | null>(null);
   // Chat photos by the user message they rode with. Local only (the photo is
-  // never uploaded to the assistant), so a reopened thread shows none.
+  // never uploaded to the assistant), so kept across thread switches while
+  // this screen lives; a thread reloaded after that draws a placeholder
+  // from message.photoCardCount.
   const [attachments, setAttachments] = useState<Record<string, AssistantPhotoAttachment>>({});
   // Tray context goes with the FIRST question of a thread only; follow-ups ride
   // the thread's own history. Source and game go every time (the server keeps
@@ -120,7 +122,6 @@ export function useAssistantChat({
     setPending(null);
     setThreadError(false);
     setLastReplyId(null);
-    setAttachments({});
     contextSentRef.current = nextThreadId != null;
     if (!nextThreadId) {
       setIsLoadingThread(false);

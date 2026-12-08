@@ -1,7 +1,10 @@
-"""Tools the assistant model sees: the 14 CollectionTools reads (owner = the
-request user, DB-only), 3 propose_* tools that validate and return a
-ProposedAction without changing anything, and add_to_collection_now, which
-writes a fully specified add (direct_add.py) or falls back to a proposal.
+"""Tools the assistant model sees: the CollectionTools reads (owner = the
+request user, DB-only), propose_* tools that validate and return a
+ProposedAction without changing anything (updates, moves, new collections),
+and the bulk add/remove tools (bulk_actions.py): adds write in the turn,
+removals wait for the user's "okay". add_to_collection_now / propose_add_to_collection /
+propose_watch_card / propose_remove_holding are no longer offered to the model but
+still run (older replays, tests) and back the older-app fallback.
 
 Strict mode: the API caps strict schemas at 24 optional parameters per request,
 and the seven filter tools alone carry ~140 (CardFilter x 7), so those seven are
@@ -26,10 +29,12 @@ from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, card_b
 
 from mcp_server.filters import ToolInputError, uses_art_filters
 from mcp_server.policy import USER_POLICY
+from mcp_server.write_tools import CollectionWriteTools
 from mcp_server.assistant.direct_add import (
     ADD_NOW_TOOL,
     DirectAdder,
     TurnWrites,
+    UndoUnavailable,
     action_id_for,
     condition_stated,
     expires_at,
@@ -38,7 +43,7 @@ from mcp_server.assistant.direct_add import (
     resolve_variant,
 )
 from mcp_server.assistant.store import new_id
-from mcp_server.assistant import tray_actions
+from mcp_server.assistant import bulk_actions, tray_actions
 from mcp_server.assistant.verdicts import VerdictTools, deal_card, grading_card, trade_card
 from mcp_server.tools import (
     DECK_CONDITION_CODES,
@@ -487,56 +492,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "strict": True,
     },
     {
-        "name": "propose_add_to_collection",
-        "description": (
-            "Propose adding a card to the user's collection. Nothing changes until the user taps Confirm. "
-            "Always pass quantity = the number of copies the user asked for ('add 2 ...' -> quantity 2; "
-            "'a'/'one' -> 1). Pass the condition they named (near mint -> NM); default NM. Raw cards take "
-            "a condition; slabs take grader + grade and no condition."
-        ),
-        "input_schema": _obj(
-            {
-                "card_id": {"type": "string"},
-                "quantity": {"type": "integer", "description": "Number of copies the user asked to add (at least 1). Omitting it adds 1."},
-                "condition": {"type": "string", "enum": list(CONDITIONS)},
-                "variant_name": {"type": "string", "description": "Printing, e.g. '1st Edition Holofoil'."},
-                "grader": {"type": "string"},
-                "grade": {"type": "string"},
-                "collection_id": {"type": "string"},
-            },
-            ["card_id"],
-        ),
-        "strict": True,
-    },
-    {
-        "name": ADD_NOW_TOOL,
-        "description": (
-            "Add ONE card to the user's collection right away, no Confirm tap. Use only when the user's message "
-            "itself asks to add it and gives all of: one exact printing (a single card_id you resolved; pass "
-            "variant_name when the card has more than one printing), the quantity, and the condition (raw) or "
-            "grader + grade (slab). Never infer or default the condition. If anything is missing or ambiguous, "
-            "or the request covers several cards, use propose_add_to_collection (or ask) instead; cards in "
-            "the user's scan tray go through tray_propose_add. Ekalight falls back to a proposal when the details aren't exact: say it's added "
-            "only when the result has added=true, and say it's ready to confirm otherwise."
-        ),
-        "input_schema": _obj(
-            {
-                "card_id": {"type": "string"},
-                "quantity": {"type": "integer", "description": "Copies the user asked to add ('a'/'one' -> 1)."},
-                # anyOf, not type:[string,null]+enum: the API rejects enum values under a type list.
-                "condition": {
-                    "anyOf": [{"type": "string", "enum": list(CONDITIONS)}, {"type": "null"}],
-                    "description": "The condition the user named (near mint -> NM); null for slabs.",
-                },
-                "variant_name": {"type": ["string", "null"], "description": "Printing, e.g. 'Reverse Holofoil'."},
-                "grader": {"type": ["string", "null"]},
-                "grade": {"type": ["string", "null"]},
-            },
-            ["card_id", "quantity", "condition", "variant_name", "grader", "grade"],
-        ),
-        "strict": True,
-    },
-    {
         "name": "propose_update_holding",
         "description": (
             "Propose changing the quantity (at least 1) and/or condition of one holding (holding_id from "
@@ -551,22 +506,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "condition": {"type": "string", "enum": list(CONDITIONS)},
             },
             ["holding_id"],
-        ),
-        "strict": True,
-    },
-    {
-        "name": "propose_watch_card",
-        "description": (
-            "Propose adding a card to the user's Watchlist, optionally with a price alert when it drops to "
-            "target_price_usd or below. Nothing changes until the user confirms."
-        ),
-        "input_schema": _obj(
-            {
-                "card_id": {"type": "string"},
-                "variant": {"type": "string"},
-                "target_price_usd": {"type": "number"},
-            },
-            ["card_id"],
         ),
         "strict": True,
     },
@@ -624,22 +563,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "strict": True,
     },
     {
-        "name": "propose_remove_holding",
-        "description": (
-            "Propose removing copies of one holding (holding_id from get_my_collection or get_card my_holdings). "
-            "quantity = how many copies to REMOVE ('remove one' -> 1); null = all copies. Shown as a red Confirm card "
-            "with the exact printing, condition or grade and collection; nothing changes until the user confirms."
-        ),
-        "input_schema": _obj(
-            {
-                "holding_id": {"type": "string"},
-                "quantity": {"type": ["integer", "null"], "description": "Copies to remove; null = all."},
-            },
-            ["holding_id", "quantity"],
-        ),
-        "strict": True,
-    },
-    {
         "name": "propose_move_holding",
         "description": (
             "Propose moving one holding (holding_id) into another of the user's collections (collection_id from "
@@ -671,6 +594,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         ),
         "strict": True,
     },
+    *bulk_actions.BULK_TOOL_DEFINITIONS,
     *tray_actions.TRAY_TOOL_DEFINITIONS,
     {
         "name": "show_cards",
@@ -731,6 +655,8 @@ class ToolOutcome:
     action: dict[str, Any] | None = None
     chart: dict[str, Any] | None = None
     verdict: dict[str, Any] | None = None  # deal / trade / grading card payload (verdicts.py)
+    # Older apps: a bulk tool falls back to one proposal per card (each its own Confirm card).
+    more_actions: list[dict[str, Any]] = field(default_factory=list)
 
 
 def strip_for_model(value: Any) -> Any:
@@ -1874,6 +1800,8 @@ class AssistantToolbox:
                     return self._propose_create_collection(dict(arguments or {}), owner_user_id)
                 if name in tray_actions.TRAY_TOOLS:
                     return self._propose_tray(name, dict(arguments or {}), turn)
+                if name in bulk_actions.BULK_TOOLS:
+                    return self._bulk(name, dict(arguments or {}), owner_user_id, turn)
             return ToolOutcome({"error": f"Unknown tool {name}."}, is_error=True)
         except (ToolInputError, tray_actions.TrayInputError) as error:
             return ToolOutcome({"error": str(error)}, is_error=True)
@@ -2265,7 +2193,299 @@ class AssistantToolbox:
     def undo_add(self, owner_user_id: str, action: dict[str, Any]) -> None:
         identity = RequestIdentity(user_id=owner_user_id, auth_source="assistant")
         with self.tools.service.request_identity_context(identity):
-            DirectAdder(self.tools.service).undo(owner_user_id, action)
+            if action.get("type") == bulk_actions.ADD_BATCH:
+                self._undo_batch(owner_user_id, action)
+            else:
+                DirectAdder(self.tools.service).undo(owner_user_id, action)
+
+    # --- bulk adds / removals (bulk_actions.py) ------------------------------
+
+    def _card_tiles(self, card_ids: list[str]) -> list[dict[str, Any]]:
+        """One tile per card id, in the given order (one summaries read for the batch)."""
+        ids = list(dict.fromkeys(card_ids))
+        by_id = {str(ref["card_id"]): ref for ref in card_refs(self.policy.shape(list(self.tools._summaries(ids).values())))}
+        return [by_id[card_id] for card_id in ids if card_id in by_id]
+
+    @staticmethod
+    def _bulk_items(args: dict[str, Any], key: str) -> list[Any]:
+        items = args.get(key)
+        if not isinstance(items, list) or not items:
+            raise ToolInputError(f"Pass {key} with one entry per card (at least 1).")
+        if len(items) > bulk_actions.MAX_BULK_CARDS:
+            raise ToolInputError(
+                f"At most {bulk_actions.MAX_BULK_CARDS} per call: send the rest as another call in this same message."
+            )
+        return items
+
+    @staticmethod
+    def _proposals(outcomes: list[ToolOutcome], errors: list[str]) -> ToolOutcome:
+        """Older apps: one Confirm card per card, all from one tool call."""
+        actions = [outcome.action for outcome in outcomes if outcome.action is not None]
+        if not actions:
+            return ToolOutcome({"proposed": False, "errors": errors}, is_error=True)
+        content: dict[str, Any] = {
+            "proposed": True,
+            "count": len(actions),
+            "summaries": [action["summary"] for action in actions],
+            "note": "Shown to the user with a Confirm button each. Nothing has changed yet: say they're ready to confirm.",
+        }
+        if errors:
+            content["not_proposed"] = errors
+        return ToolOutcome(
+            content,
+            cards=[card for outcome in outcomes for card in outcome.cards],
+            action=actions[0],
+            more_actions=actions[1:],
+        )
+
+    def _each(self, items: list[Any], run: Any) -> tuple[list[Any], list[str]]:
+        done, errors = [], []
+        for item in items:
+            try:
+                done.append(run(item))
+            except (ToolInputError, ValueError, FileNotFoundError) as error:
+                errors.append(f"{(item or {}).get('card_id') or (item or {}).get('holding_id') or item}: {error}"
+                              if isinstance(item, dict) else f"{item}: {error}")
+        return done, errors
+
+    def _bulk(self, name: str, args: dict[str, Any], owner_user_id: str, turn: TurnWrites | None) -> ToolOutcome:
+        bulk = bool(turn is not None and turn.bulk and turn.client_message_id)
+        if name == bulk_actions.ADD_COLLECTION_TOOL:
+            cards = [item if isinstance(item, dict) else {"card_id": item} for item in self._bulk_items(args, "cards")]
+            if bulk:
+                assert turn is not None
+                return self._bulk_add_collection(cards, owner_user_id, turn)
+            if len(cards) == 1:
+                # Older apps: a fully specified single add still goes direct (with Undo), else a proposal.
+                return self._add_now(dict(cards[0]), owner_user_id, turn)
+            return self._proposals(*self._each(cards, lambda card: self._propose_add(dict(card), owner_user_id)))
+        if name == bulk_actions.ADD_WATCHLIST_TOOL:
+            cards = [item if isinstance(item, dict) else {"card_id": item} for item in self._bulk_items(args, "cards")]
+            if bulk:
+                assert turn is not None
+                return self._bulk_watch(cards, owner_user_id, turn)
+            return self._proposals(*self._each(cards, lambda card: self._propose_watch(dict(card), owner_user_id)))
+        if name == bulk_actions.REMOVE_COLLECTION_TOOL:
+            holdings = [
+                item if isinstance(item, dict) else {"holding_id": item} for item in self._bulk_items(args, "holdings")
+            ]
+            if not bulk:
+                return self._proposals(*self._each(
+                    holdings, lambda holding: self._propose_remove(
+                        {"holding_id": holding.get("holding_id"), "quantity": holding.get("quantity")}, owner_user_id
+                    ),
+                ))
+            assert turn is not None
+            return self._bulk_remove_collection(holdings, owner_user_id, turn)
+        card_ids = [str(item.get("card_id") if isinstance(item, dict) else item or "").strip()
+                    for item in self._bulk_items(args, "card_ids")]
+        if not bulk:
+            return ToolOutcome(
+                {"error": "Removing Watchlist cards by chat needs the latest Ekalight app. Tell the user to update the "
+                          "app, or remove them on the Watchlist screen."},
+                is_error=True,
+            )
+        assert turn is not None
+        return self._bulk_remove_watchlist(card_ids, owner_user_id, turn)
+
+    def _bulk_add_collection(self, cards: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites) -> ToolOutcome:
+        service = self.tools.service
+        adder = DirectAdder(service)
+        assert turn.client_message_id
+
+        def add(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            card = self._card(spec.get("card_id"))
+            quantity = self._quantity(spec.get("quantity"), default=1)
+            grader = _optional_str(spec.get("grader"), limit=12)
+            grade = _optional_str(spec.get("grade"), limit=12)
+            if bool(grader) != bool(grade):
+                raise ToolInputError("a slab needs both grader and grade")
+            grader = grader.upper() if grader else None
+            condition = None if grader else (self._condition(spec.get("condition")) or "NM")
+            variant_name = _optional_str(spec.get("variant_name"))
+            if variant_name:
+                variant_name, reason = resolve_variant(service, card["id"], variant_name)
+                if reason:
+                    raise ToolInputError(reason)
+            params = {
+                "card_id": card["id"], "quantity": quantity, "condition": condition, "variant_name": variant_name,
+                "grader": grader, "grade": grade, "collection_id": None,
+            }
+            stored = adder.add(owner_user_id, key=request_key(str(turn.client_message_id), params), params=params)
+            return card, {
+                "card_id": card["id"], "deck_entry_id": str(stored["holding_id"]),
+                "quantity_added": int(stored["added_quantity"]),
+            }
+
+        done, errors = self._each(cards, add)
+        if not done:
+            return ToolOutcome({"added": False, "errors": errors or ["Nothing was added."]}, is_error=True)
+        items = [item for _, item in done]
+        card_ids = [item["card_id"] for item in items]
+        owned = {card_id: adder.total_owned(owner_user_id, card_id) for card_id in dict.fromkeys(card_ids)}
+        tiles = self._card_tiles(card_ids)
+        for tile in tiles:
+            tile["quantity_owned"] = owned.get(str(tile["card_id"]), tile.get("quantity_owned"))
+        return self._batch_done(
+            "collection", [card for card, _ in done], items, tiles, errors, turn,
+            copies=sum(item["quantity_added"] for item in items),
+        )
+
+    def _favorite_keys(self, owner_user_id: str, card_id: str) -> set[str]:
+        return {
+            str(row[0] or "")
+            for row in self.conn.execute(
+                "SELECT COALESCE(variant_key, '') FROM card_favorites WHERE owner_user_id = ? AND card_id = ?",
+                (owner_user_id, card_id),
+            ).fetchall()
+        }
+
+    def _bulk_watch(self, cards: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites) -> ToolOutcome:
+        service = self.tools.service
+        ledger = CollectionWriteTools(service)
+        assert turn.client_message_id
+
+        def watch(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            card = self._card(spec.get("card_id"))
+            variant = _optional_str(spec.get("variant"))
+            target = spec.get("target_price_usd")
+            if target is not None:
+                if isinstance(target, bool) or not isinstance(target, (int, float)) or not 0 < target <= 1_000_000:
+                    raise ToolInputError("target_price_usd must be a positive USD amount")
+                target = round(float(target), 2)
+            key = bulk_actions.batch_key(
+                str(turn.client_message_id), "watch", {"card_id": card["id"], "variant": variant, "target": target}
+            )
+            stored = ledger._claim_request(owner_user_id, key, "assistant_watch_card")
+            if stored is None:
+                try:
+                    before = self._favorite_keys(owner_user_id, card["id"])
+                    service.set_card_favorite(card["id"], is_favorite=True, variant=variant)
+                    added_keys = sorted(self._favorite_keys(owner_user_id, card["id"]) - before)
+                    if target is not None:
+                        service.set_card_favorite_target(
+                            card["id"], target_price_cents=int(round(target * 100)), variant=variant
+                        )
+                except BaseException:
+                    ledger._finish_request(owner_user_id, key, None)
+                    raise
+                stored = {"card_id": card["id"], "added_variant_keys": added_keys}
+                ledger._finish_request(owner_user_id, key, stored)
+            return card, {"card_id": card["id"], "added_variant_keys": list(stored.get("added_variant_keys") or [])}
+
+        done, errors = self._each(cards, watch)
+        if not done:
+            return ToolOutcome({"added": False, "errors": errors or ["Nothing was added."]}, is_error=True)
+        items = [item for _, item in done]
+        tiles = self._card_tiles([item["card_id"] for item in items])
+        return self._batch_done("watchlist", [card for card, _ in done], items, tiles, errors, turn)
+
+    def _batch_done(
+        self, target: str, cards: list[dict[str, Any]], items: list[dict[str, Any]], tiles: list[dict[str, Any]],
+        errors: list[str], turn: TurnWrites, *, copies: int | None = None,
+    ) -> ToolOutcome:
+        """One compact executed action for the whole batch, with one Undo."""
+        where = bulk_actions.TARGET_NAMES[target]
+        noun = _card_label(cards[0]) if len(items) == 1 else bulk_actions.batch_noun(
+            [str(card.get("name") or "") for card in cards], len(items)
+        )
+        summary = f"Added {noun} to your {where}"
+        key = bulk_actions.batch_key(str(turn.client_message_id), f"add_{target}", items)
+        turn.executed += 1
+        action = {
+            "id": bulk_actions.action_id_for(key),
+            "type": bulk_actions.ADD_BATCH,
+            "summary": summary,
+            "params": {
+                "target": target,
+                "card_ids": list(dict.fromkeys(item["card_id"] for item in items)),
+                "count": len(items),
+            },
+            "state": "done",
+            "undo": {"batch": True, "count": len(items), "expires_at": expires_at(), "items": items},
+        }
+        content: dict[str, Any] = {
+            "added": True,
+            "count": len(items),
+            "summary": summary,
+            "note": (
+                f"Saved to the user's {where}. Say so in one short sentence (e.g. \"{summary}.\"); the app lists the "
+                "cards and shows one Undo. Don't ask them to confirm anything."
+            ),
+        }
+        if copies is not None and copies != len(items):
+            content["copies"] = copies
+        if errors:
+            content["not_added"] = errors
+        return ToolOutcome(content, cards=tiles, action=action)
+
+    def _bulk_remove_collection(
+        self, holdings: list[dict[str, Any]], owner_user_id: str, turn: TurnWrites
+    ) -> ToolOutcome:
+        def item_for(holding: dict[str, Any]) -> dict[str, Any]:
+            row = self._holding_row(holding.get("holding_id"), owner_user_id)
+            held = int(row["quantity"])
+            quantity = min(self._quantity(holding.get("quantity"), default=held) or held, held)
+            return {
+                "holding_id": str(row["id"]), "card_id": str(row["card_id"]), "quantity": quantity,
+                "remaining_quantity": held - quantity,
+            }
+
+        items, errors = self._each(holdings, item_for)
+        return self._pending("collection", items, errors, turn)
+
+    def _bulk_remove_watchlist(self, card_ids: list[str], owner_user_id: str, turn: TurnWrites) -> ToolOutcome:
+        items: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for card_id in dict.fromkeys(card_ids):
+            keys = self._favorite_keys(owner_user_id, card_id) if card_id else set()
+            if not keys:
+                errors.append(f"{card_id or '(empty)'}: not on the user's Watchlist (use card ids from get_my_watchlist)")
+            items.extend({"card_id": card_id, "variant_key": key} for key in sorted(keys))
+        return self._pending("watchlist", items, errors, turn)
+
+    def _pending(self, target: str, items: list[dict[str, Any]], errors: list[str], turn: TurnWrites) -> ToolOutcome:
+        if not items:
+            return ToolOutcome({"pending_confirmation": False, "errors": errors or ["Nothing to remove."]}, is_error=True)
+        turn.pending_removal = bulk_actions.merge_pending(turn.pending_removal, target, items)
+        ask = bulk_actions.removal_ask(turn.pending_removal)
+        content: dict[str, Any] = {
+            "pending_confirmation": True,
+            "count": len(items),
+            "ask": ask,
+            "note": "Nothing is removed yet. Your whole answer is the ask, word for word; the user's next message "
+                    "'okay' removes them, anything else cancels.",
+        }
+        if errors:
+            content["not_found"] = errors
+        return ToolOutcome(content, cards=self._card_tiles([item["card_id"] for item in items]))
+
+    def _undo_batch(self, owner_user_id: str, action: dict[str, Any]) -> None:
+        undo = action.get("undo") or {}
+        target = (action.get("params") or {}).get("target")
+        undone = 0
+        for item in undo.get("items") or []:
+            if target == "collection":
+                row = self.conn.execute(
+                    "SELECT quantity FROM deck_entries WHERE id = ? AND owner_user_id = ? AND quantity > 0",
+                    (str(item.get("deck_entry_id") or ""), owner_user_id),
+                ).fetchone()
+                added = int(item.get("quantity_added") or 0)
+                if row is None or added < 1:
+                    continue
+                remaining = max(0, int(row["quantity"] or 0) - added)
+                self.tools.service.set_deck_entry_quantity({"deckEntryID": str(item["deck_entry_id"]), "quantity": remaining})
+                undone += 1
+            elif target == "watchlist":
+                for key in item.get("added_variant_keys") or []:
+                    cursor = self.conn.execute(
+                        "DELETE FROM card_favorites WHERE owner_user_id = ? AND card_id = ? AND COALESCE(variant_key, '') = ?",
+                        (owner_user_id, str(item.get("card_id") or ""), str(key or "")),
+                    )
+                    undone += int(cursor.rowcount or 0)
+        self.conn.commit()
+        if not undone and any((item.get("added_variant_keys") or item.get("deck_entry_id")) for item in undo.get("items") or []):
+            raise UndoUnavailable("Those cards were already removed.")
 
     def _propose_update(self, args: dict[str, Any], owner_user_id: str) -> ToolOutcome:
         holding_id = str(args.get("holding_id") or "").strip()

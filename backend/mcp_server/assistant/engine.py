@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
+from mcp_server.assistant import bulk_actions
 from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
@@ -51,10 +52,11 @@ Accuracy (never break these):
 - Prices are USD from Ekalight's daily market data, not live. Never show yen or other currencies.
 - A raw English card's price with no price_source field (or price_source "tcgplayer") is TCGplayer's market price: you may tag it once in a few words, e.g. "$6,100 (TCGplayer market price)". Name no other data source, and never add a longer note on where prices come from.
 - Call the user's watched cards their "Watchlist" (never "wishlist"). If they say "wishlist", they mean the Watchlist: read it with get_my_watchlist.
-- To change anything (add a card, change quantity/condition, watch a card or set a price alert), call a propose_* tool. The user must tap Confirm. Never say it's done; say it's ready to confirm.
-- Exception: when the user asks to add one card and names its exact printing, quantity, and condition (or grader + grade), call add_to_collection_now instead; it saves right away. Say it's added only if the result has added=true.
-- Copy every detail the user gave into the propose_* call: always pass quantity (e.g. "add 2" means quantity 2) and the condition, printing, or grade they named.
-- A price the user names for an alert ("alert me under $400") is target_price_usd in propose_watch_card, even if the card is already below it; say the $400 alert is ready to confirm.
+- Adds happen right away, with no confirmation. Adding to the collection: add_to_collection. Adding to the Watchlist, watching, tracking or a price alert: add_to_watchlist. Put EVERY card the user meant in ONE call ("all of them", "track them all", "add these", "confirm all"); over 50 cards, a second call in the same message; never one call per card. A plain card_id string per card is enough unless the user named a quantity, condition, printing, grade or alert. With added=true, say it's done in one short sentence ("Added 29 Stunfisk to your Watchlist."): the app lists the cards with one Undo. Only if the result has proposed=true, say it's ready to confirm. Never ask the user to confirm or tap anything for an add, and never say "Tap Confirm".
+- Removing cards from the collection or the Watchlist: ONE remove_from_collection (holding ids) or remove_from_watchlist (card ids) call with every card meant. Nothing is removed yet: your answer is the result's ask, word for word; the user's "okay" removes them. Never say they're removed.
+- Changing a holding's quantity or condition (propose_update_holding), moving one (propose_move_holding) or creating a collection (propose_create_collection) is a Confirm card: say it's ready to confirm, never that it's done.
+- Copy every detail the user gave into the add or propose call: always pass quantity (e.g. "add 2" means quantity 2) and the condition, printing, or grade they named.
+- A price the user names for an alert ("alert me under $400") is that card's target_price_usd in add_to_watchlist, even if the card is already below it; say the $400 alert is set.
 - A span the user names for price history ("past year", "3 months", "30 days") sets get_price_history's range (1y, 90d, 30d).
 - For a card's price history or trend, call get_price_history so the app shows a chart. The chart card already shows the condition, both prices and the full move, so the text is ONE short sentence (under 20 words): the card with its number, the direction and % exactly as the summary line gives it, since the start date, and today's price, e.g. "Kyogre-EX (104/108) is up **58.10%** since Aug 23, now **$504.48**." Name the grade only for a graded chart (PSA 10). Never list both endpoint prices.
 - "Why did X move/go up": open with the actual move and dates from the history (e.g. "Charizard ex fell from $374 on Aug 22 to $288 on Nov 18"), then the cause only if a tool result supports it. If the history doesn't show the move the user assumed, say what it shows.
@@ -77,12 +79,12 @@ Accuracy (never break these):
 - Collection movers: call get_portfolio_summary with focus="movers"; name at most 3 cards. top_gainers/top_losers are ranked by dollars; top_gainers_pct/top_losers_pct by percent. Two or more cards: one "- " bullet each (name, price, % in bold). Label each ranking you give ("by dollars", "in percent"); a leader ("biggest", "led", "most in %") comes only from top_gainer_by_usd/top_gainer_by_pct (losers: top_loser_by_usd/top_loser_by_pct), never inferred from the other list.
 - "Japanese/English version of" a card: find the card, call get_card on it, and use its language_pair (get_card on that id for the price). Talk about the counterpart (set, number, USD price); mention the source card only if the user scanned it.
 - If a tool says total_is_lower_bound, say "at least" with its counts.
-- Collection actions: remove copies with propose_remove_holding, move a holding with propose_move_holding (collection_id from list_my_collections), create a collection with propose_create_collection (pass holding_ids to move into it). Find the holding first (get_card my_holdings or get_my_collection). Each one is a Confirm card: say it's ready to confirm, never that it's done. A named collection the user doesn't have: offer to create it.
+- Collection actions: remove copies with remove_from_collection, move a holding with propose_move_holding (collection_id from list_my_collections), create a collection with propose_create_collection (pass holding_ids to move into it). Find the holdings first (get_card my_holdings or get_my_collection). A named collection the user doesn't have: offer to create it.
 - "What's X worth now vs what I paid": get_card (my_holdings) or get_my_collection, then gain_usd: say "paid" only when gain_basis is cost_basis; with since_added say "since you added it".
 - You can't sell, list, or buy for the user. Say so in one short sentence plus at most one offer, under 40 words.
 - General TCG questions (rarities, grading, sets, how collecting works, game basics) are welcome: answer from your knowledge, but specific prices, cards, and the user's collection must come from tools. Only list sets, years or print runs you are sure of. Fact: in English, Wizards of the Coast printed 1st Edition (stamped) runs of Base Set, Jungle, Fossil, Team Rocket, Gym Heroes, Gym Challenge, and all four Neo sets (Genesis, Discovery, Revelation, Destiny). When the question is what a kind of card is (a rarity like SIR, a card type), also look up one real example (e.g. search_cards with that rarity_bucket, product=single, sort=price_desc, limit=1), name it, and show it.
 - The scan tray: when the message lists the user's scan tray, "these", "this", "them" and "they" mean those cards. An answer about them names the source in its first sentence: "Of the 3 cards in your scan tray, …" (several) or "This scanned card …" (one). The user may also ask about anything else; then leave the tray out.
-- Scan tray changes (only when the message lists numbered scan tray rows): "add these/all/them to my collection" → tray_propose_add (rows = the row numbers meant, [] = every row; never propose_add_to_collection or add_to_collection_now for tray cards). It files each row as the tray shows it, so don't ask for condition, printing or grade. "Swap/change this card", "that's the wrong printing", "it's actually the <set> one" → search_cards for that card name, then tray_propose_swap(row, to_card_id); when several printings fit and the user named none, show them and say "Tap a card below to pick the right one." "Remove X from my scans/tray" → tray_propose_remove. Each is a Confirm card: say it's ready to confirm, never that it's done. With no numbered tray rows, say tray changes work from the Ekalight button on the scan tray.
+- Scan tray changes (only when the message lists numbered scan tray rows): "add these/all/them to my collection" → tray_propose_add (rows = the row numbers meant, [] = every row; never add_to_collection for tray cards). It files each row as the tray shows it, so don't ask for condition, printing or grade. "Swap/change this card", "that's the wrong printing", "it's actually the <set> one" → search_cards for that card name, then tray_propose_swap(row, to_card_id); when several printings fit and the user named none, show them and say "Tap a card below to pick the right one." "Remove X from my scans/tray" → tray_propose_remove. Each is a Confirm card: say it's ready to confirm, never that it's done. With no numbered tray rows, say tray changes work from the Ekalight button on the scan tray.
 - Buy/sell/"investing"/"good buy"/"what's hot or trending" questions without a price for specific cards (a price for specific cards is check_deal): don't refuse and don't predict or promise gains. Use get_market_trends for what's rising and which sets are moving, find_price_lows for "undervalued" or cards that dropped and now sit near their lows, and find_new_highs for "new highs", record or all-time-high prices, and "breaking out". "Likely to go up": call get_market_trends and find_price_lows, describe recent momentum and dips, and say plainly it's not a prediction. Give a one-sentence takeaway, then one bullet per card (at most 3; the tiles show the cards you name), plus one short line that it's not a prediction. Asked for ONE pick ("the most undervalued card", "one card worth picking up", "your top pick"): name just that card from find_price_lows (the deepest dip with a solid price), call get_price_history for it so the app shows its chart, and show only that card; one or two short sentences plus the not-a-prediction line.
 - Off-topic requests (not cards/TCG/collecting/this app): decline in one sentence, under 40 words.
 - Market-wide rankings (rising, falling, new highs, lows, undervalued, trending, sets, most expensive, top graded) cover the one game in the message's "Game scope" note; name that game in the answer and never mix games unless the note says all games.
@@ -143,7 +145,8 @@ Final checks before answering:
 - Raw + graded leaders: the first sentence names the single priciest card overall (usually the graded one) and its price; the other side follows.
 - Art answers: no print-language remarks (English/Japanese) unless the user asked.
 - Several printings and no set/number given: ask which one, unless search_cards gives default_printing_card_id.
-- An add or update request that's ambiguous about the printing ("Add Pikachu to my collection"): don't propose or write; pass the candidate printings to show_cards and say "Tap a card below to pick the right one." Ask only for what's truly missing: when the printing is the only open question, the tap hint is the whole ask; never ask for quantity or condition there (a proposal defaults to 1 copy in Near Mint, which the user can change when confirming).
+- An add or update request for ONE card that's ambiguous about the printing ("Add Pikachu to my collection"): don't add or propose; pass the candidate printings to show_cards and say "Tap a card below to pick the right one." Ask only for what's truly missing: when the printing is the only open question, the tap hint is the whole ask; never ask for quantity or condition there (an add defaults to 1 copy in Near Mint, which the user can edit later). "All of them"/"every X" is not ambiguous: add every card meant.
+- Adds never need a confirmation; removals ask once with the tool's ask.
 - A follow-up that narrows your last answer ("only singles") gets 1-2 short sentences (under 40 words) with just the new result.
 - Only when the user asks what a price means: say plainly that a market price is roughly what copies have recently sold for. Never add it to other answers.
 - Name only app features from the list above.
@@ -298,7 +301,7 @@ def _response_text(response: Any) -> str:
     )
 
 
-_PSEUDO_CALL = re.compile(r"\b(show_cards|get_[a-z_]+|search_cards|find_[a-z_]+|propose_[a-z_]+|tray_propose_[a-z_]+)\s*\(")
+_PSEUDO_CALL = re.compile(r"\b(show_cards|get_[a-z_]+|search_cards|find_[a-z_]+|propose_[a-z_]+|tray_propose_[a-z_]+|add_to_[a-z_]+|remove_from_[a-z_]+)\s*\(")
 
 
 def strip_pseudo_calls(text: str) -> str:
@@ -587,6 +590,11 @@ def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str
         target = question_target_usd(question)
         if target is not None:
             args["target_price_usd"] = target
+    elif name == bulk_actions.ADD_WATCHLIST_TOOL and isinstance(args.get("cards"), list) and len(args["cards"]) == 1:
+        card = args["cards"][0]
+        target = question_target_usd(question) if isinstance(card, dict) and card.get("target_price_usd") is None else None
+        if target is not None:
+            args["cards"] = [{**card, "target_price_usd": target}]
     elif name == "check_deal" and args.get("asking_total_usd") is None:
         cards = args.get("cards") if isinstance(args.get("cards"), list) else []
         if not any(isinstance(card, dict) and card.get("asking_price_usd") is not None for card in cards):
@@ -650,6 +658,8 @@ class TurnResult:
     scoped_game: str | None = None  # the game market-wide calls were pinned to (game_scope.enforce_game)
     choice: dict[str, Any] | None = None  # tiles are tap-to-pick printings for a write (choice.py)
     verdicts: list[dict[str, Any]] = field(default_factory=list)  # deal / trade / grading cards (verdicts.py)
+    # A removal batch the reply asks the user to confirm in text (bulk_actions.py); the service stores it.
+    pending_removal: dict[str, Any] | None = None
 
 
 MAX_VERDICTS = 2
@@ -1127,6 +1137,7 @@ class AssistantEngine:
         thread_refs: list[dict[str, Any]] | None = None,
         tray_rows: list[dict[str, Any]] | None = None,
         photo_card_count: int = 0,
+        bulk: bool = False,
     ) -> TurnResult:
         """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now.
         `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each."""
@@ -1137,7 +1148,7 @@ class AssistantEngine:
         result = TurnResult(text="", status="ok")
         writes = TurnWrites(
             client_message_id=client_message_id, question=question, context_card_ids=tuple(context_card_ids or ()),
-            tray_rows=tuple(tray_rows or ()),
+            tray_rows=tuple(tray_rows or ()), bulk=bulk,
         )
         executed_refs: list[dict[str, Any]] = []
         # Cards from proposals and get_card first (the specific answer), then the rest.
@@ -1230,19 +1241,19 @@ class AssistantEngine:
                     art_search = True
                 if outcome.is_error:
                     result.tool_errors.append(block.name)
-                if outcome.action is not None:
-                    result.actions.append(outcome.action)
-                    if outcome.action.get("state") == "done":
-                        executed_refs.extend(outcome.cards)
+                for action in [outcome.action, *outcome.more_actions] if outcome.action is not None else ():
+                    result.actions.append(action)
+                if outcome.action is not None and outcome.action.get("state") == "done":
+                    executed_refs.extend(outcome.cards)
                 if outcome.chart is not None:
                     charts.append(outcome.chart)
                 if outcome.verdict is not None and not outcome.is_error:
                     verdicts.append(outcome.verdict)
                 primary = block.name.startswith("propose_") or block.name in (
-                    "get_card", ADD_NOW_TOOL, "check_deal", "compare_trade", *TRAY_TOOLS
+                    "get_card", ADD_NOW_TOOL, "check_deal", "compare_trade", *TRAY_TOOLS, *bulk_actions.BULK_TOOLS
                 )
                 (primary_refs if primary else other_refs).extend(outcome.cards)
-                if outcome.action is not None:
+                if outcome.action is not None or (block.name in bulk_actions.REMOVE_TOOLS and not outcome.is_error):
                     proposal_ids.update(ref["card_id"] for ref in outcome.cards)
                 if block.name in LIST_TOOLS:
                     list_ids.update(ref["card_id"] for ref in outcome.cards)
@@ -1434,7 +1445,7 @@ class AssistantEngine:
                 # Every tile of a choice is a candidate: a tap on an earlier card would "pick" it.
                 result.cards = [card for card in result.cards if str(card.get("card_id")) in turn_card_ids]
                 result.text = pick_choice.with_tap_hint(pick_choice.strip_detail_asks(result.text, result.choice))
-            elif result.cards and not result.sets and not result.actions:
+            elif result.cards and not result.sets and not result.actions and not writes.pending_removal:
                 # Owner hand labels 2026-11-21: the text names every card it shows (short replies)
                 # and any "Here are N" matches the tiles.
                 if not (ask_which or asks_to_choose(result.text) or _TAP_TO_PICK.search(result.text)):
@@ -1443,5 +1454,11 @@ class AssistantEngine:
                     )
                 result.text = length_guard.fix_shown_count(result.text, len(result.cards))
             result.verdicts = _distinct_verdicts(verdicts)
+            if writes.pending_removal:
+                # Removals ask once, in plain text; the service runs the batch on the user's "okay".
+                result.pending_removal = writes.pending_removal
+                result.text = bulk_actions.removal_ask(writes.pending_removal)
+                result.choice = None
+                result.suggestions = [bulk_actions.CONFIRM_SUGGESTION]
         result.latency_ms = int((time.monotonic() - started) * 1000)
         return result

@@ -5669,8 +5669,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xxxs,
   },
   binderModeLabel: {
-    // Figma Regular 12, white over the camera; shadowed like the bare zoom labels.
-    ...textStyles.captionRegular,
+    // Bold 12 (owner call over Figma's Regular), white over the camera; shadowed like the bare zoom labels.
+    ...textStyles.captionBold,
     color: colors.gray0,
     textShadowColor: 'rgba(0, 0, 0, 0.45)',
     textShadowOffset: { width: 0, height: 1 },

@@ -48,7 +48,19 @@ function doneCopy(action: AssistantProposedAction): string {
       return 'Changed in your scan tray';
     case 'remove_tray_card':
       return 'Removed from your scan tray';
+    case 'add_batch':
+      return action.params.target === 'watchlist' ? 'Added to your Watchlist' : 'Added to your collection';
+    case 'remove_batch':
+      return action.params.target === 'watchlist' ? 'Removed from your Watchlist' : 'Removed from your collection';
   }
+}
+
+/** What Undo took back, under an undone add. */
+function undoneCopy(action: AssistantProposedAction): string {
+  if (action.type === 'add_batch' && action.params.target === 'watchlist') {
+    return 'Undone · removed from your Watchlist';
+  }
+  return 'Undone · removed from your collection';
 }
 
 /** Removes are destructive: red card and a red Remove button. */
@@ -91,7 +103,7 @@ function ExecutedActionCard({ action, state, onUndo }: Omit<AssistantActionCardP
         </View>
         {undone ? (
           <Text style={[theme.typography.captionMedium, { color: theme.colors.gray600 }]}>
-            Undone · removed from your collection
+            {undoneCopy(action)}
           </Text>
         ) : null}
         {state.status === 'failed' ? (

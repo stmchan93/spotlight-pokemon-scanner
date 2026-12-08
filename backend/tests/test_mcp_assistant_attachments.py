@@ -11,7 +11,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT / "tests"))
 
-from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, message, text  # noqa: E402
+from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, bearer, message, text  # noqa: E402
 
 if HAVE_DEPS:
     from mcp_server.assistant import shared_answers
@@ -81,6 +81,17 @@ class AttachedCardsTests(AssistantCase):
         self.assertTrue(note.startswith(ATTACHED_CARDS_HEADER))
         self.assertIn("- A (card_id: a)", note)
         self.assertNotIn("scan tray", note)
+
+    def test_user_message_reports_its_photo_in_the_reply_and_in_history(self) -> None:
+        self.client.queue(message([text("That is Pikachu ex.")]), message([text("Sure.")]))
+        sent = self.ask("What is this?", context={"source": "home", "attached_card_ids": ["ssp-1", "ssp-2"]}).json()
+        self.assertEqual(sent["user_message"]["photo_card_count"], 2)
+        self.assertEqual(sent["message"]["photo_card_count"], 0)
+        self.ask("thanks", thread_id=sent["thread_id"], context={"source": "home"})
+        history = self.http.get(
+            f"/api/v1/assistant/threads/{sent['thread_id']}/messages", headers=bearer(USER_A)
+        ).json()["messages"]
+        self.assertEqual([item["photo_card_count"] for item in history], [2, 0, 0, 0])
 
     def test_several_attached_cards_get_the_multi_card_note(self) -> None:
         note = attached_cards_context("The user's scan tray contains:\n- A (card_id: a)\n- B (card_id: b)")
