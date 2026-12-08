@@ -59,6 +59,8 @@ def S(sort: str = "relevance", **card_filter: Any) -> tuple[str, dict[str, Any],
 
 
 ALT = ["sir", "illustration"]
+# V / VMAX / VSTAR / GX alt arts are printed as Rare Ultra / Rare Rainbow / Rare Secret.
+SWSH_ALT = ["sir", "illustration", "ultra", "secret"]
 JP = "Japanese"
 
 GOLDEN: list[tuple[str, Any]] = [
@@ -192,7 +194,7 @@ GOLDEN: list[tuple[str, Any]] = [
     # --- rarities ----------------------------------------------------------------
     ("alt arts", S(rarity_bucket=ALT)),
     ("umbreon alt art", S(text="Umbreon", rarity_bucket=ALT)),
-    ("umbreon vmax alternate art", S(text="Umbreon VMAX", rarity_bucket=ALT)),
+    ("umbreon vmax alternate art", S(text="Umbreon VMAX", rarity_bucket=SWSH_ALT)),
     ("pikachu sir", S(text="Pikachu", rarity_bucket=["sir"])),
     ("charizard SIRs", S(text="Charizard", rarity_bucket=["sir"])),
     ("special illustration rares", S(rarity_bucket=["sir"])),
@@ -270,7 +272,7 @@ GOLDEN: list[tuple[str, Any]] = [
     ("most expensive japanese sirs", S("price_desc", language=JP, rarity_bucket=["sir"])),
     ("cute japanese pokemon under 10", S(mood=["cute"], language=JP, game="pokemon", price_max_usd=10.0)),
     ("sleeping snorlax under 20", S(activity=["sleeping"], text="Snorlax", price_max_usd=20.0)),
-    ("umbreon vmax alt art under $1k", S(text="Umbreon VMAX", rarity_bucket=ALT, price_max_usd=1000.0)),
+    ("umbreon vmax alt art under $1k", S(text="Umbreon VMAX", rarity_bucket=SWSH_ALT, price_max_usd=1000.0)),
     ("show me cheap cute eevee cards", S("price_asc", mood=["cute"], text="Eevee")),
     ("shiny japanese charizard between $20 and $80", S(text="Charizard", language=JP, rarity_bucket=["shiny"],
                                                        price_min_usd=20.0, price_max_usd=80.0)),
@@ -296,7 +298,7 @@ GOLDEN: list[tuple[str, Any]] = [
     ("base set charizard", None),
     ("evolving skies alt arts", None),
     ("charizard gainers this week", None),
-    ("sealed under 100", None),
+    ("sealed under 100", S(product="sealed", price_max_usd=100.0)),
     ("pikachu or eevee", None),
     ("charizard vs blastoise", None),
     ("cards by mitsuhiro arita", None),
@@ -308,7 +310,7 @@ GOLDEN: list[tuple[str, Any]] = [
     ("pikachu 10-30", None),  # may be a card number
     ("charizard 4/102 under 50", None),  # name+number with a filter: model
     ("cute dogs", None),
-    ("moonbreon", None),
+    ("moonbreon", S(text="Umbreon VMAX 215", set="Evolving Skies")),
     ("team rocket mewtwo", None),  # possessive dropped: not a catalog phrase
     # --- model only: typos -------------------------------------------------------
     ("charzard", None),

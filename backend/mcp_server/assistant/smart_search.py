@@ -66,6 +66,8 @@ RARITY_LABELS = {
     "shiny": "Shiny", "promo": "Promo", "standard": "Common", "other": "Other",
 }
 ALT_ART_BUCKETS = frozenset({"sir", "illustration"})
+# search_rules.SWSH_ALT_ART: "Lugia V alt art" (Sword & Shield alt arts are Rare Ultra / Rainbow).
+SWSH_ALT_ART_BUCKETS = ALT_ART_BUCKETS | {"ultra", "secret"}
 SORT_LABELS = {"price_asc": "Cheapest first", "price_desc": "Priciest first", "newest": "Newest first"}
 CHANGE_SORT_LABELS = {"change_desc": "Biggest gainers", "change_asc": "Biggest losers", "change_movers": "Biggest movers"}
 WINDOW_LABELS = {"7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year"}
@@ -224,7 +226,7 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
             add(role_field, ROLE_LABELS[card_filter[role_field]])
     buckets = card_filter.get("rarity_bucket") or []
     if buckets:
-        alt = set(buckets) == ALT_ART_BUCKETS
+        alt = set(buckets) in (ALT_ART_BUCKETS, SWSH_ALT_ART_BUCKETS)
         add("rarity_bucket", "Alt art" if alt else ", ".join(RARITY_LABELS.get(b, b) for b in buckets))
     for facet in LIST_FILTER_FACETS:
         if card_filter.get(facet):
@@ -382,7 +384,8 @@ def effective_intent(intent: Any, interpretation: dict[str, Any]) -> str:
     if intent != "search":
         return intent
     card_filter = interpretation["filter"]
-    if not any(field in card_filter for field in SUBSTANTIVE_FIELDS) and not (
+    # Sealed alone is a real search: "sealed" lists products, not the whole catalog.
+    if not any(field in card_filter for field in SUBSTANTIVE_FIELDS) and card_filter.get("product") != "sealed" and not (
         interpretation["sort"] in PRICE_SORTS or interpretation["sort"] in CHANGE_SORTS
         or interpretation["owned"] != "any"
     ):
@@ -588,6 +591,11 @@ class SmartSearch:
                 source, (intent, interpretation) = "rules", ruled
             else:
                 source, (intent, interpretation) = await self._interpret(caller, query.strip(), raw_game)
+            if source != "rules" and intent == "plain" and mentions_sealed(typed_query):
+                # The model read "pikachu booster box" as a plain name, and the app's name
+                # search never returns sealed product: search sealed by the typed words,
+                # unless they are a real card name ("Booster Energy Capsule").
+                interpretation, intent = self._sealed_from_plain(typed_query, interpretation)
             if mentions_sealed(typed_query) and "product" not in interpretation["filter"]:
                 # The typed words ask for sealed ("pikachu collection") even when the model left
                 # them out of text: both kinds, not search_cards' singles default.
@@ -650,6 +658,15 @@ class SmartSearch:
         if relaxed is not None:
             payload["relaxed"] = relaxed  # absent unless the filter was loosened; old apps ignore it
         return 200, payload
+
+    def _sealed_from_plain(self, query: str, interpretation: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        words = tuple(normalize_words(query))
+        if not words or self._names.check(self.tools.conn, words):
+            return interpretation, "plain"
+        card_filter = {**interpretation["filter"], "product": "sealed"}
+        card_filter.setdefault("text", query)
+        sealed = sanitize_interpretation({**interpretation, "filter": card_filter})
+        return sealed, effective_intent("search", sealed)
 
     def _rules_parse(self, query: str) -> tuple[str, dict[str, Any]] | None:
         """Common shapes parsed without the model (search_rules); None = ask the model."""

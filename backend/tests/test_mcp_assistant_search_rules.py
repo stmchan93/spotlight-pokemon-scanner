@@ -151,10 +151,10 @@ class ParserTests(unittest.TestCase):
                 self.assertIsNone(parse(query))
 
     def test_model_only_shapes_fall_back(self) -> None:
-        for query in ("charizads under 50", "moonbreon", "my cards under 20", "cards i don't own under 10",
+        for query in ("charizads under 50", "my cards under 20", "cards i don't own under 10",
                       "top 50 charizard gainers 90 days", "eevee with a green leaf under $20", "pikachu with a hat",
-                      "psa 10 charizard", "evolving skies under 20", "cards by mitsuhiro arita", "sealed under 100",
-                      "kanto illustration rares", "cute dogs"):
+                      "psa 10 charizard", "evolving skies under 20", "cards by mitsuhiro arita", "my booster boxes",
+                      "cute pikachu tin", "cute dogs"):
             with self.subTest(query=query):
                 self.assertIsNone(parse(query))
 

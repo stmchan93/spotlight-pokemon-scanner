@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import functools
 import json
 import os
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 import unicodedata
 
 from price_insight import compute_price_insight
@@ -4592,14 +4593,24 @@ def _manual_search_candidate_rows_for_set_names(
         return []
     word_tokens = tokens[:12]
     matched: dict[str, tuple[float, int, int]] = {}  # stored → (score, start, end)
+    # Spans that spelled a set name exactly. A shorter run inside one is part
+    # of that name, not another set: "base set 2" never also means "Base".
+    exact_spans: list[tuple[int, int]] = []
     for size in range(len(word_tokens), 0, -1):
         for start in range(0, len(word_tokens) - size + 1):
             phrase = " ".join(word_tokens[start:start + size])
             if len(phrase) < 3:
                 continue
+            if any(
+                span_start <= start and start + size <= span_end and span_end - span_start > size
+                for span_start, span_end in exact_spans
+            ):
+                continue
             names_a_card: bool | None = None
+            # "base set" is how people name the set stored as "Base".
+            bare_phrase = phrase[: -len(" set")] if size > 1 and phrase.endswith(" set") else None
             for normalized, stored in set_names:
-                if normalized == phrase:
+                if normalized == phrase or normalized == bare_phrase:
                     score = 400.0
                 elif normalized.startswith(phrase if size > 1 else f"{phrase} "):
                     if size == 1:
@@ -4616,6 +4627,8 @@ def _manual_search_candidate_rows_for_set_names(
                 # Longest spelled-out run wins; it is found first.
                 if stored not in matched:
                     matched[stored] = (score, start, start + size)
+                    if score >= 400.0:
+                        exact_spans.append((start, start + size))
     if not matched or len(matched) > _MANUAL_SEARCH_MAX_MATCHED_SETS:
         return []
 
@@ -4640,15 +4653,21 @@ def _manual_search_candidate_rows_for_set_names(
         other_words = [
             token
             for index, token in enumerate(word_tokens)
-            if not start <= index < end and len(token) >= 3 and not any(ch.isdigit() for ch in token)
+            if not start <= index < end
+            and len(token) >= 3
+            and not any(ch.isdigit() for ch in token)
+            and token not in MANUAL_SEARCH_STOP_WORDS
         ]
+        # The set the query names EXACTLY outranks sets it is only a prefix
+        # of: "base set charizard" is Base, then Base Set 2.
+        in_set_score = 560.0 if score >= 400.0 else 540.0
         for token in other_words:
             # tokenize() already stripped LIKE's `%` and `_`.
             for row in connection.execute(
                 "SELECT id FROM cards WHERE set_name = ? AND name LIKE ? AND supertype IS NOT ? LIMIT ?",
                 (stored, f"%{token}%", SEALED_SUPERTYPE, clause_limit),
             ):
-                record(row["id"], 540.0, set_tokens + (token,))
+                record(row["id"], in_set_score, set_tokens + (token,))
     return [(card_id, score, hit_tokens) for card_id, (score, hit_tokens) in results.items()]
 
 
@@ -4807,7 +4826,16 @@ def _manual_search_candidate_rows_for_name_qualifiers(
 # part in multi-word phrases; they just never count as a matched word.
 MANUAL_SEARCH_STOP_WORDS = frozenset(
     {"a", "an", "and", "the", "of", "with", "on", "in", "at", "to", "for", "from", "or", "by", "is"}
+    # Filler in a card catalog: "charizard card(s)", "base set charizard". A
+    # name holding one ("Card Sharp") still matches through its other words
+    # and the whole-phrase retrieval tiers.
+    | {"card", "cards", "set", "sets"}
 )
+
+# "pokemon card(s)" is filler too, but "pokemon" alone is a name word
+# ("Pokémon Catcher"), so it only drops when a filler noun follows it.
+_MANUAL_SEARCH_FILLER_NOUNS = frozenset({"card", "cards"})
+_MANUAL_SEARCH_FILLER_GAME_WORDS = frozenset({"pokemon"})
 
 
 def _manual_search_fold(text: str) -> str:
@@ -4825,8 +4853,15 @@ def manual_search_meaningful_tokens(query: str) -> tuple[str, ...]:
 
 def _manual_search_meaningful_text_tokens(search_text: str) -> tuple[str, ...]:
     seen: dict[str, None] = {}
-    for token in tokenize(_manual_search_fold(search_text)):
+    tokens = tokenize(_manual_search_fold(search_text))
+    for index, token in enumerate(tokens):
         if any(ch.isdigit() for ch in token) or token in MANUAL_SEARCH_STOP_WORDS:
+            continue
+        if (
+            token in _MANUAL_SEARCH_FILLER_GAME_WORDS
+            and index + 1 < len(tokens)
+            and tokens[index + 1] in _MANUAL_SEARCH_FILLER_NOUNS
+        ):
             continue
         seen.setdefault(token, None)
     return tuple(seen)
@@ -4886,6 +4921,30 @@ def manual_search_relevance_filter(
     tokens = manual_search_meaningful_tokens(query)
     if not tokens or not cards:
         return cards
+    # A NAME that holds the filler words too ("card sharp" → Card Sharp) is the
+    # card typed, ahead of cards that only answer the non-filler words.
+    _, search_text = _manual_search_parse_query(query)
+    all_words = tuple(
+        dict.fromkeys(
+            token
+            for token in tokenize(_manual_search_fold(search_text))
+            if not any(ch.isdigit() for ch in token)
+        )
+    )
+    if len(all_words) > len(tokens):
+        whole_name = [
+            card
+            for card in cards
+            if all(
+                _manual_search_token_hits_words(
+                    word,
+                    [tokenize(_manual_search_fold(value)) for value in _candidate_title_values(card)],
+                )
+                for word in all_words
+            )
+        ]
+        if whole_name:
+            return whole_name
     hits = [manual_search_card_token_hits(card, tokens) for card in cards]
     full = [card for card, hit in zip(cards, hits) if len(hit) == len(tokens)]
     if full:
@@ -5174,6 +5233,7 @@ _MANUAL_SEARCH_TYPO_STRUCTURED_GUARD = re.compile(r"\b(name|set|number|rarity)\s
 def reset_manual_search_vocabulary() -> None:
     global _MANUAL_SEARCH_VOCAB_CACHE
     _MANUAL_SEARCH_VOCAB_CACHE = None
+    _MANUAL_SEARCH_KNOWN_WORDS_CACHE.clear()
 
 
 def _manual_search_vocabulary(
@@ -5289,6 +5349,236 @@ def _manual_search_corrected_query(connection: sqlite3.Connection, query: str) -
     return corrected
 
 
+# ---------------------------------------------------------------------------
+# Exact collector numbers: "charizard 4/102", "pikachu 025/165", "charizard
+# 199". The printing whose number matches exactly ranks first, then the other
+# printings of the name. Leading zeros never matter ("025/165" = "25/165").
+# ---------------------------------------------------------------------------
+
+_LEADING_ZEROS = re.compile(r"(?<!\d)0+(?=\d)")
+
+
+def _collector_number_key(value: object) -> tuple[str, ...]:
+    """Collector number as zero-stripped '/'-parts: "004/102" → ("4", "102")."""
+    canonical = canonicalize_collector_number(str(value or ""))
+    if not canonical:
+        return tuple()
+    return tuple(_LEADING_ZEROS.sub("", part) for part in canonical.split("/"))
+
+
+def _manual_search_typed_number_keys(
+    connection: sqlite3.Connection,
+    search_text: str,
+    structured_filters: dict[str, tuple[str, ...]],
+) -> tuple[tuple[str, ...], ...]:
+    """The collector numbers the user typed, as _collector_number_key tuples.
+    A bare number ("199") is a 1-tuple and matches the left side of a card's
+    number. A number that is part of a set name the query spells out ("base
+    set 2", "151") is the set, not a collector number."""
+    keys: list[tuple[str, ...]] = []
+
+    def add(value: str) -> None:
+        key = _collector_number_key(value)
+        if key and any(ch.isdigit() for ch in key[0]) and key not in keys:
+            keys.append(key)
+
+    for clause in structured_filters.get("number", ()):
+        add(clause)
+    text = str(search_text or "")
+    for match in _MANUAL_SEARCH_EXACT_NUMBER_PATTERN.finditer(text):
+        add(match.group(1))
+    remainder = _MANUAL_SEARCH_EXACT_NUMBER_PATTERN.sub(" ", text)
+    bare = [
+        token
+        for token in (part.strip("#").lower() for part in remainder.split())
+        if token and any(ch.isdigit() for ch in token) and re.fullmatch(r"[a-z0-9-]+", token)
+    ]
+    if bare:
+        query_words = f" {' '.join(tokenize(_manual_search_fold(text)))} "
+        set_phrases = [
+            normalized
+            for normalized, _ in _manual_search_set_names(connection)
+            if any(ch.isdigit() for ch in normalized) and f" {normalized} " in query_words
+        ]
+        for token in bare:
+            if any(f" {token} " in f" {phrase} " for phrase in set_phrases):
+                continue
+            add(token)
+    return tuple(keys)
+
+
+def _manual_search_number_key_matches(
+    card_number: object, typed_keys: tuple[tuple[str, ...], ...]
+) -> bool:
+    card_key = _collector_number_key(card_number)
+    if not card_key:
+        return False
+    for typed in typed_keys:
+        if len(typed) > 1:
+            if card_key == typed:
+                return True
+        elif card_key[0] == typed[0]:
+            return True
+    return False
+
+
+def _manual_search_candidate_rows_for_name_numbers(
+    connection: sqlite3.Connection,
+    meaningful_tokens: tuple[str, ...],
+    typed_keys: tuple[tuple[str, ...], ...],
+) -> list[tuple[str, float, str]]:
+    """Cards whose name starts with the first typed name word AND whose number
+    is a typed number — a common name has more printings than the per-phrase
+    retrieval cap, so the exact printing must be fetched directly. One indexed
+    alias range joined to cards by primary key; the number test is in Python
+    (zero-padding varies by set)."""
+    name_token = next((token for token in meaningful_tokens if len(token) >= 3), None)
+    if not typed_keys or name_token is None:
+        return []
+    rows = connection.execute(
+        "SELECT DISTINCT a.card_id AS id, c.number AS number "
+        "FROM card_name_aliases a JOIN cards c ON c.id = a.card_id "
+        "WHERE a.normalized_alias >= ? AND a.normalized_alias < ? LIMIT 5000",
+        _manual_search_prefix_bounds(name_token),
+    ).fetchall()
+    return [
+        (str(row["id"]), 600.0, name_token)
+        for row in rows
+        if row["id"] and _manual_search_number_key_matches(row["number"], typed_keys)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Query rewrite before search: a plural last word ("dark charizards") reads
+# singular, and a misspelled name word ("umbroen vmax") reads as the closest
+# catalog name word. Both fire ONLY for a word that starts no word anywhere in
+# the catalog, so a query that already matches is never touched.
+# ---------------------------------------------------------------------------
+
+# (cache stamp, sorted words) per database. Words = every word of every card
+# name / alias / set name / artist / rarity / set code, plus each
+# punctuation-joined chunk as typed ("rockets", "hooh", "farfetchd").
+_MANUAL_SEARCH_KNOWN_WORDS_CACHE: dict[str, tuple[int, tuple[str, ...]]] = {}
+
+# Query words that are never card names but are not typos either.
+_MANUAL_SEARCH_NON_NAME_WORDS = frozenset(
+    "japanese english korean chinese french german italian spanish portuguese "
+    "holo holofoil reverse foil graded grade mint psa cgc bgs cheap cheapest expensive "
+    "price prices priced value sealed promo promos vintage modern raw slab slabs".split()
+)
+
+
+def _manual_search_known_words(connection: sqlite3.Connection) -> tuple[str, ...]:
+    database_file = ""
+    for row in connection.execute("PRAGMA database_list"):
+        if row[1] == "main":
+            database_file = str(row[2] or "")
+    cache_key = database_file or f"memory:{id(connection)}"
+    stamp = int(connection.execute("SELECT MAX(rowid) FROM cards").fetchone()[0] or 0)
+    cached = _MANUAL_SEARCH_KNOWN_WORDS_CACHE.get(cache_key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    words: set[str] = set(_MANUAL_SEARCH_NON_NAME_WORDS)
+
+    def ingest(text: object) -> None:
+        folded = _manual_search_fold(str(text or ""))
+        for chunk in folded.split():
+            pieces = tokenize(chunk)
+            words.update(pieces)
+            if len(pieces) > 1:
+                words.add("".join(pieces))
+
+    for row in connection.execute(
+        "SELECT DISTINCT name, set_name, set_id, set_ptcgo_code, rarity FROM cards"
+    ):
+        for value in row:
+            ingest(value)
+    if _table_exists(connection, "card_name_aliases"):
+        for row in connection.execute("SELECT DISTINCT normalized_alias FROM card_name_aliases"):
+            ingest(row[0])
+    if _table_exists(connection, "card_artist_aliases"):
+        for row in connection.execute("SELECT DISTINCT normalized_token FROM card_artist_aliases"):
+            ingest(row[0])
+    _MANUAL_SEARCH_KNOWN_WORDS_CACHE[cache_key] = (stamp, tuple(sorted(words)))
+    return _MANUAL_SEARCH_KNOWN_WORDS_CACHE[cache_key][1]
+
+
+def _manual_search_word_is_known(token: str, known_words: tuple[str, ...]) -> bool:
+    """True when `token` starts some catalog word (the search's own match rule)."""
+    index = bisect.bisect_left(known_words, token)
+    return index < len(known_words) and known_words[index].startswith(token)
+
+
+def _manual_search_singular(word: str) -> str | None:
+    """'charizards' -> 'charizard', 'boxes' -> 'box'; None without a plural ending.
+    (Mirrors mcp_server.assistant.search_rules._singular.)"""
+    if len(word) > 4 and word.endswith("es") and word[-3] in "sxz":
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return None
+
+
+def manual_search_rewritten_query(
+    connection: sqlite3.Connection, query: str
+) -> tuple[str, bool] | None:
+    """(rewritten query, whether a typo was corrected), or None when the query
+    stands as typed. Free text only: structured clauses are precise intent."""
+    raw_query = str(query or "")
+    if _MANUAL_SEARCH_TYPO_STRUCTURED_GUARD.search(raw_query):
+        return None
+    _, search_text = _manual_search_parse_query(raw_query)
+    tokens = [
+        token
+        for token in _manual_search_meaningful_text_tokens(search_text)
+        if token.isascii() and token.isalpha()
+    ]
+    if not tokens:
+        return None
+    known_words = _manual_search_known_words(connection)
+    if not known_words:
+        return None
+    replacements: dict[str, str] = {}
+    typo = False
+    # Same line as the zero-hit corrector: a typed number is precise intent,
+    # so a query carrying one is never spell-corrected.
+    has_digits = any(ch.isdigit() for ch in search_text)
+    last = tokens[-1]
+    if not _manual_search_word_is_known(last, known_words):
+        singular = _manual_search_singular(last)
+        if singular and _manual_search_word_is_known(singular, known_words):
+            replacements[last] = singular
+    for token in tokens:
+        if has_digits or token in replacements or len(token) < 5:
+            continue
+        if _manual_search_word_is_known(token, known_words):
+            continue
+        frequencies, buckets = _manual_search_vocabulary(connection)
+        suggestion = _manual_search_best_vocab_match(token, frequencies, buckets)
+        if suggestion:
+            replacements[token] = suggestion
+            typo = True
+    if not replacements:
+        return None
+    # Keep the user's own text (casing, accents) unless a word only exists in
+    # its folded form ("pokémons").
+    rewritten = raw_query
+    if not all(re.search(rf"\b{re.escape(token)}\b", raw_query, re.IGNORECASE) for token in replacements):
+        rewritten = _manual_search_fold(raw_query)
+    def cased(replacement: str) -> Callable[[re.Match[str]], str]:
+        def apply(match: re.Match[str]) -> str:
+            typed = match.group(0)
+            if typed.isupper() and len(typed) > 1:
+                return replacement.upper()
+            return replacement.capitalize() if typed[:1].isupper() else replacement
+
+        return apply
+
+    for token, replacement in replacements.items():
+        rewritten = re.sub(rf"\b{re.escape(token)}\b", cased(replacement), rewritten, flags=re.IGNORECASE)
+    return rewritten, typo
+
+
 class ManualSearchResults(list):
     """Card-dict list annotated with the typo correction that produced it."""
 
@@ -5335,6 +5625,27 @@ def search_cards(
     ManualSearchResults carrying ``corrected_query``.
     """
     game = normalize_game(game)
+    rewrite = manual_search_rewritten_query(connection, query)
+    if rewrite is not None:
+        # A plural / misspelled word that starts no catalog word: search the
+        # fixed text. Falls through to the query as typed when that finds nothing.
+        rewritten, typo_corrected = rewrite
+        rewritten_results, _ = _search_cards_attempt(
+            connection,
+            rewritten,
+            limit,
+            game=game,
+            offset=offset,
+            pool_ceiling=pool_ceiling,
+            rarity_bucket_filter=rarity_bucket_filter,
+            full_pool=full_pool,
+        )
+        if rewritten_results:
+            if not typo_corrected:
+                return rewritten_results
+            annotated = ManualSearchResults(rewritten_results)
+            annotated.corrected_query = rewritten
+            return annotated
     results, correctable_miss = _search_cards_attempt(
         connection,
         query,
@@ -5441,11 +5752,17 @@ def _search_cards_attempt(
     tokens = tokenize(search_text)
     # Word (non-number) tokens the user typed — used to down-weight cards that
     # match only on collector number when a name/set word was clearly typed.
+    # Stop-words ("card", "set", "the") are not words a card has to cover.
     name_query_tokens = {token for token in tokens if not any(ch.isdigit() for ch in token)}
+    name_query_tokens = {
+        token for token in name_query_tokens if token not in MANUAL_SEARCH_STOP_WORDS
+    } or name_query_tokens
     requested_limit = _normalized_manual_search_limit(limit)
     offset = max(0, int(offset or 0))
     query_phrases = _manual_search_query_phrases(tokens)
     explicit_number_forms = _manual_search_exact_number_forms_from_query(search_text, structured_filters)
+    typed_number_keys = _manual_search_typed_number_keys(connection, search_text, structured_filters)
+    meaningful_tokens = _manual_search_meaningful_text_tokens(search_text)
     candidate_scores: dict[str, float] = {}
     candidate_order: list[str] = []
     seen_candidates: set[str] = set()
@@ -5481,6 +5798,11 @@ def _search_cards_attempt(
         limit=per_phrase_limit,
     ):
         add_candidate(card_id, score)
+
+    for card_id, score, name_token in _manual_search_candidate_rows_for_name_numbers(
+        connection, meaningful_tokens, typed_number_keys
+    ):
+        add_candidate(card_id, score, (name_token,))
 
     for phrase in query_phrases:
         if phrase in MANUAL_SEARCH_STOP_WORDS and len(tokens) > 1:
@@ -5549,8 +5871,10 @@ def _search_cards_attempt(
     # the search's server time. The returned page is re-hydrated in full below.
     candidate_map = cards_by_ids(connection, candidate_order, include_source_payload=False)
     scored_cards: list[tuple[float, dict[str, Any]]] = []
-    meaningful_tokens = _manual_search_meaningful_text_tokens(search_text)
     full_match_by_id: dict[str, bool] = {}
+    # The printing whose collector number IS the typed one leads its name's
+    # other printings ("charizard 4/102" → Base Charizard first).
+    number_match_by_id: dict[str, bool] = {}
     for card_id in candidate_order:
         card = candidate_map.get(card_id)
         if card is None:
@@ -5640,6 +5964,10 @@ def _search_cards_attempt(
         if final_score <= 0:
             continue
         full_match_by_id[card_id] = full_match
+        if typed_number_keys:
+            number_match_by_id[card_id] = _manual_search_number_key_matches(
+                card.get("number"), typed_number_keys
+            )
         scored_cards.append((final_score, card))
 
     # Desirability tie-break: within an IDENTICAL final score, pricier cards
@@ -5652,6 +5980,7 @@ def _search_cards_attempt(
     scored_cards.sort(
         key=lambda item: (
             not full_match_by_id.get(str(item[1].get("id") or ""), True),
+            not number_match_by_id.get(str(item[1].get("id") or ""), True),
             -item[0],
             -price_usd_by_id.get(str(item[1].get("id") or ""), 0.0),
             str(item[1]["name"]),

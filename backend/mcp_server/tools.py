@@ -495,6 +495,81 @@ def mentions_sealed(text: Any) -> bool:
     return bool(_SEALED_WORDS.search(str(text or "")))
 
 
+# Product-type words in a sealed search's text ("Evolving Skies Booster Box"): they rank
+# (names holding the type first), the other words must match a product's name or set.
+_SEALED_TYPE_SINGULAR = {
+    "boxes": "box", "boosters": "booster", "bundles": "bundle", "tins": "tin", "etbs": "etb",
+    "collections": "collection", "cases": "case", "packs": "pack", "blisters": "blister", "displays": "display",
+}
+_SEALED_TYPE_WORDS = frozenset(
+    {"box", "booster", "bundle", "tin", "etb", "elite", "collection", "case", "pack", "blister", "display", "sealed"}
+)
+
+
+def _fold_words(text: Any) -> list[str]:
+    folded = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().casefold()
+    return re.findall(r"[a-z0-9]+", re.sub(r"['’]", "", folded))
+
+
+def sealed_text_parts(text: Any) -> tuple[list[str], list[str]]:
+    """("evolving skies booster box") -> (["evolving", "skies"], ["booster", "box"]):
+    words a product must hold in its name or set, and the type words that rank it.
+    "etb" reads "elite trainer box"; "trainer" is a type word only after "elite"."""
+    words = [_SEALED_TYPE_SINGULAR.get(word, word) for word in _fold_words(text)]
+    required: list[str] = []
+    types: list[str] = []
+    for index, word in enumerate(words):
+        if word == "etb":
+            types.extend(["elite", "trainer", "box"])
+        elif word in _SEALED_TYPE_WORDS or (word == "trainer" and index and words[index - 1] == "elite"):
+            if word != "sealed":
+                types.append(word)
+        else:
+            required.append(word)
+    return required, types
+
+
+def sealed_type_rank(name: Any, types: list[str]) -> tuple[int, int]:
+    """(0, 0) = the name holds the type words in order and ends with them
+    ("Evolving Skies Booster Box" for booster box; its "... Booster Box Case" is (0, 1))."""
+    if not types:
+        return 0, 0
+    words = [_SEALED_TYPE_SINGULAR.get(word, word) for word in _fold_words(name)]
+    size = len(types)
+    spans = [start for start in range(len(words) - size + 1) if words[start:start + size] == types]
+    if not spans:
+        return 1, 1
+    return 0, 0 if spans[-1] + size == len(words) else 1
+
+
+def name_words_match(text: Any, card: dict[str, Any]) -> bool:
+    """Every word of `text` starts a word of the card's name or number ("Lugia V" ->
+    "Lugia V", not "Lugia ex" or "Vanillish"); words under 3 letters must be whole
+    ("v" is not "VSTAR"). Text with no ASCII words matches everything."""
+    tokens = _fold_words(text)
+    if not tokens:
+        return True
+    words = set(_fold_words(f"{card.get('name') or ''} {card.get('number') or ''}"))
+    return all(
+        token in words or (len(token) >= 3 and any(word.startswith(token) for word in words))
+        for token in tokens
+    )
+
+
+def _prefer_name_matches(text: Any, cards: list[Any]) -> list[Any]:
+    """The cards whose name holds every text word, when any does; else all of them
+    (typo and alias hits have no word match and stay)."""
+    if not text:
+        return cards
+    matched = [card for card in cards if name_words_match(text, dict(card))]
+    return matched or cards
+
+
+# Alt-art buckets widened for Sword & Shield names (search_rules.SWSH_ALT_ART): their
+# alt arts share Rare Ultra / Rare Rainbow with full arts, so the pool is ranked.
+_ALT_ART_RANK_BUCKETS = frozenset({"sir", "illustration", "ultra"})
+
+
 def _effective_product(card_filter: dict[str, Any]) -> str | None:
     """filter.product, else "single" when search_cards defaulted to singles, else None (both)."""
     return card_filter.get("product") or ("single" if card_filter.get(SINGLES_DEFAULT_KEY) else None)
@@ -864,10 +939,17 @@ class CollectionTools:
         where = ["+c.game = ?"]
         params: list[Any] = [game]
         text = str(card_filter.get("text") or "").strip()
-        for token in tokenize(text):
-            where.append("c.name LIKE ? COLLATE NOCASE")
-            params.append(f"%{token}%")
         product = _effective_product(card_filter)
+        if product == "sealed":
+            # Sealed: the set or character words in the name or the set name; the type ranks.
+            required, types = sealed_text_parts(text)
+            for token in required or types:
+                where.append("(c.name LIKE ? COLLATE NOCASE OR c.set_name LIKE ? COLLATE NOCASE)")
+                params.extend([f"%{token}%", f"%{token}%"])
+        else:
+            for token in tokenize(text):
+                where.append("c.name LIKE ? COLLATE NOCASE")
+                params.append(f"%{token}%")
         if product == "sealed":
             where.append("c.supertype = ?")
             params.append(SEALED_SUPERTYPE)
@@ -934,7 +1016,7 @@ class CollectionTools:
         direction = "ASC" if order == "price_asc" else "DESC"
         rows = self.conn.execute(
             f"""
-            SELECT c.id, c.game, c.rarity, c.set_release_date, c.artist, c.set_name AS setName,
+            SELECT c.id, c.name, c.number, c.game, c.rarity, c.set_release_date, c.artist, c.set_name AS setName,
                    c.set_id AS setID, c.set_ptcgo_code AS setPtcgoCode, c.language, c.supertype,
                    {approx} AS approx
             FROM cards c LEFT JOIN card_price_snapshots s ON s.card_id = c.id
@@ -988,6 +1070,9 @@ class CollectionTools:
         # meta check here keeps exact_total exact. Rarity buckets apply here too.
         meta_filter = {k: v for k, v in card_filter.items() if k != "text"}
         rows = [row for row in rows if self._matches_card_meta(dict(row), meta_filter)]
+        if _effective_product(card_filter) != "sealed":
+            # LIKE is a substring: "Lugia V" also hit "Lugia VSTAR".
+            rows = _prefer_name_matches(card_filter.get("text"), rows)
         if order == "newest":
             rows = sorted(rows, key=lambda row: str(row["set_release_date"] or ""), reverse=True)
         owned_rows = [row for row in rows if row["id"] in owned_ids]
@@ -1044,11 +1129,13 @@ class CollectionTools:
                 )
                 capped = capped or len(found) >= size
                 raw_results.extend(found)
-        if product != "single" and card_filter.get("text"):
+        if product == "sealed" and card_filter.get("text"):
+            sealed, sealed_capped = self._sealed_text_pool(card_filter, size=size)
+            capped = capped or sealed_capped
+            raw_results.extend(sealed)
+        elif product != "single" and card_filter.get("text"):
             # Card search never returns sealed product; it has its own name search.
-            sealed_size = size if product == "sealed" else SEALED_TEXT_POOL_SIZE
-            sealed = search_sealed_products(self.conn, card_filter["text"], game=game, limit=sealed_size)
-            capped = capped or (product == "sealed" and len(sealed) >= sealed_size)
+            sealed = search_sealed_products(self.conn, card_filter["text"], game=game, limit=SEALED_TEXT_POOL_SIZE)
             raw_results.extend(sealed)
         seen: set[str] = set()
         pool: list[dict[str, Any]] = []
@@ -1060,7 +1147,73 @@ class CollectionTools:
             # `text` already drove retrieval; re-checking it here would drop alias/typo hits.
             if self._matches_card_meta(card, {k: v for k, v in card_filter.items() if k != "text"}):
                 pool.append(card)
+        if product != "sealed":
+            singles = _prefer_name_matches(card_filter.get("text"), [c for c in pool if not is_sealed_card(c)])
+            kept = {str(card["id"]) for card in singles}
+            pool = [card for card in pool if str(card["id"]) in kept or is_sealed_card(card)]
         return pool, capped
+
+    def _sealed_text_pool(self, card_filter: dict[str, Any], *, size: int) -> tuple[list[dict[str, Any]], bool]:
+        """Sealed products for a sealed search's text: the set / character words must be
+        in the name or set; products whose name holds the type ("Booster Box") first,
+        then the rest of that set or character. No game = every game, Pokémon first."""
+        required, types = sealed_text_parts(card_filter["text"])
+        game = card_filter.get("game")
+        found: list[dict[str, Any]] = []
+        if types:
+            # The type words as a query of their own, so typed hits beyond the newest
+            # page of a big set still come first.
+            found.extend(search_sealed_products(self.conn, " ".join(required + types), game=game, limit=size))
+        if required or not types:
+            found.extend(search_sealed_products(self.conn, " ".join(required), game=game, limit=size))
+        capped = len(found) >= size
+        order = {str(card.get("id")): index for index, card in enumerate(found)}
+
+        def key(card: dict[str, Any]) -> tuple[int, int, int, int]:
+            in_name, at_end = sealed_type_rank(card.get("name"), types)
+            other_game = 0 if game or (card.get("game") or GAME) == GAME else 1
+            return in_name, at_end, other_game, order[str(card.get("id"))]
+
+        unique = list({str(card.get("id")): card for card in found if card.get("id")}.values())
+        return sorted(unique, key=key), capped
+
+    def _rank_alt_art_first(self, pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Named alt-art searches ("Lugia V alt art"): artwork that fills the card
+        (composition full_art_scene) first, regular holos ("Rare Holo V") last, the
+        pricier printing first within each (an alt art outprices its full art)."""
+        ids = [str(card.get("id")) for card in pool if card.get("id")]
+        full_scene: set[str] = set()
+        prices: dict[str, float] = {}
+        if ids:
+            marks = ",".join("?" for _ in ids)
+            if self._has_table("card_art_tags") and self._has_table("card_art_group_members"):
+                full_scene = {
+                    str(row[0])
+                    for row in self.conn.execute(
+                        f"SELECT m.card_id FROM card_art_group_members m JOIN card_art_tags t "
+                        f"ON t.art_group_id = m.art_group_id WHERE m.card_id IN ({marks}) "
+                        "AND t.facet = 'composition' AND t.value = 'full_art_scene'",
+                        ids,
+                    ).fetchall()
+                }
+            # Same approximate USD price as _structured_rows (Japanese: TCGplayer only).
+            prices = {
+                str(row[0]): float(row[1])
+                for row in self.conn.execute(
+                    "SELECT c.id, COALESCE(s.main_raw_market_price, CASE WHEN s.display_currency_code = 'USD' "
+                    "AND COALESCE(c.language, '') != 'Japanese' COLLATE NOCASE THEN s.default_raw_market_price END) "
+                    f"FROM cards c JOIN card_price_snapshots s ON s.card_id = c.id WHERE c.id IN ({marks})",
+                    ids,
+                ).fetchall()
+                if row[1] is not None
+            }
+
+        def key(card: dict[str, Any]) -> tuple[int, int, float]:
+            card_id = str(card.get("id"))
+            regular = str(card.get("rarity") or "").strip().casefold().startswith("rare holo")
+            return int(regular), int(card_id not in full_scene), -prices.get(card_id, 0.0)
+
+        return sorted(pool, key=key)
 
     @staticmethod
     def _words(text: Any) -> list[str]:
@@ -1402,6 +1555,10 @@ class CollectionTools:
         )
         if owned_ids is not None:
             pool = [card for card in pool if (card["id"] in owned_ids) == (owned == "owned")]
+        if sort == "relevance" and card_filter.get("text") and _ALT_ART_RANK_BUCKETS <= set(
+            card_filter.get("rarity_bucket") or []
+        ):
+            pool = self._rank_alt_art_first(pool)
         cards = {card["id"]: card for card in pool}
         needs_prices = sort in ("price_asc", "price_desc") or (
             "price_min_usd" in card_filter or "price_max_usd" in card_filter
@@ -1414,6 +1571,10 @@ class CollectionTools:
             items = [item for item in items if self._matches_price(item["price_usd"], card_filter)]
             if price_ranked:
                 items = self._sort_by_price(items, descending=sort == "price_desc")
+            elif sort == "relevance" and card_filter.get("product") == "sealed" and card_filter.get("text"):
+                # "evolving skies booster box under 300": the boxes before the set's other products.
+                types = sealed_text_parts(card_filter["text"])[1]
+                items = sorted(items, key=lambda item: sealed_type_rank(item.get("name"), types))
             page = items[offset : offset + limit]
             total = len(items)
         else:

@@ -17,7 +17,7 @@ import re
 import unicodedata
 from typing import Any, Callable
 
-from art_search import ART_FACETS, _TEXT_SYNONYMS
+from art_search import ART_FACETS, GENERATION_REGIONS, _TEXT_SYNONYMS
 from catalog_tools import _RARITY_QUERY_ALIASES
 
 # (word tokens) -> bool: is this phrase found in some card name?
@@ -83,6 +83,41 @@ for _phrase, _buckets in list(RARITY_PHRASES.items()):
     RARITY_PHRASES.setdefault(_plural, _buckets)
 RARITY_PHRASES.setdefault("shinies", ["shiny"])
 RARITY_PHRASES.setdefault("sirs", ["sir"])
+# Sword & Shield / Sun & Moon alt arts carry no alt-art rarity: the catalog labels them
+# Rare Ultra / Rare Rainbow / Rare Secret (JP SR / HR), the same as full arts and rainbows.
+# "Lugia V alt art" widens to those buckets; search_cards ranks the full-scene art first.
+SWSH_SUFFIXES = frozenset({"v", "vmax", "vstar", "gx"})
+SWSH_ALT_ART = [*ALT_ART, "ultra", "secret"]
+
+# A region or generation ("kanto illustration rares") = the art `generation` filter.
+GENERATION_PHRASES: dict[str, int] = {
+    region: gen for region, gen in GENERATION_REGIONS.items() if region != "hisui"
+}
+for _gen in range(1, 10):
+    for _form in (f"gen {_gen}", f"gen{_gen}", f"generation {_gen}"):
+        GENERATION_PHRASES[_form] = _gen
+GENERATION_PHRASES["original 151"] = 1
+
+# Sealed product types (longest first via _take_phrases) -> the words product names use.
+# None = sealed with no type ("sealed under 100"). "collection" stays with the model
+# ("my pikachu collection"); smart_search still lets its words find sealed.
+SEALED_PHRASES: dict[str, str | None] = {
+    "elite trainer box": "Elite Trainer Box", "etb": "Elite Trainer Box",
+    "booster box": "Booster Box", "booster display": "Booster Box", "booster box case": "Booster Box Case",
+    "booster bundle": "Booster Bundle", "booster pack": "Booster Pack", "booster": "Booster",
+    "box": "Box", "bundle": "Bundle", "tin": "Tin", "case": "Case", "pack": "Pack",
+    "blister": "Blister", "display": "Display", "sealed": None, "sealed product": None,
+}
+for _phrase, _label in list(SEALED_PHRASES.items()):
+    _plural = _phrase + ("es" if _phrase.endswith("x") else "s")
+    SEALED_PHRASES.setdefault(_plural, _label)
+
+# Collector nicknames for one card: the whole query (filler aside) -> its filter.
+# Only names with one well-known meaning.
+NICKNAMES: dict[str, dict[str, Any]] = {
+    "moonbreon": {"text": "Umbreon VMAX 215", "set": "Evolving Skies"},
+    "moon breon": {"text": "Umbreon VMAX 215", "set": "Evolving Skies"},
+}
 
 # Art words with one meaning (facet, value). Ambiguous fragments ("food" =
 # scene or object, "snow" = weather or scene) pick the everyday reading;
@@ -187,12 +222,15 @@ def _singular(word: str) -> str | None:
     return None
 
 
-# Every word some phrase table (or the filler list) would consume.
+# Every word some phrase table (or the filler list) would consume. Numbers ("151" of
+# "original 151") stay out: alone they are a set or a card number.
 _TABLE_WORDS = frozenset(
     word
-    for table in (GAME_PHRASES, RARITY_PHRASES, SORT_PHRASES, LANGUAGE_WORDS, ART_PHRASES)
+    for table in (GAME_PHRASES, RARITY_PHRASES, SORT_PHRASES, LANGUAGE_WORDS, ART_PHRASES, GENERATION_PHRASES,
+                  SEALED_PHRASES)
     for phrase in table
     for word in phrase.split()
+    if not word.isdigit()
 ) | FILLER_WORDS
 
 
@@ -239,6 +277,9 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
     if _is_question(text, normalize_words(text)):
         return None
     text = FILLER_PREFIX_RE.sub(" ", text)
+    nickname = NICKNAMES.get(" ".join(w for w in normalize_words(text) if w not in FILLER_WORDS))
+    if nickname is not None:
+        return "search", {"filter": dict(nickname), "sort": "relevance"}
 
     card_filter: dict[str, Any] = {}
     for pattern, kind in PRICE_PATTERNS:
@@ -272,6 +313,12 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
         return None
     if games:
         card_filter["game"] = games[0]
+    words, sealed_types = _take_phrases(words, SEALED_PHRASES)
+    if sealed_types:
+        return _sealed_search(words, spans, card_filter, sealed_types)
+    words, generations = _take_phrases(words, GENERATION_PHRASES)
+    if generations:
+        card_filter["generation"] = list(dict.fromkeys(generations))
     words, rarities = _take_phrases(words, RARITY_PHRASES)
     if rarities:
         card_filter["rarity_bucket"] = list(dict.fromkeys(b for buckets in rarities for b in buckets))
@@ -322,14 +369,45 @@ def parse_search_query(query: str, *, is_name: NameCheck) -> tuple[str, dict[str
         if not core or not is_name(core):
             return None
         card_filter["text"] = display_name(name_words)
+        if card_filter.get("rarity_bucket") == ALT_ART and name_words[-1] in SWSH_SUFFIXES:
+            card_filter["rarity_bucket"] = list(SWSH_ALT_ART)
     if not has_fields:
         return ("plain", {"filter": card_filter}) if name_words else None
     return "search", {"filter": card_filter, "sort": sort}
 
 
+def _sealed_search(
+    words: list[str], spans: list[list[str]], card_filter: dict[str, Any], sealed_types: list[str | None]
+) -> tuple[str, dict[str, Any]] | None:
+    """"evolving skies booster box", "pikachu tins under 50", "sealed under 100": product
+    sealed, the other words (set, character) + the type as text. search_cards needs the
+    non-type words in a product's name or set and ranks names holding the type first."""
+    words, sorts = _take_phrases(words, SORT_PHRASES)
+    if len(set(sorts)) > 1:
+        return None
+    words, languages = _take_phrases(words, LANGUAGE_WORDS)
+    if len(set(languages)) > 1:
+        return None
+    if languages:
+        card_filter["language"] = languages[0]
+    if any(w in _TABLE_WORDS and w not in FILLER_WORDS for w in words):
+        return None  # rarity / art / generation words with sealed: the model decides
+    rest = [w for w in _expand(words, spans) if w not in FILLER_WORDS]
+    if any(w in MODEL_WORDS or w in QUESTION_WORDS for w in rest) or len(rest) > MAX_NAME_TOKENS:
+        return None
+    types = list(dict.fromkeys(label for label in sealed_types if label))
+    if len(types) > 1:
+        return None
+    text = " ".join(part for part in (display_name(rest) if rest else "", *types) if part)
+    card_filter["product"] = "sealed"
+    if text:
+        card_filter["text"] = text
+    return "search", {"filter": card_filter, "sort": sorts[0] if sorts else "relevance"}
+
+
 class CardNameIndex:
-    """Every 1..MAX_NAME_TOKENS-word run inside a catalog card name, from one
-    read of the name index (idx_cards_name_set_number covers it). Built lazily,
+    """Every 1..MAX_NAME_TOKENS-word run inside a catalog card name (singles), from one
+    read of the cards table. Built lazily,
     rebuilt when the catalog's card count changes."""
 
     def __init__(self) -> None:
@@ -348,7 +426,11 @@ class CardNameIndex:
         key = (db_file, count)
         if key != self._key:
             grams: set[tuple[str, ...]] = set()
-            for (name,) in conn.execute("SELECT DISTINCT name FROM cards"):
+            # Singles only: a sealed product's name ("Stardust Trails Booster Box") is not a
+            # card name, so the sealed rules read it.
+            for (name,) in conn.execute(
+                "SELECT DISTINCT name FROM cards WHERE COALESCE(supertype, '') != 'Sealed'"
+            ):
                 tokens = normalize_words(name)
                 for size in range(1, min(MAX_NAME_TOKENS, len(tokens)) + 1):
                     for start in range(len(tokens) - size + 1):

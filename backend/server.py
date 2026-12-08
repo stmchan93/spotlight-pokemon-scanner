@@ -138,7 +138,9 @@ from catalog_tools import (
     normalize_game,
     SUPPORTED_GAMES,
     search_cards,
+    ManualSearchResults,
     manual_search_relevance_filter,
+    manual_search_rewritten_query,
     _manual_search_parse_query,
     _normalized_alias_text,
     manual_search_rarity_labels,
@@ -15676,10 +15678,14 @@ class SpotlightScanService:
         # Each game ranks full-name matches first, so filtering the per-game
         # lists keeps them as prefixes: a game whose cards only share one word
         # by prefix ("zoro" → Zoroark for "roronoa zoro") drops out entirely.
+        # Judged against the text search_cards actually searched ("umbroen
+        # vmax" → "umbreon vmax", "dark charizards" → "dark charizard").
+        rewrite = manual_search_rewritten_query(self.connection, query)
         kept = {
             id(card)
             for card in manual_search_relevance_filter(
-                [card for game_results in per_game for card in game_results], query
+                [card for game_results in per_game for card in game_results],
+                rewrite[0] if rewrite is not None else query,
             )
         }
         per_game = [
@@ -15701,7 +15707,11 @@ class SpotlightScanService:
                     continue
                 seen.add(card_id)
                 merged.append(card)
-        return merged[offset : offset + limit], len(merged) > offset + limit
+        page: list[dict[str, Any]] = merged[offset : offset + limit]
+        if rewrite is not None and rewrite[1] and page:
+            page = ManualSearchResults(page)
+            page.corrected_query = rewrite[0]
+        return page, len(merged) > offset + limit
 
     def search(
         self,
@@ -15936,7 +15946,12 @@ class SpotlightScanService:
                 pools.append(list(found))
         if len(pools) > 1:
             # Same cross-game relevance gate as _search_every_game.
-            kept = {id(card) for card in manual_search_relevance_filter([c for pool in pools for c in pool], query)}
+            rewrite = manual_search_rewritten_query(self.connection, query)
+            relevance_query = rewrite[0] if rewrite is not None else query
+            kept = {
+                id(card)
+                for card in manual_search_relevance_filter([c for pool in pools for c in pool], relevance_query)
+            }
             pools = [p for p in ([card for card in pool if id(card) in kept] for pool in pools) if p]
         # Same round-robin as _search_every_game, so relevance order matches it.
         merged: list[dict[str, Any]] = []
