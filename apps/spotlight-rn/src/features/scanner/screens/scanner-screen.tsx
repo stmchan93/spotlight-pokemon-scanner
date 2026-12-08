@@ -1,7 +1,7 @@
 import { BlurView } from 'expo-blur';
+import * as Device from 'expo-device';
 import * as FileSystem from 'expo-file-system/legacy';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { useKeepAwake } from 'expo-keep-awake';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { memo, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -164,6 +164,7 @@ import {
   setRecentCapturesOwner,
   sweepOrphanScans,
 } from '@/features/scanner/recent-captures-persistence';
+import { resolveRestoredTrayRowCap, splitRestoredTrayAtCap, TRAY_ROW_CAP_ENABLED } from '@/features/scanner/tray-row-cap';
 import {
   getCardPriceTrendsCached,
   getRawPricingMatrixCached,
@@ -178,6 +179,8 @@ import { prefetchImageUrls } from '@/lib/card-images';
 import { useAuth } from '@/providers/auth-provider';
 import { maybeRequestReviewForScan, noteScanTrouble, recordGoodScan } from '@/features/review-prompt/review-prompt';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { noteRunAction, noteRunTrayRowCount } from '@/lib/observability/run-marker-runtime';
+import { useSafeKeepAwake } from '@/lib/use-safe-keep-awake';
 import { resolveRuntimeBoolean, resolveStagingSmokeModeEnabled } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
@@ -437,7 +440,7 @@ type ScannerScreenProps = {
 };
 
 function ScannerKeepAwake() {
-  useKeepAwake('scanner-screen');
+  useSafeKeepAwake('scanner-screen');
   return null;
 }
 
@@ -1371,21 +1374,50 @@ export function ScannerScreen({
         }
         hasHydratedTrayRef.current = true;
         if (loaded.length > 0) {
-          trayStore.setItems((current) => (current.length > 0 ? current : loaded));
+          // Low-memory Android keeps only the newest rows of a restored tray
+          // (see tray-row-cap.ts); iOS and larger phones restore everything.
+          // The dropped rows leave the DB on the next persist and their files
+          // with the orphan sweep below.
+          const { kept, dropped } = splitRestoredTrayAtCap(
+            loaded,
+            TRAY_ROW_CAP_ENABLED ? resolveRestoredTrayRowCap(Platform.OS, Device.totalMemory) : null,
+          );
+          if (dropped.length > 0) {
+            capturePostHogEvent('scan_tray_rows_pruned', {
+              count: dropped.length,
+              loaded_count: loaded.length,
+              reason: 'low_memory_cap',
+              tray_row_count: kept.length,
+            });
+          }
+          const keptIds = new Set(kept.map((capture) => capture.id));
+          const keptSelections = dropped.length > 0
+            ? new Map([...loadedSelections].filter(([id]) => keptIds.has(id)))
+            : loadedSelections;
+          trayStore.setItems((current) => (current.length > 0 ? current : kept));
           // The printing/condition choices ride with the rows they belong to —
           // a corrected printing must survive backing out / a crash exactly like
           // the scan itself does.
-          if (loadedSelections.size > 0) {
-            trayStore.setPriceSelections((current) => (current.size > 0 ? current : new Map(loadedSelections)));
+          if (keptSelections.size > 0) {
+            trayStore.setPriceSelections((current) => (current.size > 0 ? current : new Map(keptSelections)));
           }
-          const missing = await findCapturesWithMissingImages(loaded);
+          const missing = await findCapturesWithMissingImages(kept);
           if (cancelled) {
             return;
           }
           if (missing.size > 0) {
             trayStore.removeCaptures(missing);
+            // A row whose `scans/` image is gone (OS cache purge, a crash
+            // mid-copy) is dropped rather than shown blank.
+            capturePostHogEvent('scan_tray_rows_pruned', {
+              count: missing.size,
+              loaded_count: loaded.length,
+              reason: 'missing_image',
+              tray_row_count: trayStore.getState().ids.length,
+            });
           }
         }
+        noteRunTrayRowCount(trayStore.getState().ids.length);
         void sweepOrphanScans(new Set(trayStore.getState().ids));
       } catch {
         // Persistence errors are reported inside the module via PostHog.
@@ -2160,7 +2192,8 @@ export function ScannerScreen({
     recordGoodScan();
     // Counted first, so the 3rd good scan can itself be the ask.
     maybeRequestReviewForScan();
-    capturePostHogEvent('scan_match_succeeded', buildScanMatchSuccessProperties({
+    capturePostHogEvent('scan_match_succeeded', {
+      ...buildScanMatchSuccessProperties({
       game,
       candidateCount: matchResult.candidates.length,
       captureMs,
@@ -2173,7 +2206,9 @@ export function ScannerScreen({
       roundTripMs: matchResult.roundTripMs,
       slabAnalysisMs,
       serverProcessingMs: matchResult.serverProcessingMs,
-    }));
+      }),
+      tray_row_count: recentCapturesRef.current.length,
+    });
   }, [persistLiveTray, updateRecentCapture]);
 
   /**
@@ -3091,10 +3126,13 @@ export function ScannerScreen({
       const captureMs = Date.now() - captureStartedAt;
       captureMsForAnalytics = captureMs;
 
+      const trayRowCount = recentCapturesRef.current.length;
       capturePostHogEvent('scan_capture_started', {
         game: scanLane.game,
         mode: isSlab ? 'slabs' : 'raw',
+        tray_row_count: trayRowCount,
       });
+      noteRunAction('scan_capture', { trayRowCount });
 
       updateRecentCapture(captureId, (capture) => {
         return {
@@ -3476,6 +3514,7 @@ export function ScannerScreen({
     capturePostHogEvent('scan_capture_started', {
       game: scanLane.game,
       mode: 'raw',
+      tray_row_count: recentCapturesRef.current.length,
     });
     const scanStartedAt = Date.now();
     setIsCapturing(true);
@@ -3738,10 +3777,14 @@ export function ScannerScreen({
           rawVariantLabelFor(capture, activeCandidate),
         ),
       );
+      const trayRowCount = recentCapturesRef.current.length;
       capturePostHogEvent('scan_inventory_add_succeeded', {
         mode: capture.mode,
         grader: target.mode === 'slabs' ? target.slabContext?.grader ?? null : null,
+        tray_row_count: trayRowCount,
       });
+      // The Android replays restarted ~4-6s after this; the run marker keeps it.
+      noteRunAction('scan_add', { trayRowCount });
       didSucceed = true;
       // Surface the new card at the top of the Collection instantly. Reuse the
       // REAL entry id from the create response so the background refetch
@@ -3957,7 +4000,9 @@ export function ScannerScreen({
         attempted: rows.length,
         succeeded,
         failed: rows.length - succeeded,
+        tray_row_count: recentCapturesRef.current.length,
       });
+      noteRunAction('scan_add_all', { trayRowCount: recentCapturesRef.current.length });
       refreshData();
     })();
   }, [
@@ -5439,8 +5484,6 @@ export function ScannerScreen({
             activeCandidateIndex={changeCapture.activeCandidateIndex}
             capturedImageUri={changeCapture.normalizedImageUri ?? changeCapture.uri}
             totalCount={changeCapture.totalCandidateCount}
-            // The pager's tab bar is drawn over the sheet's bottom strip.
-            bottomInset={reserveTabBarSpace ? tabBarHeight : undefined}
             isLoadingMore={changeCapture.isLoadingMoreCandidates}
             onLoadMoreCandidates={() => loadMoreCandidates(changeCapture.id)}
             mode={changeCapture.mode === 'slabs' ? 'slabs' : 'raw'}

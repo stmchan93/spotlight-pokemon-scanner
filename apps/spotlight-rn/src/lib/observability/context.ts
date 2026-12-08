@@ -27,11 +27,28 @@ type ObservabilityUserTraits = {
 type ExpoApplicationModule = typeof import('expo-application');
 type ExpoDeviceModule = typeof import('expo-device');
 type ExpoLocalizationModule = typeof import('expo-localization');
+type ExpoUpdatesModule = typeof import('expo-updates');
 
 let cachedExpoApplicationModule: ExpoApplicationModule | null | undefined;
 let cachedExpoLocalizationModule: ExpoLocalizationModule | null | undefined;
 
 let cachedExpoDeviceModule: ExpoDeviceModule | null | undefined;
+let cachedExpoUpdatesModule: ExpoUpdatesModule | null | undefined;
+
+// Absent in Expo Go / a dev client without updates: every OTA field is then null.
+function getExpoUpdatesModule(): ExpoUpdatesModule | null {
+  if (cachedExpoUpdatesModule !== undefined) {
+    return cachedExpoUpdatesModule;
+  }
+
+  try {
+    cachedExpoUpdatesModule = require('expo-updates') as ExpoUpdatesModule;
+  } catch {
+    cachedExpoUpdatesModule = null;
+  }
+
+  return cachedExpoUpdatesModule;
+}
 
 function getExpoApplicationModule(): ExpoApplicationModule | null {
   if (cachedExpoApplicationModule !== undefined) {
@@ -121,6 +138,57 @@ function resolveOSName() {
   return osName;
 }
 
+/**
+ * Which JS bundle this process runs. `ota_update_id` is null on the bundle
+ * embedded in the binary (no OTA applied yet) — meaningful, not missing.
+ * Fixed for the life of the JS context: applying an update restarts it.
+ */
+export type ObservabilityUpdateContext = {
+  ota_channel: string | null;
+  ota_is_embedded_launch: boolean | null;
+  ota_is_emergency_launch: boolean | null;
+  ota_runtime_version: string | null;
+  ota_update_id: string | null;
+};
+
+function readString(read: () => unknown): string | null {
+  try {
+    const value = read();
+    return typeof value === 'string' && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function readBoolean(read: () => unknown): boolean | null {
+  try {
+    const value = read();
+    return typeof value === 'boolean' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getObservabilityUpdateContext(): ObservabilityUpdateContext {
+  const updates = getExpoUpdatesModule();
+  return {
+    ota_channel: readString(() => updates?.channel),
+    ota_is_embedded_launch: readBoolean(() => updates?.isEmbeddedLaunch),
+    ota_is_emergency_launch: readBoolean(() => updates?.isEmergencyLaunch),
+    ota_runtime_version: readString(() => updates?.runtimeVersion),
+    ota_update_id: readString(() => updates?.updateId),
+  };
+}
+
+/**
+ * PostHog's `$os` ("iOS" / "Android"). The RN SDK only sends `$os_name`, and
+ * Error Tracking filters on `$os` — every `$exception` arrived with it null.
+ */
+export function getObservabilityOSName(): string {
+  const name = resolveOSName();
+  return name === 'ios' ? 'iOS' : name;
+}
+
 export function getObservabilityAppContext(): ObservabilityAppContext {
   const applicationModule = getExpoApplicationModule();
   return {
@@ -167,8 +235,11 @@ export function getPostHogCustomAppProperties() {
     $device_type: resolveDeviceTypeLabel(),
     $is_emulator: deviceModule ? !deviceModule.isDevice : null,
     $locale: locale,
+    $os: getObservabilityOSName(),
     $os_name: resolveOSName(),
     $os_version: deviceModule?.osVersion ?? null,
     $timezone: timezone,
+    // On lifecycle events too (they fire before register()).
+    ...getObservabilityUpdateContext(),
   };
 }

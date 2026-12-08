@@ -302,7 +302,12 @@ jest.mock('expo-image', () => {
 
 const mockUseKeepAwake = jest.fn();
 
+const mockActivateKeepAwakeAsync = jest.fn(async (_tag?: string) => {});
+const mockDeactivateKeepAwake = jest.fn(async (_tag?: string) => {});
+
 jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: mockActivateKeepAwakeAsync,
+  deactivateKeepAwake: mockDeactivateKeepAwake,
   useKeepAwake: mockUseKeepAwake,
 }));
 

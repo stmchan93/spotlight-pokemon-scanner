@@ -49,6 +49,7 @@ import {
 import { AppErrorBoundary } from '@/lib/observability/app-error-boundary';
 import { PostHogAppProvider, identifyPostHogUser } from '@/lib/observability/posthog';
 import { PostHogScreenTracker } from '@/lib/observability/posthog-screen-tracker';
+import { startRunMarkerTracking } from '@/lib/observability/run-marker-runtime';
 import { PurchasesBridge } from '@/features/monetization/purchases-bridge';
 import { AppProviders } from '@/providers/app-providers';
 import { CircularTabAvatarProvider } from '@/components/circular-tab-avatar';
@@ -68,6 +69,10 @@ import {
 } from '@/lib/navigation-presentation';
 
 void SplashScreen.preventAutoHideAsync();
+
+// Before anything else can die: reads how the previous run ended (a foreground
+// death = native crash / OS kill PostHog never saw) and starts this run's marker.
+startRunMarkerTracking();
 
 // supabase auth-js `console.error`s a dead stored refresh token before the
 // auth provider catches it and lands on the login screen. That's a normal

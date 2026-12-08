@@ -1,3 +1,17 @@
+// What the mocked context below contributes to every event.
+const BASE_PROPERTIES = {
+  $os: 'Android',
+  app_env: 'staging',
+  app_version: '1.2.3',
+  build_number: '45',
+  ota_channel: 'production',
+  ota_is_embedded_launch: false,
+  ota_is_emergency_launch: false,
+  ota_runtime_version: '1.2.0',
+  ota_update_id: 'update-abc',
+  platform: 'ios',
+};
+
 describe('posthog module', () => {
   const originalEnv = process.env;
 
@@ -29,6 +43,7 @@ describe('posthog module', () => {
 
     const register = jest.fn(async () => {});
     const capture = jest.fn();
+    const captureException = jest.fn();
     const screen = jest.fn(async () => {});
     const identify = jest.fn();
     const reset = jest.fn();
@@ -42,6 +57,7 @@ describe('posthog module', () => {
       const React = require('react') as typeof import('react');
       const PostHog = jest.fn().mockImplementation((_apiKey: string, config: Record<string, unknown>) => ({
         capture,
+        captureException,
         config,
         identify,
         register,
@@ -82,6 +98,14 @@ describe('posthog module', () => {
         buildNumber: '45',
         platform: 'ios',
       })),
+      getObservabilityOSName: jest.fn(() => 'Android'),
+      getObservabilityUpdateContext: jest.fn(() => ({
+        ota_channel: 'production',
+        ota_is_embedded_launch: false,
+        ota_is_emergency_launch: false,
+        ota_runtime_version: '1.2.0',
+        ota_update_id: 'update-abc',
+      })),
       getObservabilityUserTraits: jest.fn((user) => ({
         labeler_enabled: user.labelerEnabled,
         name: user.displayName,
@@ -104,6 +128,7 @@ describe('posthog module', () => {
     return {
       React: React!,
       capture,
+      captureException,
       identify,
       moduleExports: moduleExports!,
       register,
@@ -145,29 +170,18 @@ describe('posthog module', () => {
     const client = moduleExports.getPostHogClient();
 
     expect(client).not.toBeNull();
-    expect(register).toHaveBeenCalledWith({
-      app_env: 'staging',
-      app_version: '1.2.3',
-      build_number: '45',
-      platform: 'ios',
-    });
+    expect(register).toHaveBeenCalledWith(BASE_PROPERTIES);
 
     moduleExports.capturePostHogEvent('scanner_opened', { source: 'camera' });
     expect(capture).toHaveBeenCalledWith('scanner_opened', {
-      app_env: 'staging',
-      app_version: '1.2.3',
-      build_number: '45',
-      platform: 'ios',
+      ...BASE_PROPERTIES,
       scrubbed: true,
       source: 'camera',
     });
 
     moduleExports.capturePostHogScreen('scan', { section: 'tray' });
     expect(screen).toHaveBeenCalledWith('scan', {
-      app_env: 'staging',
-      app_version: '1.2.3',
-      build_number: '45',
-      platform: 'ios',
+      ...BASE_PROPERTIES,
       scrubbed: true,
       section: 'tray',
     });
@@ -183,6 +197,42 @@ describe('posthog module', () => {
     });
 
     expect(scrubObservabilityValue).toHaveBeenCalled();
+  });
+
+  it('sends $os and the OTA identity on exceptions, and run properties on everything after', () => {
+    const { capture, captureException, identify, moduleExports, register } = loadPostHogModule({
+      enabled: true,
+      nodeEnv: 'production',
+    });
+    moduleExports.getPostHogClient();
+    // Registered as super properties, so autocaptured $exceptions get them too.
+    expect(register).toHaveBeenLastCalledWith(expect.objectContaining({ $os: 'Android', ota_update_id: 'update-abc' }));
+
+    const error = new Error('boom');
+    moduleExports.capturePostHogException(error, { source: 'boundary' });
+    expect(captureException).toHaveBeenCalledWith(error, expect.objectContaining({
+      ...BASE_PROPERTIES,
+      source: 'boundary',
+    }));
+
+    moduleExports.registerPostHogRunProperties({ previous_run_exit: 'foreground_died' });
+    expect(register).toHaveBeenLastCalledWith({ previous_run_exit: 'foreground_died' });
+    moduleExports.capturePostHogEvent('scan_capture_started', {});
+    expect(capture).toHaveBeenLastCalledWith('scan_capture_started', expect.objectContaining({
+      $os: 'Android',
+      previous_run_exit: 'foreground_died',
+    }));
+
+    // A sign-out reset clears super properties; the run's facts come back.
+    moduleExports.identifyPostHogUser({
+      adminEnabled: false, avatarURL: null, displayName: 'A', email: null, id: 'u-1', labelerEnabled: false, providers: [],
+    });
+    expect(identify).toHaveBeenCalled();
+    moduleExports.identifyPostHogUser(null);
+    expect(register).toHaveBeenLastCalledWith(expect.objectContaining({
+      $os: 'Android',
+      previous_run_exit: 'foreground_died',
+    }));
   });
 
   it('identifies and resets users, and exposes a scrubbed before_send hook', () => {

@@ -2,6 +2,7 @@ import { usePathname } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
 import { capturePostHogScreen } from './posthog';
+import { noteRunScreen } from './run-marker-runtime';
 
 function isPathOrChild(pathname: string, root: string) {
   return pathname === root || pathname.startsWith(`${root}/`);
@@ -197,6 +198,7 @@ export function PostHogScreenTracker() {
 
     lastTrackedScreenRef.current = nextScreenName;
     capturePostHogScreen(nextScreenName);
+    noteRunScreen(nextScreenName);
   }, [pathname]);
 
   return null;

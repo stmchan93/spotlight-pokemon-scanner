@@ -63,8 +63,8 @@ function findTrayElement(part: string, position: number, suffix = '') {
   return waitFor(() => screen.getByTestId(trayTestId(part, position, suffix)));
 }
 
-const { useKeepAwake } = jest.requireMock('expo-keep-awake') as {
-  useKeepAwake: jest.Mock;
+const { activateKeepAwakeAsync } = jest.requireMock('expo-keep-awake') as {
+  activateKeepAwakeAsync: jest.Mock;
 };
 
 const mockLoadRawScannerSmokeFixture = jest.fn(async () => ({
@@ -192,7 +192,7 @@ describe('ScannerScreen', () => {
     mockIsGuest = false;
     mockEnsureGuestSession.mockClear();
     mockEnsureGuestSession.mockImplementation(async () => mockGuestSession as any);
-    useKeepAwake.mockClear();
+    activateKeepAwakeAsync.mockClear();
     mockBack.mockReset();
     mockCanGoBack.mockReset();
     mockCanGoBack.mockReturnValue(false);
@@ -224,7 +224,7 @@ describe('ScannerScreen', () => {
   it('renders the scanner camera UI', () => {
     renderScannerScreen();
 
-    expect(useKeepAwake).toHaveBeenCalledWith('scanner-screen');
+    expect(activateKeepAwakeAsync).toHaveBeenCalledWith('scanner-screen');
 
     expect(screen.getByTestId('scanner-camera')).toBeTruthy();
     expect(screen.getByTestId('scanner-preview')).toBeTruthy();

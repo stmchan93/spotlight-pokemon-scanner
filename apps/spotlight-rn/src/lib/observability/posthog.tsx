@@ -9,6 +9,8 @@ import { resolveRuntimeBoolean, resolveRuntimeValue } from '@/lib/runtime-config
 
 import {
   getObservabilityAppContext,
+  getObservabilityOSName,
+  getObservabilityUpdateContext,
   getObservabilityUserTraits,
   getPostHogCustomAppProperties,
 } from './context';
@@ -57,13 +59,22 @@ const posthogAppContext = getObservabilityAppContext();
 const shouldEnablePostHog = process.env.NODE_ENV !== 'test' && posthogEnabled && Boolean(posthogApiKey);
 
 let posthogClient: PostHog | null | undefined;
+// Facts about THIS process learned after launch (e.g. how the previous run
+// ended). Kept here so a sign-out reset re-registers them with the rest.
+let runProperties: PostHogEventProperties = {};
 
+// Registered as super properties, so they ride on EVERY event — autocaptured
+// `$exception`s included, which never pass through capturePostHogEvent.
 function buildBaseProperties() {
   return {
+    // Read lazily (expo-updates / OS name) so importing this module stays free of native loads.
+    $os: getObservabilityOSName(),
     app_env: posthogAppContext.appEnv,
     app_version: posthogAppContext.appVersion,
     build_number: posthogAppContext.buildNumber,
     platform: posthogAppContext.platform,
+    ...getObservabilityUpdateContext(),
+    ...runProperties,
   } satisfies PostHogEventProperties;
 }
 
@@ -197,6 +208,17 @@ export function capturePostHogEvent(event: string, properties?: PostHogEventProp
     ...buildBaseProperties(),
     ...scrubPostHogEventProperties(event, properties),
   });
+}
+
+/** Add process-wide properties to every later event of this run. */
+export function registerPostHogRunProperties(properties: PostHogEventProperties) {
+  runProperties = { ...runProperties, ...properties };
+  const client = getPostHogClient();
+  if (!client) {
+    return;
+  }
+
+  void client.register(properties);
 }
 
 /** Set properties on the identified PostHog person (e.g. `is_pro`), for segmenting any dashboard. */

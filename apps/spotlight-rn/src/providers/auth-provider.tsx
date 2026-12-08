@@ -603,6 +603,36 @@ export function AuthProvider({ children }: PropsWithChildren) {
     });
   }, [setCurrentUser]);
 
+  // One in-flight profile read per user + auth-user version: the burst of auth
+  // events after a sign-in carries the same user, so they share it instead of
+  // each hitting Supabase. A changed user record (new identity linked, email
+  // confirmed) gets its own read, since providers/email come from it.
+  const inFlightUserResolveRef = useRef<{ key: string; promise: Promise<AppUser> } | null>(null);
+  const resolveUserOnce = useCallback((session: Session): Promise<AppUser> => {
+    const key = [
+      session.user.id,
+      session.user.updated_at ?? '',
+      session.user.email ?? '',
+      session.user.identities?.length ?? 0,
+    ].join('|');
+    const inFlight = inFlightUserResolveRef.current;
+    if (inFlight && inFlight.key === key) {
+      return inFlight.promise;
+    }
+    const promise = resolveAppUserFromSession(session, {
+      onLateProfile: (profile) => applyLateProfile(session.user.id, profile),
+    });
+    const entry = { key, promise };
+    inFlightUserResolveRef.current = entry;
+    const clear = () => {
+      if (inFlightUserResolveRef.current === entry) {
+        inFlightUserResolveRef.current = null;
+      }
+    };
+    promise.then(clear, clear);
+    return promise;
+  }, [applyLateProfile]);
+
   const updateFromSession = useCallback(async (session: Session | null) => {
     // A guest just became a DIFFERENT, real account on this device (signed
     // into the account that already owned the identity). Their scan tray goes
@@ -662,19 +692,23 @@ export function AuthProvider({ children }: PropsWithChildren) {
     // Whatever OAuth link round trip was pending has resolved into an account.
     pendingOAuthLinkProviderRef.current = null;
 
-    // The profile read inside is capped so launch never stalls on Supabase.
-    // When the cap wins, the user lands with zero counts and no cover; the row
-    // is patched in the moment the still-running read settles.
-    const resolvedUser = await resolveAppUserFromSession(session, {
-      onLateProfile: (profile) => applyLateProfile(session.user.id, profile),
-    });
-
-    // Whatever guest we were holding is now spent, either way.
+    // Claim the guest SYNCHRONOUSLY, before the await: one sign-in delivers the
+    // same session several times (SIGNED_IN, USER_UPDATED, TOKEN_REFRESHED and
+    // the caller's own update), and each call used to read the guest ref while
+    // the others were still awaiting the profile — guest_converted fired 4×.
+    // Now only the first caller sees the guest; it is spent either way.
     guestUserIdRef.current = null;
-
     const existingAccount = existingAccountSignInRef.current;
     existingAccountSignInRef.current = false;
-    if (wasPendingGuest || priorGuestUserId != null) {
+    const isGuestConversion = wasPendingGuest || priorGuestUserId != null;
+
+    // The profile read inside is capped so launch never stalls on Supabase.
+    // When the cap wins, the user lands with zero counts and no cover; the row
+    // is patched in the moment the still-running read settles. Concurrent
+    // calls for the same user share one read (see resolveUserOnce).
+    const resolvedUser = await resolveUserOnce(session);
+
+    if (isGuestConversion) {
       captureGuestConverted({
         existingAccount,
         newAccount: isNewAccountConversion({
@@ -695,7 +729,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setCurrentUser(resolvedUser);
     setProfileDraftName((current) => current || resolvedUser.displayName || '');
     setState(getNeedsProfile(resolvedUser) ? 'needsProfile' : 'signedIn');
-  }, [applyLateProfile, setCurrentSession, setCurrentUser, setPendingGuest]);
+  }, [resolveUserOnce, setCurrentSession, setCurrentUser, setPendingGuest]);
 
   const refreshCurrentUser = useCallback(async () => {
     const session = currentSessionRef.current;
