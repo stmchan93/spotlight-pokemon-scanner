@@ -5484,6 +5484,8 @@ export function ScannerScreen({
             activeCandidateIndex={changeCapture.activeCandidateIndex}
             capturedImageUri={changeCapture.normalizedImageUri ?? changeCapture.uri}
             totalCount={changeCapture.totalCandidateCount}
+            // The pager's tab bar is drawn over the sheet's bottom strip.
+            bottomInset={reserveTabBarSpace ? tabBarHeight : undefined}
             isLoadingMore={changeCapture.isLoadingMoreCandidates}
             onLoadMoreCandidates={() => loadMoreCandidates(changeCapture.id)}
             mode={changeCapture.mode === 'slabs' ? 'slabs' : 'raw'}
