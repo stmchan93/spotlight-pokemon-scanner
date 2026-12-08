@@ -85,6 +85,15 @@
       },
       "channel": "production",
       "autoIncrement": true
+    },
+    "staging-apk": {
+      "extends": "staging",
+      "android": {
+        "buildType": "apk"
+      },
+      "ios": {
+        "simulator": false
+      }
     }
   },
   "submit": {
