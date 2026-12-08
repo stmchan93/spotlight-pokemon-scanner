@@ -43,6 +43,7 @@ from mcp_server.tools import (
     PRICE_SORTS,
     SEARCH_SORTS,
     CollectionTools,
+    mentions_sealed,
 )
 from request_auth import RequestIdentity
 
@@ -303,6 +304,15 @@ def _clean_text(text: str, card_filter: dict[str, Any]) -> str:
 
 def sanitize_filter(raw: Any) -> dict[str, Any]:
     """Field-by-field validation: a bad field is dropped, never fails the search."""
+    clean = _sanitize_filter(raw)
+    # normalize_card_filter drops product "any"; kept, since search_cards reads a missing
+    # product as singles only.
+    if isinstance(raw, dict) and str(raw.get("product") or "").strip().lower() == "any" and "product" not in clean:
+        clean["product"] = "any"
+    return clean
+
+
+def _sanitize_filter(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
     clean: dict[str, Any] = {}
@@ -578,6 +588,10 @@ class SmartSearch:
                 source, (intent, interpretation) = "rules", ruled
             else:
                 source, (intent, interpretation) = await self._interpret(caller, query.strip(), raw_game)
+            if mentions_sealed(typed_query) and "product" not in interpretation["filter"]:
+                # The typed words ask for sealed ("pikachu collection") even when the model left
+                # them out of text: both kinds, not search_cards' singles default.
+                interpretation = {**interpretation, "filter": {**interpretation["filter"], "product": "any"}}
 
         if intent != "search":
             logger.info("assistant_search user=%s source=%s intent=%s latency_ms=%d", caller.user_id, source,

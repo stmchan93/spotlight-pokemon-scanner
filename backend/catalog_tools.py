@@ -4230,7 +4230,9 @@ def _manual_search_unquote(value: str) -> str:
     return cleaned
 
 
-def _manual_search_parse_query(query: str) -> tuple[dict[str, tuple[str, ...]], str]:
+def _manual_search_parse_query(
+    query: str, *, rarity_aliases: bool = True
+) -> tuple[dict[str, tuple[str, ...]], str]:
     structured: dict[str, list[str]] = {field: [] for field in _MANUAL_SEARCH_FIELD_NAMES}
     free_parts: list[str] = []
 
@@ -4260,8 +4262,11 @@ def _manual_search_parse_query(query: str) -> tuple[dict[str, tuple[str, ...]], 
 
     # Free-text rarity aliases ("sir umbreon", "gold star zapdos") become
     # structured rarity filters and are stripped from the name-term text.
-    free_terms, alias_buckets = _manual_search_extract_rarity_aliases(free_parts)
-    structured["rarity"].extend(alias_buckets)
+    if rarity_aliases:
+        free_terms, alias_buckets = _manual_search_extract_rarity_aliases(free_parts)
+        structured["rarity"].extend(alias_buckets)
+    else:
+        free_terms = [token for part in free_parts for token in part.split()]
 
     search_terms = free_terms[:]
     for field in _MANUAL_SEARCH_FIELD_NAMES:
@@ -4438,11 +4443,21 @@ def _manual_search_candidate_rows_for_phrase(
     #
     # No LIKE escaping needed — tokenize() (`[^\W_]+`) has already stripped `%`
     # and `_` out of normalized_phrase.
+    #
+    # Anchored at a WORD start ("% tok%"): the bare start is the prefix tier
+    # above, and a mid-word hit ("luffy" in "Fluffy", "nami" in "Tsunami") is
+    # noise that the scorer's word-start gate would drop anyway. CJK names have
+    # no spaces, so they keep the plain substring.
     if len(normalized_phrase) >= 3 and " " not in normalized_phrase:
+        like_pattern = (
+            f"%{normalized_phrase}%"
+            if _contains_japanese_text(normalized_phrase)
+            else f"% {normalized_phrase}%"
+        )
         query_specs.append(
             (
                 "SELECT card_id AS id, 300.0 AS score FROM card_name_aliases WHERE normalized_alias LIKE ? LIMIT ?",
-                (f"%{normalized_phrase}%",),
+                (like_pattern,),
             )
         )
 
@@ -4725,6 +4740,7 @@ def _manual_search_candidate_rows_for_name_qualifiers(
     ]
     if len(alpha_tokens) < 2:
         return []
+    alpha_tokens = [token for token in alpha_tokens if token not in MANUAL_SEARCH_STOP_WORDS]
     name_tokens = [token for token in alpha_tokens if len(token) >= 3]
     qualifier_tokens = [token for token in alpha_tokens if len(token) >= 2]
     if not name_tokens:
@@ -4784,6 +4800,109 @@ def _manual_search_candidate_rows_for_name_qualifiers(
                 ).fetchall()
             )
     return list(best_scores.items())
+
+
+# Connective words that never identify a card on their own: "pikachu with grey
+# felt hat" must not match "Withdraw" or "The Empty Throne". They still take
+# part in multi-word phrases; they just never count as a matched word.
+MANUAL_SEARCH_STOP_WORDS = frozenset(
+    {"a", "an", "and", "the", "of", "with", "on", "in", "at", "to", "for", "from", "or", "by", "is"}
+)
+
+
+def _manual_search_fold(text: str) -> str:
+    """Lowercase + accent-fold ("Pokémon" → "pokemon") so typed ASCII matches."""
+    decomposed = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def manual_search_meaningful_tokens(query: str) -> tuple[str, ...]:
+    """The typed words that must identify a card: no collector numbers (they
+    only narrow), no stop-words, no structured/rarity filter words."""
+    _, search_text = _manual_search_parse_query(query)
+    return _manual_search_meaningful_text_tokens(search_text)
+
+
+def _manual_search_meaningful_text_tokens(search_text: str) -> tuple[str, ...]:
+    seen: dict[str, None] = {}
+    for token in tokenize(_manual_search_fold(search_text)):
+        if any(ch.isdigit() for ch in token) or token in MANUAL_SEARCH_STOP_WORDS:
+            continue
+        seen.setdefault(token, None)
+    return tuple(seen)
+
+
+def _manual_search_card_word_fields(card: dict[str, Any]) -> list[list[str]]:
+    """The card's searchable text as one word list per field (title values, set
+    name, set id, set code, number, artist, rarity)."""
+    fields = list(_candidate_title_values(card)) + [
+        str(card.get("setName") or ""),
+        bare_catalog_id(card.get("setID")),
+        str(card.get("setPtcgoCode") or ""),
+        str(card.get("number") or ""),
+        str(card.get("artist") or ""),
+        str(card.get("rarity") or ""),
+    ]
+    return [words for words in (tokenize(_manual_search_fold(value)) for value in fields) if words]
+
+
+def _manual_search_token_hits_words(token: str, field_words: list[list[str]]) -> bool:
+    # CJK text has no spaces, so a Japanese name is one "word": substring there.
+    if _contains_japanese_text(token):
+        return any(token in word for words in field_words for word in words)
+    for words in field_words:
+        for index, word in enumerate(words):
+            if word.startswith(token):
+                return True
+            # Punctuation splits a name into pieces the user types joined:
+            # "hooh" (Ho-Oh), "rockets" (Rocket's), "farfetchd". Still anchored
+            # at a word start, so "luffy" never hits "Fluffy".
+            if token.startswith(word) and "".join(words[index:]).startswith(token):
+                return True
+    return False
+
+
+def manual_search_card_token_hits(card: dict[str, Any], tokens: Iterable[str]) -> frozenset[str]:
+    """Which of `tokens` start a word of the card's name/set/number/artist/rarity
+    text. Word-start, not substring: "nami" is not in "Tsunami", "box" is not
+    in "Jukebox"."""
+    field_words = _manual_search_card_word_fields(card)
+    return frozenset(token for token in tokens if _manual_search_token_hits_words(token, field_words))
+
+
+def manual_search_relevance_filter(
+    cards: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    """Cross-game result gate (all-games search merges per-game lists):
+
+    - If any card matches EVERY meaningful word, only such cards survive:
+      "roronoa zoro" keeps One Piece Zoro and drops Pokémon Zoroark; "charizard
+      ex" drops Riftbound "Existential Dread".
+    - Otherwise the word that is a whole word in the most card NAMES is the
+      name the user means ("pikachu" in "pikachu booster box", "charizard" in
+      "show me charizard"; earliest word on a tie), and cards missing it are
+      dropped.
+    """
+    tokens = manual_search_meaningful_tokens(query)
+    if not tokens or not cards:
+        return cards
+    hits = [manual_search_card_token_hits(card, tokens) for card in cards]
+    full = [card for card, hit in zip(cards, hits) if len(hit) == len(tokens)]
+    if full:
+        return full
+    name_counts = dict.fromkeys(tokens, 0)
+    for card in cards:
+        title_words = {
+            word
+            for value in _candidate_title_values(card)
+            for word in tokenize(_manual_search_fold(value))
+        }
+        for token in tokens:
+            if token in title_words:
+                name_counts[token] += 1
+    main = max(tokens, key=lambda token: name_counts[token])  # max keeps the first on ties
+    with_main = [card for card, hit in zip(cards, hits) if main in hit]
+    return with_main or cards
 
 
 def _manual_search_score(
@@ -5226,6 +5345,23 @@ def search_cards(
         rarity_bucket_filter=rarity_bucket_filter,
         full_pool=full_pool,
     )
+    if not results and _manual_search_rarity_alias_is_a_name(connection, query, game=game, offset=offset):
+        # "sir hiss" is Lorcana's Sir Hiss, not the SIR bucket filtering
+        # "hiss": when reading a word as a rarity leaves nothing, read it as
+        # part of the name instead.
+        literal_results, _ = _search_cards_attempt(
+            connection,
+            query,
+            limit,
+            game=game,
+            offset=offset,
+            pool_ceiling=pool_ceiling,
+            rarity_bucket_filter=rarity_bucket_filter,
+            full_pool=full_pool,
+            rarity_aliases=False,
+        )
+        if literal_results:
+            return literal_results
     if not correctable_miss:
         return results
     corrected = _manual_search_corrected_query(connection, query)
@@ -5246,6 +5382,25 @@ def search_cards(
     return annotated
 
 
+def _manual_search_rarity_alias_is_a_name(
+    connection: sqlite3.Connection, query: str, *, game: str, offset: int
+) -> bool:
+    """True when free-text words were read as a rarity filter, name words remain
+    alongside them, and that reading finds nothing on ANY page (checked at
+    offset 0 so page 2 of a literal search never mixes with page 1 of the
+    rarity reading)."""
+    structured, search_text = _manual_search_parse_query(query)
+    literal_structured, _ = _manual_search_parse_query(query, rarity_aliases=False)
+    if len(structured.get("rarity", ())) == len(literal_structured.get("rarity", ())):
+        return False  # no free-text alias was extracted
+    if not _normalized_alias_text(search_text):
+        return False  # a bare "sir" is a rarity browse
+    if offset > 0:
+        first, _ = _search_cards_attempt(connection, query, 1, game=game, offset=0)
+        return not first
+    return True
+
+
 def _search_cards_attempt(
     connection: sqlite3.Connection,
     query: str,
@@ -5256,11 +5411,12 @@ def _search_cards_attempt(
     pool_ceiling: int | None = None,
     rarity_bucket_filter: str | None = None,
     full_pool: bool = False,
+    rarity_aliases: bool = True,
 ) -> tuple[list[dict[str, Any]], bool]:
     """One retrieval+scoring pass, scoped to `game` (required — see search_cards).
     Second element: True only when retrieval ran and produced zero candidates —
     the only state the typo fallback may act on."""
-    structured_filters, search_text = _manual_search_parse_query(query)
+    structured_filters, search_text = _manual_search_parse_query(query, rarity_aliases=rarity_aliases)
     if rarity_bucket_filter:
         normalized_bucket = str(rarity_bucket_filter).strip().lower()
         if normalized_bucket:
@@ -5327,6 +5483,10 @@ def _search_cards_attempt(
         add_candidate(card_id, score)
 
     for phrase in query_phrases:
+        if phrase in MANUAL_SEARCH_STOP_WORDS and len(tokens) > 1:
+            # A lone "with"/"the" retrieves only noise; it still rides along in
+            # the multi-word phrases above it.
+            continue
         phrase_tokens = tokenize(phrase)
         for card_id, score in _manual_search_candidate_rows_for_phrase(
             connection,
@@ -5389,6 +5549,8 @@ def _search_cards_attempt(
     # the search's server time. The returned page is re-hydrated in full below.
     candidate_map = cards_by_ids(connection, candidate_order, include_source_payload=False)
     scored_cards: list[tuple[float, dict[str, Any]]] = []
+    meaningful_tokens = _manual_search_meaningful_text_tokens(search_text)
+    full_match_by_id: dict[str, bool] = {}
     for card_id in candidate_order:
         card = candidate_map.get(card_id)
         if card is None:
@@ -5417,6 +5579,16 @@ def _search_cards_attempt(
             continue
         if not _manual_search_card_matches_structured_filters(card, structured_filters, game=game):
             continue
+        # Word-start gate: a card that matches none of the typed words at a
+        # word start was pulled in by a substring ("Fluffy" for "luffy"), a
+        # stop-word, or a shared collector number alone — never a result when
+        # the user typed a name. Cards matching every word rank first.
+        full_match = True
+        if meaningful_tokens:
+            token_hits = manual_search_card_token_hits(card, meaningful_tokens)
+            if not token_hits:
+                continue
+            full_match = len(token_hits) == len(meaningful_tokens)
         search_score = _manual_search_score(
             card,
             search_text,
@@ -5467,6 +5639,7 @@ def _search_cards_attempt(
         final_score = retrieval_score + search_score + coverage_score
         if final_score <= 0:
             continue
+        full_match_by_id[card_id] = full_match
         scored_cards.append((final_score, card))
 
     # Desirability tie-break: within an IDENTICAL final score, pricier cards
@@ -5478,6 +5651,7 @@ def _search_cards_attempt(
     )
     scored_cards.sort(
         key=lambda item: (
+            not full_match_by_id.get(str(item[1].get("id") or ""), True),
             -item[0],
             -price_usd_by_id.get(str(item[1].get("id") or ""), 0.0),
             str(item[1]["name"]),

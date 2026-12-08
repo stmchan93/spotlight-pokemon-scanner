@@ -569,15 +569,18 @@ class RankingCorrectnessTests(McpToolsCase):
 
     # --- product -------------------------------------------------------------
 
-    def test_product_default_any_single_and_sealed(self) -> None:
-        both = self.call("search_cards", card_filter={}, sort="price_desc", limit=3)
+    def test_product_default_single_any_and_sealed(self) -> None:
+        # No product = singles (owner, 2026-12-07); explicit "any" = both.
+        default = self.call("search_cards", card_filter={}, sort="price_desc", limit=50)
+        self.assertNotIn("tcgp-sealed-513409", self.ids(default["results"]))
+        both = self.call("search_cards", card_filter={"product": "any"}, sort="price_desc", limit=3)
         self.assertEqual(self.ids(both["results"])[0], "tcgp-sealed-513409")
         singles = self.call("search_cards", card_filter={"product": "single"}, sort="price_desc", limit=50)
         self.assertNotIn("tcgp-sealed-513409", self.ids(singles["results"]))
         self.assertEqual(self.ids(singles["results"])[0], "ssp-1")
         sealed = self.call("search_cards", card_filter={"product": "sealed"}, sort="price_desc")
         self.assertEqual(self.ids(sealed["results"]), ["tcgp-sealed-513409"])
-        # Text search: sealed product joins card hits unless product=single.
+        # Text search: sealed product joins card hits when the words name it, unless product=single.
         text_any = self.call("search_cards", card_filter={"text": "booster bundle"})
         self.assertIn("tcgp-sealed-513409", self.ids(text_any["results"]))
         text_single = self.call("search_cards", card_filter={"text": "booster bundle", "product": "single"})

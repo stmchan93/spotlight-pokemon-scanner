@@ -102,7 +102,7 @@ DEFAULT_CHANGE_WINDOW = "30d"
 MAX_RANKING_COUNT = 100
 CARD_TRENDS_TABLE = "market_card_trends"  # market_analytics.CARD_TRENDS_TABLE (test-pinned)
 ART_RANKING_MAX_IDS = 2000
-# Sealed hits appended to a text search when product is "any".
+# Sealed hits appended to a text search that may return sealed (explicit "any", or sealed words in text).
 SEALED_TEXT_POOL_SIZE = 50
 # find_top_graded: graded cells newer than this are "current"; else the snapshot
 # blobs are read (staging writes no graded cells by design).
@@ -199,7 +199,9 @@ MOVER_SCOPE_KEYS = ("set", "rarity_bucket", "text", "artist")
 MAX_TREND_CARDS = 5
 MAX_TREND_SETS = 3
 # CardFilter keys that scope a query but are not art_search filter keys.
-ART_SCOPE_KEYS = frozenset({"product"})
+# search_cards' internal marker: no product given, so the search is singles only.
+SINGLES_DEFAULT_KEY = "_singles_default"
+ART_SCOPE_KEYS = frozenset({"product", SINGLES_DEFAULT_KEY})
 # Tool condition code -> card_price_history_cell condition code.
 HISTORY_CONDITIONS = {"NM": "NM", "LP": "LP", "MP": "MP", "HP": "HP", "DMG": "DM"}
 DECK_CONDITION_CODES = {
@@ -277,8 +279,10 @@ GAME_FILTER_NOTE = (
 )
 PRODUCT_FILTER_NOTE = (
     "filter.product: 'single' whenever the user says card/cards (e.g. 'most expensive cards'): sealed is "
-    "then removed before ranking. 'sealed' for booster boxes, ETBs, bundles, tins. 'any' (default) only "
-    "for other wording (products, browsing, 'items')."
+    "then removed before ranking. 'sealed' for booster boxes, ETBs, bundles, tins. 'any' = both, only "
+    "when the user wants cards and sealed together (products, browsing, 'items'). Without product, "
+    "search_cards returns singles unless filter.text names sealed product (box, booster, bundle, tin, ETB, "
+    "collection, case, pack, sealed); other tools default to both."
 )
 PRICE_RANK_NOTE = (
     "Price sorts (priciest/cheapest lists) leave out Japanese cards unless filter.language is Japanese, "
@@ -480,9 +484,20 @@ def same_card_keys(card: dict[str, Any], art_group: str | None = None) -> set[tu
     return keys
 
 
+# Words that ask for sealed product (tools/search_eval.py SEALED_WORDS is the checker's copy).
 _SEALED_WORDS = re.compile(
-    r"\b(?:box|boxes|booster|bundle|tin|tins|etb|collection|case|pack|packs|blister|display|sealed)\b", re.IGNORECASE
+    r"\b(?:box|boxes|boosters?|bundles?|tins?|etbs?|elite|collections?|cases?|packs?|blisters?|displays?|sealed)\b",
+    re.IGNORECASE,
 )
+
+
+def mentions_sealed(text: Any) -> bool:
+    return bool(_SEALED_WORDS.search(str(text or "")))
+
+
+def _effective_product(card_filter: dict[str, Any]) -> str | None:
+    """filter.product, else "single" when search_cards defaulted to singles, else None (both)."""
+    return card_filter.get("product") or ("single" if card_filter.get(SINGLES_DEFAULT_KEY) else None)
 
 
 def _has_price_intent(card_filter: dict[str, Any], order: str) -> bool:
@@ -739,7 +754,7 @@ class CollectionTools:
         game = card_filter.get("game")
         if game and (card.get("game") or GAME) != game:
             return False
-        product = card_filter.get("product")
+        product = _effective_product(card_filter)
         if product and is_sealed_card(card) != (product == "sealed"):
             return False
         return True
@@ -852,11 +867,7 @@ class CollectionTools:
         for token in tokenize(text):
             where.append("c.name LIKE ? COLLATE NOCASE")
             params.append(f"%{token}%")
-        product = card_filter.get("product")
-        if text and product is None and not _SEALED_WORDS.search(text):
-            # A name + price search means cards: sealed boxes named after a card
-            # ("Pikachu GX & Eevee GX ... Collection") only when the words ask.
-            product = "single"
+        product = _effective_product(card_filter)
         if product == "sealed":
             where.append("c.supertype = ?")
             params.append(SEALED_SUPERTYPE)
@@ -1014,7 +1025,7 @@ class CollectionTools:
             )
         query = " ".join(terms)
         game = card_filter.get("game") or GAME
-        product = card_filter.get("product") or "any"
+        product = _effective_product(card_filter) or "any"
         raw_results: list[dict[str, Any]] = []
         capped = False
         if product != "sealed":
@@ -1300,7 +1311,13 @@ class CollectionTools:
         ranking's total ("top 50"). ``min_confidence`` lowers the art-tag floor
         (art filters, non-change sorts); the next cursor carries it, so later
         pages keep it without passing it again."""
+        # normalize_card_filter drops product "any", so an explicit one is read first.
+        explicit_any = isinstance(card_filter, dict) and str(card_filter.get("product") or "").strip().lower() == "any"
         card_filter, set_resolved = self._resolve_set(normalize_card_filter(card_filter))
+        if "product" not in card_filter and not explicit_any and not mentions_sealed(card_filter.get("text")):
+            # Card search means cards: "most expensive cards" / "newest pikachu" never
+            # return booster boxes unless the words ask (owner, 2026-12-07).
+            card_filter = {**card_filter, SINGLES_DEFAULT_KEY: True}
         if owned not in OWNED_MODES:
             raise ToolInputError(f"owned must be one of {', '.join(OWNED_MODES)}.")
         if sort not in SEARCH_SORTS:

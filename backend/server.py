@@ -138,6 +138,7 @@ from catalog_tools import (
     normalize_game,
     SUPPORTED_GAMES,
     search_cards,
+    manual_search_relevance_filter,
     _manual_search_parse_query,
     _normalized_alias_text,
     manual_search_rarity_labels,
@@ -15672,6 +15673,20 @@ class SpotlightScanService:
             )
             if found:
                 per_game.append(list(found))
+        # Each game ranks full-name matches first, so filtering the per-game
+        # lists keeps them as prefixes: a game whose cards only share one word
+        # by prefix ("zoro" → Zoroark for "roronoa zoro") drops out entirely.
+        kept = {
+            id(card)
+            for card in manual_search_relevance_filter(
+                [card for game_results in per_game for card in game_results], query
+            )
+        }
+        per_game = [
+            filtered
+            for filtered in ([card for card in game_results if id(card) in kept] for game_results in per_game)
+            if filtered
+        ]
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
         for rank in range(depth):
@@ -15919,6 +15934,10 @@ class SpotlightScanService:
             corrected_query = corrected_query or getattr(found, "corrected_query", None)
             if found:
                 pools.append(list(found))
+        if len(pools) > 1:
+            # Same cross-game relevance gate as _search_every_game.
+            kept = {id(card) for card in manual_search_relevance_filter([c for pool in pools for c in pool], query)}
+            pools = [p for p in ([card for card in pool if id(card) in kept] for pool in pools) if p]
         # Same round-robin as _search_every_game, so relevance order matches it.
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
