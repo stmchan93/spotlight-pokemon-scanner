@@ -230,6 +230,12 @@ export async function copyToScansDir(
     await ensureScansDir();
     const destination = scanFilePath(id, source);
     await FileSystem.copyAsync({ from: srcUri, to: destination });
+    // A full disk can leave an empty copy; keep pointing at the original then.
+    const copied = await FileSystem.getInfoAsync(destination);
+    if (copied.exists && copied.size === 0) {
+      await FileSystem.deleteAsync(destination, { idempotent: true });
+      return null;
+    }
     return destination;
   } catch {
     // Best-effort: persistence failures never block the tray.

@@ -82,6 +82,8 @@ describe('assistant set tiles', () => {
   it('falls back to the wordmark when the logo fails to load', () => {
     const set = mockAssistantSets()[0];
     renderWithProviders(<AssistantSetTile onPress={jest.fn()} set={set} testID="tile" />);
+    // CachedImage retries a remote image once first.
+    fireEvent(screen.getByTestId('tile-logo'), 'error', { error: 'load failed' });
     fireEvent(screen.getByTestId('tile-logo'), 'error', { error: 'load failed' });
     expect(screen.queryByTestId('tile-logo')).toBeNull();
     expect(screen.getByTestId('tile-wordmark')).toHaveTextContent('Plasma Storm');

@@ -721,6 +721,7 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
             {thumbUri ? (
               <CachedImage
                 cachePolicy={imageCachePolicy.thumbnail}
+                fallbackUri={capture.normalizedImageUri}
                 // Keep the scan's own normalized crop on screen while the
                 // matched card's art downloads (slow networks showed a blank
                 // thumb during the swap), with a soft crossfade when it lands.

@@ -178,6 +178,8 @@ describe('assistant card tile image fallback', () => {
     const card = { ...mockAssistantCards.celebi, name: 'Celebi ☆', language: 'ja' };
     renderWithProviders(<AssistantCardTile card={card} onPress={jest.fn()} testID="tile" />);
     expect(screen.queryByTestId('tile-placeholder')).toBeNull();
+    // CachedImage retries a remote image once first.
+    fireEvent(screen.getByTestId('tile-image'), 'error', { error: 'load failed' });
     fireEvent(screen.getByTestId('tile-image'), 'error', { error: 'load failed' });
     expect(screen.queryByTestId('tile-image')).toBeNull();
     expect(screen.getByTestId('tile-placeholder')).toHaveTextContent('CARD');
