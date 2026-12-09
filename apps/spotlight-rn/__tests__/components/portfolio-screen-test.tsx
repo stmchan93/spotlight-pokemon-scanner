@@ -1485,7 +1485,7 @@ describe('PortfolioScreen', () => {
   // Since added (same as the Watchlist): card view shows the arrow + percent;
   // list view adds a sparkline from the add date with the added-at price
   // dashed across it. The old 30d `sparkPoints` feed neither.
-  it('shows the since-added dollar change in card view and adds the sparkline in list view', async () => {
+  it('shows the since-added dollar change in card view and as text (no sparkline) in list view', async () => {
     const inventory = [
       buildInventoryEntry({
         id: 'trend-1',
@@ -1521,7 +1521,11 @@ describe('PortfolioScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('card-list-row-card-trend-1')).toBeTruthy();
     });
-    // List rows carry no "since added" line or sparkline (owner, 2026-12-07); the grid keeps its trend.
+    // List rows show the since-added change as text only (Figma 7251:8096):
+    // triangle + unsigned amount, then the SINCE ADDED caption; no sparkline.
+    expect(screen.getByTestId('card-list-row-card-trend-1-trend-arrow-up')).toBeTruthy();
+    expect(screen.getByText('$142.00')).toBeTruthy();
+    expect(screen.getByTestId('card-list-row-card-trend-1-trend-suffix')).toHaveTextContent('SINCE ADDED');
     expect(screen.queryByText('+$142.00 since added')).toBeNull();
     expect(screen.queryByTestId('card-list-row-card-trend-1-sparkline')).toBeNull();
   });
@@ -2508,6 +2512,7 @@ describe('PortfolioScreen', () => {
 
     expect(screen.queryByTestId('card-list-row-since-none-trend')).toBeNull();
     expect(screen.queryByText('since added')).toBeNull();
+    expect(screen.queryByText('SINCE ADDED')).toBeNull();
     expect(screen.queryByTestId('card-list-row-since-none-sparkline')).toBeNull();
   });
 

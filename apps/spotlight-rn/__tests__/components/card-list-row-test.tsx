@@ -1,6 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { CardListRow, SpotlightThemeProvider } from '@spotlight/design-system';
+import type { InventoryCardEntry } from '@spotlight/api-client';
+
+import {
+  CollectionListRow,
+  qualityLabelFor,
+} from '@/features/portfolio/components/collection-list-view';
 
 import * as mockApiClient from '../mock-api-client';
 
@@ -283,5 +289,161 @@ describe('CardListRow', () => {
     renderRow({ sparkBaseline: 10, sparkPoints: [10, 12, 11], sparkTarget: 8 });
     expect(screen.getByTestId('row-sparkline-target')).toBeTruthy();
     expect(screen.getByTestId('row-sparkline-baseline')).toBeTruthy();
+  });
+});
+
+function flatStyle(node: { props: { style?: unknown } }) {
+  const style = node.props.style;
+  const list = (Array.isArray(style) ? style.flat(Infinity) : [style]).filter(Boolean);
+  return Object.assign({}, ...list) as Record<string, unknown>;
+}
+
+describe('CardListRow default variant (other callers unchanged)', () => {
+  it('keeps the quantity in the right column, caps the grade, and the signed trend + suffix on one line', () => {
+    renderRow({ gradeLabel: 'Holofoil · Near Mint', trendChangeAmount: 3.99, trendSuffix: 'since added' });
+
+    expect(screen.getByText('HOLOFOIL · NEAR MINT')).toBeTruthy();
+    expect(screen.getByTestId('row-trend')).toHaveTextContent('+$3.99 since added');
+    expect(screen.queryByTestId('row-trend-suffix')).toBeNull();
+    expect(screen.queryByTestId('row-trend-arrow-up')).toBeNull();
+    expect(screen.queryByTestId('row-quantity-icon')).toBeNull();
+    expect(screen.getByTestId('iconoir-box-iso')).toBeTruthy();
+  });
+});
+
+describe('CardListRow collectionList variant (Figma 7251:8096)', () => {
+  it('puts the box icon before the quantity on the quality line ("PSA 10 · [box]1")', () => {
+    renderRow({ gradeLabel: 'PSA 10', quantity: 1, trendChangePercent: null, variant: 'collectionList' });
+
+    expect(screen.getByTestId('row-quality')).toHaveTextContent('PSA 10 ·');
+    const quantity = screen.getByTestId('row-quantity');
+    expect(quantity).toHaveTextContent('1');
+    expect(screen.getByTestId('row-quantity-icon')).toBeTruthy();
+    // icon first, then the number
+    const children = quantity.children as unknown as { props: { testID?: string } }[];
+    expect(children[0]?.props?.testID).toBe('row-quantity-icon');
+  });
+
+  it('holds the 50:80 card in a 58x80 slot, 4pt in', () => {
+    renderRow({ variant: 'collectionList' });
+
+    const thumbnail = flatStyle(screen.getByTestId('row-thumbnail'));
+    expect(thumbnail.width).toBe(50);
+    expect(thumbnail.height).toBe(80);
+    expect(thumbnail.borderCurve).toBe('continuous');
+  });
+
+  it('shows a green up triangle + unsigned amount and SINCE ADDED under the price', () => {
+    renderRow({ marketPrice: 1450.12, trendChangeAmount: 3.99, trendSuffix: 'since added', variant: 'collectionList' });
+
+    expect(screen.getByText('$1,450.12')).toBeTruthy();
+    expect(screen.getByTestId('row-trend-arrow-up')).toBeTruthy();
+    const amount = screen.getByText('$3.99');
+    expect(flatStyle(amount).color).toBe('#2D9148');
+    const suffix = screen.getByTestId('row-trend-suffix');
+    expect(suffix).toHaveTextContent('SINCE ADDED');
+    expect(flatStyle(suffix).color).toBe('#2D9148');
+    expect(screen.queryByText('+$3.99')).toBeNull();
+  });
+
+  it('turns red with a down triangle when the card lost value', () => {
+    renderRow({ marketPrice: 40, trendChangeAmount: -12.5, trendSuffix: 'since added', variant: 'collectionList' });
+
+    expect(screen.getByTestId('row-trend-arrow-down')).toBeTruthy();
+    expect(flatStyle(screen.getByText('$12.50')).color).toBe('#D93025');
+  });
+
+  it('hides the change and caption when there is no change value or no price', () => {
+    renderRow({ trendChangeAmount: null, trendChangePercent: null, trendSuffix: 'since added', variant: 'collectionList' });
+    expect(screen.queryByTestId('row-trend')).toBeNull();
+    expect(screen.queryByText('SINCE ADDED')).toBeNull();
+  });
+
+  it('ignores sparkline props', () => {
+    renderRow({ sparkPoints: [1, 2, 3], variant: 'collectionList' });
+    expect(screen.queryByTestId('row-sparkline')).toBeNull();
+  });
+});
+
+function inventoryEntry(overrides: Partial<InventoryCardEntry> = {}): InventoryCardEntry {
+  return {
+    id: 'e1',
+    cardId: 'gengar',
+    name: 'Gengar ex',
+    cardNumber: '100/101',
+    setName: 'Dragon Frontiers',
+    imageUrl: 'https://example.com/card.png',
+    marketPrice: 1450.12,
+    hasMarketPrice: true,
+    currencyCode: 'USD',
+    quantity: 1,
+    addedAt: '2026-05-01T00:00:00.000Z',
+    kind: 'raw',
+    conditionLabel: 'Near Mint',
+    conditionShortLabel: 'NM',
+    ...overrides,
+  };
+}
+
+describe('qualityLabelFor', () => {
+  it('reads just the capitalized condition for the normal printing', () => {
+    expect(qualityLabelFor(inventoryEntry({ variantName: 'Normal' }))).toBe('NEAR MINT');
+    expect(qualityLabelFor(inventoryEntry({ variantName: 'Holofoil' }))).toBe('NEAR MINT');
+    expect(qualityLabelFor(inventoryEntry({ variantName: null }))).toBe('NEAR MINT');
+  });
+
+  it('leads with a non-default variant', () => {
+    expect(qualityLabelFor(inventoryEntry({ variantName: 'Reverse Holofoil' }))).toBe('Reverse Holofoil · NEAR MINT');
+    expect(qualityLabelFor(inventoryEntry({ variantName: '1st Edition Holofoil' }))).toBe('1st Edition Holofoil · NEAR MINT');
+  });
+
+  it('reads the grade for slabs, with the same variant rule', () => {
+    const slab = (variantName: string | null) => inventoryEntry({
+      kind: 'graded',
+      slabContext: { grader: 'PSA', grade: '10', certNumber: null, variantName },
+    });
+    expect(qualityLabelFor(slab('Holofoil'))).toBe('PSA 10');
+    expect(qualityLabelFor(slab('Reverse Holofoil'))).toBe('Reverse Holofoil · PSA 10');
+  });
+});
+
+describe('CollectionListRow', () => {
+  function renderCollectionRow(overrides: Partial<InventoryCardEntry> = {}) {
+    return render(
+      <SpotlightThemeProvider>
+        <CollectionListRow entry={inventoryEntry(overrides)} firstInSection onPress={jest.fn()} />
+      </SpotlightThemeProvider>,
+    );
+  }
+
+  it('renders the Figma row: quality line with the qty icon, price, since-added text, no sparkline', () => {
+    renderCollectionRow({
+      kind: 'graded',
+      slabContext: { grader: 'PSA', grade: '10', certNumber: null, variantName: null },
+      sinceAddedChangeAmount: 3.99,
+      sinceAddedPoints: [1, 2, 3],
+      sinceAddedBaselinePrice: 1446.13,
+    });
+
+    expect(screen.getByTestId('card-list-row-gengar-quality')).toHaveTextContent('PSA 10 ·');
+    expect(screen.getByTestId('card-list-row-gengar-quantity-icon')).toBeTruthy();
+    expect(screen.getByTestId('card-list-row-gengar-slab-frame')).toBeTruthy();
+    expect(screen.getByText('$3.99')).toBeTruthy();
+    expect(screen.getByText('SINCE ADDED')).toBeTruthy();
+    expect(screen.queryByTestId('card-list-row-gengar-sparkline')).toBeNull();
+  });
+
+  it('hides since added without a baseline', () => {
+    renderCollectionRow({ sinceAddedChangeAmount: null });
+    expect(screen.getByTestId('card-list-row-gengar-quality')).toHaveTextContent('NEAR MINT ·');
+    expect(screen.queryByTestId('card-list-row-gengar-trend')).toBeNull();
+    expect(screen.queryByText('SINCE ADDED')).toBeNull();
+  });
+
+  it('hides since added and keeps the withheld-price footnote when the price is withheld', () => {
+    renderCollectionRow({ hasMarketPrice: false, priceStatus: 'stale', sinceAddedChangeAmount: 5 });
+    expect(screen.getByTestId('card-list-row-gengar-price')).toHaveTextContent('—');
+    expect(screen.getByTestId('card-list-row-gengar-footnote')).toBeTruthy();
+    expect(screen.queryByTestId('card-list-row-gengar-trend')).toBeNull();
   });
 });

@@ -11,14 +11,12 @@ import {
   radii,
   spacing,
   useSpotlightTheme,
-  type PopoverAnchorRect,
 } from '@spotlight/design-system';
 
 import { OverviewCollectionPicker } from '@/features/home/components/overview-collection-picker';
 import { useActiveCollectionLabel } from '@/features/home/hooks/use-active-collection-label';
 import { PortfolioBalanceHeader } from '@/features/portfolio/components/portfolio-balance-header';
 import {
-  PORTFOLIO_RANGE_OPTIONS,
   PortfolioChartCard,
   portfolioRangeCaption,
   portfolioRangeLongLabel,
@@ -28,16 +26,13 @@ import {
 } from '@/features/portfolio/components/portfolio-chart-card';
 import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
 import { usePortfolioSummaryVisibility } from '@/features/portfolio/use-portfolio-summary-visibility';
-import { AnchoredOptionMenu } from '@/features/scanner/components/printing-menu';
-import { AnalyticsEvent } from '@/lib/observability/analytics-events';
-import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 const ARROW_GLYPH = 18;
 // Figma 7251:4449: the card is a fixed 240 tall; the chart is 134, flush to its bottom.
 const CARD_HEIGHT = 240;
 const CHART_HEIGHT = 134;
 
-const rangeMenuOptions = PORTFOLIO_RANGE_OPTIONS.map((option) => ({ key: option.value, label: option.longLabel }));
+const HOME_RANGE: PortfolioHistoryRange = '1W';
 
 type OverviewCollectionCardProps = {
   onOpenCollection: () => void;
@@ -70,7 +65,6 @@ export function OverviewCollectionCard({
   const [activePoint, setActivePoint] = useState<PortfolioChartActivePoint | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isPickerVisible, setIsPickerVisible] = useState(false);
-  const [rangeMenuAnchor, setRangeMenuAnchor] = useState<PopoverAnchorRect | null>(null);
   const { reload: reloadCollections } = collection;
   const openPicker = useCallback(() => {
     setIsPickerVisible(true);
@@ -145,14 +139,13 @@ export function OverviewCollectionCard({
   };
 
   const stateBody = renderBody();
-  const { setSelectedRange } = model;
-  const changeRange = useCallback(
-    (range: PortfolioHistoryRange) => {
-      capturePostHogEvent(AnalyticsEvent.collectionChartRangeChanged, { range, surface: 'home_overview' });
-      setSelectedRange(range);
-    },
-    [setSelectedRange],
-  );
+  // Home always shows 7 days (owner 2026-12-08); other ranges live on Profile.
+  const { selectedRange, setSelectedRange } = model;
+  useEffect(() => {
+    if (selectedRange !== HOME_RANGE) {
+      setSelectedRange(HOME_RANGE);
+    }
+  }, [selectedRange, setSelectedRange]);
 
   return (
     <View style={[styles.band, { backgroundColor: theme.colors.gray50 }]} testID={testID}>
@@ -168,7 +161,6 @@ export function OverviewCollectionCard({
                 isValueKnown={isTotalKnown}
                 label={collection.name}
                 onPressLabel={openPicker}
-                onPressRangeCaption={setRangeMenuAnchor}
                 onToggleHidden={toggle}
                 rangeCaption={rangeCaption}
                 rangeSummary={rangeSummary}
@@ -185,7 +177,7 @@ export function OverviewCollectionCard({
                 hideRangeControls
                 isLoading={(model.isLoadingDashboard && !model.hasLoadedDashboard) || model.isLoadingSelectedRange}
                 onActivePointChange={setActivePoint}
-                onRangeChange={changeRange}
+                onRangeChange={setSelectedRange}
                 onScrubLockChange={(locked) => {
                   setIsScrubbing(locked);
                   onScrubLockChange?.(locked);
@@ -206,21 +198,6 @@ export function OverviewCollectionCard({
           <ArrowUpRight color={theme.colors.gray900} height={ARROW_GLYPH} strokeWidth={1.5} width={ARROW_GLYPH} />
         </Pressable>
       </View>
-      <AnchoredOptionMenu
-        accessibilityLabelFor={(option) => `Show ${option.label}`}
-        anchor={rangeMenuAnchor}
-        onClose={() => setRangeMenuAnchor(null)}
-        onSelect={(option) => {
-          setRangeMenuAnchor(null);
-          if (option.key !== model.selectedRange) {
-            changeRange(option.key as PortfolioHistoryRange);
-          }
-        }}
-        options={rangeMenuOptions}
-        selectedKey={model.selectedRange}
-        testID={`${testID}-range-menu`}
-        visible={rangeMenuAnchor !== null}
-      />
       <OverviewCollectionPicker
         collection={collection}
         isSummaryHidden={isHidden}

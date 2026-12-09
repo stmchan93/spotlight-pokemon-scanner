@@ -651,6 +651,14 @@ Current API concepts:
 - optional `trendChangeAmount` — a signed money change shown on the trend
   line instead of the percent (`"+$1.90"`, `"−$140.50"`), in `currencyCode`;
   same colors, zero and penny rules
+- optional `variant="collectionList"` — the Profile collection list row
+  (Figma 7251:8096): 58×80 image slot holding the 50:80 card 4pt in (slabs
+  keep `SlabFrame`); the quality line reads `gradeLabel` AS PASSED plus
+  `" ·"` and the box icon + quantity (`-quality`, `-quantity`,
+  `-quantity-icon`); the right column is price, then a 7pt `TrendTriangle` +
+  the UNSIGNED amount (Caption-medium 13) and the uppercase `trendSuffix`
+  (Medium 10, `-trend-suffix`), green500/red500, gray at 0. Sparkline props
+  are ignored. Default variant is unchanged for every other caller
 - optional `sparkBaseline` — a reference price drawn dashed across the
   sparkline (the Watchlist's price-when-watched); `testID` suffix
   `-sparkline-baseline`

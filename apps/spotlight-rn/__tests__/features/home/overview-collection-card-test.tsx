@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import * as mockApiClient from '../../mock-api-client';
 import { mockPortfolioDashboard } from '@spotlight/api-client';
 import { SpotlightThemeProvider } from '@spotlight/design-system';
@@ -78,18 +78,6 @@ function renderCard() {
   return { onOpenCollection };
 }
 
-function openRangeMenu() {
-  jest.useFakeTimers();
-  try {
-    fireEvent.press(screen.getByTestId(`${TEST_ID}-range-caption`), { nativeEvent: { pageX: 160, pageY: 120 } });
-    act(() => {
-      jest.runOnlyPendingTimers();
-    });
-  } finally {
-    jest.useRealTimers();
-  }
-}
-
 describe('OverviewCollectionCard (Figma 7251:4448)', () => {
   beforeEach(() => {
     mockCapture.mockClear();
@@ -122,44 +110,12 @@ describe('OverviewCollectionCard (Figma 7251:4448)', () => {
     expect(mockToggle).toHaveBeenCalledTimes(1);
   });
 
-  it('tapping "(7 days)" opens the range menu; picking a range sets it and reports home_overview', () => {
+  it('is always 7 days: the caption is plain text and no other range is ever picked', () => {
     renderCard();
 
-    openRangeMenu();
-    expect(screen.getByTestId(`${TEST_ID}-range-menu`)).toBeTruthy();
-    ['1W', '1M', '3M', '1Y', 'ALL'].forEach((range) => {
-      expect(screen.getByTestId(`${TEST_ID}-range-menu-${range}`)).toBeTruthy();
-    });
-
-    jest.useFakeTimers();
-    try {
-      fireEvent.press(screen.getByTestId(`${TEST_ID}-range-menu-3M`));
-      act(() => {
-        jest.runAllTimers();
-      });
-    } finally {
-      jest.useRealTimers();
-    }
-
-    expect(mockSetSelectedRange).toHaveBeenCalledWith('3M');
-    expect(mockCapture).toHaveBeenCalledWith('collection_chart_range_changed', { range: '3M', surface: 'home_overview' });
     expect(screen.queryByTestId(`${TEST_ID}-range-menu`)).toBeNull();
-  });
-
-  it('re-picking the current range just closes the menu', () => {
-    renderCard();
-
-    openRangeMenu();
-    jest.useFakeTimers();
-    try {
-      fireEvent.press(screen.getByTestId(`${TEST_ID}-range-menu-1W`));
-      act(() => {
-        jest.runAllTimers();
-      });
-    } finally {
-      jest.useRealTimers();
-    }
-
+    expect(screen.getByText('(7 days)')).toBeTruthy();
+    // The mocked model already sits on 1W, so nothing re-selects.
     expect(mockSetSelectedRange).not.toHaveBeenCalled();
     expect(mockCapture).not.toHaveBeenCalled();
   });

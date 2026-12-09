@@ -2,11 +2,12 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BoxIso } from 'iconoir-react-native';
 
 import { useSpotlightTheme } from '../theme';
-import { borderWidths, layout, textStyles } from '../tokens';
+import { borderWidths, layout, spacing, textStyles } from '../tokens';
 import { AppText } from './app-text';
 import { PriceSparkline } from './price-sparkline';
 import { SelectionCheckCircle } from './selection-check-circle';
 import { SlabFrame } from './slab-frame';
+import { TrendTriangle } from './trend-triangle';
 
 export type CardListRowProps = {
   imageUrl: string | null;
@@ -112,6 +113,16 @@ export type CardListRowProps = {
    * Label 14 everywhere.
    */
   textPreset?: 'default' | 'collection';
+  /**
+   * Layout. `collectionList` is the Profile collection list row (Figma
+   * 7251:8096): a 58×80 image slot holding the 50:80 card 4pt in; the quality
+   * line ("PSA 10 ·") carries the box icon + quantity; the right column is
+   * price, then a 7pt triangle + the unsigned money change and the uppercase
+   * `trendSuffix` caption under it (green-500 / red-500). Sparkline props are
+   * ignored, and `gradeLabel` renders as passed (the caller capitalizes the
+   * condition). Default keeps the shared row every other caller uses.
+   */
+  variant?: 'default' | 'collectionList';
   testID?: string;
 };
 
@@ -123,6 +134,10 @@ const THUMBNAIL_RADIUS = layout.inventoryArtRadiusRaw;
 // taller aspect. (84×136 is the card-detail-size slot, Figma 2609:6977.)
 const SLAB_THUMBNAIL_WIDTH = 50;
 const SLAB_THUMBNAIL_HEIGHT = 80;
+// `collectionList` card image: 50:80 inside the 58×80 slot (Figma 7251:8099).
+const LIST_CARD_IMAGE_WIDTH = 50;
+// 7pt trend triangle beside the since-added change (Figma 7251:8366).
+const LIST_TREND_TRIANGLE_SIZE = 7;
 
 // Always two decimals ("$1,100.00") — the Figma frames' bare "$1,100" examples
 // are mock content, not a formatting spec (confirmed with the designer
@@ -173,9 +188,11 @@ export function CardListRow({
   onLongPress,
   delayLongPress,
   textPreset = 'default',
+  variant = 'default',
   testID,
 }: CardListRowProps) {
   const theme = useSpotlightTheme();
+  const listVariant = variant === 'collectionList';
   const collectionCopy = textPreset === 'collection';
   const metaVariant = collectionCopy ? 'caption' : 'label';
 
@@ -224,7 +241,21 @@ export function CardListRow({
     : trendPercent !== null
       ? `${trendPercent > 0 ? '+' : ''}${trendPercent.toFixed(2)}%`
       : '';
-  const showSparkline = Array.isArray(sparkPoints) && sparkPoints.length > 0;
+  const showSparkline = !listVariant && Array.isArray(sparkPoints) && sparkPoints.length > 0;
+  // collectionList trend: green-500 / red-500 and no sign (the triangle says
+  // the direction); flat stays gray with no triangle.
+  const listTrendColor =
+    trendPercent !== null && trendPercent !== 0
+      ? trendPercent < 0
+        ? theme.colors.red500
+        : theme.colors.green500
+      : theme.colors.gray600;
+  const listTrendLabel = trendAmount !== null
+    ? formatCurrency(Math.abs(trendAmount), currencyCode)
+    : trendPercent !== null
+      ? `${Math.abs(trendPercent).toFixed(2)}%`
+      : '';
+  const listTrendSuffix = (trendSuffix ?? '').trim().toUpperCase();
 
   const priceLabel = hasPrice ? formatCurrency(marketPrice as number, currencyCode) : '—';
 
@@ -256,81 +287,73 @@ export function CardListRow({
         testID,
       };
 
-  const body = (
-    <>
-      {selectable ? (
-        <View
-          style={styles.selectLeading}
-          testID={testID ? `${testID}-select` : undefined}
-        >
-          <SelectionCheckCircle selected={!!selected} />
-        </View>
-      ) : null}
-
-      {showSlabFrame ? (
-        <View style={styles.slabThumbnail} testID={testID ? `${testID}-thumbnail` : undefined}>
-          <SlabFrame
-            cardNumber={cardNumber}
-            grade={grade}
-            grader={graderText}
-            setLine={setName}
-            size="sm"
-            testID={testID ? `${testID}-slab-frame` : undefined}
-            title={name}
+  const thumbnail = showSlabFrame ? (
+    <View style={styles.slabThumbnail} testID={testID ? `${testID}-thumbnail` : undefined}>
+      <SlabFrame
+        cardNumber={cardNumber}
+        grade={grade}
+        grader={graderText}
+        setLine={setName}
+        size="sm"
+        testID={testID ? `${testID}-slab-frame` : undefined}
+        title={name}
+      >
+        {imageUrl ? (
+          <Image
+            accessibilityIgnoresInvertColors
+            resizeMode="cover"
+            source={{ uri: imageUrl }}
+            style={StyleSheet.absoluteFill}
+            testID={testID ? `${testID}-image` : undefined}
+          />
+        ) : (
+          <View
+            style={[styles.thumbnailPlaceholder, { backgroundColor: theme.colors.field }]}
+            testID={testID ? `${testID}-thumbnail-placeholder` : undefined}
           >
-            {imageUrl ? (
-              <Image
-                accessibilityIgnoresInvertColors
-                resizeMode="cover"
-                source={{ uri: imageUrl }}
-                style={StyleSheet.absoluteFill}
-                testID={testID ? `${testID}-image` : undefined}
-              />
-            ) : (
-              <View
-                style={[styles.thumbnailPlaceholder, { backgroundColor: theme.colors.field }]}
-                testID={testID ? `${testID}-thumbnail-placeholder` : undefined}
-              >
-                <AppText color="textSecondary" variant="micro">
-                  CARD
-                </AppText>
-              </View>
-            )}
-          </SlabFrame>
-        </View>
-      ) : showThumbnail ? (
+            <AppText color="textSecondary" variant="micro">
+              CARD
+            </AppText>
+          </View>
+        )}
+      </SlabFrame>
+    </View>
+  ) : showThumbnail ? (
+    <View
+      style={[
+        styles.thumbnail,
+        listVariant ? styles.listCardImage : null,
+        {
+          backgroundColor: theme.colors.field,
+          borderCurve: 'continuous',
+          borderRadius: THUMBNAIL_RADIUS,
+        },
+      ]}
+      testID={testID ? `${testID}-thumbnail` : undefined}
+    >
+      {imageUrl ? (
+        <Image
+          accessibilityIgnoresInvertColors
+          resizeMode="cover"
+          source={{ uri: imageUrl }}
+          style={[StyleSheet.absoluteFill, { borderRadius: THUMBNAIL_RADIUS }]}
+          testID={testID ? `${testID}-image` : undefined}
+        />
+      ) : (
         <View
-          style={[
-            styles.thumbnail,
-            {
-              backgroundColor: theme.colors.field,
-              borderCurve: 'continuous',
-              borderRadius: THUMBNAIL_RADIUS,
-            },
-          ]}
-          testID={testID ? `${testID}-thumbnail` : undefined}
+          style={styles.thumbnailPlaceholder}
+          testID={testID ? `${testID}-thumbnail-placeholder` : undefined}
         >
-          {imageUrl ? (
-            <Image
-              accessibilityIgnoresInvertColors
-              resizeMode="cover"
-              source={{ uri: imageUrl }}
-              style={[StyleSheet.absoluteFill, { borderRadius: THUMBNAIL_RADIUS }]}
-              testID={testID ? `${testID}-image` : undefined}
-            />
-          ) : (
-            <View
-              style={styles.thumbnailPlaceholder}
-              testID={testID ? `${testID}-thumbnail-placeholder` : undefined}
-            >
-              <AppText color="textSecondary" variant="micro">
-                CARD
-              </AppText>
-            </View>
-          )}
+          <AppText color="textSecondary" variant="micro">
+            CARD
+          </AppText>
         </View>
-      ) : null}
+      )}
+    </View>
+  ) : null;
 
+  const defaultMiddle = (
+    <>
       {/*
         Two groups, SPACE_BETWEEN — name/set anchored to the row top, the
         grade/qty line to the bottom of the 80pt thumb, matching Figma's Card
@@ -379,60 +402,179 @@ export function CardListRow({
           </View>
         ) : null}
       </View>
+    </>
+  );
 
-      <View style={styles.right}>
-        <AppText
-          color={hasPrice ? 'gray900' : 'gray500'}
-          numberOfLines={1}
-          style={styles.priceText}
-          testID={testID ? `${testID}-price` : undefined}
-          variant="feedRowTitle"
-        >
-          {priceLabel}
+  const defaultRight = (
+    <View style={styles.right}>
+      <AppText
+        color={hasPrice ? 'gray900' : 'gray500'}
+        numberOfLines={1}
+        style={styles.priceText}
+        testID={testID ? `${testID}-price` : undefined}
+        variant="feedRowTitle"
+      >
+        {priceLabel}
+      </AppText>
+
+      {/* Right-aligned under the price, between it and the trend line. */}
+      {showSparkline ? (
+        <PriceSparkline
+          baseline={sparkBaseline}
+          points={sparkPoints ?? []}
+          target={sparkTarget}
+          testID={testID ? `${testID}-sparkline` : undefined}
+          trendPct={sparkTrendPct}
+        />
+      ) : null}
+
+      {showTrend ? (
+        // A suffixed label ("since added") hangs left out of a zero-width,
+        // line-high holder: it keeps its slot in the column without widening
+        // it, so it never squeezes the name/set copy or covers the quantity.
+        <View style={trendSuffix ? styles.trendLineHolder : null}>
+          <AppText
+            numberOfLines={1}
+            style={[styles.trendLabel, trendSuffix ? styles.trendLabelHanging : null, { color: trendColor }]}
+            testID={testID ? `${testID}-trend` : undefined}
+            variant="label"
+          >
+            {trendLabel}
+            {trendSuffix ? (
+              // Uppercase Medium 12 suffix, in the percent's color.
+              <Text style={styles.trendSuffix}>{` ${trendSuffix}`}</Text>
+            ) : null}
+          </AppText>
+        </View>
+      ) : null}
+
+      {/* Owned count + box icon at the column's bottom-right (Figma
+          5938:18563/18564), the same group the collection tile draws. */}
+      {showQuantity ? (
+        <View style={styles.quantityGroup} testID={testID ? `${testID}-quantity` : undefined}>
+          <AppText color="gray700" variant="label">
+            {String(quantity)}
+          </AppText>
+          <BoxIso color={theme.colors.gray700} height={16} width={16} />
+        </View>
+      ) : null}
+    </View>
+  );
+
+  // Figma 7251:8096 Card Details: name, number · set, then the quality line
+  // with the box icon + quantity after it ("PSA 10 · [box]1"), gap 4.
+  const listMiddle = (
+    <View style={styles.listDetails}>
+      <AppText color="gray900" numberOfLines={1} variant="titleSmall">
+        {name}
+      </AppText>
+      {metaLine ? (
+        <AppText color="gray600" numberOfLines={1} variant="caption">
+          {metaLine}
         </AppText>
+      ) : null}
+      {footnoteText ? (
+        <AppText
+          color="gray600"
+          numberOfLines={1}
+          testID={testID ? `${testID}-footnote` : undefined}
+          variant="caption"
+        >
+          {footnoteText}
+        </AppText>
+      ) : null}
+      {gradeText || showQuantity ? (
+        <View style={styles.listQualityRow}>
+          {gradeText ? (
+            <AppText
+              color="gray700"
+              numberOfLines={1}
+              style={styles.listQualityText}
+              testID={testID ? `${testID}-quality` : undefined}
+              variant="caption"
+            >
+              {showQuantity ? `${gradeText} ·` : gradeText}
+            </AppText>
+          ) : null}
+          {showQuantity ? (
+            <View style={styles.quantityGroup} testID={testID ? `${testID}-quantity` : undefined}>
+              <BoxIso
+                color={theme.colors.gray700}
+                height={16}
+                testID={testID ? `${testID}-quantity-icon` : undefined}
+                width={16}
+              />
+              <AppText color="gray700" variant="label">
+                {String(quantity)}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 
-        {/* Right-aligned under the price, between it and the trend line. */}
-        {showSparkline ? (
-          <PriceSparkline
-            baseline={sparkBaseline}
-            points={sparkPoints ?? []}
-            target={sparkTarget}
-            testID={testID ? `${testID}-sparkline` : undefined}
-            trendPct={sparkTrendPct}
-          />
-        ) : null}
-
-        {showTrend ? (
-          // A suffixed label ("since added") hangs left out of a zero-width,
-          // line-high holder: it keeps its slot in the column without widening
-          // it, so it never squeezes the name/set copy or covers the quantity.
-          <View style={trendSuffix ? styles.trendLineHolder : null}>
+  // Price, then the since-added change (7pt triangle + unsigned amount) and
+  // its uppercase caption, all right-aligned (Figma 7251:8376).
+  const listRight = (
+    <View style={styles.listRight}>
+      <AppText
+        color={hasPrice ? 'gray900' : 'gray500'}
+        numberOfLines={1}
+        style={styles.priceText}
+        testID={testID ? `${testID}-price` : undefined}
+        variant="feedRowTitle"
+      >
+        {priceLabel}
+      </AppText>
+      {showTrend ? (
+        <View style={styles.listTrend} testID={testID ? `${testID}-trend` : undefined}>
+          <View style={styles.listTrendLine}>
+            {trendPercent !== null && trendPercent !== 0 ? (
+              <TrendTriangle
+                color={listTrendColor}
+                direction={trendPercent > 0 ? 'up' : 'down'}
+                size={LIST_TREND_TRIANGLE_SIZE}
+                testID={testID ? `${testID}-trend-arrow-${trendPercent > 0 ? 'up' : 'down'}` : undefined}
+              />
+            ) : null}
+            <AppText numberOfLines={1} style={{ color: listTrendColor }} variant="captionMedium">
+              {listTrendLabel}
+            </AppText>
+          </View>
+          {listTrendSuffix ? (
             <AppText
               numberOfLines={1}
-              style={[styles.trendLabel, trendSuffix ? styles.trendLabelHanging : null, { color: trendColor }]}
-              testID={testID ? `${testID}-trend` : undefined}
-              variant="label"
+              style={[styles.listTrendSuffix, { color: listTrendColor }]}
+              testID={testID ? `${testID}-trend-suffix` : undefined}
+              variant="captionTinyMedium"
             >
-              {trendLabel}
-              {trendSuffix ? (
-                // Uppercase Medium 12 suffix, in the percent's color.
-                <Text style={styles.trendSuffix}>{` ${trendSuffix}`}</Text>
-              ) : null}
+              {listTrendSuffix}
             </AppText>
-          </View>
-        ) : null}
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 
-        {/* Owned count + box icon at the column's bottom-right (Figma
-            5938:18563/18564), the same group the collection tile draws. */}
-        {showQuantity ? (
-          <View style={styles.quantityGroup} testID={testID ? `${testID}-quantity` : undefined}>
-            <AppText color="gray700" variant="label">
-              {String(quantity)}
-            </AppText>
-            <BoxIso color={theme.colors.gray700} height={16} width={16} />
-          </View>
-        ) : null}
-      </View>
+  const body = (
+    <>
+      {selectable ? (
+        <View
+          style={styles.selectLeading}
+          testID={testID ? `${testID}-select` : undefined}
+        >
+          <SelectionCheckCircle selected={!!selected} />
+        </View>
+      ) : null}
+
+      {listVariant && thumbnail ? (
+        <View style={styles.listImageSlot}>{thumbnail}</View>
+      ) : thumbnail}
+
+      {listVariant ? listMiddle : defaultMiddle}
+
+      {listVariant ? listRight : defaultRight}
     </>
   );
 
@@ -442,6 +584,46 @@ export function CardListRow({
 const styles = StyleSheet.create({
   copyGroup: {
     gap: 4,
+  },
+  // collectionList: name / number · set / quality, gap 4, centered on the image.
+  listDetails: {
+    flex: 1,
+    gap: spacing.xxxs,
+    justifyContent: 'center',
+    minWidth: 0,
+  },
+  listCardImage: {
+    width: LIST_CARD_IMAGE_WIDTH,
+  },
+  // 58×80 slot; the 50:80 card (or slab) sits 4pt in from the left.
+  listImageSlot: {
+    height: layout.rowThumbnailHeight,
+    paddingLeft: spacing.xxxs,
+    width: layout.rowThumbnailWidth,
+  },
+  listQualityRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxxs,
+  },
+  listQualityText: {
+    flexShrink: 1,
+  },
+  listRight: {
+    alignItems: 'flex-end',
+    gap: spacing.xxxs,
+    marginLeft: spacing.xxs,
+  },
+  listTrend: {
+    alignItems: 'flex-end',
+  },
+  listTrendLine: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 2,
+  },
+  listTrendSuffix: {
+    textAlign: 'right',
   },
   // Stretch so the copy stack starts at the row top like Figma's Card Details
   // (SPACE_BETWEEN over the 80pt thumb) instead of centering.
