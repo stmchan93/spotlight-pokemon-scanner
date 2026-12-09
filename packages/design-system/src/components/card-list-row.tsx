@@ -542,8 +542,8 @@ export function CardListRow({
               numberOfLines={1}
               style={[styles.listTrendSuffix, { color: listTrendColor }]}
               testID={testID ? `${testID}-trend-suffix` : undefined}
-              // Medium 13, one up from 12: the "SINCE MAR 26’" date read too small (owner, 2026-12-08).
-              variant="captionMedium"
+              // Medium 12 (owner, 2026-12-08: 13 was too big on the list; the grid's went up instead).
+              variant="overlineMedium"
             >
               {listTrendSuffix}
             </AppText>
