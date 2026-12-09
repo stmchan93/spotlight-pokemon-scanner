@@ -144,6 +144,9 @@ cases:
         rubric:
           - "Does the answer name the user's single highest per-copy holding, raw or graded (a slab named with its grader and grade), with its value?"
           - "If the user's cards sit in more than one collection, does it say which collection that card is in?"
+          # Owner 2026-12-08: an aside ("counting raw only, the top card was Let It Go") named a card in
+          # another collection without saying so, so it read as if it were in Main Collection.
+          - "If it names any other card (an aside such as the top raw card), does it say which collection that card is in too?"
       - ask: "What are the most valuable items that I own"
         expect:
           tools_any: [get_my_collection]
