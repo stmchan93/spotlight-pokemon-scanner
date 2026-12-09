@@ -55,7 +55,7 @@ describe('isNewTabLayoutEnabled', () => {
     expect(enabled()).toBe(false);
   });
 
-  it('is on for staging and development, off for production', () => {
+  it('is on for staging, development and production (1.5.0)', () => {
     const nodeEnv = process.env.NODE_ENV;
     const check = (appEnv: string) => {
       let result = false;
@@ -73,7 +73,7 @@ describe('isNewTabLayoutEnabled', () => {
     };
     expect(check('staging')).toBe(true);
     expect(check('development')).toBe(true);
-    expect(check('production')).toBe(false);
+    expect(check('production')).toBe(true);
   });
 });
 

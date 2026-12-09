@@ -4,8 +4,9 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
  * THE `new_tab_layout` SWITCH (docs/home-profile-tabs-refactor-plan-2026-12-02.md):
  * HOME · SCAN · CHAT · PROFILE instead of HOME · SEARCH · SCAN · WATCHLIST · SOCIAL.
  *
- * On for staging and development, off for production (1.3.5 keeps today's
- * layout). `EXPO_PUBLIC_SPOTLIGHT_NEW_TAB_LAYOUT=1|0` overrides either way.
+ * On for every build since production 1.5.0 (owner, 2026-12-09: 1.5.0 ships the
+ * new layout; production was off only while 1.3.5 kept the old one).
+ * `EXPO_PUBLIC_SPOTLIGHT_NEW_TAB_LAYOUT=0` is the rollback switch.
  * Read once at module load by the tab pager, so it is fixed for the session.
  */
 export function isNewTabLayoutEnabled(): boolean {
@@ -24,5 +25,5 @@ export function isNewTabLayoutEnabled(): boolean {
     return false;
   }
   const appEnv = resolveRuntimeAppEnv();
-  return appEnv === 'staging' || appEnv === 'development';
+  return appEnv === 'staging' || appEnv === 'development' || appEnv === 'production';
 }
