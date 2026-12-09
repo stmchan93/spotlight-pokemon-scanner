@@ -2333,10 +2333,10 @@
     },
     "1.5.0": {
       "android": {
-        "gitCommit": "555c65242dcd4750e4ccd2975a357fae09a122f5",
+        "gitCommit": "0ef8f655517f6c8ae069252b40ba5abd28419208",
         "hash": "84c956d5b1820566e5b856380486c3eb808f9218",
         "method": 2,
-        "recordedAt": "2026-12-09T08:07:54+00:00",
+        "recordedAt": "2026-12-09T23:30:55+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:android": "a578b24da441b3e790ceebe585d46bd73c218e9d",
           "contents:expoConfig": "aed50b924d676a9471da036cc794b976ffd58a07",
@@ -2570,10 +2570,10 @@
         "via": "build"
       },
       "ios": {
-        "gitCommit": "555c65242dcd4750e4ccd2975a357fae09a122f5",
+        "gitCommit": "0ef8f655517f6c8ae069252b40ba5abd28419208",
         "hash": "68dc4937be3869080dc54c7a7267612f2088a9fb",
         "method": 2,
-        "recordedAt": "2026-12-09T07:44:22+00:00",
+        "recordedAt": "2026-12-09T19:52:05+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:ios": "f58e1a236e2eaf0c74fa5c1e2499ac20cf2abf93",
           "contents:expoConfig": "aed50b924d676a9471da036cc794b976ffd58a07",
