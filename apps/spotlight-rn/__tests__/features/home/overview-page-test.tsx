@@ -177,10 +177,9 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/scan');
   });
 
-  it('TRENDING CARDS: top 6 pokemon 7d risers, price and the dated 7-day move under it, no quality line when unowned; VIEW ALL opens Trending', async () => {
+  it('TRENDING CARDS: top 6 pokemon 7d risers, price and the 7-day move under it (no date), no quality line when unowned; VIEW ALL opens Trending', async () => {
     const { trending } = mockFeeds();
     trending.mockResolvedValue({
-      // Window start = computedAt − 7 days = Mar 5 2026 → "SINCE MAR 26’".
       computedAt: '2026-03-12T12:00:00.000Z', window: '7d', direction: 'rising', game: 'pokemon',
       items: ['t1', 't2', 't3', 't4', 't5', 't6', 't7'].map((id, index) => trendingCard(id, 20 - index)),
     });
@@ -192,10 +191,12 @@ describe('OverviewPage', () => {
     expect(screen.queryByTestId('home-overview-trend-t7')).toBeNull();
     // No old % badge; the 7-day move sits under the price (owner 2026-12-08).
     expect(screen.queryByTestId('home-overview-trend-t1-badge')).toBeNull();
-    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (20%) SINCE MAR 26’');
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (20%)');
     expect(screen.getByTestId('home-overview-trend-t1-price-change-arrow-up')).toBeTruthy();
     expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveStyle({ color: colors.green500, fontSize: 12 });
-    expect(screen.getByTestId('home-overview-trend-t6-price-change-label')).toHaveTextContent('$20.00 (15%) SINCE MAR 26’');
+    expect(screen.getByTestId('home-overview-trend-t6-price-change-label')).toHaveTextContent('$20.00 (15%)');
+    // Trending tiles carry no date: it's always the 7-day move (owner, 2026-12-08).
+    expect(screen.queryByText(/SINCE/)).toBeNull();
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveTextContent('$120.00');
     expect(screen.getByText('Riser t1')).toHaveStyle({ fontSize: 15 });
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveStyle({ fontSize: 14 });

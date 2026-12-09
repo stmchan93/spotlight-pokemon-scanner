@@ -34,7 +34,7 @@ import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
 import { OVERVIEW_TILE_COUNT, hotCardQuality, ownedQuantityByCard, upcomingShows } from '@/features/home/overview-model';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
-import { displayableTrendingCards, trendingPriceChange, trendingSinceLabel } from '@/features/market/trending-model';
+import { displayableTrendingCards, trendingPriceChange } from '@/features/market/trending-model';
 import { useTrendingCards } from '@/features/market/use-trending-cards';
 import { useHotCards } from '@/features/meta-feed/hooks/use-meta-feed';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
@@ -91,11 +91,6 @@ export const OverviewPage = memo(function OverviewPage({
   const trendingCards = displayableTrendingCards(trendingRead.data?.items).slice(0, OVERVIEW_TILE_COUNT);
   const showTrendingCards = trendingCards.length > 0;
   const trendingFallback = trendingRead.status !== 'loading' && !showTrendingCards;
-  // "SINCE DEC 26’" after each tile's move: the 7-day window's start date.
-  const trendingSince = trendingSinceLabel(
-    trendingRead.data?.computedAt,
-    trendingRead.data?.window ?? OVERVIEW_TRENDING_QUERY.window,
-  );
 
   const hot = useHotCards(undefined, { enabled: trendingFallback });
   const hotCards = trendingFallback ? (hot.data?.items ?? []).slice(0, OVERVIEW_TILE_COUNT) : [];
@@ -210,7 +205,8 @@ export const OverviewPage = memo(function OverviewPage({
             });
             openCardId(card.cardId, card.imageUrl);
           }}
-          priceChange={trendingPriceChange(card, trendingSince)}
+          // Just the 7-day move: no date on trending tiles (owner, 2026-12-08).
+          priceChange={trendingPriceChange(card)}
           priceLabel={formatCurrency(card.priceNow, 'USD')}
           setName={card.setName ?? ''}
           showFavorite={false}

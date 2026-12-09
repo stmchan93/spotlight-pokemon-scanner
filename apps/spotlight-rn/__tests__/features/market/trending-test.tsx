@@ -12,7 +12,6 @@ import {
   formatTrendBadge,
   formatTrendingPercent,
   trendingPriceChange,
-  trendingSinceLabel,
   trendingSubtitle,
   trendingUpdatedCaption,
 } from '@/features/market/trending-model';
@@ -81,14 +80,6 @@ describe('trending model', () => {
     expect(formatTrendingPercent(123.6)).toBe('124%');
   });
 
-  it('since label: the window start (computedAt minus the window) as "since MON YY’"', () => {
-    expect(trendingSinceLabel('2026-12-08T12:00:00.000Z', '7d')).toBe('since DEC 26’');
-    expect(trendingSinceLabel('2026-03-03T12:00:00.000Z', '7d')).toBe('since FEB 26’');
-    expect(trendingSinceLabel('2026-01-15T12:00:00.000Z', '30d')).toBe('since DEC 25’');
-    expect(trendingSinceLabel('', '7d')).toBeNull();
-    expect(trendingSinceLabel('garbage', '7d')).toBeNull();
-    expect(trendingSinceLabel(null, '7d')).toBeNull();
-  });
 
   it('badge tints on the delta ramp', () => {
     render(
