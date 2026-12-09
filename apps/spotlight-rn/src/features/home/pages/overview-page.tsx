@@ -34,7 +34,7 @@ import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
 import { OVERVIEW_TILE_COUNT, hotCardQuality, ownedQuantityByCard, upcomingShows } from '@/features/home/overview-model';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
-import { displayableTrendingCards, trendingPriceChange } from '@/features/market/trending-model';
+import { displayableTrendingCards, trendingPriceChange, trendingSinceLabel } from '@/features/market/trending-model';
 import { useTrendingCards } from '@/features/market/use-trending-cards';
 import { useHotCards } from '@/features/meta-feed/hooks/use-meta-feed';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
@@ -91,6 +91,11 @@ export const OverviewPage = memo(function OverviewPage({
   const trendingCards = displayableTrendingCards(trendingRead.data?.items).slice(0, OVERVIEW_TILE_COUNT);
   const showTrendingCards = trendingCards.length > 0;
   const trendingFallback = trendingRead.status !== 'loading' && !showTrendingCards;
+  // "SINCE DEC 26’" after each tile's move: the 7-day window's start date.
+  const trendingSince = trendingSinceLabel(
+    trendingRead.data?.computedAt,
+    trendingRead.data?.window ?? OVERVIEW_TRENDING_QUERY.window,
+  );
 
   const hot = useHotCards(undefined, { enabled: trendingFallback });
   const hotCards = trendingFallback ? (hot.data?.items ?? []).slice(0, OVERVIEW_TILE_COUNT) : [];
@@ -118,15 +123,16 @@ export const OverviewPage = memo(function OverviewPage({
     || (trendingFallback && hot.data == null && hot.loading)
     || (needsFallback && !showHotCards && fallbackCards.length === 0 && (setsLoading || singles.isLoading));
 
-  // The 📦 count = copies owned in the selected collection, from the inventory
-  // cache the collection card and PDP already read; hidden at 0 and for guests.
+  // "· QTY n" on the condition line = copies owned in the selected collection,
+  // from the inventory cache the collection card and PDP already read; hidden
+  // at 0 and for guests (Figma 7257:4537: only when we really have it).
   const ownedByCard = useMemo(
     () => (isGuest ? new Map<string, number>() : ownedQuantityByCard(inventoryEntriesCache ?? portfolioDashboardCache?.inventoryItems)),
     [inventoryEntriesCache, isGuest, portfolioDashboardCache],
   );
   const ownedProps = (cardId: string) => {
     const owned = ownedByCard.get(cardId) ?? 0;
-    return { quantity: owned, quantityIcon: 'leading' as const, showQuantity: owned > 0 };
+    return { quantity: owned, quantityPlacement: 'qualityLine' as const, showQuantity: owned > 0 };
   };
   const { events, refresh: refreshEvents } = useSpotlightEvents();
   const shows = useMemo(() => upcomingShows(events), [events]);
@@ -182,9 +188,9 @@ export const OverviewPage = memo(function OverviewPage({
 
   const renderTrending = () => {
     if (showTrendingCards) {
-      // Figma 7251:4329 plus the 7-day move under the price ("▲ $18.40 (12%)",
-      // owner 2026-12-08). Trending prices are raw NM market prices, so the
-      // condition line reads NEAR MINT.
+      // Figma 7257:4530: the 7-day move under the price ("▲ $18.40 (12%) SINCE
+      // DEC 26’"). Trending prices are raw NM market prices, so an owned card's
+      // line reads "NEAR MINT · QTY 1"; a card we don't own shows no line.
       return renderCardGrid(trendingCards, (card) => card.cardId, (card) => (
         <InventoryCardTile
           artAspect="grid"
@@ -204,11 +210,12 @@ export const OverviewPage = memo(function OverviewPage({
             });
             openCardId(card.cardId, card.imageUrl);
           }}
-          priceChange={trendingPriceChange(card)}
+          priceChange={trendingPriceChange(card, trendingSince)}
           priceLabel={formatCurrency(card.priceNow, 'USD')}
           setName={card.setName ?? ''}
           showFavorite={false}
           {...ownedProps(card.cardId)}
+          showQualityLine={ownedByCard.has(card.cardId)}
           testID={`${testID}-trend-${card.cardId}`}
           textPreset="home"
         />

@@ -12,6 +12,7 @@ import {
   formatTrendBadge,
   formatTrendingPercent,
   trendingPriceChange,
+  trendingSinceLabel,
   trendingSubtitle,
   trendingUpdatedCaption,
 } from '@/features/market/trending-model';
@@ -62,11 +63,13 @@ describe('trending model', () => {
 
   it('price change: cents, whole percent (one decimal under 10%), hidden without a usable prev price', () => {
     expect(trendingPriceChange({ priceNow: 171.73, pricePrev: 153.33, changePercent: 12 })).toEqual({
-      amountLabel: '$18.40', direction: 'up', percentLabel: '12%',
+      amountLabel: '$18.40', direction: 'up', percentLabel: '12%', sinceLabel: null,
     });
     expect(trendingPriceChange({ priceNow: 1234.5, pricePrev: 1300, changePercent: -5.04 })).toEqual({
-      amountLabel: '$65.50', direction: 'down', percentLabel: '5.0%',
+      amountLabel: '$65.50', direction: 'down', percentLabel: '5.0%', sinceLabel: null,
     });
+    expect(trendingPriceChange({ priceNow: 5, pricePrev: 4, changePercent: 25 }, 'since DEC 26’')?.sinceLabel)
+      .toBe('since DEC 26’');
     expect(trendingPriceChange({ priceNow: 100, pricePrev: 100, changePercent: 0 })?.direction).toBe('flat');
     expect(trendingPriceChange({ priceNow: 5, pricePrev: 0, changePercent: 18 })).toBeNull();
     expect(trendingPriceChange({ priceNow: 5, pricePrev: -1, changePercent: 18 })).toBeNull();
@@ -76,6 +79,15 @@ describe('trending model', () => {
     expect(formatTrendingPercent(8.44)).toBe('8.4%');
     expect(formatTrendingPercent(-9.96)).toBe('10%');
     expect(formatTrendingPercent(123.6)).toBe('124%');
+  });
+
+  it('since label: the window start (computedAt minus the window) as "since MON YY’"', () => {
+    expect(trendingSinceLabel('2026-12-08T12:00:00.000Z', '7d')).toBe('since DEC 26’');
+    expect(trendingSinceLabel('2026-03-03T12:00:00.000Z', '7d')).toBe('since FEB 26’');
+    expect(trendingSinceLabel('2026-01-15T12:00:00.000Z', '30d')).toBe('since DEC 25’');
+    expect(trendingSinceLabel('', '7d')).toBeNull();
+    expect(trendingSinceLabel('garbage', '7d')).toBeNull();
+    expect(trendingSinceLabel(null, '7d')).toBeNull();
   });
 
   it('badge tints on the delta ramp', () => {

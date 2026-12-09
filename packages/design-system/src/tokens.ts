@@ -257,6 +257,8 @@ export const borderWidths = {
   // Thick gray-100 band between Social feed blocks and between sections of
   // the pages they open (Meta, News, Set spotlight).
   sectionBand: 4,
+  // Gray-50 gap between Profile collection list rows (Figma 7259:6241).
+  listGap: 2,
   // Left emphasis rule on a list row (`CardListRow` `accent`).
   accentRule: 3,
 } as const;
@@ -582,6 +584,14 @@ export const textStyles = {
     fontSize: 10,
     lineHeight: 13,
     color: colors.gray600,
+  } satisfies TextStyle,
+  // Raw SemiBold 9: the date after a tile's price change ("SINCE MAR 26’",
+  // Figma 7257:4530). Color applied separately.
+  microStrong: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodySemiBold,
+    fontSize: 9,
+    lineHeight: 12,
   } satisfies TextStyle,
   // Figma "Body-medium" as set on social post text — 15/500 (5768:27193).
   postBody: {

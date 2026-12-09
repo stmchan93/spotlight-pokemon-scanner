@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
-import { CardListRow, SpotlightThemeProvider } from '@spotlight/design-system';
+import { CardListRow, SpotlightThemeProvider, colors, textStyles } from '@spotlight/design-system';
 import type { InventoryCardEntry } from '@spotlight/api-client';
 
 import {
@@ -311,17 +311,38 @@ describe('CardListRow default variant (other callers unchanged)', () => {
   });
 });
 
-describe('CardListRow collectionList variant (Figma 7251:8096)', () => {
-  it('puts the box icon before the quantity on the quality line ("PSA 10 · [box]1")', () => {
+describe('CardListRow collectionList variant (Figma 7259:6242)', () => {
+  it('writes the quantity out on the quality line ("PSA 10 · QTY 1"), no box icon, Regular 12 gray-600', () => {
     renderRow({ gradeLabel: 'PSA 10', quantity: 1, trendChangePercent: null, variant: 'collectionList' });
 
-    expect(screen.getByTestId('row-quality')).toHaveTextContent('PSA 10 ·');
-    const quantity = screen.getByTestId('row-quantity');
-    expect(quantity).toHaveTextContent('1');
-    expect(screen.getByTestId('row-quantity-icon')).toBeTruthy();
-    // icon first, then the number
-    const children = quantity.children as unknown as { props: { testID?: string } }[];
-    expect(children[0]?.props?.testID).toBe('row-quantity-icon');
+    const quality = screen.getByTestId('row-quality');
+    expect(quality).toHaveTextContent('PSA 10 · QTY 1');
+    expect(flatStyle(quality)).toMatchObject({ fontSize: 12, fontFamily: textStyles.overline.fontFamily });
+    expect(flatStyle(quality).color).toBe(colors.gray600);
+    expect(screen.queryByTestId('row-quantity-icon')).toBeNull();
+    expect(screen.queryByTestId('iconoir-box-iso')).toBeNull();
+  });
+
+  it('reads just "QTY 2" without a grade, and no QTY when showQuantity is false', () => {
+    const { unmount } = renderRow({ gradeLabel: null, quantity: 2, variant: 'collectionList' });
+    expect(screen.getByTestId('row-quality')).toHaveTextContent('QTY 2');
+    unmount();
+    renderRow({ gradeLabel: 'NEAR MINT', showQuantity: false, variant: 'collectionList' });
+    expect(screen.getByTestId('row-quality')).toHaveTextContent('NEAR MINT');
+    expect(screen.queryByText(/QTY/)).toBeNull();
+  });
+
+  it('pads 16 x 8 and separates rows with 2pt gray-50 rules', () => {
+    renderRow({ firstInSection: true, onPress: jest.fn(), variant: 'collectionList' });
+    const row = flatStyle(screen.getByTestId('row'));
+    expect(row).toMatchObject({
+      borderBottomColor: colors.gray50,
+      borderBottomWidth: 2,
+      borderTopColor: colors.gray50,
+      borderTopWidth: 2,
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+    });
   });
 
   it('holds the 50:80 card in a 58x80 slot, 4pt in', () => {
@@ -333,15 +354,15 @@ describe('CardListRow collectionList variant (Figma 7251:8096)', () => {
     expect(thumbnail.borderCurve).toBe('continuous');
   });
 
-  it('shows a green up triangle + unsigned amount and SINCE ADDED under the price', () => {
-    renderRow({ marketPrice: 1450.12, trendChangeAmount: 3.99, trendSuffix: 'since added', variant: 'collectionList' });
+  it('shows a green up triangle + unsigned amount and the since date under the price', () => {
+    renderRow({ marketPrice: 1450.12, trendChangeAmount: 3.99, trendSuffix: 'since MAR 26’', variant: 'collectionList' });
 
     expect(screen.getByText('$1,450.12')).toBeTruthy();
     expect(screen.getByTestId('row-trend-arrow-up')).toBeTruthy();
     const amount = screen.getByText('$3.99');
     expect(flatStyle(amount).color).toBe('#2D9148');
     const suffix = screen.getByTestId('row-trend-suffix');
-    expect(suffix).toHaveTextContent('SINCE ADDED');
+    expect(suffix).toHaveTextContent('SINCE MAR 26’');
     expect(flatStyle(suffix).color).toBe('#2D9148');
     expect(screen.queryByText('+$3.99')).toBeNull();
   });
@@ -416,28 +437,33 @@ describe('CollectionListRow', () => {
     );
   }
 
-  it('renders the Figma row: quality line with the qty icon, price, since-added text, no sparkline', () => {
+  it('renders the Figma row: "PSA 10 · QTY 1", price, the change dated "SINCE MAR 26’", no sparkline', () => {
     renderCollectionRow({
       kind: 'graded',
       slabContext: { grader: 'PSA', grade: '10', certNumber: null, variantName: null },
       sinceAddedChangeAmount: 3.99,
+      sinceAddedBaselineDate: '2026-03-12',
       sinceAddedPoints: [1, 2, 3],
       sinceAddedBaselinePrice: 1446.13,
     });
 
-    expect(screen.getByTestId('card-list-row-gengar-quality')).toHaveTextContent('PSA 10 ·');
-    expect(screen.getByTestId('card-list-row-gengar-quantity-icon')).toBeTruthy();
+    expect(screen.getByTestId('card-list-row-gengar-quality')).toHaveTextContent('PSA 10 · QTY 1');
     expect(screen.getByTestId('card-list-row-gengar-slab-frame')).toBeTruthy();
     expect(screen.getByText('$3.99')).toBeTruthy();
-    expect(screen.getByText('SINCE ADDED')).toBeTruthy();
+    expect(screen.getByText('SINCE MAR 26’')).toBeTruthy();
     expect(screen.queryByTestId('card-list-row-gengar-sparkline')).toBeNull();
+  });
+
+  it('falls back to "SINCE ADDED" when the entry carries no usable date', () => {
+    renderCollectionRow({ addedAt: '', sinceAddedBaselineDate: null, sinceAddedChangeAmount: 3.99 });
+    expect(screen.getByTestId('card-list-row-gengar-trend-suffix')).toHaveTextContent('SINCE ADDED');
   });
 
   it('hides since added without a baseline', () => {
     renderCollectionRow({ sinceAddedChangeAmount: null });
-    expect(screen.getByTestId('card-list-row-gengar-quality')).toHaveTextContent('NEAR MINT ·');
+    expect(screen.getByTestId('card-list-row-gengar-quality')).toHaveTextContent('NEAR MINT · QTY 1');
     expect(screen.queryByTestId('card-list-row-gengar-trend')).toBeNull();
-    expect(screen.queryByText('SINCE ADDED')).toBeNull();
+    expect(screen.queryByText(/^SINCE/)).toBeNull();
   });
 
   it('hides since added and keeps the withheld-price footnote when the price is withheld', () => {

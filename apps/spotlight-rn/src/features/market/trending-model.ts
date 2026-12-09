@@ -2,6 +2,7 @@ import type { TrendingCard, TrendingDirection, TrendingWindow } from '@spotlight
 import type { InventoryCardTilePriceChange } from '@spotlight/design-system';
 
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
+import { sinceDateLabel } from '@/lib/since-date-label';
 
 /** Rows on the Trending screen. */
 export const TRENDING_LIST_LIMIT = 50;
@@ -57,6 +58,7 @@ export function formatTrendingPercent(changePercent: number): string {
  */
 export function trendingPriceChange(
   card: Pick<TrendingCard, 'priceNow' | 'pricePrev' | 'changePercent'>,
+  sinceLabel: string | null = null,
 ): InventoryCardTilePriceChange | null {
   const { changePercent, priceNow, pricePrev } = card;
   if (![priceNow, pricePrev, changePercent].every(Number.isFinite) || pricePrev <= 0) {
@@ -68,7 +70,28 @@ export function trendingPriceChange(
     amountLabel: formatCurrency(Math.abs(cents) / 100, 'USD'),
     direction: cents > 0 ? 'up' : cents < 0 ? 'down' : 'flat',
     percentLabel: formatTrendingPercent(changePercent),
+    sinceLabel,
   };
+}
+
+const TRENDING_WINDOW_DAYS: Record<TrendingWindow, number> = { '1d': 1, '7d': 7, '30d': 30 };
+
+/**
+ * "since DEC 26’" — the window's start (`computedAt` minus the window), in the
+ * same month-year form as the since-added date. The payload carries no start
+ * date, so it is derived; null when `computedAt` doesn't parse.
+ */
+export function trendingSinceLabel(
+  computedAt: string | null | undefined,
+  window: TrendingWindow | null | undefined,
+): string | null {
+  const at = computedAt ? new Date(computedAt) : null;
+  if (!at || Number.isNaN(at.getTime()) || !window) {
+    return null;
+  }
+  const start = new Date(at.getTime() - TRENDING_WINDOW_DAYS[window] * 86_400_000);
+  const label = sinceDateLabel([start], '');
+  return label || null;
 }
 
 /** USD only — another currency is never rendered. */

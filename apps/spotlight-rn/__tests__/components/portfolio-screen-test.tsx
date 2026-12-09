@@ -1482,9 +1482,9 @@ describe('PortfolioScreen', () => {
     expect(screen.queryByTestId('collection-masonry-grid-tile-fav-3')).toBeNull();
   });
 
-  // Since added (same as the Watchlist): card view shows the arrow + percent;
-  // list view adds a sparkline from the add date with the added-at price
-  // dashed across it. The old 30d `sparkPoints` feed neither.
+  // Since added, dated (owner 2026-12-08): card view "▲ $142.00 (31%) SINCE
+  // MAR 26’" under the price (Figma 7257:4530); list view the amount with the
+  // date under it (Figma 7259:6242). No sparkline in either.
   it('shows the since-added dollar change in card view and as text (no sparkline) in list view', async () => {
     const inventory = [
       buildInventoryEntry({
@@ -1495,6 +1495,7 @@ describe('PortfolioScreen', () => {
         sinceAddedChangeAmount: 142,
         sinceAddedChangePercent: 31,
         sinceAddedBaselinePrice: 458,
+        sinceAddedBaselineDate: '2026-03-12',
         sinceAddedPoints: [458, 470, 520, 600],
         sparkTrendPct: 12,
         sparkPoints: [500, 520, 600],
@@ -1512,8 +1513,10 @@ describe('PortfolioScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('collection-masonry-grid-tile-trend-1')).toBeTruthy();
     });
-    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-trend-arrow-up')).toBeTruthy();
-    expect(screen.getByText('+$142.00 since added')).toBeTruthy();
+    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-price-change-arrow-up')).toBeTruthy();
+    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-price-change-label'))
+      .toHaveTextContent('$142.00 (31%) SINCE MAR 26’');
+    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-quality')).toHaveTextContent('NEAR MINT · QTY 1');
 
     await act(async () => {
       fireEvent.press(screen.getByTestId('collection-search-row-view-toggle'));
@@ -1521,12 +1524,11 @@ describe('PortfolioScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('card-list-row-card-trend-1')).toBeTruthy();
     });
-    // List rows show the since-added change as text only (Figma 7251:8096):
-    // triangle + unsigned amount, then the SINCE ADDED caption; no sparkline.
+    // List rows: triangle + unsigned amount, then the dated caption; no sparkline.
     expect(screen.getByTestId('card-list-row-card-trend-1-trend-arrow-up')).toBeTruthy();
     expect(screen.getByText('$142.00')).toBeTruthy();
-    expect(screen.getByTestId('card-list-row-card-trend-1-trend-suffix')).toHaveTextContent('SINCE ADDED');
-    expect(screen.queryByText('+$142.00 since added')).toBeNull();
+    expect(screen.getByTestId('card-list-row-card-trend-1-trend-suffix')).toHaveTextContent('SINCE MAR 26’');
+    expect(screen.getByTestId('card-list-row-card-trend-1-quality')).toHaveTextContent('NEAR MINT · QTY 1');
     expect(screen.queryByTestId('card-list-row-card-trend-1-sparkline')).toBeNull();
   });
 

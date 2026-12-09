@@ -367,7 +367,10 @@ describe('PublicProfileScreen', () => {
         expect(screen.getByTestId('public-profile-wishlist-grid-tile-want-1')).toBeTruthy();
       });
       expect(screen.queryByTestId('public-profile-wishlist-grid-tile-want-1-quantity')).toBeNull();
-      expect(screen.getByTestId('public-profile-collection-grid-tile-entry-1-quantity')).toBeTruthy();
+      expect(screen.queryByText(/QTY 0/)).toBeNull();
+      // Collection tiles write the count out on the condition line (Figma 7257:4537).
+      expect(screen.getByTestId('public-profile-collection-grid-tile-entry-1-quality'))
+        .toHaveTextContent('NEAR MINT · QTY 1');
     });
 
     /*

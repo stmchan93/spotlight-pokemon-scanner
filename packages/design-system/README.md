@@ -93,6 +93,7 @@ designer; keep using them where the frame does):
 - `chipLabel` — 11/600, `DeltaPill`, `RankBadge`, `OwnedTag`, `TrendPill` sm, outlined tag chips
 - `tag` — 10/700, `LaneTag` and the video duration badge
 - `countBadge` — SemiBold 10, `CountBadge`
+- `microStrong` — SemiBold 9, the date after `InventoryCardTile`'s price change ("SINCE MAR 26’", Figma 7257:4530)
 - `navLabel` / `navLabelSelected` — 11, native tabs own the real bar
 - `tabLabel` — SemiBold 9/12, no tracking; the JS tab bar (Figma 6711:2913)
 
@@ -652,13 +653,16 @@ Current API concepts:
   line instead of the percent (`"+$1.90"`, `"−$140.50"`), in `currencyCode`;
   same colors, zero and penny rules
 - optional `variant="collectionList"` — the Profile collection list row
-  (Figma 7251:8096): 58×80 image slot holding the 50:80 card 4pt in (slabs
-  keep `SlabFrame`); the quality line reads `gradeLabel` AS PASSED plus
-  `" ·"` and the box icon + quantity (`-quality`, `-quantity`,
-  `-quantity-icon`); the right column is price, then a 7pt `TrendTriangle` +
-  the UNSIGNED amount (Caption-medium 13) and the uppercase `trendSuffix`
-  (Medium 10, `-trend-suffix`), green500/red500, gray at 0. Sparkline props
-  are ignored. Default variant is unchanged for every other caller
+  (Figma 7259:6242): 16 × 8 padding, rows 2pt apart on gray-50
+  (`borderWidths.listGap`); 58×80 image slot holding the 50:80 card 4pt in
+  (slabs keep `SlabFrame`); the quality line reads `gradeLabel` AS PASSED plus
+  `" · QTY n"` when `showQuantity` (`overline` Regular 12 gray-600, no box
+  icon; `-quality`); the 80pt right column is price, then an 8pt
+  `TrendTriangle` + the UNSIGNED amount (Label 14) and the uppercase
+  `trendSuffix` (Medium 12, `-trend-suffix`, e.g. "SINCE MAR 26’"),
+  green500/red500, gray at 0. The change/suffix are a step above Figma's
+  13/10 on the owner's call (2026-12-08). Sparkline props are ignored.
+  Default variant is unchanged for every other caller
 - optional `sparkBaseline` — a reference price drawn dashed across the
   sparkline (the Watchlist's price-when-watched); `testID` suffix
   `-sparkline-baseline`
@@ -749,14 +753,20 @@ Current API concepts:
   - testIDs: `-quality` (condition/grade line), `-price`
 - `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;
   `quantityIcon="leading"` puts the box before the count, as Search's grids
-  draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459)
+  draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459).
+  `quantityPlacement="qualityLine"` writes it out on the condition/grade line
+  instead — "PSA 10 · QTY 1" / "NEAR MINT · QTY 1" (Figma 7257:4537; Home
+  TRENDING CARDS and the Collection grid); with no quality text the line is
+  just "QTY 1"
 - optional `priceChange` (`{ direction: 'up' | 'down' | 'flat', amountLabel,
-  percentLabel? }`) — a window move on its own full-width line under the price
-  row, styled like `CardListRow` `collectionList`'s trend: 7pt `TrendTriangle`
-  + `"$18.40 (12%)"` in `captionMedium` (Medium 13), green500 up / red500 down,
+  percentLabel?, sinceLabel? }`) — a move on its own full-width line 2pt under
+  the price (Figma 7257:4530): 6pt `TrendTriangle` + `"$18.40 (12%)"` in
+  `overlineMedium` (Medium 12), then `sinceLabel` uppercased in `microStrong`
+  (SemiBold 9) — "$3.99 (68%) SINCE MAR 26’" — green500 up / red500 down,
   gray600 with no triangle when flat. Caller formats the labels; null hides it.
-  Home TRENDING CARDS and /trending use it (`trendingPriceChange`). testIDs:
-  `-price-change`, `-price-change-label`, `-price-change-arrow-up|down`
+  Home TRENDING CARDS and /trending (`trendingPriceChange`) and the Collection
+  grid (since added) use it. testIDs: `-price-change`, `-price-change-label`,
+  `-price-change-arrow-up|down`
 - optional `dayChangeAmount` + `formatDayChange` — the day-over-day DOLLAR move
   as a tinted pill beside the price (Figma 1263:3132 / 1263:3381): an arrow plus
   the ABSOLUTE amount on the `deltaUp*` / `deltaDown*` ramp. Opt-in, so a screen

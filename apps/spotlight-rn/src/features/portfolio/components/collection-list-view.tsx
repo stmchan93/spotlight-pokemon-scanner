@@ -6,7 +6,7 @@ import { getCardImageUrl } from '@/lib/card-images';
 import { PRICE_UNAVAILABLE_CAPTION } from '@/features/portfolio/components/portfolio-formatting';
 import {
   COLLECTION_TREND_ACCESS,
-  SINCE_ADDED_SUFFIX,
+  sinceAddedLabel,
 } from '@/features/portfolio/collection-trend-access';
 
 // Printings that read as the card's normal one. The inventory entry carries no
@@ -19,9 +19,9 @@ export function nonDefaultVariantName(variantName: string | null | undefined): s
   return DEFAULT_PRINTING_NAMES.has(variant.toLowerCase()) ? null : variant;
 }
 
-// Quality line (Figma 7251:8096): the condition in caps ("NEAR MINT") or the
+// Quality line (Figma 7259:6250): the condition in caps ("NEAR MINT") or the
 // grade ("PSA 10"), led by the variant only when it isn't the normal printing
-// ("Reverse Holofoil · NEAR MINT"). The row appends " ·" and the quantity.
+// ("Reverse Holofoil · NEAR MINT"). The row appends " · QTY 1".
 export function qualityLabelFor(entry: InventoryCardEntry): string | null {
   if (entry.kind === 'graded' && entry.slabContext) {
     const grader = (entry.slabContext.grader ?? '').trim();
@@ -90,14 +90,15 @@ export const CollectionListRow = memo(function CollectionListRow({
       setName={entry.setName}
       textPreset="collection"
       testID={`card-list-row-${entry.cardId}`}
-      // Since added as text only — no sparkline (owner, 2026-12-08). Same
-      // paywall switch as the grid; no baseline or no price hides it.
+      // Since added as text only — no sparkline (owner, 2026-12-08), captioned
+      // with the date ("SINCE MAR 26’"). Same paywall switch as the grid; no
+      // baseline or no price hides it.
       trendChangeAmount={
         COLLECTION_TREND_ACCESS === 'hidden' || !entry.hasMarketPrice
           ? null
           : entry.sinceAddedChangeAmount ?? null
       }
-      trendSuffix={SINCE_ADDED_SUFFIX}
+      trendSuffix={sinceAddedLabel(entry)}
       variant="collectionList"
     />
   );

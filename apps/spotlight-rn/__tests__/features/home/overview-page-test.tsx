@@ -177,10 +177,11 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/scan');
   });
 
-  it('TRENDING CARDS: top 6 pokemon 7d risers, NEAR MINT line, price and the 7-day move under it; VIEW ALL opens Trending', async () => {
+  it('TRENDING CARDS: top 6 pokemon 7d risers, price and the dated 7-day move under it, no quality line when unowned; VIEW ALL opens Trending', async () => {
     const { trending } = mockFeeds();
     trending.mockResolvedValue({
-      computedAt: '', window: '7d', direction: 'rising', game: 'pokemon',
+      // Window start = computedAt − 7 days = Mar 5 2026 → "SINCE MAR 26’".
+      computedAt: '2026-03-12T12:00:00.000Z', window: '7d', direction: 'rising', game: 'pokemon',
       items: ['t1', 't2', 't3', 't4', 't5', 't6', 't7'].map((id, index) => trendingCard(id, 20 - index)),
     });
     renderWithProviders(<OverviewPage />);
@@ -191,16 +192,16 @@ describe('OverviewPage', () => {
     expect(screen.queryByTestId('home-overview-trend-t7')).toBeNull();
     // No old % badge; the 7-day move sits under the price (owner 2026-12-08).
     expect(screen.queryByTestId('home-overview-trend-t1-badge')).toBeNull();
-    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (20%)');
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (20%) SINCE MAR 26’');
     expect(screen.getByTestId('home-overview-trend-t1-price-change-arrow-up')).toBeTruthy();
-    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveStyle({ color: colors.green500, fontSize: 13 });
-    expect(screen.getByTestId('home-overview-trend-t6-price-change-label')).toHaveTextContent('$20.00 (15%)');
-    expect(screen.getByTestId('home-overview-trend-t1-quality')).toHaveTextContent('NEAR MINT');
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveStyle({ color: colors.green500, fontSize: 12 });
+    expect(screen.getByTestId('home-overview-trend-t6-price-change-label')).toHaveTextContent('$20.00 (15%) SINCE MAR 26’');
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveTextContent('$120.00');
     expect(screen.getByText('Riser t1')).toHaveStyle({ fontSize: 15 });
-    expect(screen.getByTestId('home-overview-trend-t1-quality')).toHaveStyle({ fontSize: 12 });
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveStyle({ fontSize: 14 });
-    // Nothing owned: no 📦 count.
+    // Nothing owned: no "NEAR MINT · QTY" line at all.
+    expect(screen.queryByTestId('home-overview-trend-t1-quality')).toBeNull();
+    expect(screen.queryByText(/QTY/)).toBeNull();
     expect(screen.queryByTestId('home-overview-trend-t1-quantity')).toBeNull();
     expect(screen.queryByTestId('home-overview-hot-a')).toBeNull();
     expect(screen.getByText('TRENDING CARDS')).toBeTruthy();
@@ -214,7 +215,7 @@ describe('OverviewPage', () => {
     expect(mockCapture).toHaveBeenCalledWith('trending_card_opened', { card_id: 't2', rank: 2, direction: 'rising', window: '7d' });
   });
 
-  it('owned trending cards show the 📦 owned count; unowned ones hide it', async () => {
+  it('owned trending cards read "NEAR MINT · QTY n"; unowned ones show no quality line', async () => {
     const { trending } = mockFeeds();
     mockOwned({ t1: 3, t2: 0 });
     trending.mockResolvedValue({
@@ -223,12 +224,16 @@ describe('OverviewPage', () => {
     });
     renderWithProviders(<OverviewPage />);
 
-    expect(await screen.findByTestId('home-overview-trend-t1-quantity', {}, WAIT)).toHaveTextContent('3');
-    // Owned or not, the move keeps its own line under the price.
+    expect(await screen.findByTestId('home-overview-trend-t1-quality', {}, WAIT)).toHaveTextContent('NEAR MINT · QTY 3');
+    expect(screen.getByTestId('home-overview-trend-t1-quality')).toHaveStyle({ fontSize: 12 });
+    expect(screen.queryByTestId('home-overview-trend-t1-quantity')).toBeNull();
+    // Owned or not, the move keeps its own line under the price. No usable
+    // computedAt: no date after it.
     expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (18%)');
     expect(screen.getByTestId('home-overview-trend-t2-price-change-label')).toHaveTextContent('$20.00 (5.0%)');
-    expect(screen.queryByTestId('home-overview-trend-t2-quantity')).toBeNull();
-    expect(screen.queryByTestId('home-overview-trend-t3-quantity')).toBeNull();
+    expect(screen.queryByText(/SINCE/)).toBeNull();
+    expect(screen.queryByTestId('home-overview-trend-t2-quality')).toBeNull();
+    expect(screen.queryByTestId('home-overview-trend-t3-quality')).toBeNull();
   });
 
   it('only TRENDING CARDS and UPCOMING SHOWS: no FOR YOU, FINISH YOUR SETS or SEALED, and no For You fetch', async () => {

@@ -115,12 +115,14 @@ export type CardListRowProps = {
   textPreset?: 'default' | 'collection';
   /**
    * Layout. `collectionList` is the Profile collection list row (Figma
-   * 7251:8096): a 58×80 image slot holding the 50:80 card 4pt in; the quality
-   * line ("PSA 10 ·") carries the box icon + quantity; the right column is
-   * price, then a 7pt triangle + the unsigned money change and the uppercase
-   * `trendSuffix` caption under it (green-500 / red-500). Sparkline props are
-   * ignored, and `gradeLabel` renders as passed (the caller capitalizes the
-   * condition). Default keeps the shared row every other caller uses.
+   * 7259:6242): 16 × 8 padding, rows 2pt apart on gray-50; a 58×80 image slot
+   * holding the 50:80 card 4pt in; the quality line writes the quantity out
+   * ("PSA 10 · QTY 1", Regular 12 gray-600); the 80pt right column is price,
+   * then a triangle + the unsigned money change and the uppercase
+   * `trendSuffix` caption under it ("SINCE MAR 26’", green-500 / red-500).
+   * Sparkline props are ignored, and `gradeLabel` renders as passed (the
+   * caller capitalizes the condition). Default keeps the shared row every
+   * other caller uses.
    */
   variant?: 'default' | 'collectionList';
   testID?: string;
@@ -134,7 +136,7 @@ const THUMBNAIL_RADIUS = layout.inventoryArtRadiusRaw;
 // taller aspect. (84×136 is the card-detail-size slot, Figma 2609:6977.)
 const SLAB_THUMBNAIL_WIDTH = 50;
 const SLAB_THUMBNAIL_HEIGHT = 80;
-const LIST_RIGHT_MIN_WIDTH = 72;
+const LIST_RIGHT_MIN_WIDTH = 80;
 // `collectionList` card image: 50:80 inside the 58×80 slot (Figma 7251:8099).
 const LIST_CARD_IMAGE_WIDTH = 50;
 // 7pt trend triangle beside the since-added change (Figma 7251:8366).
@@ -200,10 +202,14 @@ export function CardListRow({
   // Figma rows (Wishlist 4173:82045, Collection 4134:50940) rule in gray-300.
   // Width is containerRule (1pt), not the 0.5pt `rule`: at 0.5 the gray-300
   // divider read too faint on device (a30c4f02, 2026-09-03).
+  // collectionList rows sit 2pt apart on gray-50 instead (Figma 7259:6241).
+  const ruleColor = listVariant ? theme.colors.gray50 : theme.colors.gray300;
+  const ruleWidth = listVariant ? borderWidths.listGap : borderWidths.containerRule;
   const borderStyle = {
-    borderBottomColor: theme.colors.gray300,
+    borderBottomColor: ruleColor,
+    borderBottomWidth: ruleWidth,
     ...(firstInSection
-      ? { borderTopColor: theme.colors.gray300, borderTopWidth: borderWidths.containerRule }
+      ? { borderTopColor: ruleColor, borderTopWidth: ruleWidth }
       : null),
   };
 
@@ -269,6 +275,7 @@ export function CardListRow({
         delayLongPress,
         style: ({ pressed }: { pressed: boolean }) => [
           styles.row,
+          listVariant ? styles.listRow : null,
           {
             backgroundColor: theme.colors.gray0,
             ...borderStyle,
@@ -280,6 +287,7 @@ export function CardListRow({
     : {
         style: [
           styles.row,
+          listVariant ? styles.listRow : null,
           {
             backgroundColor: theme.colors.gray0,
             ...borderStyle,
@@ -462,8 +470,12 @@ export function CardListRow({
     </View>
   );
 
-  // Figma 7251:8096 Card Details: name, number · set, then the quality line
-  // with the box icon + quantity after it ("PSA 10 · [box]1"), gap 4.
+  // Figma 7259:6247 Card Details: name, number · set, then the quality line
+  // with the quantity written out ("PSA 10 · QTY 1" — the box icon is gone),
+  // gap 4.
+  const listQualityLine = [gradeText, showQuantity ? `QTY ${quantity}` : '']
+    .filter(Boolean)
+    .join(' · ');
   const listMiddle = (
     <View style={styles.listDetails}>
       <AppText color="gray900" numberOfLines={1} variant="titleSmall">
@@ -484,33 +496,15 @@ export function CardListRow({
           {footnoteText}
         </AppText>
       ) : null}
-      {gradeText || showQuantity ? (
-        <View style={styles.listQualityRow}>
-          {gradeText ? (
-            <AppText
-              color="gray700"
-              numberOfLines={1}
-              style={styles.listQualityText}
-              testID={testID ? `${testID}-quality` : undefined}
-              variant="caption"
-            >
-              {showQuantity ? `${gradeText} ·` : gradeText}
-            </AppText>
-          ) : null}
-          {showQuantity ? (
-            <View style={styles.quantityGroup} testID={testID ? `${testID}-quantity` : undefined}>
-              <BoxIso
-                color={theme.colors.gray700}
-                height={16}
-                testID={testID ? `${testID}-quantity-icon` : undefined}
-                width={16}
-              />
-              <AppText color="gray700" variant="label">
-                {String(quantity)}
-              </AppText>
-            </View>
-          ) : null}
-        </View>
+      {listQualityLine ? (
+        <AppText
+          color="gray600"
+          numberOfLines={1}
+          testID={testID ? `${testID}-quality` : undefined}
+          variant="overline"
+        >
+          {listQualityLine}
+        </AppText>
       ) : null}
     </View>
   );
@@ -602,20 +596,14 @@ const styles = StyleSheet.create({
     paddingLeft: spacing.xxxs,
     width: layout.rowThumbnailWidth,
   },
-  listQualityRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxxs,
+  listRow: {
+    paddingVertical: spacing.xxs,
   },
-  listQualityText: {
-    flexShrink: 1,
-  },
-  // A fixed floor (≈ "SINCE ADDED" at Medium 12) keeps the copy column the same
-  // width on every row, so long set names cut at one place (owner 2026-12-08:
-  // "Scarlet & Violet Black Star Promos" fits; longer gets "…").
+  // A fixed floor (the 80pt column of Figma 7259:6251) keeps the copy column
+  // the same width on every row, so long set names cut at one place.
   listRight: {
     alignItems: 'flex-end',
-    gap: spacing.xxxs,
+    gap: 2,
     marginLeft: spacing.xxs,
     minWidth: LIST_RIGHT_MIN_WIDTH,
   },

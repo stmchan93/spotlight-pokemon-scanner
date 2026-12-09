@@ -1,18 +1,20 @@
 import { memo } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
-import { InventoryCardTile, cardGrid } from '@spotlight/design-system';
+import { InventoryCardTile, cardGrid, type InventoryCardTilePriceChange } from '@spotlight/design-system';
 import type { InventoryCardEntry } from '@spotlight/api-client';
 
 import { getCardImageUrl } from '@/lib/card-images';
 import {
   PRICE_UNAVAILABLE_CAPTION,
+  formatCurrency,
   formatOptionalCurrency,
 } from '@/features/portfolio/components/portfolio-formatting';
 import {
   COLLECTION_TREND_ACCESS,
-  SINCE_ADDED_SUFFIX,
+  sinceAddedLabel,
 } from '@/features/portfolio/collection-trend-access';
+import { formatTrendingPercent } from '@/features/market/trending-model';
 
 type CollectionMasonryGridProps = {
   entries: InventoryCardEntry[];
@@ -195,6 +197,34 @@ type CollectionTileSlotProps = {
   testIDPrefix: string;
 };
 
+/**
+ * The since-added change for a tile: unsigned amount + percent + the date it
+ * runs from. Null (hidden) when the trend is paywalled, there is no baseline
+ * or price, or the card is under $1 (a −50% on $0.04 misleads).
+ */
+export function sinceAddedPriceChange(entry: InventoryCardEntry): InventoryCardTilePriceChange | null {
+  const amount = entry.sinceAddedChangeAmount;
+  if (
+    COLLECTION_TREND_ACCESS === 'hidden'
+    || !entry.hasMarketPrice
+    || entry.marketPrice < 1
+    || amount == null
+    || !Number.isFinite(amount)
+  ) {
+    return null;
+  }
+  // Round to cents first so the direction matches the printed amount.
+  const cents = Math.round(amount * 100);
+  const dollars = Math.abs(cents) / 100;
+  const percent = entry.sinceAddedChangePercent;
+  return {
+    amountLabel: formatCurrency(dollars, entry.currencyCode),
+    direction: cents > 0 ? 'up' : cents < 0 ? 'down' : 'flat',
+    percentLabel: percent != null && Number.isFinite(percent) ? formatTrendingPercent(percent) : null,
+    sinceLabel: sinceAddedLabel(entry),
+  };
+}
+
 function CollectionTileSlot({
   entry,
   onPress,
@@ -240,10 +270,10 @@ function CollectionTileSlot({
       footnote={entry.priceStatus ? PRICE_UNAVAILABLE_CAPTION : null}
       // Numeric price feeds the tile's penny guard (sub-$1 → no trend line).
       marketPrice={entry.hasMarketPrice ? entry.marketPrice : null}
-      // Arrow + "since added" percent under the price; no sparkline in card view.
-      trendChangeAmount={COLLECTION_TREND_ACCESS === 'hidden' ? null : entry.sinceAddedChangeAmount ?? null}
-      formatTrendAmount={(value) => formatOptionalCurrency(value, entry.currencyCode) ?? `$${value.toFixed(2)}`}
-      trendSuffix={SINCE_ADDED_SUFFIX}
+      // "▲ $3.99 (68%) SINCE MAR 26’" under the price (Figma 7257:4530).
+      priceChange={sinceAddedPriceChange(entry)}
+      // Written out on the condition line: "PSA 10 · QTY 1".
+      quantityPlacement="qualityLine"
       isFavorite={entry.isFavorite === true}
       showFavorite={false}
       selectable={selectable}

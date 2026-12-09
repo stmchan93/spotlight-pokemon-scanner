@@ -224,22 +224,36 @@ describe('InventoryCardTile', () => {
     expect(screen.getByText('+2.26%')).toBeTruthy();
   });
 
-  it('priceChange: 7pt triangle + "$18.40 (12%)" in Medium 13 green500 on its own line under the price', () => {
+  it('priceChange: 6pt triangle + "$18.40 (12%)" in Medium 12 green500 on its own line under the price (Figma 7257:4530)', () => {
     renderTile({ priceChange: { direction: 'up', amountLabel: '$18.40', percentLabel: '12%' } });
 
     const line = screen.getByTestId('tile-price-change');
     expect(within(line).getByTestId('tile-price-change-arrow-up')).toBeTruthy();
-    expect(within(line).getByTestId('tile-price-change-arrow-up').props.width).toBe(7);
+    expect(within(line).getByTestId('tile-price-change-arrow-up').props.width).toBe(6);
     const label = screen.getByTestId('tile-price-change-label');
     expect(label).toHaveTextContent('$18.40 (12%)');
     expect(label).toHaveStyle({
       color: colors.green500,
-      fontFamily: textStyles.captionMedium.fontFamily,
-      fontSize: 13,
+      fontFamily: textStyles.overlineMedium.fontFamily,
+      fontSize: 12,
     });
     // Its own line: outside the price row, so the owned quantity keeps the price line.
     expect(within(screen.getByTestId('tile-price').parent!.parent!).queryByTestId('tile-price-change')).toBeNull();
     expect(screen.getByTestId('tile-quantity')).toBeTruthy();
+  });
+
+  it('priceChange sinceLabel: uppercased SemiBold 9 after the change ("$3.99 (68%) SINCE MAR 26’")', () => {
+    renderTile({
+      priceChange: { direction: 'up', amountLabel: '$3.99', percentLabel: '68%', sinceLabel: 'since MAR 26’' },
+    });
+
+    const label = screen.getByTestId('tile-price-change-label');
+    expect(label).toHaveTextContent('$3.99 (68%) SINCE MAR 26’');
+    const since = screen.getByText(' SINCE MAR 26’');
+    expect(StyleSheet.flatten(since.props.style)).toMatchObject({
+      fontFamily: textStyles.microStrong.fontFamily,
+      fontSize: 9,
+    });
   });
 
   it('priceChange down is red500 with a down triangle; flat is gray with none; null hides it', () => {
@@ -340,7 +354,7 @@ describe('InventoryCardTile text presets', () => {
     expect(textStyles.feedRowTitle.fontFamily).toBe(fontFamilies.bodyBold);
   });
 
-  it("'home' (Overview TRENDING CARDS, Figma 7251:4329): Bold 15 / Regular 13 / Regular 12 / Bold 14 price", () => {
+  it("'home' (Overview TRENDING CARDS, Figma 7257:4530): Bold 15 / Regular 13 / Regular 12 / Bold 14 price", () => {
     renderTile({ textPreset: 'home', quantityIcon: 'leading' });
 
     expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.feedRowTitle));
@@ -367,9 +381,50 @@ describe('InventoryCardTile text presets', () => {
       while (priceRow && StyleSheet.flatten(priceRow.props.style)?.flexDirection !== 'row') {
         priceRow = priceRow.parent;
       }
-      expect(StyleSheet.flatten(priceRow?.props.style)).toMatchObject({ marginTop: 8 });
+      // The 8 margin sits on the price block (price + change line, gap 2).
+      expect(StyleSheet.flatten(priceRow?.props.style)).toMatchObject({ marginTop: 0 });
+      let priceBlock = priceRow?.parent;
+      while (priceBlock && StyleSheet.flatten(priceBlock.props.style)?.gap !== 2) {
+        priceBlock = priceBlock.parent;
+      }
+      expect(StyleSheet.flatten(priceBlock?.props.style)).toMatchObject({ gap: 2, marginTop: 8 });
       unmount();
     }
+  });
+});
+
+describe('InventoryCardTile quantityPlacement="qualityLine" (Figma 7257:4537)', () => {
+  it('writes the count out on the condition line, with no box group on the price row', () => {
+    renderTile({ quantity: 1, quantityPlacement: 'qualityLine', textPreset: 'home' });
+
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('NEAR MINT · QTY 1');
+    expect(screen.queryByTestId('tile-quantity')).toBeNull();
+  });
+
+  it('reads "PSA 10 · QTY 1" for a slab', () => {
+    renderTile({
+      conditionLabel: null,
+      gradeLabel: '10',
+      graderLabel: 'PSA',
+      kind: 'slab',
+      quantity: 1,
+      quantityPlacement: 'qualityLine',
+    });
+
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('PSA 10 · QTY 1');
+  });
+
+  it('drops the QTY when showQuantity is false, and the whole line when the quality is hidden too', () => {
+    const { rerender, props } = renderTile({ quantity: 0, quantityPlacement: 'qualityLine', showQuantity: false });
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('NEAR MINT');
+    expect(screen.queryByText(/QTY/)).toBeNull();
+
+    rerender(
+      <SpotlightThemeProvider>
+        <InventoryCardTile {...props} showQualityLine={false} />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('tile-quality')).toBeNull();
   });
 });
 
