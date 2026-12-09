@@ -242,7 +242,7 @@ describe('InventoryCardTile', () => {
     expect(screen.getByTestId('tile-quantity')).toBeTruthy();
   });
 
-  it('priceChange sinceLabel: uppercased SemiBold 9 after the change ("$3.99 (68%) SINCE MAR 26’")', () => {
+  it('priceChange sinceLabel: uppercased SemiBold 10 after the change ("$3.99 (68%) SINCE MAR 26’")', () => {
     renderTile({
       priceChange: { direction: 'up', amountLabel: '$3.99', percentLabel: '68%', sinceLabel: 'since MAR 26’' },
     });
@@ -252,7 +252,7 @@ describe('InventoryCardTile', () => {
     const since = screen.getByText(' SINCE MAR 26’');
     expect(StyleSheet.flatten(since.props.style)).toMatchObject({
       fontFamily: textStyles.microStrong.fontFamily,
-      fontSize: 9,
+      fontSize: 10,
     });
   });
 

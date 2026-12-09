@@ -590,8 +590,9 @@ export const textStyles = {
   microStrong: {
     ...numericFontVariant,
     fontFamily: fontFamilies.bodySemiBold,
-    fontSize: 9,
-    lineHeight: 12,
+    // 10, one up from Figma's 9: the grid's "SINCE MAR 26’" read too small (owner, 2026-12-08).
+    fontSize: 10,
+    lineHeight: 13,
   } satisfies TextStyle,
   // Figma "Body-medium" as set on social post text — 15/500 (5768:27193).
   postBody: {
