@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 
 import { InventoryCardTile, cardGrid } from '@spotlight/design-system';
@@ -110,7 +111,8 @@ type CollectionGridRowProps = {
  * own top gap in the grid background, and the last row also its bottom gap, so
  * rows stacked in a virtualized list read as one continuous grid.
  */
-export function CollectionGridRow({
+// Memo: the screen re-renders on tab/page flips; unchanged rows skip (props are stable per row).
+export const CollectionGridRow = memo(function CollectionGridRow({
   rowEntries,
   rowIndex,
   isLastRow = false,
@@ -158,7 +160,7 @@ export function CollectionGridRow({
       })}
     </View>
   );
-}
+});
 
 type CollectionGridSingleRowProps = {
   entry: InventoryCardEntry;
@@ -175,12 +177,12 @@ type CollectionGridSingleRowProps = {
 };
 
 /** The lone-entry layout: one tile at column width, not a stretched row. */
-export function CollectionGridSingleRow({
+export const CollectionGridSingleRow = memo(function CollectionGridSingleRow({
   entry,
   ...rowProps
 }: CollectionGridSingleRowProps) {
   return <CollectionGridRow {...rowProps} isLastRow rowEntries={[entry]} rowIndex={0} />;
-}
+});
 
 type CollectionTileSlotProps = {
   entry: InventoryCardEntry;

@@ -218,11 +218,14 @@ describe('Watchlist deal radar', () => {
       view.rerender(<WishlistScreen />);
       page.alerts = [buildDealAlert()];
       page.unseenCount = 1;
+      // Past the refocus freshness window (a revisit inside it reads nothing).
+      const later = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
       mockIsFocused = true;
       view.rerender(<WishlistScreen />);
 
       expect(await screen.findByTestId('wishlist-deal-row-deal-1')).toBeTruthy();
       expect(mocks.listDealAlerts).toHaveBeenCalledTimes(2);
+      later.mockRestore();
     });
 
     it('re-reads deals when the app returns to the foreground on this tab', async () => {

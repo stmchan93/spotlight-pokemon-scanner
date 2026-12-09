@@ -208,11 +208,30 @@ describe('WishlistScreen', () => {
     mockIsFocused = false;
     view.rerender(<WishlistScreen />);
     favorites.push(buildFavoriteEntry({ cardId: 'watched-elsewhere', name: 'Watched' }));
+    // Past the refocus freshness window (a revisit inside it keeps the rows).
+    const later = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     mockIsFocused = true;
     view.rerender(<WishlistScreen />);
 
     await waitFor(() => expect(screen.getByTestId('wishlist-row-watched-elsewhere')).toBeTruthy());
+    later.mockRestore();
     mockIsFocused = true;
+  });
+
+  it('does not re-read on a quick revisit inside the freshness window', async () => {
+    const getCardFavorites = jest.fn(async () => [buildFavoriteEntry({ cardId: 'first', name: 'First' })]);
+    const view = renderWishlistScreen(createTestSpotlightRepository({ getCardFavorites }));
+    await waitFor(() => expect(screen.getByTestId('wishlist-row-first')).toBeTruthy());
+
+    mockIsFocused = false;
+    view.rerender(<WishlistScreen />);
+    mockIsFocused = true;
+    view.rerender(<WishlistScreen />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(getCardFavorites).toHaveBeenCalledTimes(1);
   });
 
   it('shows an error with Retry instead of spinning when the load times out', async () => {
@@ -284,10 +303,13 @@ describe('WishlistScreen', () => {
     // Coming back to the tab re-reads; that read fails.
     mockIsFocused = false;
     view.rerender(<WishlistScreen />);
+    // Past the refocus freshness window (a revisit inside it keeps the rows).
+    const later = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     mockIsFocused = true;
     view.rerender(<WishlistScreen />);
 
     expect(await screen.findByTestId('wishlist-error')).toBeTruthy();
+    later.mockRestore();
     expect(screen.getByTestId('wishlist-row-kept')).toBeTruthy();
 
     await act(async () => {

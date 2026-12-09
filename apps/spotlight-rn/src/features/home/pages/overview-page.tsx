@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
@@ -67,7 +67,8 @@ export type OverviewPageProps = {
  * gray-50 band, then TRENDING CARDS and UPCOMING SHOWS, nothing else (owner:
  * follow Figma exactly). The Home container owns the header, search pill and tabs.
  */
-export function OverviewPage({
+// Memo: Home re-renders on focus/badge updates; its props are stable callbacks.
+export const OverviewPage = memo(function OverviewPage({
   testID = 'home-overview',
   onOpenCollection,
   onViewAllCards,
@@ -353,7 +354,7 @@ export function OverviewPage({
       </ScrollView>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   content: {

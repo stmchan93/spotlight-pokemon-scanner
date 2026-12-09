@@ -1,4 +1,7 @@
 import { useRouter } from 'expo-router';
+import { useCallback } from 'react';
+
+import type { InventoryCardEntry } from '@spotlight/api-client';
 
 import {
   cardDetailPreviewFromInventoryEntry,
@@ -26,31 +29,34 @@ export function OwnProfileScreen({
 }) {
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
+  // Stable: an inline handler re-rendered every collection row on each screen render.
+  const openInventoryEntry = useCallback((entry: InventoryCardEntry) => {
+    // A repeat tap while the page is still opening would stack a second one.
+    if (!claimCardDetailOpen(entry.cardId)) {
+      return;
+    }
+    const preview = cardDetailPreviewFromInventoryEntry(entry);
+    prefetchCardDetail(
+      spotlightRepository,
+      entry.cardId,
+      defaultLaneFromPreview(preview),
+      preview.largeImageUrl ?? preview.imageUrl,
+    );
+    router.push({
+      pathname: '/cards/[cardId]',
+      params: {
+        cardId: entry.cardId,
+        entryId: entry.id,
+        previewId: saveCardDetailPreviewFromInventoryEntry(entry),
+      },
+    });
+  }, [router, spotlightRepository]);
+
   return (
     <PortfolioScreen
       onRequestedProfileTabHandled={onRequestedProfileTabHandled}
       requestedProfileTab={requestedProfileTab}
-      onOpenInventoryEntry={(entry) => {
-        // A repeat tap while the page is still opening would stack a second one.
-        if (!claimCardDetailOpen(entry.cardId)) {
-          return;
-        }
-        const preview = cardDetailPreviewFromInventoryEntry(entry);
-        prefetchCardDetail(
-          spotlightRepository,
-          entry.cardId,
-          defaultLaneFromPreview(preview),
-          preview.largeImageUrl ?? preview.imageUrl,
-        );
-        router.push({
-          pathname: '/cards/[cardId]',
-          params: {
-            cardId: entry.cardId,
-            entryId: entry.id,
-            previewId: saveCardDetailPreviewFromInventoryEntry(entry),
-          },
-        });
-      }}
+      onOpenInventoryEntry={openInventoryEntry}
     />
   );
 }

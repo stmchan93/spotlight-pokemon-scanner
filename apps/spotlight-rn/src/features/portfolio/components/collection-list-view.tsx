@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CardListRow } from '@spotlight/design-system';
 import type { InventoryCardEntry } from '@spotlight/api-client';
 
@@ -55,7 +56,8 @@ type CollectionListRowProps = {
  * One full-bleed ruled list row, extracted so the collection screen can render
  * it as a virtualized FlatList item while keeping identical markup/testIDs.
  */
-export function CollectionListRow({
+// Memo: the screen re-renders on tab/page flips; unchanged rows skip (props are stable per row).
+export const CollectionListRow = memo(function CollectionListRow({
   entry,
   firstInSection,
   onPress,
@@ -99,4 +101,4 @@ export function CollectionListRow({
       variant="collectionList"
     />
   );
-}
+});

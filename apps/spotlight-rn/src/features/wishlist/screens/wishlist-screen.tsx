@@ -214,6 +214,9 @@ export function WishlistScreen() {
   return <WatchlistView />;
 }
 
+/** A refocus this soon after a good read skips the re-read (bottom-tab / Profile sub-tab hopping). */
+const WATCHLIST_REFOCUS_FRESH_MS = 30_000;
+
 /**
  * The Watchlist as a page under the Home profile sheet: no top bar of its own
  * (Home's sheet is the chrome), so Edit moves beside the view toggle, and the
@@ -331,6 +334,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   // A failed or timed-out read keeps whatever rows are already on screen and
   // surfaces a Retry; it never blanks the list or leaves the loader spinning.
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
+  const lastLoadedAtRef = useRef(0);
   const loadFavorites = useCallback(async () => {
     const readToken = watchlistStore.beginRead();
     try {
@@ -338,7 +342,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       const result = await withLoadDeadline(spotlightRepository.getCardFavorites());
       watchlistStore.commitRead(readToken, result);
       setErrorMessage(null);
-      setLastLoadedAt(Date.now());
+      lastLoadedAtRef.current = Date.now();
+      setLastLoadedAt(lastLoadedAtRef.current);
     } catch {
       setErrorMessage('Could not load your watchlist right now.');
     }
@@ -382,9 +387,15 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       return;
     }
     if (justFocused) {
-      const isMountFocus = !hasFocusedOnceRef.current && focusedAtMountRef.current;
+      const justFirstFocus = !hasFocusedOnceRef.current;
+      const isMountFocus = justFirstFocus && focusedAtMountRef.current;
       hasFocusedOnceRef.current = true;
       if (isMountFocus && !isStale) {
+        return;
+      }
+      // Tab hopping: a revisit inside the window keeps the fresh rows (watches made elsewhere mark it stale).
+      const isRevisit = !justFirstFocus;
+      if (isRevisit && !isStale && Date.now() - lastLoadedAtRef.current < WATCHLIST_REFOCUS_FRESH_MS) {
         return;
       }
       void loadFavorites();

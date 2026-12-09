@@ -1057,9 +1057,12 @@ export function PortfolioScreen({
     ] as const)),
     [watchlistFavorites],
   );
-  // A watch opens its card page, where it is edited or removed.
+  // A watch opens its card page, where it is edited or removed. Reads the map
+  // through a ref so a watchlist read doesn't re-render every Collection row.
+  const favoritesByRowIdRef = useRef(favoritesByRowId);
+  favoritesByRowIdRef.current = favoritesByRowId;
   const handleOpenWatch = useCallback((entry: InventoryCardEntry) => {
-    const favorite = favoritesByRowId.get(entry.id);
+    const favorite = favoritesByRowIdRef.current.get(entry.id);
     if (!favorite || !claimCardDetailOpen(favorite.cardId)) {
       return;
     }
@@ -1078,7 +1081,7 @@ export function PortfolioScreen({
         ...(favorite.watchVariant ? { variant: favorite.watchVariant } : {}),
       },
     });
-  }, [favoritesByRowId, router, spotlightRepository]);
+  }, [router, spotlightRepository]);
 
   // ── Cross-collection search ────────────────────────────────────────────────
   // Searching with more than one collection also surfaces matches from the

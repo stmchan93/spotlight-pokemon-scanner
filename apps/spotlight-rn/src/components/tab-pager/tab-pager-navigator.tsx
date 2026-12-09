@@ -676,6 +676,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // Guests don't swipe at all: they tap Scan or Events (owner, 2026-11-20).
   const gestureEnabled = !isGuest && focusedPage >= 0;
   const pan = useMemo(() => Gesture.Pan()
+    // Lets the perf harness drive a swipe (__tests__/perf).
+    .withTestId('tab-pager-pan')
     .manualActivation(true)
     .enabled(gestureEnabled)
     .failOffsetY([-PAGER_FAIL_Y, PAGER_FAIL_Y])
