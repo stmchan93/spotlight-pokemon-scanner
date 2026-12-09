@@ -727,12 +727,16 @@ Current API concepts:
   the slab-case thumbnail frame (Wishlist, where copy-specific condition isn't
   shown)
 - `priceLabel` (Bold 15)
-- optional `textPreset` (`'default'` | `'collection'`):
+- optional `textPreset` (`'default'` | `'collection'` | `'home'`):
   - `'collection'` — Collection, Search results, inventory browser, Watchlist
     grid and COLLECTORS holdings: name `titleSmall` (SemiBold 17), number · set
     and condition/grade lines `caption` (13, grade in capitals), price
     `feedRowTitle` (Bold 15). Owner kept these sizes over Figma 6876:5039's
     smaller copy (2026-11-29).
+  - `'home'` — Home → OVERVIEW TRENDING CARDS (Figma 7251:4329): collection
+    spacing with name `feedRowTitle` (Bold 15), number · set `caption` (13),
+    condition/grade `overline` (Regular 12, capitals), price `titleXsmallBold`
+    (Bold 14)
   - `'default'` — headline 16 / Label 14 (design catalog)
   - testIDs: `-quality` (condition/grade line), `-price`
 - `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;

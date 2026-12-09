@@ -158,10 +158,12 @@ export type InventoryCardTileProps = {
   /**
    * Copy roles. `collection` is the Figma Collection card (5938:17307): name
    * Title-small 17, set / variant lines Caption 13, and the condition or grade
-   * line in capitals ("NEAR MINT", "PSA 10"). Default keeps headline 16 / Label 14
-   * for the catalog results grid.
+   * line in capitals ("NEAR MINT", "PSA 10"). `home` is Home → OVERVIEW's
+   * TRENDING CARDS tile (Figma 7251:4329): collection spacing, name Bold 15,
+   * number · set Regular 13, condition/grade Regular 12, price Bold 14.
+   * Default keeps headline 16 / Label 14 for the catalog results grid.
    */
-  textPreset?: 'default' | 'collection';
+  textPreset?: 'default' | 'collection' | 'home';
   testID?: string;
 };
 
@@ -245,9 +247,12 @@ export function InventoryCardTile({
   testID,
 }: InventoryCardTileProps) {
   const theme = useSpotlightTheme();
-  const collectionCopy = textPreset === 'collection';
-  const nameVariant = collectionCopy ? 'titleSmall' : 'headline';
+  const homeCopy = textPreset === 'home';
+  const collectionCopy = textPreset === 'collection' || homeCopy;
+  const nameVariant = homeCopy ? 'feedRowTitle' : collectionCopy ? 'titleSmall' : 'headline';
   const metaVariant = collectionCopy ? 'caption' : 'label';
+  const qualityVariant = homeCopy ? 'overline' : metaVariant;
+  const priceVariant = homeCopy ? 'titleXsmallBold' : 'feedRowTitle';
 
   // Art radius is per-kind (Figma 2609:7016 / 2609:6977): raw scans get a
   // subtle rounding, slab photos stay square (the PSA case in the photo has
@@ -454,7 +459,7 @@ export function InventoryCardTile({
                 color="gray600"
                 numberOfLines={1}
                 testID={testID ? `${testID}-quality` : undefined}
-                variant={metaVariant}
+                variant={qualityVariant}
               >
                 {/* Condition/grade labels are always caps ("NEAR MINT", "PSA 10").
                     On the string, not `textTransform`: a one-line Text is
@@ -471,7 +476,7 @@ export function InventoryCardTile({
                 numberOfLines={1}
                 style={styles.price}
                 testID={testID ? `${testID}-price` : undefined}
-                variant="feedRowTitle"
+                variant={priceVariant}
               >
                 {priceLabel ?? '—'}
               </AppText>

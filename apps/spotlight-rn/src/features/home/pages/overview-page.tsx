@@ -1,18 +1,16 @@
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
   DEFAULT_CARD_GAME,
   type CardGame,
   type CatalogSearchResult,
-  type ForYouMode,
   type SpotlightEvent,
 } from '@spotlight/api-client';
 import {
   InventoryCardTile,
   SkeletonBlock,
-  Text,
   cardGrid,
   layout,
   radii,
@@ -24,9 +22,7 @@ import { CardTileGrid } from '@/components/card-tile-grid';
 import { useScrollToTopOnTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
 import { saveCardDetailPreviewFromCatalogResult } from '@/features/cards/card-detail-preview-session';
-import { SearchRailTile } from '@/features/catalog/components/search-rail-tile';
 import { SearchSectionHeader } from '@/features/catalog/components/search-section-header';
-import { SearchSetCard } from '@/features/catalog/components/search-set-card';
 import { useGameExpansions } from '@/features/catalog/hooks/use-game-expansions';
 import { useSinglesRail } from '@/features/catalog/hooks/use-search-landing-previews';
 import { singlesSourceSets } from '@/features/catalog/search-landing';
@@ -34,21 +30,9 @@ import { sortNewestFirst } from '@/features/catalog/set-progress';
 import { EventListCard } from '@/features/events/components/event-list-card';
 import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
-import { ForYouTile } from '@/features/for-you/components/for-you-tile';
-import {
-  trackForYouCardOpened,
-  trackForYouViewAllTapped,
-  trackForYouViewed,
-} from '@/features/for-you/for-you-analytics';
-import { DEFAULT_FOR_YOU_MODE, displayableForYouCards, forYouEmptyCopy } from '@/features/for-you/for-you-model';
-import { useForYouCardActions } from '@/features/for-you/use-for-you-card-actions';
-import { useForYouCards } from '@/features/for-you/use-for-you-cards';
+import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
-import { useOverviewSealed } from '@/features/home/hooks/use-overview-sealed';
-import { useMasterSetProgress } from '@/features/portfolio/hooks/use-master-set-progress';
-import type { MasterSetRow } from '@/features/portfolio/master-set';
-import { profileHref } from '@/lib/home-tab';
-import { OVERVIEW_TILE_COUNT, hotCardQuality, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
+import { OVERVIEW_TILE_COUNT, hotCardQuality, ownedQuantityByCard, upcomingShows } from '@/features/home/overview-model';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
 import { displayableTrendingCards } from '@/features/market/trending-model';
 import { useTrendingCards } from '@/features/market/use-trending-cards';
@@ -61,9 +45,6 @@ import { useAppServices } from '@/providers/app-providers';
 const EVENT_CARD_WIDTH = 316;
 /** Grid tile height for the loading placeholders (art + three lines + price). */
 const TILE_SKELETON_HEIGHT = 240;
-const SEALED_SKELETON_HEIGHT = 220;
-// Closest-to-finished sets shown on Home; VIEW ALL opens MASTER SET.
-const FINISH_SETS_COUNT = 3;
 const OVERVIEW_TRENDING_QUERY = {
   direction: 'rising',
   window: '7d',
@@ -77,33 +58,25 @@ export type OverviewPageProps = {
   onOpenCollection?: () => void;
   /** TRENDING VIEW ALL. Default: the Trending screen. */
   onViewAllCards?: () => void;
-  /** FOR YOU VIEW ALL. Default: the For You screen. */
-  onViewAllForYou?: () => void;
-  /** SEALED VIEW ALL. Default: the Search screen. */
-  onViewAllSealed?: () => void;
-  /** FINISH YOUR SETS VIEW ALL. Default: Profile → MASTER SET. */
-  onViewAllMasterSets?: () => void;
   /** UPCOMING SHOWS VIEW ALL. Default: `/events` (redirects to Home → Events). */
   onViewAllShows?: () => void;
 };
 
 /**
- * Home → OVERVIEW (Figma 7104:36581): the selected collection's card on a
- * gray-50 band, then FOR YOU (signed in with a collection; otherwise TRENDING
- * CARDS), SEALED (with the all-games total) and UPCOMING SHOWS. The Home container owns the header, search pill and tabs.
+ * Home → OVERVIEW (Figma 7251:4321): the selected collection's card on a
+ * gray-50 band, then TRENDING CARDS and UPCOMING SHOWS, nothing else (owner:
+ * follow Figma exactly). The Home container owns the header, search pill and tabs.
  */
 export function OverviewPage({
   testID = 'home-overview',
   onOpenCollection,
   onViewAllCards,
-  onViewAllForYou,
-  onViewAllSealed,
-  onViewAllMasterSets,
   onViewAllShows,
 }: OverviewPageProps) {
   const theme = useSpotlightTheme();
   const router = useRouter();
-  const { spotlightRepository } = useAppServices();
+  const { spotlightRepository, inventoryEntriesCache, portfolioDashboardCache } = useAppServices();
+  const { isGuest } = useGuestGate();
   // Full tab-bar padding, as Home → Events uses: the trimmed version hid the last row.
   const bottomPadding = usePageBottomPadding();
   const [scrollLocked, setScrollLocked] = useState(false);
@@ -111,35 +84,6 @@ export function OverviewPage({
   const collectionRefreshRef = useRef<(() => Promise<void>) | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   useScrollToTopOnTabReselect(scrollRef);
-
-  // FOR YOU replaces TRENDING CARDS once the ALL list comes back non-empty;
-  // guests, empty collections, the flag off and errors keep TRENDING CARDS.
-  const forYouMode: ForYouMode = DEFAULT_FOR_YOU_MODE;
-  const [forYouEligible, setForYouEligible] = useState<boolean | null>(null);
-  const forYou = useForYouCards(forYouMode, OVERVIEW_TILE_COUNT);
-  const forYouCards = displayableForYouCards(forYou.data?.items).slice(0, OVERVIEW_TILE_COUNT);
-  useEffect(() => {
-    if (forYouEligible === null && forYouMode === 'all') {
-      if (forYou.data) {
-        setForYouEligible(forYouCards.length > 0);
-      } else if (forYou.status === 'error') {
-        setForYouEligible(false);
-      }
-    }
-  }, [forYou.data, forYou.status, forYouCards.length, forYouEligible, forYouMode]);
-  const viewedRef = useRef(false);
-  useEffect(() => {
-    if (forYouEligible && !viewedRef.current && forYou.data) {
-      viewedRef.current = true;
-      trackForYouViewed('home', forYouMode, forYouCards.length);
-    }
-  }, [forYou.data, forYouCards.length, forYouEligible, forYouMode]);
-  const forYouActions = useForYouCardActions({
-    surface: 'home',
-    mode: forYouMode,
-    onDismissed: forYou.removeCard,
-    testID: `${testID}-for-you`,
-  });
 
   // This week's top risers; empty or failed falls back to hot cards, then singles.
   const trendingRead = useTrendingCards(OVERVIEW_TRENDING_QUERY);
@@ -173,17 +117,16 @@ export function OverviewPage({
     || (trendingFallback && hot.data == null && hot.loading)
     || (needsFallback && !showHotCards && fallbackCards.length === 0 && (setsLoading || singles.isLoading));
 
-  const sealed = useOverviewSealed();
-  // FINISH YOUR SETS replaces SEALED once you own cards from an unfinished set;
-  // no sets, an error or a guest keep SEALED.
-  const masterSets = useMasterSetProgress(true);
-  const finishSets = useMemo(
-    () => (masterSets.rows ?? [])
-      .filter((row) => row.completion != null && row.completion.fraction < 1)
-      .slice(0, FINISH_SETS_COUNT),
-    [masterSets.rows],
+  // The 📦 count = copies owned in the selected collection, from the inventory
+  // cache the collection card and PDP already read; hidden at 0 and for guests.
+  const ownedByCard = useMemo(
+    () => (isGuest ? new Map<string, number>() : ownedQuantityByCard(inventoryEntriesCache ?? portfolioDashboardCache?.inventoryItems)),
+    [inventoryEntriesCache, isGuest, portfolioDashboardCache],
   );
-  const finishSetsPending = masterSets.rows === null && masterSets.status !== 'error';
+  const ownedProps = (cardId: string) => {
+    const owned = ownedByCard.get(cardId) ?? 0;
+    return { quantity: owned, quantityIcon: 'leading' as const, showQuantity: owned > 0 };
+  };
   const { events, refresh: refreshEvents } = useSpotlightEvents();
   const shows = useMemo(() => upcomingShows(events), [events]);
 
@@ -219,36 +162,18 @@ export function OverviewPage({
       router.push('/trending' as never);
     }
   };
-  const viewAllForYou = () => {
-    trackForYouViewAllTapped();
-    if (onViewAllForYou) {
-      onViewAllForYou();
-    } else {
-      router.push('/for-you' as never);
-    }
-  };
-  const viewAllSealed = onViewAllSealed ?? (() => router.push('/search' as never));
   const viewAllShows = onViewAllShows ?? (() => router.push('/events' as never));
-  const viewAllMasterSets = onViewAllMasterSets ?? (() => router.navigate(profileHref('masterset') as never));
-  const openSet = useCallback((row: MasterSetRow) => {
-    router.push({
-      pathname: '/catalog/expansion/[expansionId]',
-      params: { expansionId: row.expansion.id, game: row.game, name: row.expansion.name },
-    });
-  }, [router]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([
       collectionRefreshRef.current?.(),
-      forYou.refresh(),
       trendingRead.refresh(),
       hot.refresh(),
       refreshEvents(),
     ]);
-    masterSets.reload();
     setRefreshing(false);
-  }, [forYou, hot, masterSets, refreshEvents, trendingRead]);
+  }, [hot, refreshEvents, trendingRead]);
 
   const renderCardGrid = <T,>(items: readonly T[], key: (item: T) => string, tile: (item: T) => ReactNode) => (
     <CardTileGrid items={items} keyExtractor={key} renderTile={(item) => tile(item)} />
@@ -256,12 +181,14 @@ export function OverviewPage({
 
   const renderTrending = () => {
     if (showTrendingCards) {
-      // Figma 7104:36581: price only, no trend % badge (owner 2026-12-06).
+      // Figma 7251:4329: price only, no trend % badge (owner 2026-12-06). Trending
+      // prices are raw NM market prices, so the condition line reads NEAR MINT.
       return renderCardGrid(trendingCards, (card) => card.cardId, (card) => (
         <InventoryCardTile
           artAspect="grid"
           bordered={false}
           cardNumber={card.number}
+          conditionLabel="Near Mint"
           imageUrl={card.imageUrl}
           isFavorite={false}
           kind="raw"
@@ -276,13 +203,11 @@ export function OverviewPage({
             openCardId(card.cardId, card.imageUrl);
           }}
           priceLabel={formatCurrency(card.priceNow, 'USD')}
-          quantity={0}
           setName={card.setName ?? ''}
           showFavorite={false}
-          showQualityLine={false}
-          showQuantity={false}
+          {...ownedProps(card.cardId)}
           testID={`${testID}-trend-${card.cardId}`}
-          textPreset="collection"
+          textPreset="home"
         />
       ));
     }
@@ -304,12 +229,11 @@ export function OverviewPage({
             onPress={() => openCardId(card.cardId, card.imageUrl)}
             // USD only: never render another currency.
             priceLabel={card.priceNow != null && card.currencyCode === 'USD' ? formatCurrency(card.priceNow, 'USD') : null}
-            quantity={0}
             setName={card.setName ?? ''}
             showFavorite={false}
-            showQuantity={false}
+            {...ownedProps(card.cardId)}
             testID={`${testID}-hot-${card.cardId}`}
-            textPreset="collection"
+            textPreset="home"
           />
         );
       });
@@ -328,12 +252,11 @@ export function OverviewPage({
           name={card.name}
           onPress={() => openResult(card)}
           priceLabel={card.marketPrice != null && (card.currencyCode ?? 'USD') === 'USD' ? formatCurrency(card.marketPrice, 'USD') : null}
-          quantity={0}
           setName={card.setName ?? ''}
           showFavorite={false}
-          showQuantity={false}
+          {...ownedProps(card.cardId)}
           testID={`${testID}-card-${card.cardId}`}
-          textPreset="collection"
+          textPreset="home"
         />
       ));
     }
@@ -344,35 +267,11 @@ export function OverviewPage({
 
   const skeletonGrid = (loadingTestID: string) => (
     <View style={[styles.skeletonGrid, styles.gutter]} testID={loadingTestID}>
-      {[0, 1, 2, 3].map((key) => (
+      {Array.from({ length: OVERVIEW_TILE_COUNT }, (_, key) => (
         <SkeletonBlock height={TILE_SKELETON_HEIGHT} key={key} radius={radii.xs} style={styles.skeletonCell} />
       ))}
     </View>
   );
-
-  const renderForYouBody = () => {
-    if (forYouCards.length > 0) {
-      return renderCardGrid(forYouCards, (card) => card.cardId, (card) => (
-        <ForYouTile
-          card={card}
-          onLongPress={() => forYouActions.openMenu(card, card.rank)}
-          onPress={() => {
-            trackForYouCardOpened('home', forYouMode, card.rank);
-            openCardId(card.cardId, card.imageUrl);
-          }}
-          testID={`${testID}-for-you-${card.cardId}`}
-        />
-      ));
-    }
-    if (forYou.status === 'loading') {
-      return skeletonGrid(`${testID}-for-you-loading`);
-    }
-    return (
-      <Text style={[theme.typography.caption, styles.gutter, { color: theme.colors.gray500 }]} testID={`${testID}-for-you-empty`}>
-        {forYouEmptyCopy(forYouMode)}
-      </Text>
-    );
-  };
 
   return (
     <View style={styles.root}>
@@ -403,22 +302,7 @@ export function OverviewPage({
         />
 
         <View style={styles.sections}>
-          {forYouEligible === null ? (
-            // Deciding FOR YOU vs TRENDING: tiles only, no title to swap.
-            <View style={styles.section}>{skeletonGrid(`${testID}-cards-pending`)}</View>
-          ) : forYouEligible ? (
-            <View style={styles.section} testID={`${testID}-for-you`}>
-              <View style={styles.gutter}>
-                <SearchSectionHeader
-                  onViewAll={viewAllForYou}
-                  testID={`${testID}-for-you-header`}
-                  title="CARDS FOR YOU"
-                  variant="home"
-                />
-              </View>
-              {renderForYouBody()}
-            </View>
-          ) : trending || cardsLoading ? (
+          {trending || cardsLoading ? (
             <View style={styles.section} testID={`${testID}-trending`}>
               <View style={styles.gutter}>
                 <SearchSectionHeader
@@ -429,63 +313,6 @@ export function OverviewPage({
                 />
               </View>
               {trending ?? skeletonGrid(`${testID}-trending-loading`)}
-            </View>
-          ) : null}
-
-          {finishSets.length > 0 ? (
-            <View style={[styles.section, styles.gutter]} testID={`${testID}-finish-sets`}>
-              <SearchSectionHeader
-                onViewAll={viewAllMasterSets}
-                testID={`${testID}-finish-sets-header`}
-                title="FINISH YOUR SETS"
-                variant="home"
-              />
-              <View style={styles.setList}>
-                {finishSets.map((row) => (
-                  <SearchSetCard
-                    completion={row.completion}
-                    key={row.key}
-                    logoUrl={row.expansion.imageUrl}
-                    name={row.expansion.name}
-                    onPress={() => openSet(row)}
-                    releaseDate={row.expansion.releaseDate}
-                    setValue={row.expansion.setValue ?? null}
-                    testID={`${testID}-finish-sets-${row.key}`}
-                  />
-                ))}
-              </View>
-            </View>
-          ) : finishSetsPending ? null : sealed.results.length > 0 || sealed.isLoading ? (
-            <View style={[styles.section, styles.gutter]} testID={`${testID}-sealed`}>
-              <SearchSectionHeader
-                countLabel={sealedCountLabel(sealed.total)}
-                onViewAll={viewAllSealed}
-                testID={`${testID}-sealed-header`}
-                title="SEALED"
-                variant="home"
-              />
-              <View style={styles.sealedGrid}>
-                {sealed.results.length > 0
-                  ? sealed.results.map((result) => (
-                      <View key={result.id} style={styles.sealedCell} testID={`${testID}-sealed-tile-${result.id}`}>
-                        <SearchRailTile
-                          onPress={() => openResult(result)}
-                          placement="grid"
-                          result={result}
-                          testID={`${testID}-sealed-tile-smoke-${result.cardId}`}
-                        />
-                      </View>
-                    ))
-                  : [0, 1, 2, 3].map((key) => (
-                      <SkeletonBlock
-                        height={SEALED_SKELETON_HEIGHT}
-                        key={key}
-                        radius={radii.sm}
-                        style={styles.sealedCell}
-                        testID={key === 0 ? `${testID}-sealed-loading` : undefined}
-                      />
-                    ))}
-              </View>
             </View>
           ) : null}
 
@@ -522,7 +349,6 @@ export function OverviewPage({
           ) : null}
         </View>
       </ScrollView>
-      {forYouActions.overlay}
     </View>
   );
 }
@@ -545,23 +371,10 @@ const styles = StyleSheet.create({
   section: {
     gap: spacing.xxs,
   },
-  // Figma 7104:36581: 16 under the band, 24 between sections.
+  // Figma 7251:4321: 16 under the band, 24 between sections.
   sections: {
     gap: spacing.lg,
     paddingTop: layout.sectionGap,
-  },
-  setList: {
-    gap: spacing.xxs,
-  },
-  sealedCell: {
-    flexBasis: '45%',
-    flexGrow: 1,
-  },
-  sealedGrid: {
-    columnGap: spacing.xxs,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    rowGap: spacing.xxs,
   },
   skeletonCell: {
     flexBasis: '45%',

@@ -1,6 +1,6 @@
-import type { HotCard } from '@spotlight/api-client';
+import type { HotCard, InventoryCardEntry } from '@spotlight/api-client';
 
-import { hotCardQuality, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
+import { hotCardQuality, ownedQuantityByCard, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
 
 import { makeEvent, pastFeatured } from '../events/event-fixtures';
 
@@ -47,5 +47,20 @@ describe('upcomingShows', () => {
     const later = makeEvent({ id: 'later', startDate: '2099-05-01', endDate: '2099-05-02' });
     const sooner = makeEvent({ id: 'sooner', startDate: '2099-03-01', endDate: '2099-03-02' });
     expect(upcomingShows([later, pastFeatured, sooner]).map((event) => event.id)).toEqual(['sooner', 'later']);
+  });
+});
+
+describe('ownedQuantityByCard', () => {
+  const entry = (cardId: string, quantity: number) => ({ cardId, quantity }) as InventoryCardEntry;
+
+  it('sums copies per card and drops zero or bad quantities', () => {
+    const owned = ownedQuantityByCard([entry('a', 2), entry('a', 1), entry('b', 0), entry('c', Number.NaN)]);
+    expect(owned.get('a')).toBe(3);
+    expect(owned.has('b')).toBe(false);
+    expect(owned.has('c')).toBe(false);
+  });
+
+  it('no cache: nothing owned', () => {
+    expect(ownedQuantityByCard(null).size).toBe(0);
   });
 });

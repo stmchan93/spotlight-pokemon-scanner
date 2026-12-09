@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 
 import { SpotlightThemeProvider } from '@spotlight/design-system';
 
@@ -164,5 +164,66 @@ describe('PortfolioBalanceHeader — what counts as a known total', () => {
     // The file mocks RollingNumberText to a plain Text, so the formatted value
     // is assertable directly.
     expect(screen.getByText('$424,141.44')).toBeTruthy();
+  });
+});
+
+describe('PortfolioBalanceHeader compact (Home → OVERVIEW, Figma 7251:4448)', () => {
+  it('puts the range caption on the value line, in parentheses, with no eye button', () => {
+    renderHeader({ rangeCaption: '7 days', variant: 'compact' });
+
+    expect(screen.getByText('(7 days)')).toBeTruthy();
+    expect(screen.getByTestId('portfolio-summary-delta')).toBeTruthy();
+    expect(screen.getByTestId('portfolio-summary-delta-percent')).toBeTruthy();
+    // The hide toggle is the value itself, so the eye glyph is gone.
+    expect(screen.getByTestId('portfolio-summary-visibility-toggle')).toContainElement(
+      screen.getByTestId('portfolio-summary-value'),
+    );
+  });
+
+  it('tapping the value toggles hidden', () => {
+    const onToggleHidden = jest.fn();
+    renderHeader({ onToggleHidden, rangeCaption: '7 days', variant: 'compact' });
+
+    fireEvent.press(screen.getByTestId('portfolio-summary-visibility-toggle'));
+    expect(onToggleHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it('tapping the caption opens the range picker (even when the caption never measures)', () => {
+    jest.useFakeTimers();
+    try {
+      const onPressRangeCaption = jest.fn();
+      renderHeader({ onPressRangeCaption, rangeCaption: '7 days', variant: 'compact' });
+
+      fireEvent.press(screen.getByTestId('portfolio-range-caption'), { nativeEvent: { pageX: 120, pageY: 80 } });
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(onPressRangeCaption).toHaveBeenCalledTimes(1);
+      expect(onPressRangeCaption).toHaveBeenCalledWith(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('while scrubbing, the caption shows the scrubbed date and is not a picker', () => {
+    renderHeader({
+      activeChartPoint: buildActivePoint(),
+      onPressRangeCaption: jest.fn(),
+      rangeCaption: '7 days',
+      variant: 'compact',
+    });
+
+    expect(screen.getByText('(April 11, 2026)')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-range-caption')).toBeNull();
+  });
+
+  it('the default variant is unchanged: eye button, no inline caption picker', () => {
+    renderHeader({ onPressRangeCaption: jest.fn(), rangeCaption: 'Since Apr 2026' });
+
+    expect(screen.queryByTestId('portfolio-range-caption')).toBeNull();
+    expect(screen.getByTestId('portfolio-summary-delta-date')).toHaveTextContent('Since Apr 2026');
+    expect(screen.getByTestId('portfolio-summary-visibility-toggle')).not.toContainElement(
+      screen.getByTestId('portfolio-summary-value'),
+    );
   });
 });

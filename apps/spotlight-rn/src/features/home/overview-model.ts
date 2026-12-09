@@ -1,11 +1,23 @@
-import type { HotCard, SpotlightEvent } from '@spotlight/api-client';
+import type { HotCard, InventoryCardEntry, SpotlightEvent } from '@spotlight/api-client';
 
 import { formatCompactCount } from '@/features/catalog/search-landing';
 import { isPastEvent } from '@/features/events/event-toggles';
 import { resolveConditionDisplayLabel } from '@/lib/condition-display';
 
-/** How many tiles each Overview grid shows (2×2). */
-export const OVERVIEW_TILE_COUNT = 4;
+/** How many tiles Overview's TRENDING CARDS grid shows (3 rows of 2, Figma 7251:4323). */
+export const OVERVIEW_TILE_COUNT = 6;
+
+/** Owned copies per cardId, summed across the cached inventory entries. */
+export function ownedQuantityByCard(entries: readonly InventoryCardEntry[] | null | undefined): Map<string, number> {
+  const owned = new Map<string, number>();
+  (entries ?? []).forEach((entry) => {
+    const quantity = Number.isFinite(entry.quantity) ? Math.max(0, entry.quantity) : 0;
+    if (quantity > 0) {
+      owned.set(entry.cardId, (owned.get(entry.cardId) ?? 0) + quantity);
+    }
+  });
+  return owned;
+}
 
 export type HotCardQuality = {
   kind: 'raw' | 'slab';

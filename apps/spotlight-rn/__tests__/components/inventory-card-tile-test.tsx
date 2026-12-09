@@ -299,6 +299,20 @@ describe('InventoryCardTile text presets', () => {
     expect(textStyles.feedRowTitle.fontFamily).toBe(fontFamilies.bodyBold);
   });
 
+  it("'home' (Overview TRENDING CARDS, Figma 7251:4329): Bold 15 / Regular 13 / Regular 12 / Bold 14 price", () => {
+    renderTile({ textPreset: 'home', quantityIcon: 'leading' });
+
+    expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.feedRowTitle));
+    expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.overline));
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('NEAR MINT');
+    expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.titleXsmallBold));
+    expect(textStyles.overline.fontSize).toBe(12);
+    expect(textStyles.titleXsmallBold.fontSize).toBe(14);
+    expect(textStyles.titleXsmallBold.fontFamily).toBe(fontFamilies.bodyBold);
+    expect(screen.getByTestId('tile-quantity')).toHaveTextContent('2');
+  });
+
   it("spaces details 4 apart and 12 above the price in the 'collection' preset", () => {
     {
       const { unmount } = renderTile({ textPreset: 'collection' });

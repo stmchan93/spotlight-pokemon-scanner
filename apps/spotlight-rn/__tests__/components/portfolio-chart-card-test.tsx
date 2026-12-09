@@ -64,6 +64,20 @@ describe('PortfolioChartCard', () => {
     });
   });
 
+  it('hideRangeControls drops the pills but keeps the chart at the given height (Home card)', () => {
+    renderChart({ chartHeight: 134, hideRangeControls: true });
+
+    ['1W', '1M', '3M', '1Y', 'ALL'].forEach((range) => {
+      expect(screen.queryByTestId(`range-${range}`)).toBeNull();
+    });
+    expect(screen.getByTestId('portfolio-chart-portfolio')).toHaveStyle({ height: 134 });
+  });
+
+  it('keeps the 200pt chart by default (Profile)', () => {
+    renderChart();
+    expect(screen.getByTestId('portfolio-chart-portfolio')).toHaveStyle({ height: 200 });
+  });
+
   it('renders the sales bars when chart mode is sales', () => {
     renderChart({ chartMode: 'sales' });
 

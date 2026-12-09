@@ -1,16 +1,12 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { fireEvent, screen, within } from '@testing-library/react-native';
 
 import {
   MockSpotlightRepository,
   type CatalogSearchResult,
-  type ForYouCard,
-  type ForYouPayload,
   type HotCard,
   type PortfolioDashboard,
   type TrendingCard,
 } from '@spotlight/api-client';
-
-import { StyleSheet } from 'react-native';
 
 import { OverviewPage } from '@/features/home/pages/overview-page';
 
@@ -83,31 +79,6 @@ function mockTrending(items: TrendingCard[] | Error) {
     });
 }
 
-function forYouCard(id: string, rank: number, changePercent30d: number | null): ForYouCard {
-  return {
-    rank, cardId: id, game: 'pokemon', name: `Pick ${id}`, number: '1', setName: 'Base Set', imageUrl: null,
-    priceNow: 42, currencyCode: 'USD', changePercent30d, changePercent7d: null, averagePrice30d: null,
-  };
-}
-
-function forYouPayload(items: ForYouCard[], overrides: Partial<ForYouPayload> = {}): ForYouPayload {
-  return {
-    enabled: true, mode: 'all', reason: items.length ? null : 'no_suggestions', computedAt: null,
-    total: items.length, items, nextCursor: null, ...overrides,
-  };
-}
-
-/** Default: no suggestions (empty collection), so TRENDING CARDS shows. */
-function mockForYou(impl: (mode: string) => ForYouPayload | Error = () => forYouPayload([], { reason: 'empty_collection' })) {
-  return jest.spyOn(MockSpotlightRepository.prototype, 'getForYouCards').mockImplementation(async (params) => {
-    const result = impl(params?.mode ?? 'all');
-    if (result instanceof Error) {
-      throw result;
-    }
-    return result;
-  });
-}
-
 function sealedProduct(id: string, name: string): CatalogSearchResult {
   return {
     cardId: id, cardNumber: '', currencyCode: 'USD', id, imageUrl: '', marketPrice: 700.5,
@@ -135,8 +106,30 @@ function mockFeeds({
   jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockResolvedValue([]);
   // Hot-card tests run the fallback: no trending list.
   const trending = mockTrending([]);
-  const forYou = mockForYou();
+  const forYou = jest.spyOn(MockSpotlightRepository.prototype, 'getForYouCards');
   return { searchPage, trending, forYou };
+}
+
+/** The active collection owns `owned` copies per cardId (two entries for the first id). */
+function mockOwned(owned: Record<string, number>) {
+  const original = MockSpotlightRepository.prototype.loadInventoryEntries;
+  return jest.spyOn(MockSpotlightRepository.prototype, 'loadInventoryEntries').mockImplementation(async function (
+    this: MockSpotlightRepository,
+    query,
+  ) {
+    const seeded = await original.call(this, query);
+    const template = seeded.data?.[0];
+    if (!template) {
+      throw new Error('mock repo has no seeded inventory entry');
+    }
+    const data = Object.entries(owned).flatMap(([cardId, quantity], index) => (index === 0 && quantity > 1
+      ? [
+          { ...template, id: `${cardId}-a`, cardId, quantity: quantity - 1 },
+          { ...template, id: `${cardId}-b`, cardId, quantity: 1 },
+        ]
+      : [{ ...template, id: `${cardId}-a`, cardId, quantity }]));
+    return { ...seeded, state: 'success', data } as never;
+  });
 }
 
 describe('OverviewPage', () => {
@@ -183,21 +176,27 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/scan');
   });
 
-  it('TRENDING CARDS: top 4 pokemon 7d risers with price and no % badge; VIEW ALL opens Trending', async () => {
+  it('TRENDING CARDS: top 6 pokemon 7d risers, NEAR MINT line, price and no % badge; VIEW ALL opens Trending', async () => {
     const { trending } = mockFeeds();
     trending.mockResolvedValue({
       computedAt: '', window: '7d', direction: 'rising', game: 'pokemon',
-      items: [trendingCard('t1', 18.4), trendingCard('t2', 5), trendingCard('t3', 3), trendingCard('t4', 2), trendingCard('t5', 1)],
+      items: ['t1', 't2', 't3', 't4', 't5', 't6', 't7'].map((id, index) => trendingCard(id, 20 - index)),
     });
     renderWithProviders(<OverviewPage />);
 
     expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
-    expect(trending).toHaveBeenCalledWith({ direction: 'rising', window: '7d', game: 'pokemon', limit: 4 });
-    expect(screen.queryByTestId('home-overview-trend-t5')).toBeNull();
-    // Figma 7104:36581: no trend % badge (owner 2026-12-06).
+    expect(trending).toHaveBeenCalledWith({ direction: 'rising', window: '7d', game: 'pokemon', limit: 6 });
+    expect(screen.getByTestId('home-overview-trend-t6')).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-trend-t7')).toBeNull();
+    // Figma 7251:4329: no trend % badge (owner 2026-12-06); raw NM market price.
     expect(screen.queryByTestId('home-overview-trend-t1-badge')).toBeNull();
-    expect(screen.queryByTestId('home-overview-trend-t1-quality')).toBeNull();
+    expect(screen.getByTestId('home-overview-trend-t1-quality')).toHaveTextContent('NEAR MINT');
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveTextContent('$120.00');
+    expect(screen.getByText('Riser t1')).toHaveStyle({ fontSize: 15 });
+    expect(screen.getByTestId('home-overview-trend-t1-quality')).toHaveStyle({ fontSize: 12 });
+    expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveStyle({ fontSize: 14 });
+    // Nothing owned: no 📦 count.
+    expect(screen.queryByTestId('home-overview-trend-t1-quantity')).toBeNull();
     expect(screen.queryByTestId('home-overview-hot-a')).toBeNull();
     expect(screen.getByText('TRENDING CARDS')).toBeTruthy();
 
@@ -210,64 +209,32 @@ describe('OverviewPage', () => {
     expect(mockCapture).toHaveBeenCalledWith('trending_card_opened', { card_id: 't2', rank: 2, direction: 'rising', window: '7d' });
   });
 
-  it('FOR YOU replaces TRENDING CARDS: tiles show price + move, chips re-sort, VIEW ALL opens /for-you', async () => {
-    const { forYou } = mockFeeds();
-    forYou.mockImplementation(async (params) => (params?.mode === 'dipping'
-      ? forYouPayload([forYouCard('d1', 1, -18)], { mode: 'dipping' })
-      : params?.mode === 'rising'
-        ? forYouPayload([], { mode: 'rising' })
-        : forYouPayload([forYouCard('f1', 1, -18.2), forYouCard('f2', 2, null), forYouCard('f3', 3, 6), forYouCard('f4', 4, 12), forYouCard('f5', 5, 1)])));
-    renderWithProviders(<OverviewPage />);
-
-    expect(await screen.findByTestId('home-overview-for-you-f1', {}, WAIT)).toBeTruthy();
-    expect(forYou).toHaveBeenCalledWith({ mode: 'all', limit: 4 });
-    expect(screen.getByText('CARDS FOR YOU')).toBeTruthy();
-    expect(screen.queryByText('TRENDING CARDS')).toBeNull();
-    expect(screen.queryByTestId('home-overview-for-you-f5')).toBeNull();
-    expect(screen.getByTestId('home-overview-for-you-f1-price')).toHaveTextContent('$42.00');
-    expect(screen.getByTestId('home-overview-for-you-f1-trend-arrow-down')).toBeTruthy();
-    expect(screen.queryByTestId('home-overview-for-you-f2-trend')).toBeNull();
-    expect(mockCapture).toHaveBeenCalledWith('for_you_viewed', { surface: 'home', mode: 'all', count: 4 });
-
-    fireEvent.press(screen.getByTestId('home-overview-for-you-f3'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/cards/[cardId]', params: { cardId: 'f3' } });
-    expect(mockCapture).toHaveBeenCalledWith('for_you_card_opened', { surface: 'home', mode: 'all', rank: 3 });
-
-    // No mode chips: the section is the ALL list with VIEW ALL.
-    expect(screen.queryByTestId('home-overview-for-you-chips-all')).toBeNull();
-    expect(screen.getByText('CARDS FOR YOU')).toBeTruthy();
-
-    fireEvent.press(screen.getByTestId('home-overview-for-you-header-view-all'));
-    expect(mockPush).toHaveBeenLastCalledWith('/for-you');
-    expect(mockCapture).toHaveBeenCalledWith('for_you_view_all_tapped');
-  });
-
-  it('FOR YOU long-press: Not interested drops the tile and calls dismiss', async () => {
-    const { forYou } = mockFeeds();
-    forYou.mockImplementation(async () => forYouPayload([forYouCard('f1', 1, -5), forYouCard('f2', 2, 3)]));
-    const dismiss = jest.spyOn(MockSpotlightRepository.prototype, 'dismissForYouCard').mockResolvedValue();
-    renderWithProviders(<OverviewPage />);
-
-    const tile = await screen.findByTestId('home-overview-for-you-f1', {}, WAIT);
-    await act(async () => {
-      fireEvent(tile, 'longPress');
+  it('owned trending cards show the 📦 owned count; unowned ones hide it', async () => {
+    const { trending } = mockFeeds();
+    mockOwned({ t1: 3, t2: 0 });
+    trending.mockResolvedValue({
+      computedAt: '', window: '7d', direction: 'rising', game: 'pokemon',
+      items: [trendingCard('t1', 18.4), trendingCard('t2', 5), trendingCard('t3', 3)],
     });
-    expect(screen.getByTestId('home-overview-for-you-actions-watch')).toBeTruthy();
-    fireEvent.press(await screen.findByTestId('home-overview-for-you-actions-not-interested'));
-    expect(dismiss).toHaveBeenCalledWith('f1');
-    expect(mockCapture).toHaveBeenCalledWith('for_you_dismissed', { surface: 'home', mode: 'all', rank: 1 });
-    await waitFor(() => expect(screen.queryByTestId('home-overview-for-you-f1')).not.toBeOnTheScreen(), WAIT);
-    expect(screen.getByTestId('home-overview-for-you-f2')).toBeTruthy();
+    renderWithProviders(<OverviewPage />);
+
+    expect(await screen.findByTestId('home-overview-trend-t1-quantity', {}, WAIT)).toHaveTextContent('3');
+    expect(screen.queryByTestId('home-overview-trend-t2-quantity')).toBeNull();
+    expect(screen.queryByTestId('home-overview-trend-t3-quantity')).toBeNull();
   });
 
-  it('FOR YOU failing or disabled keeps TRENDING CARDS', async () => {
-    const { trending, forYou } = mockFeeds();
-    forYou.mockImplementation(async () => { throw new Error('down'); });
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  it('only TRENDING CARDS and UPCOMING SHOWS: no FOR YOU, FINISH YOUR SETS or SEALED, and no For You fetch', async () => {
+    const { trending, forYou, searchPage } = mockFeeds();
     trending.mockResolvedValue({ computedAt: '', window: '7d', direction: 'rising', game: 'pokemon', items: [trendingCard('t1', 18.4)] });
     renderWithProviders(<OverviewPage />);
+
     expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
+    expect(await screen.findByTestId('event-card-future-show', {}, WAIT)).toBeTruthy();
     expect(screen.queryByText('CARDS FOR YOU')).toBeNull();
+    expect(screen.queryByText('FINISH YOUR SETS')).toBeNull();
+    expect(screen.queryByText('SEALED')).toBeNull();
+    expect(forYou).not.toHaveBeenCalled();
+    expect(searchPage).not.toHaveBeenCalledWith('', expect.anything(), 0, expect.objectContaining({ kind: 'sealed' }));
   });
 
   it('trending fails: falls back to hot cards', async () => {
@@ -281,12 +248,13 @@ describe('OverviewPage', () => {
   });
 
   it('empty trending: hot-card fallback tiles keep the price condition; VIEW ALL uses the container callback', async () => {
-    mockFeeds({ hot: [hotCard('a'), hotCard('b', { priceKind: 'slab', grader: 'PSA', grade: '10' }), hotCard('c'), hotCard('d'), hotCard('e')] });
+    mockFeeds({ hot: [hotCard('a'), hotCard('b', { priceKind: 'slab', grader: 'PSA', grade: '10' }), ...['c', 'd', 'e', 'f', 'g'].map((id) => hotCard(id))] });
     const onViewAllCards = jest.fn();
     renderWithProviders(<OverviewPage onViewAllCards={onViewAllCards} />);
 
     expect(await screen.findByTestId('home-overview-hot-a', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByTestId('home-overview-hot-e')).toBeNull();
+    expect(screen.getByTestId('home-overview-hot-f')).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-hot-g')).toBeNull();
     expect(screen.getByTestId('home-overview-hot-a-quality')).toHaveTextContent('NEAR MINT');
     expect(screen.getByTestId('home-overview-hot-b-quality')).toHaveTextContent('PSA 10');
     expect(within(screen.getByTestId('home-overview-trending')).queryByText('0')).toBeNull();
@@ -311,63 +279,6 @@ describe('OverviewPage', () => {
     expect(screen.getByTestId('home-overview-card-sv8-238-quality')).toHaveTextContent('NEAR MINT');
   });
 
-  it('FINISH YOUR SETS replaces SEALED: unfinished sets, closest first, top 3; VIEW ALL opens MASTER SET', async () => {
-    mockFeeds();
-    jest.spyOn(MockSpotlightRepository.prototype, 'getSetProgress').mockImplementation(async (game) => ({
-      game,
-      sets: game === 'pokemon'
-        ? [
-            { expansionId: 'done', ownedCount: 10 },
-            { expansionId: 'near', ownedCount: 9 },
-            { expansionId: 'half', ownedCount: 5 },
-            { expansionId: 'low', ownedCount: 2 },
-            { expansionId: 'tiny', ownedCount: 1 },
-          ]
-        : [],
-    }) as never);
-    const set = (id: string, name: string) => ({
-      id, name, series: null, code: null, releaseDate: '2023-01-01', imageUrl: null, cardCount: 10, setValue: 100,
-    });
-    jest.spyOn(MockSpotlightRepository.prototype, 'listExpansions').mockImplementation(async (game) => (game === 'pokemon'
-      ? [set('done', 'Done Set'), set('near', 'Near Set'), set('half', 'Half Set'), set('low', 'Low Set'), set('tiny', 'Tiny Set')]
-      : []) as never);
-    renderWithProviders(<OverviewPage />);
-
-    expect(await screen.findByText('FINISH YOUR SETS', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByTestId('home-overview-sealed')).toBeNull();
-    expect(screen.queryByTestId('home-overview-finish-sets-pokemon:done')).toBeNull();
-    expect(screen.getByTestId('home-overview-finish-sets-pokemon:near')).toBeTruthy();
-    expect(screen.getByTestId('home-overview-finish-sets-pokemon:low')).toBeTruthy();
-    expect(screen.queryByTestId('home-overview-finish-sets-pokemon:tiny')).toBeNull();
-
-    fireEvent.press(screen.getByTestId('home-overview-finish-sets-pokemon:near'));
-    expect(mockPush).toHaveBeenLastCalledWith({
-      pathname: '/catalog/expansion/[expansionId]',
-      params: { expansionId: 'near', game: 'pokemon', name: 'Near Set' },
-    });
-    fireEvent.press(screen.getByTestId('home-overview-finish-sets-header-view-all'));
-    expect(mockNavigate).toHaveBeenLastCalledWith('/profile?tab=masterset');
-  });
-
-  it('SEALED: the all-games total beside the title, tiles from the all-games browse', async () => {
-    const { searchPage } = mockFeeds();
-    renderWithProviders(<OverviewPage />);
-
-    expect(await screen.findByTestId('home-overview-sealed-tile-s1', {}, WAIT)).toBeTruthy();
-    expect(screen.getByTestId('home-overview-sealed-header-count')).toHaveTextContent('1.2K');
-    expect(searchPage).toHaveBeenCalledWith('', 4, 0, { game: 'all', kind: 'sealed' });
-    // Grid tile type (Figma 7104:36652): name Bold 15.
-    expect(StyleSheet.flatten(screen.getByText('Delta Reign ETB').props.style)).toMatchObject({ fontSize: 15 });
-  });
-
-  it('SEALED: an older backend (no total) shows the title alone', async () => {
-    mockFeeds({ total: null });
-    renderWithProviders(<OverviewPage />);
-
-    expect(await screen.findByTestId('home-overview-sealed-tile-s1', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByTestId('home-overview-sealed-header-count')).toBeNull();
-  });
-
   it('UPCOMING SHOWS: a rail of upcoming shows only; hidden when there are none', async () => {
     mockFeeds();
     const { unmount } = renderWithProviders(<OverviewPage />);
@@ -381,7 +292,7 @@ describe('OverviewPage', () => {
 
     mockFeeds({ events: [pastFeatured] });
     renderWithProviders(<OverviewPage />);
-    expect(await screen.findByTestId('home-overview-sealed-tile-s1', {}, WAIT)).toBeTruthy();
+    expect(await screen.findByTestId('home-overview-hot-a', {}, WAIT)).toBeTruthy();
     expect(screen.queryByTestId('home-overview-shows')).toBeNull();
   });
 });

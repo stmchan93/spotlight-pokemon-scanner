@@ -2,24 +2,42 @@ import { ArrowUpRight } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useState, type MutableRefObject } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { SkeletonBlock, StateCard, borderWidths, layout, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import type { PortfolioHistoryRange } from '@spotlight/api-client';
+import {
+  SkeletonBlock,
+  StateCard,
+  borderWidths,
+  layout,
+  radii,
+  spacing,
+  useSpotlightTheme,
+  type PopoverAnchorRect,
+} from '@spotlight/design-system';
 
 import { OverviewCollectionPicker } from '@/features/home/components/overview-collection-picker';
 import { useActiveCollectionLabel } from '@/features/home/hooks/use-active-collection-label';
 import { PortfolioBalanceHeader } from '@/features/portfolio/components/portfolio-balance-header';
 import {
+  PORTFOLIO_RANGE_OPTIONS,
   PortfolioChartCard,
   portfolioRangeCaption,
+  portfolioRangeLongLabel,
   portfolioRangeSummaryAfterWarmup,
   trimPortfolioWarmup,
   type PortfolioChartActivePoint,
 } from '@/features/portfolio/components/portfolio-chart-card';
 import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
 import { usePortfolioSummaryVisibility } from '@/features/portfolio/use-portfolio-summary-visibility';
+import { AnchoredOptionMenu } from '@/features/scanner/components/printing-menu';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 const ARROW_GLYPH = 18;
+// Figma 7251:4449: the card is a fixed 240 tall; the chart is 134, flush to its bottom.
+const CARD_HEIGHT = 240;
+const CHART_HEIGHT = 134;
+
+const rangeMenuOptions = PORTFOLIO_RANGE_OPTIONS.map((option) => ({ key: option.value, label: option.longLabel }));
 
 type OverviewCollectionCardProps = {
   onOpenCollection: () => void;
@@ -32,9 +50,11 @@ type OverviewCollectionCardProps = {
 };
 
 /**
- * Overview's collection card (Figma 7104:36581): a white radius-8 card with a
- * 1pt gray-100 stroke on a gray-50 band holding the selected collection's balance, change and chart —
- * the same pieces and data as Profile → Collection. ↗ opens that tab.
+ * Overview's collection card (Figma 7251:4448): a white radius-8, 240-tall card
+ * with a 1pt gray-100 stroke on a gray-50 band holding the selected
+ * collection's balance, change and chart — the same pieces and data as
+ * Profile → Collection, minus the range pills: the "(7 days)" caption opens the
+ * range menu instead. ↗ opens that tab.
  */
 export function OverviewCollectionCard({
   onOpenCollection,
@@ -50,6 +70,7 @@ export function OverviewCollectionCard({
   const [activePoint, setActivePoint] = useState<PortfolioChartActivePoint | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [isPickerVisible, setIsPickerVisible] = useState(false);
+  const [rangeMenuAnchor, setRangeMenuAnchor] = useState<PopoverAnchorRect | null>(null);
   const { reload: reloadCollections } = collection;
   const openPicker = useCallback(() => {
     setIsPickerVisible(true);
@@ -64,7 +85,9 @@ export function OverviewCollectionCard({
 
   const rangePoints = model.dashboard.ranges[model.selectedRange]?.portfolio;
   const rangeCaption = useMemo(
-    () => portfolioRangeCaption(model.selectedRange, trimPortfolioWarmup(rangePoints ?? [])),
+    // "Since Apr 2026" when the range is clamped short, else the range itself.
+    () => portfolioRangeCaption(model.selectedRange, trimPortfolioWarmup(rangePoints ?? []))
+      ?? portfolioRangeLongLabel(model.selectedRange),
     [model.selectedRange, rangePoints],
   );
   const rangeSummary = useMemo(
@@ -122,6 +145,14 @@ export function OverviewCollectionCard({
   };
 
   const stateBody = renderBody();
+  const { setSelectedRange } = model;
+  const changeRange = useCallback(
+    (range: PortfolioHistoryRange) => {
+      capturePostHogEvent(AnalyticsEvent.collectionChartRangeChanged, { range, surface: 'home_overview' });
+      setSelectedRange(range);
+    },
+    [setSelectedRange],
+  );
 
   return (
     <View style={[styles.band, { backgroundColor: theme.colors.gray50 }]} testID={testID}>
@@ -137,23 +168,24 @@ export function OverviewCollectionCard({
                 isValueKnown={isTotalKnown}
                 label={collection.name}
                 onPressLabel={openPicker}
+                onPressRangeCaption={setRangeMenuAnchor}
                 onToggleHidden={toggle}
                 rangeCaption={rangeCaption}
                 rangeSummary={rangeSummary}
                 summary={model.dashboard.summary}
                 testIDPrefix={testID}
+                variant="compact"
               />
             </View>
             <View style={styles.chart}>
               <PortfolioChartCard
+                chartHeight={CHART_HEIGHT}
                 chartMode="portfolio"
                 dashboard={model.dashboard}
+                hideRangeControls
                 isLoading={(model.isLoadingDashboard && !model.hasLoadedDashboard) || model.isLoadingSelectedRange}
                 onActivePointChange={setActivePoint}
-                onRangeChange={(range) => {
-                  capturePostHogEvent(AnalyticsEvent.collectionChartRangeChanged, { range, surface: 'home_overview' });
-                  model.setSelectedRange(range);
-                }}
+                onRangeChange={changeRange}
                 onScrubLockChange={(locked) => {
                   setIsScrubbing(locked);
                   onScrubLockChange?.(locked);
@@ -174,6 +206,21 @@ export function OverviewCollectionCard({
           <ArrowUpRight color={theme.colors.gray900} height={ARROW_GLYPH} strokeWidth={1.5} width={ARROW_GLYPH} />
         </Pressable>
       </View>
+      <AnchoredOptionMenu
+        accessibilityLabelFor={(option) => `Show ${option.label}`}
+        anchor={rangeMenuAnchor}
+        onClose={() => setRangeMenuAnchor(null)}
+        onSelect={(option) => {
+          setRangeMenuAnchor(null);
+          if (option.key !== model.selectedRange) {
+            changeRange(option.key as PortfolioHistoryRange);
+          }
+        }}
+        options={rangeMenuOptions}
+        selectedKey={model.selectedRange}
+        testID={`${testID}-range-menu`}
+        visible={rangeMenuAnchor !== null}
+      />
       <OverviewCollectionPicker
         collection={collection}
         isSummaryHidden={isHidden}
@@ -192,8 +239,9 @@ const styles = StyleSheet.create({
     right: layout.pageGutter,
     top: layout.pageGutter,
   },
+  // Figma 7251:4450 sits at 15.5 from the card's outer edge: the gutter less the stroke.
   balance: {
-    paddingTop: layout.pageGutter,
+    paddingTop: layout.pageGutter - borderWidths.containerRule,
   },
   band: {
     padding: spacing.xxs,
@@ -202,10 +250,15 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderRadius: radii.sm,
     borderWidth: borderWidths.containerRule,
+    height: CARD_HEIGHT,
     overflow: 'hidden',
   },
+  // Figma 7251:4469: full width, 134 tall, top at ≈101.5 — 4 above the card's bottom.
   chart: {
-    marginTop: spacing.lg,
+    bottom: spacing.xxxs,
+    left: 0,
+    position: 'absolute',
+    right: 0,
   },
   skeleton: {
     gap: spacing.xxs,

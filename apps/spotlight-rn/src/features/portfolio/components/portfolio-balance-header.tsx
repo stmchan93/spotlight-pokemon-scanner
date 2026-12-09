@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useRef } from 'react';
+import { Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { Eye, EyeClosed, NavArrowDown } from 'iconoir-react-native';
 import Svg, { Path } from 'react-native-svg';
 
@@ -6,6 +7,7 @@ import type { PortfolioRangeSummary, PortfolioSummary } from '@spotlight/api-cli
 import {
   IconButton,
   RollingNumberText,
+  type PopoverAnchorRect,
   Text,
   colors,
   spacing,
@@ -56,7 +58,19 @@ type PortfolioBalanceHeaderProps = {
   onPressLabel?: () => void;
   onToggleHidden: () => void;
   testIDPrefix?: string;
+  /**
+   * 'compact' = Home → OVERVIEW's card (Figma 7251:4448): eyebrow / value with
+   * the range caption inline ("$17,400.47 (7 days)") / change, gap 2, no eye
+   * button — tapping the value toggles hidden instead. Default is Profile's.
+   */
+  variant?: 'default' | 'compact';
+  /** Compact only: makes the inline range caption a picker; gets the caption's window rect. */
+  onPressRangeCaption?: (anchor: PopoverAnchorRect) => void;
 };
+
+type MeasurableNode = {
+  measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void;
+} | null;
 
 
 type ChangeDirection = 'up' | 'down' | 'flat';
@@ -82,8 +96,11 @@ export function PortfolioBalanceHeader({
   onPressLabel,
   onToggleHidden,
   testIDPrefix = 'portfolio',
+  variant = 'default',
+  onPressRangeCaption,
 }: PortfolioBalanceHeaderProps) {
   const theme = useSpotlightTheme();
+  const captionRef = useRef<View | null>(null);
 
   // Value and change come from ONE source so they move together: a scrubbed
   // point, else the selected range's summary, else the open-range summary.
@@ -126,31 +143,122 @@ export function PortfolioBalanceHeader({
       ? theme.colors.red400
       : theme.colors.green400;
 
+  const labelNode = onPressLabel ? (
+    <Pressable
+      accessibilityLabel={`${label}, choose collection`}
+      accessibilityRole="button"
+      hitSlop={spacing.xxs}
+      onPress={onPressLabel}
+      style={({ pressed }) => [styles.labelRow, { opacity: pressed ? 0.6 : 1 }]}
+      testID={`${testIDPrefix}-balance-label-picker`}
+    >
+      <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
+        {label.toUpperCase()}
+      </Text>
+      <NavArrowDown color={colors.gray600} height={LABEL_CHEVRON} width={LABEL_CHEVRON} />
+    </Pressable>
+  ) : (
+    <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
+      {label.toUpperCase()}
+    </Text>
+  );
+
+  const changeIndicator = (
+    <>
+      <View style={styles.changeIndicator} testID={`${testIDPrefix}-summary-delta`}>
+        <ChangeDirectionIcon direction={direction} color={changeColor} />
+        <Text style={[styles.changeText, { color: changeColor }]}>
+          {amountLabel}
+        </Text>
+      </View>
+      {percentLabel ? (
+        <View style={styles.percentGroup} testID={`${testIDPrefix}-summary-delta-percent`}>
+          <Text style={[styles.changeText, { color: changeColor }]}>({percentLabel})</Text>
+        </View>
+      ) : null}
+    </>
+  );
+
+  if (variant === 'compact') {
+    // Scrubbing swaps the range for the scrubbed date; only the range is a picker.
+    const isCaptionPicker = onPressRangeCaption != null && activeChartPoint == null;
+    const openRangePicker = (event: GestureResponderEvent) => {
+      if (!onPressRangeCaption) {
+        return;
+      }
+      // Never depend on measureInWindow calling back (detached node, test
+      // renderer): fall back to the tap point, which lies inside the caption.
+      const { pageX = 0, pageY = 0 } = event?.nativeEvent ?? {};
+      let opened = false;
+      const openOnce = (anchor: PopoverAnchorRect) => {
+        if (!opened) {
+          opened = true;
+          onPressRangeCaption(anchor);
+        }
+      };
+      const node = captionRef.current as MeasurableNode;
+      if (node && typeof node.measureInWindow === 'function') {
+        node.measureInWindow((x, y, width, height) => openOnce({ height, width, x, y }));
+      }
+      setTimeout(() => openOnce({ height: 0, width: 0, x: pageX, y: pageY }), CAPTION_MEASURE_FALLBACK_MS);
+    };
+    const captionText = scrubDateLabel ? (
+      <Text
+        style={[textStyles.captionMedium, { color: theme.colors.gray600 }]}
+        testID={`${testIDPrefix}-summary-delta-date`}
+      >
+        ({scrubDateLabel})
+      </Text>
+    ) : null;
+
+    return (
+      <View
+        style={[styles.compactBlock, { paddingHorizontal: theme.layout.pageGutter }]}
+        testID={`${testIDPrefix}-balance-header`}
+      >
+        {labelNode}
+        <View style={styles.compactValueRow}>
+          <Pressable
+            accessibilityLabel={isSummaryHidden ? 'Show portfolio value' : 'Hide portfolio value'}
+            accessibilityRole="button"
+            onPress={onToggleHidden}
+            style={styles.compactValue}
+            testID={`${testIDPrefix}-summary-visibility-toggle`}
+          >
+            <RollingNumberText
+              style={[styles.value, { color: theme.colors.gray900 }]}
+              testID={`${testIDPrefix}-summary-value`}
+              value={valueLabel}
+            />
+          </Pressable>
+          {captionText && isCaptionPicker ? (
+            <Pressable
+              accessibilityLabel={`Range: ${scrubDateLabel}, change range`}
+              accessibilityRole="button"
+              hitSlop={spacing.xxs}
+              onPress={openRangePicker}
+              ref={captionRef}
+              style={({ pressed }) => [styles.compactCaption, { opacity: pressed ? 0.6 : 1 }]}
+              testID={`${testIDPrefix}-range-caption`}
+            >
+              {captionText}
+            </Pressable>
+          ) : captionText ? (
+            <View style={styles.compactCaption}>{captionText}</View>
+          ) : null}
+        </View>
+        <View style={styles.changeRow}>{changeIndicator}</View>
+      </View>
+    );
+  }
+
   return (
     <View
       style={[styles.block, { paddingHorizontal: theme.layout.pageGutter }]}
       testID={`${testIDPrefix}-balance-header`}
     >
       <View style={styles.topGroup}>
-        {onPressLabel ? (
-          <Pressable
-            accessibilityLabel={`${label}, choose collection`}
-            accessibilityRole="button"
-            hitSlop={spacing.xxs}
-            onPress={onPressLabel}
-            style={({ pressed }) => [styles.labelRow, { opacity: pressed ? 0.6 : 1 }]}
-            testID={`${testIDPrefix}-balance-label-picker`}
-          >
-            <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
-              {label.toUpperCase()}
-            </Text>
-            <NavArrowDown color={colors.gray600} height={LABEL_CHEVRON} width={LABEL_CHEVRON} />
-          </Pressable>
-        ) : (
-          <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
-            {label.toUpperCase()}
-          </Text>
-        )}
+        {labelNode}
         <View style={styles.valueRow}>
           <RollingNumberText
             style={[styles.value, { color: theme.colors.gray900 }]}
@@ -175,17 +283,7 @@ export function PortfolioBalanceHeader({
       </View>
 
       <View style={styles.changeRow}>
-        <View style={styles.changeIndicator} testID={`${testIDPrefix}-summary-delta`}>
-          <ChangeDirectionIcon direction={direction} color={changeColor} />
-          <Text style={[styles.changeText, { color: changeColor }]}>
-            {amountLabel}
-          </Text>
-        </View>
-        {percentLabel ? (
-          <View style={styles.percentGroup} testID={`${testIDPrefix}-summary-delta-percent`}>
-            <Text style={[styles.changeText, { color: changeColor }]}>({percentLabel})</Text>
-          </View>
-        ) : null}
+        {changeIndicator}
         {scrubDateLabel ? (
           <Text
             style={[styles.dateText, { color: theme.colors.gray600 }]}
@@ -228,6 +326,8 @@ function ChangeDirectionIcon({
 }
 
 const LABEL_CHEVRON = 16;
+// How long the range caption waits for its window rect before opening at the tap point.
+const CAPTION_MEASURE_FALLBACK_MS = 50;
 
 const styles = StyleSheet.create({
   // Figma 6502:7705: the change line sits 4 under the value row.
@@ -237,6 +337,24 @@ const styles = StyleSheet.create({
   // Figma 7104:36196: eyebrow / value / delta in one column, gap 4.
   topGroup: {
     gap: 4,
+  },
+  // Figma 7251:4450: eyebrow / value + caption / change, gap 2.
+  compactBlock: {
+    gap: 2,
+  },
+  // Caption sits on the value's baseline (a slot-machine View can't baseline-align).
+  compactValueRow: {
+    alignItems: 'flex-end',
+    flexDirection: 'row',
+    // Figma's "$17,400.47 " trailing space at Bold 29.
+    gap: spacing.xxs,
+  },
+  compactValue: {
+    flexShrink: 1,
+  },
+  // Display (29/38) vs Caption-medium (13/17): their baselines sit ~4 apart from the line boxes' bottoms.
+  compactCaption: {
+    marginBottom: spacing.xxxs,
   },
   // Figma 7104:36581 / 7104:36196: Medium 12 gray-600.
   portfolioLabel: {

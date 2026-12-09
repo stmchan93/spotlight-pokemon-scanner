@@ -134,7 +134,6 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
           <OverviewPage
             onOpenCollection={openCollection}
             onViewAllCards={openTrending}
-            onViewAllSealed={openSearch}
             onViewAllShows={openEvents}
             testID="home-overview"
           />
