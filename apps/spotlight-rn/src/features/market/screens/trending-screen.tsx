@@ -41,6 +41,7 @@ import {
   DEFAULT_TRENDING_WINDOW,
   TRENDING_LIST_LIMIT,
   displayableTrendingCards,
+  trendingPriceChange,
   trendingUpdatedCaption,
   trendingWindowPhrase,
 } from '@/features/market/trending-model';
@@ -127,8 +128,8 @@ export function TrendingScreen({ onBack, onOpenCard, testID = 'trending' }: Tren
     onOpenCard(card);
   }, [direction, onOpenCard, window]);
 
-  // Same tile as Overview's TRENDING CARDS: price only — Figma 7037:20029 drops
-  // the trend % badge (owner 2026-12-06); no condition or quantity.
+  // Same tile as Overview's TRENDING CARDS: price plus the window's move under
+  // it ("▲ $18.40 (12%)", back on owner 2026-12-08); no condition or quantity.
   const renderItem = useCallback(({ index, item }: { index: number; item: GridSlot }) => {
     if (!item) {
       return <View style={cardTileGridStyles.spacer} />;
@@ -144,6 +145,7 @@ export function TrendingScreen({ onBack, onOpenCard, testID = 'trending' }: Tren
           kind="raw"
           name={item.name}
           onPress={() => openCard(item, index + 1)}
+          priceChange={trendingPriceChange(item)}
           priceLabel={formatCurrency(item.priceNow, 'USD')}
           quantity={0}
           setName={item.setName ?? ''}

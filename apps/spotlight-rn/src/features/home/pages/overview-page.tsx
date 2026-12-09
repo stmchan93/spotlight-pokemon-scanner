@@ -34,7 +34,7 @@ import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
 import { OVERVIEW_TILE_COUNT, hotCardQuality, ownedQuantityByCard, upcomingShows } from '@/features/home/overview-model';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
-import { displayableTrendingCards } from '@/features/market/trending-model';
+import { displayableTrendingCards, trendingPriceChange } from '@/features/market/trending-model';
 import { useTrendingCards } from '@/features/market/use-trending-cards';
 import { useHotCards } from '@/features/meta-feed/hooks/use-meta-feed';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
@@ -181,8 +181,9 @@ export function OverviewPage({
 
   const renderTrending = () => {
     if (showTrendingCards) {
-      // Figma 7251:4329: price only, no trend % badge (owner 2026-12-06). Trending
-      // prices are raw NM market prices, so the condition line reads NEAR MINT.
+      // Figma 7251:4329 plus the 7-day move under the price ("▲ $18.40 (12%)",
+      // owner 2026-12-08). Trending prices are raw NM market prices, so the
+      // condition line reads NEAR MINT.
       return renderCardGrid(trendingCards, (card) => card.cardId, (card) => (
         <InventoryCardTile
           artAspect="grid"
@@ -202,6 +203,7 @@ export function OverviewPage({
             });
             openCardId(card.cardId, card.imageUrl);
           }}
+          priceChange={trendingPriceChange(card)}
           priceLabel={formatCurrency(card.priceNow, 'USD')}
           setName={card.setName ?? ''}
           showFavorite={false}

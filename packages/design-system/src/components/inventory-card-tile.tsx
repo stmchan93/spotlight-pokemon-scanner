@@ -25,6 +25,17 @@ import { SLAB_FRAME_ASPECT, SlabFrame } from './slab-frame';
 
 export type InventoryCardTileKind = 'raw' | 'slab';
 
+export type InventoryCardTilePriceChange = {
+  direction: 'up' | 'down' | 'flat';
+  /** Unsigned money change, e.g. "$18.40". */
+  amountLabel: string;
+  /** Unsigned percent, e.g. "12%"; rendered in parentheses after the amount. */
+  percentLabel?: string | null;
+};
+
+// 7pt triangle, as CardListRow's collectionList trend (Figma 7251:8366).
+const PRICE_CHANGE_TRIANGLE_SIZE = 7;
+
 export type InventoryCardTileProps = {
   imageUrl: string | null;
   name: string;
@@ -109,6 +120,14 @@ export type InventoryCardTileProps = {
   dayChangeAmount?: number | null;
   /** Formats the absolute day move (e.g. `2.84` -> `$2.84`). */
   formatDayChange?: (value: number) => string;
+  /**
+   * A window price change on its own line under the price, styled like
+   * CardListRow `collectionList`'s trend: 7pt triangle + `$18.40 (12%)` in
+   * Medium 13, green500 up / red500 down (gray, no triangle, when flat). The
+   * caller formats both labels; null hides the line. Its own full-width line so
+   * it never competes with the owned quantity on the price line.
+   */
+  priceChange?: InventoryCardTilePriceChange | null;
   isFavorite: boolean;
   /**
    * When true (default) the favorite star badge renders in the tile's
@@ -231,6 +250,7 @@ export function InventoryCardTile({
   trendSuffix,
   dayChangeAmount,
   formatDayChange,
+  priceChange = null,
   isFavorite,
   showFavorite = true,
   showQuantity = true,
@@ -318,6 +338,14 @@ export function InventoryCardTile({
     : formatDayChange
       ? formatDayChange(Math.abs(dayChange))
       : `$${Math.abs(dayChange).toFixed(2)}`;
+  const priceChangeColor = priceChange?.direction === 'up'
+    ? theme.colors.green500
+    : priceChange?.direction === 'down'
+      ? theme.colors.red500
+      : theme.colors.gray600;
+  const priceChangeLabel = priceChange
+    ? `${priceChange.amountLabel}${priceChange.percentLabel ? ` (${priceChange.percentLabel})` : ''}`
+    : '';
   // Slabs render their art inside the slab-case frame — keyed by THIS entry's
   // own grader (unknown graders get the neutral label).
   const brandedGrader = kind === 'slab' ? (graderLabel ?? '').trim() || null : null;
@@ -522,6 +550,30 @@ export function InventoryCardTile({
               </View>
             ) : null}
           </View>
+
+          {priceChange && priceChangeLabel ? (
+            <View
+              style={styles.priceChangeLine}
+              testID={testID ? `${testID}-price-change` : undefined}
+            >
+              {priceChange.direction !== 'flat' ? (
+                <TrendTriangle
+                  color={priceChangeColor}
+                  direction={priceChange.direction}
+                  size={PRICE_CHANGE_TRIANGLE_SIZE}
+                  testID={testID ? `${testID}-price-change-arrow-${priceChange.direction}` : undefined}
+                />
+              ) : null}
+              <AppText
+                numberOfLines={1}
+                style={[styles.priceChangeText, { color: priceChangeColor }]}
+                testID={testID ? `${testID}-price-change-label` : undefined}
+                variant="captionMedium"
+              >
+                {priceChangeLabel}
+              </AppText>
+            </View>
+          ) : null}
 
           {/* Below the price row, not beside the quantity, so it gets the
               tile's full width. */}
@@ -784,6 +836,16 @@ const styles = StyleSheet.create({
     fontFamily: textStyles.overlineMedium.fontFamily,
     fontSize: textStyles.overlineMedium.fontSize,
     textTransform: 'uppercase',
+  },
+  // Matches CardListRow's listTrendLine (triangle + label, gap 2).
+  priceChangeLine: {
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    gap: 2,
+  },
+  priceChangeText: {
+    flexShrink: 1,
   },
   trendGroup: {
     alignItems: 'center',

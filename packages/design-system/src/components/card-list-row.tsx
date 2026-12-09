@@ -134,10 +134,11 @@ const THUMBNAIL_RADIUS = layout.inventoryArtRadiusRaw;
 // taller aspect. (84×136 is the card-detail-size slot, Figma 2609:6977.)
 const SLAB_THUMBNAIL_WIDTH = 50;
 const SLAB_THUMBNAIL_HEIGHT = 80;
+const LIST_RIGHT_MIN_WIDTH = 72;
 // `collectionList` card image: 50:80 inside the 58×80 slot (Figma 7251:8099).
 const LIST_CARD_IMAGE_WIDTH = 50;
 // 7pt trend triangle beside the since-added change (Figma 7251:8366).
-const LIST_TREND_TRIANGLE_SIZE = 7;
+const LIST_TREND_TRIANGLE_SIZE = 8;
 
 // Always two decimals ("$1,100.00") — the Figma frames' bare "$1,100" examples
 // are mock content, not a formatting spec (confirmed with the designer
@@ -538,7 +539,7 @@ export function CardListRow({
                 testID={testID ? `${testID}-trend-arrow-${trendPercent > 0 ? 'up' : 'down'}` : undefined}
               />
             ) : null}
-            <AppText numberOfLines={1} style={{ color: listTrendColor }} variant="captionMedium">
+            <AppText numberOfLines={1} style={{ color: listTrendColor }} variant="label">
               {listTrendLabel}
             </AppText>
           </View>
@@ -547,7 +548,7 @@ export function CardListRow({
               numberOfLines={1}
               style={[styles.listTrendSuffix, { color: listTrendColor }]}
               testID={testID ? `${testID}-trend-suffix` : undefined}
-              variant="captionTinyMedium"
+              variant="overlineMedium"
             >
               {listTrendSuffix}
             </AppText>
@@ -609,10 +610,14 @@ const styles = StyleSheet.create({
   listQualityText: {
     flexShrink: 1,
   },
+  // A fixed floor (≈ "SINCE ADDED" at Medium 12) keeps the copy column the same
+  // width on every row, so long set names cut at one place (owner 2026-12-08:
+  // "Scarlet & Violet Black Star Promos" fits; longer gets "…").
   listRight: {
     alignItems: 'flex-end',
     gap: spacing.xxxs,
     marginLeft: spacing.xxs,
+    minWidth: LIST_RIGHT_MIN_WIDTH,
   },
   listTrend: {
     alignItems: 'flex-end',

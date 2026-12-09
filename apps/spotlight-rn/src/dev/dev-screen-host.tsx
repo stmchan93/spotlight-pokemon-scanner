@@ -60,6 +60,7 @@ import type { CollapsibleScrollTarget } from '@/components/page-tab-pager';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
 import type { ZoomedSet } from '@/features/market/components/set-performance-view';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
+import { HomeScreen } from '@/features/home/screens/home-screen';
 import { SalesHistoryScreen } from '@/features/portfolio/screens/sales-history-screen';
 import { setDevProfileOverrides } from '@/features/profile/profile-service';
 import { EditProfileScreen } from '@/features/profile/screens/edit-profile-screen';
@@ -152,6 +153,8 @@ const devScreens: Record<string, () => ReactElement> = {
   'feed-your-posts': () => <FeedScreen initialTab="yourPosts" />,
   insights: () => <InsightsScreen />,
   portfolio: () => <PortfolioScreen />,
+  // Home → OVERVIEW (collection card chart scrub, trending, shows).
+  home: () => <HomeScreen />,
   // Home's other profile tabs (Figma 6642:5964 + owner, 2026-11-22), opened the
   // way `/?tab=…` opens them.
   'portfolio-masterset': () => <PortfolioScreen requestedProfileTab="masterset" />,

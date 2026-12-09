@@ -104,7 +104,7 @@ export function useTabPagerHideBar(hidden: boolean) {
  * `direction` narrows it to one way: a swipe-to-delete row guards only `next`
  * (a leftward drag opens its rail), so a rightward drag on it still pages.
  */
-export function usePagerTouchGuardGesture(direction: 'both' | 'next' = 'both'): GestureType | null {
+export function usePagerTouchGuardGesture(direction: 'both' | 'next' = 'both', testId?: string): GestureType | null {
   const api = useTabPagerPage();
   const guardedAt = api?.guardedAt ?? null;
   const guardedStep = api?.guardedStep ?? null;
@@ -113,7 +113,7 @@ export function usePagerTouchGuardGesture(direction: 'both' | 'next' = 'both'): 
     if (!guardedAt || !guardedStep) {
       return null;
     }
-    return Gesture.Manual()
+    const guard = Gesture.Manual()
       .onTouchesDown((_event, stateManager) => {
         'worklet';
         guardedAt.value = Date.now();
@@ -121,7 +121,8 @@ export function usePagerTouchGuardGesture(direction: 'both' | 'next' = 'both'): 
         // Out of the way at once: it exists only to leave the stamp.
         stateManager.fail();
       });
-  }, [guardedAt, guardedStep, step]);
+    return testId ? guard.withTestId(testId) : guard;
+  }, [guardedAt, guardedStep, step, testId]);
 }
 
 /**

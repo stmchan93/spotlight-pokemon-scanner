@@ -7,6 +7,7 @@ import {
   type PortfolioDashboard,
   type TrendingCard,
 } from '@spotlight/api-client';
+import { colors } from '@spotlight/design-system';
 
 import { OverviewPage } from '@/features/home/pages/overview-page';
 
@@ -176,7 +177,7 @@ describe('OverviewPage', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/scan');
   });
 
-  it('TRENDING CARDS: top 6 pokemon 7d risers, NEAR MINT line, price and no % badge; VIEW ALL opens Trending', async () => {
+  it('TRENDING CARDS: top 6 pokemon 7d risers, NEAR MINT line, price and the 7-day move under it; VIEW ALL opens Trending', async () => {
     const { trending } = mockFeeds();
     trending.mockResolvedValue({
       computedAt: '', window: '7d', direction: 'rising', game: 'pokemon',
@@ -188,8 +189,12 @@ describe('OverviewPage', () => {
     expect(trending).toHaveBeenCalledWith({ direction: 'rising', window: '7d', game: 'pokemon', limit: 6 });
     expect(screen.getByTestId('home-overview-trend-t6')).toBeTruthy();
     expect(screen.queryByTestId('home-overview-trend-t7')).toBeNull();
-    // Figma 7251:4329: no trend % badge (owner 2026-12-06); raw NM market price.
+    // No old % badge; the 7-day move sits under the price (owner 2026-12-08).
     expect(screen.queryByTestId('home-overview-trend-t1-badge')).toBeNull();
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (20%)');
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-arrow-up')).toBeTruthy();
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveStyle({ color: colors.green500, fontSize: 13 });
+    expect(screen.getByTestId('home-overview-trend-t6-price-change-label')).toHaveTextContent('$20.00 (15%)');
     expect(screen.getByTestId('home-overview-trend-t1-quality')).toHaveTextContent('NEAR MINT');
     expect(screen.getByTestId('home-overview-trend-t1-price')).toHaveTextContent('$120.00');
     expect(screen.getByText('Riser t1')).toHaveStyle({ fontSize: 15 });
@@ -219,6 +224,9 @@ describe('OverviewPage', () => {
     renderWithProviders(<OverviewPage />);
 
     expect(await screen.findByTestId('home-overview-trend-t1-quantity', {}, WAIT)).toHaveTextContent('3');
+    // Owned or not, the move keeps its own line under the price.
+    expect(screen.getByTestId('home-overview-trend-t1-price-change-label')).toHaveTextContent('$20.00 (18%)');
+    expect(screen.getByTestId('home-overview-trend-t2-price-change-label')).toHaveTextContent('$20.00 (5.0%)');
     expect(screen.queryByTestId('home-overview-trend-t2-quantity')).toBeNull();
     expect(screen.queryByTestId('home-overview-trend-t3-quantity')).toBeNull();
   });
@@ -258,6 +266,8 @@ describe('OverviewPage', () => {
     expect(screen.getByTestId('home-overview-hot-a-quality')).toHaveTextContent('NEAR MINT');
     expect(screen.getByTestId('home-overview-hot-b-quality')).toHaveTextContent('PSA 10');
     expect(within(screen.getByTestId('home-overview-trending')).queryByText('0')).toBeNull();
+    // Hot cards carry no window change.
+    expect(screen.queryByTestId('home-overview-hot-a-price-change')).toBeNull();
 
     fireEvent.press(screen.getByTestId('home-overview-trending-header-view-all'));
     expect(onViewAllCards).toHaveBeenCalledTimes(1);
@@ -277,6 +287,7 @@ describe('OverviewPage', () => {
 
     expect(await screen.findByTestId('home-overview-card-sv8-238', {}, WAIT)).toBeTruthy();
     expect(screen.getByTestId('home-overview-card-sv8-238-quality')).toHaveTextContent('NEAR MINT');
+    expect(screen.queryByTestId('home-overview-card-sv8-238-price-change')).toBeNull();
   });
 
   it('UPCOMING SHOWS: a rail of upcoming shows only; hidden when there are none', async () => {

@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
+import { TabPagerPageContext, type TabPagerPageApi } from '@/components/tab-pager/tab-pager-page-context';
 import { PriceScrubChart, type PriceChartPoint } from '@/features/cards/components/price-scrub-chart';
 import { buildPriceChartModel, priceChartRanges } from '@/features/cards/card-price-chart-model';
 import {
@@ -338,6 +339,64 @@ describe('PriceScrubChart', () => {
       expect(fill.endsWith('L300.0 200 L0.0 200 Z')).toBe(true);
     },
   );
+
+  it('press-and-hold, then drag: the dot rides the line and lifts off with null', () => {
+    const { onScrub } = renderChart();
+    (Haptics.impactAsync as jest.Mock).mockClear();
+    const hold = getByGestureTestId('price-scrub-chart-hold');
+    act(() => {
+      hold.handlers.onStart?.({ x: 98 } as never);
+    });
+    expect(screen.getByTestId('price-scrub-chart-dot').props.cx).toBeCloseTo(100, 0);
+    act(() => {
+      hold.handlers.onUpdate?.({ x: 205 } as never);
+    });
+    expect(screen.getByTestId('price-scrub-chart-dot').props.cx).toBeCloseTo(200, 0);
+    act(() => {
+      hold.handlers.onUpdate?.({ x: 295 } as never);
+      hold.handlers.onEnd?.({} as never, true);
+    });
+    expect(onScrub.mock.calls.map((call) => call[0])).toEqual([1, 2, 3, null]);
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('price-scrub-chart-dot')).toBeNull();
+  });
+
+  it('inside the tab pager, a touch-down on the chart stamps the pager guard', () => {
+    const guardedAt = { value: 0 };
+    const guardedStep = { value: 1 };
+    const api = {
+      guardedAt,
+      guardedStep,
+      page: 0,
+      setBarHidden: jest.fn(),
+      setInner: jest.fn(),
+      setLock: jest.fn(),
+    } as unknown as TabPagerPageApi;
+    render(
+      <TabPagerPageContext.Provider value={api}>
+        <PriceScrubChart
+          color="green"
+          onScrub={jest.fn()}
+          points={linePoints([10, 12, 9, 14])}
+          variant="line"
+          windowEndMs={END}
+          windowStartMs={START}
+        />
+      </TabPagerPageContext.Provider>,
+    );
+    fireEvent(screen.getByTestId('price-scrub-chart'), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 200, x: 0, y: 0 } },
+    });
+    const fail = jest.fn();
+    getByGestureTestId('price-scrub-chart-pager-guard').handlers.onTouchesDown?.(
+      {} as never,
+      { fail, activate: jest.fn(), begin: jest.fn(), end: jest.fn() } as never,
+    );
+    expect(guardedAt.value).toBeGreaterThan(0);
+    // Both directions, and the guard itself never holds the touch.
+    expect(guardedStep.value).toBe(0);
+    expect(fail).toHaveBeenCalled();
+  });
 
   it('survives a line → line data change', () => {
     const { rerender } = renderChart();

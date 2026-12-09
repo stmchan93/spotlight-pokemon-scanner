@@ -224,6 +224,47 @@ describe('InventoryCardTile', () => {
     expect(screen.getByText('+2.26%')).toBeTruthy();
   });
 
+  it('priceChange: 7pt triangle + "$18.40 (12%)" in Medium 13 green500 on its own line under the price', () => {
+    renderTile({ priceChange: { direction: 'up', amountLabel: '$18.40', percentLabel: '12%' } });
+
+    const line = screen.getByTestId('tile-price-change');
+    expect(within(line).getByTestId('tile-price-change-arrow-up')).toBeTruthy();
+    expect(within(line).getByTestId('tile-price-change-arrow-up').props.width).toBe(7);
+    const label = screen.getByTestId('tile-price-change-label');
+    expect(label).toHaveTextContent('$18.40 (12%)');
+    expect(label).toHaveStyle({
+      color: colors.green500,
+      fontFamily: textStyles.captionMedium.fontFamily,
+      fontSize: 13,
+    });
+    // Its own line: outside the price row, so the owned quantity keeps the price line.
+    expect(within(screen.getByTestId('tile-price').parent!.parent!).queryByTestId('tile-price-change')).toBeNull();
+    expect(screen.getByTestId('tile-quantity')).toBeTruthy();
+  });
+
+  it('priceChange down is red500 with a down triangle; flat is gray with none; null hides it', () => {
+    const { rerender, props } = renderTile({ priceChange: { direction: 'down', amountLabel: '$3.10', percentLabel: '8.4%' } });
+    expect(screen.getByTestId('tile-price-change-arrow-down')).toBeTruthy();
+    expect(screen.getByTestId('tile-price-change-label')).toHaveTextContent('$3.10 (8.4%)');
+    expect(screen.getByTestId('tile-price-change-label')).toHaveStyle({ color: colors.red500 });
+
+    rerender(
+      <SpotlightThemeProvider>
+        <InventoryCardTile {...props} priceChange={{ direction: 'flat', amountLabel: '$0.00', percentLabel: '0.0%' }} />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('tile-price-change-arrow-up')).toBeNull();
+    expect(screen.queryByTestId('tile-price-change-arrow-down')).toBeNull();
+    expect(screen.getByTestId('tile-price-change-label')).toHaveStyle({ color: colors.gray600 });
+
+    rerender(
+      <SpotlightThemeProvider>
+        <InventoryCardTile {...props} priceChange={null} />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('tile-price-change')).toBeNull();
+  });
+
   it('keeps the square art frame by default (existing consumers unchanged)', () => {
     renderTile();
 

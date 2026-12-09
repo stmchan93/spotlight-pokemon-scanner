@@ -14,6 +14,7 @@ import Svg, { Circle, ClipPath, Defs, G, Line, LinearGradient, Path, Pattern, Re
 
 import { Text, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
+import { usePagerTouchGuardGesture } from '@/components/tab-pager/tab-pager-page-context';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 
 import {
@@ -258,6 +259,9 @@ function PriceScrubChartImpl({
   }, []);
 
   const lastWorkletIndex = useSharedValue(-1);
+  // Inside the bottom-tab pager, a touch that starts on the chart is the chart's:
+  // the strip decides at 8pt, too close to the scrub's 6pt to win reliably.
+  const pagerGuard = usePagerTouchGuardGesture('both', `${testID}-pager-guard`);
   const gesture = useMemo(() => {
     // onEnd only fires for a gesture that actually activated, so the Race loser never releases the scrub.
     const configure = (pan: ReturnType<typeof Gesture.Pan>) =>
@@ -286,8 +290,9 @@ function PriceScrubChartImpl({
         .failOffsetY([-DRAG_FAIL_OFFSET_Y, DRAG_FAIL_OFFSET_Y]),
     );
     const hold = configure(Gesture.Pan().withTestId(`${testID}-hold`).activateAfterLongPress(LONG_PRESS_MS));
-    return Gesture.Race(drag, hold);
-  }, [handleEnd, handleIndex, handleStart, lastWorkletIndex, testID, xs]);
+    const scrub = Gesture.Race(drag, hold);
+    return pagerGuard ? Gesture.Simultaneous(scrub, pagerGuard) : scrub;
+  }, [handleEnd, handleIndex, handleStart, lastWorkletIndex, pagerGuard, testID, xs]);
 
   // A data swap or unmount mid-scrub must not strand the parent on a stale index.
   useEffect(() => {

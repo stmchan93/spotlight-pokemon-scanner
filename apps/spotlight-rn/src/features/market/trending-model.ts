@@ -1,4 +1,7 @@
 import type { TrendingCard, TrendingDirection, TrendingWindow } from '@spotlight/api-client';
+import type { InventoryCardTilePriceChange } from '@spotlight/design-system';
+
+import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 
 /** Rows on the Trending screen. */
 export const TRENDING_LIST_LIMIT = 50;
@@ -40,6 +43,32 @@ export function formatTrendBadge(changePercent: number | null | undefined): Tren
   return changePercent > 0
     ? { label: `▲ ${rounded}%`, tone: 1 }
     : { label: `▼ ${rounded}%`, tone: -1 };
+}
+
+/** Unsigned whole percent, one decimal under 10% ("12%", "8.4%"). */
+export function formatTrendingPercent(changePercent: number): string {
+  const tenths = Math.round(Math.abs(changePercent) * 10) / 10;
+  return tenths < 10 ? `${tenths.toFixed(1)}%` : `${Math.round(tenths)}%`;
+}
+
+/**
+ * The window's move for a trending tile's price line: "$18.40" + "(12%)".
+ * Null (hidden) when `pricePrev` <= 0 or any value isn't finite.
+ */
+export function trendingPriceChange(
+  card: Pick<TrendingCard, 'priceNow' | 'pricePrev' | 'changePercent'>,
+): InventoryCardTilePriceChange | null {
+  const { changePercent, priceNow, pricePrev } = card;
+  if (![priceNow, pricePrev, changePercent].every(Number.isFinite) || pricePrev <= 0) {
+    return null;
+  }
+  // Round to cents first so the direction matches the printed amount.
+  const cents = Math.round((priceNow - pricePrev) * 100);
+  return {
+    amountLabel: formatCurrency(Math.abs(cents) / 100, 'USD'),
+    direction: cents > 0 ? 'up' : cents < 0 ? 'down' : 'flat',
+    percentLabel: formatTrendingPercent(changePercent),
+  };
 }
 
 /** USD only — another currency is never rendered. */

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 import * as mockApiClient from '../../mock-api-client';
 import { mockPortfolioDashboard } from '@spotlight/api-client';
 import { SpotlightThemeProvider } from '@spotlight/design-system';
@@ -70,12 +71,18 @@ const TEST_ID = 'home-overview-collection';
 
 function renderCard() {
   const onOpenCollection = jest.fn();
+  const onScrubLockChange = jest.fn();
   render(
     <SpotlightThemeProvider>
-      <OverviewCollectionCard onOpenCollection={onOpenCollection} onScan={jest.fn()} testID={TEST_ID} />
+      <OverviewCollectionCard
+        onOpenCollection={onOpenCollection}
+        onScan={jest.fn()}
+        onScrubLockChange={onScrubLockChange}
+        testID={TEST_ID}
+      />
     </SpotlightThemeProvider>,
   );
-  return { onOpenCollection };
+  return { onOpenCollection, onScrubLockChange };
 }
 
 describe('OverviewCollectionCard (Figma 7251:4448)', () => {
@@ -108,6 +115,39 @@ describe('OverviewCollectionCard (Figma 7251:4448)', () => {
 
     fireEvent.press(screen.getByTestId(`${TEST_ID}-summary-visibility-toggle`));
     expect(mockToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('press-and-hold, then drag: dot on the line, header shows that day, page scroll locked', () => {
+    const { onScrubLockChange } = renderCard();
+    fireEvent(screen.getByTestId('portfolio-price-chart'), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 134, x: 0, y: 0 } },
+    });
+    const restingValue = screen.getByTestId(`${TEST_ID}-summary-value`).props.children;
+    expect(screen.queryByTestId('portfolio-price-chart-dot')).toBeNull();
+
+    const hold = getByGestureTestId('portfolio-price-chart-hold');
+    act(() => {
+      hold.handlers.onStart?.({ x: 0 } as never);
+    });
+    expect(onScrubLockChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByTestId('portfolio-price-chart-dot')).toBeTruthy();
+    const firstDate = screen.getByTestId(`${TEST_ID}-summary-delta-date`);
+    expect(firstDate).not.toHaveTextContent('(7 days)');
+    const firstValue = screen.getByTestId(`${TEST_ID}-summary-value`).props.children;
+
+    act(() => {
+      hold.handlers.onUpdate?.({ x: 300 } as never);
+    });
+    expect(screen.getByTestId('portfolio-price-chart-dot').props.cx).toBeCloseTo(300, 0);
+    expect(screen.getByTestId(`${TEST_ID}-summary-value`).props.children).not.toEqual(firstValue);
+
+    act(() => {
+      hold.handlers.onEnd?.({} as never, true);
+    });
+    expect(onScrubLockChange).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByTestId('portfolio-price-chart-dot')).toBeNull();
+    expect(screen.getByText('(7 days)')).toBeTruthy();
+    expect(screen.getByTestId(`${TEST_ID}-summary-value`).props.children).toEqual(restingValue);
   });
 
   it('is always 7 days: the caption is plain text and no other range is ever picked', () => {

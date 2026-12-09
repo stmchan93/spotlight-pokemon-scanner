@@ -20,6 +20,7 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS, useSharedValue } from 'react-native-reanimated';
 
+import { usePagerTouchGuardGesture } from '@/components/tab-pager/tab-pager-page-context';
 import { useTabsPage } from '@/contexts/tabs-page-context';
 import { PriceScrubChart, type PriceChartPoint } from '@/features/cards/components/price-scrub-chart';
 import { nearestIndexByX } from '@/features/cards/components/price-scrub-chart-geometry';
@@ -921,6 +922,8 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
   }, [chartScrubLockRef, endScrubLock]);
 
   const lastWorkletIndex = useSharedValue(-1);
+  // Same pager guard as PriceScrubChart: a touch on the chart never pages the tabs.
+  const pagerGuard = usePagerTouchGuardGesture('both', 'portfolio-chart-pager-guard');
   const scrubGesture = useMemo(() => {
     // onEnd only fires for a gesture that activated, so the Race loser never ends the scrub.
     const configure = (pan: ReturnType<typeof Gesture.Pan>) =>
@@ -951,8 +954,9 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
     const hold = configure(
       Gesture.Pan().withTestId('portfolio-chart-hold').activateAfterLongPress(SCRUB_LONG_PRESS_MS),
     );
-    return Gesture.Race(drag, hold);
-  }, [beginScrub, endScrubLock, lastWorkletIndex, scrubTo, xs]);
+    const scrub = Gesture.Race(drag, hold);
+    return pagerGuard ? Gesture.Simultaneous(scrub, pagerGuard) : scrub;
+  }, [beginScrub, endScrubLock, lastWorkletIndex, pagerGuard, scrubTo, xs]);
 
   // Keep the latest parent callbacks in refs so the unmount cleanup can notify
   // the parent without re-subscribing on every prop change.

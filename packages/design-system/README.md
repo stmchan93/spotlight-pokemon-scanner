@@ -750,6 +750,13 @@ Current API concepts:
 - `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;
   `quantityIcon="leading"` puts the box before the count, as Search's grids
   draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459)
+- optional `priceChange` (`{ direction: 'up' | 'down' | 'flat', amountLabel,
+  percentLabel? }`) — a window move on its own full-width line under the price
+  row, styled like `CardListRow` `collectionList`'s trend: 7pt `TrendTriangle`
+  + `"$18.40 (12%)"` in `captionMedium` (Medium 13), green500 up / red500 down,
+  gray600 with no triangle when flat. Caller formats the labels; null hides it.
+  Home TRENDING CARDS and /trending use it (`trendingPriceChange`). testIDs:
+  `-price-change`, `-price-change-label`, `-price-change-arrow-up|down`
 - optional `dayChangeAmount` + `formatDayChange` — the day-over-day DOLLAR move
   as a tinted pill beside the price (Figma 1263:3132 / 1263:3381): an arrow plus
   the ABSOLUTE amount on the `deltaUp*` / `deltaDown*` ramp. Opt-in, so a screen

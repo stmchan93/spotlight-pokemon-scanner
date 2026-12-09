@@ -115,8 +115,9 @@ import { useAuth } from '@/providers/auth-provider';
    - Watchlist + Deal Radar swipe-to-delete rows (`Swipeable`, -15pt): the row
      is wrapped in a `next`-only guard — leftward drags are the row's, rightward
      still page back to the previous tab; an OPEN rail guards both ways.
-   - Portfolio chart scrub: its own RNGH Pan activates at 6pt (and the hold at
-     250ms), before this one decides, and RNGH cancels us — composition, no flag.
+   - Value charts (Home/Profile collection, Watchlist, PDP — `PriceScrubChart`)
+     carry the guard composed `Simultaneous` with their scrub: the scrub's 6pt
+     drag was only 2pt ahead of our 8pt, so a brisk drag could page instead.
    - Scanner: the tray carries the guard composed `Simultaneous` with its own
      pan (row swipes, vertical pan, binder review), and `useTabPagerLock` stands
      the strip down while the tray is expanded, binder review or any sheet/menu
