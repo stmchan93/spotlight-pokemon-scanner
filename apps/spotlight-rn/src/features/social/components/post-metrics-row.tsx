@@ -11,8 +11,10 @@ const ICON_STROKE = 2;
 const REPOST_ICON_SIZE = 24;
 // The comment icon and its count are two separate targets 4px apart, so their
 // hit slops are trimmed on the facing edges instead of overlapping.
-const COMMENT_ICON_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 2 } as const;
-const COMMENT_COUNT_HIT_SLOP = { top: 8, bottom: 8, left: 2, right: 8 } as const;
+// Bigger targets (owner 2026-12-10: the count was too hard to tap). The icon and
+// its count split the 8pt gap between them so a tap never lands on the wrong one.
+const COMMENT_ICON_HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 4 } as const;
+const COMMENT_COUNT_HIT_SLOP = { top: 12, bottom: 12, left: 4, right: 12 } as const;
 
 export type PostMetricsRowProps = {
   liked: boolean;
@@ -100,6 +102,7 @@ export function PostMetricsRow({
               disabled={likeCount === 0}
               hitSlop={COMMENT_COUNT_HIT_SLOP}
               onPress={onOpenLikes}
+              style={styles.count}
               testID={`${testID}-like-count-button`}
             >
               {likeCountText}
@@ -134,6 +137,7 @@ export function PostMetricsRow({
             accessibilityRole="button"
             hitSlop={COMMENT_COUNT_HIT_SLOP}
             onPress={onOpenComments}
+            style={styles.count}
             testID={`${testID}-comment-count-button`}
           >
             <Text
@@ -189,16 +193,20 @@ export function PostMetricsRow({
 }
 
 const styles = StyleSheet.create({
+  // A one-digit count is still a thumb-sized target.
+  count: {
+    minWidth: spacing.lg,
+  },
   item: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: spacing.xxxs,
+    gap: spacing.xxs,
   },
   left: {
     alignItems: 'center',
     flexDirection: 'row',
-    // Figma 4299:94902 — 20 between reaction groups, 4 inside one.
-    gap: spacing.md,
+    // Wider than Figma 4299:94902 (20 / 4) so each count is easy to tap.
+    gap: spacing.lg,
   },
   row: {
     // Figma 3505:14440 baselines the row on its bottom edge, so the share glyph
