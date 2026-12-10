@@ -18,12 +18,9 @@ import {
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { CommentsSheet } from '@/features/social/components/comments-sheet';
+import { DoubleTapLike } from '@/features/social/components/double-tap-like';
 import { OptionsSheet } from '@/features/social/components/options-sheet';
 import { PostEventBadge } from '@/features/social/components/post-event-badge';
-import {
-  PostMediaViewer,
-  POST_VIEWER_IMAGE_ASPECT_RATIO,
-} from '@/features/social/components/post-media-viewer';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { LikesSheet } from '@/features/social/components/likes-sheet';
 import { PostMetricsRow } from '@/features/social/components/post-metrics-row';
@@ -382,20 +379,7 @@ export function PostCard({
   // identical handler, and the comment thread — a Modal with no navigation
   // callbacks at all — needs the same behaviour. One rule, one implementation.
   const authorLink = profileRouteSlug(author?.handle, post.authorId);
-  // Which photo is full-screen. `viewerMounted` keeps the Modal alive through its
-  // fade-out, and only cards whose photo was actually tapped ever carry one.
-  const [viewerOpen, setViewerOpen] = useState(false);
-  const [viewerMounted, setViewerMounted] = useState(false);
-  const [viewerIndex, setViewerIndex] = useState(0);
-  const openViewer = useCallback((index: number) => {
-    setViewerIndex(index);
-    setViewerMounted(true);
-    setViewerOpen(true);
-  }, []);
-  const closeViewer = useCallback(() => setViewerOpen(false), []);
   const openAuthorProfile = useCallback(() => {
-    // Routing underneath the viewer would leave it presented over the profile.
-    setViewerOpen(false);
     // Tapping YOURSELF goes to the Home tab — your own collection — not to
     // `/u/<your handle>`. The public route would push a read-only copy of your
     // own profile on top of the feed: no Edit, no Collection tabs, and a back
@@ -562,6 +546,13 @@ export function PostCard({
       setLikePending(false);
     })();
   }, [liked, likePending, post.id]);
+
+  // A double tap only ever likes, never unlikes (Instagram).
+  const handleDoubleTapLike = useCallback(() => {
+    if (!liked) {
+      handleToggleLike();
+    }
+  }, [handleToggleLike, liked]);
 
   const openLikerProfile = useCallback(
     (liker: UserProfile) => {
@@ -875,8 +866,6 @@ export function PostCard({
     />
   );
 
-  const viewerTestID = `${testID}-viewer`;
-
   const sheets = (
     <>
       <CommentsSheet
@@ -884,7 +873,6 @@ export function PostCard({
         onClose={() => setCommentsVisible(false)}
         onCommentAdded={() => setCommentCount((count) => count + 1)}
         onCommentCountResolved={setCommentCount}
-        onNavigateAway={closeViewer}
         postId={post.id}
         testID={`${testID}-comments`}
         visible={commentsVisible}
@@ -1001,20 +989,6 @@ export function PostCard({
               {post.body}
             </Text>
           </Pressable>
-        ) : post.body && canShowImages ? (
-          // Tapping the text of a photo post opens the photos, same as tapping a photo.
-          <Pressable
-            accessibilityHint="Opens the photos full screen"
-            onPress={gate(() => openViewer(0))}
-            testID={`${testID}-body-button`}
-          >
-            <Text
-              style={[styles.bodyText, theme.typography[POST_BODY_ROLE], { color: theme.colors.gray800 }]}
-              testID={`${testID}-body`}
-            >
-              {post.body}
-            </Text>
-          </Pressable>
         ) : post.body ? (
           <Text
             // Figma 5768:27193 (6977:9085 in the new layout), gray-800.
@@ -1059,16 +1033,15 @@ export function PostCard({
 
         {canShowImages ? (
           <View style={[styles.mediaColumn, feedLayout ? styles.mediaColumnBleed : null]}>
-            {post.media.map((media, index) => (
-              <Pressable
-                accessibilityLabel="View photo full screen"
-                accessibilityRole="imagebutton"
+            {post.media.map((media) => (
+              // Double-tap likes (Instagram); a photo no longer opens full screen (owner 2026-12-10).
+              <DoubleTapLike
                 key={media.id}
-                onPress={gate(() => openViewer(index))}
+                onDoubleTap={gate(handleDoubleTapLike)}
                 testID={`${testID}-image-button-${media.id}`}
               >
                 {renderImage(media, feedLayout ? null : { borderRadius: theme.radii.md }, testID)}
-              </Pressable>
+              </DoubleTapLike>
             ))}
           </View>
         ) : null}
@@ -1084,39 +1057,7 @@ export function PostCard({
       */}
       <View style={[styles.band, { backgroundColor: theme.colors.gray50 }]} />
 
-      {/*
-        Only one parent at a time: while the viewer is up the sheets move inside its
-        Modal, because a sibling modal cannot present over it.
-      */}
-      {viewerOpen ? null : sheets}
-
-      {viewerMounted ? (
-        <PostMediaViewer
-          body={
-            post.body ? (
-              <Text
-                // Figma 6322:8418: the card's Body-medium, lifted to gray-200 on black.
-                style={[styles.bodyText, theme.typography[POST_BODY_ROLE], { color: theme.colors.gray200 }]}
-                testID={`${viewerTestID}-body`}
-              >
-                {post.body}
-              </Text>
-            ) : null
-          }
-          header={renderHeader(viewerTestID, true)}
-          initialPage={viewerIndex}
-          metrics={renderMetrics(viewerTestID, true)}
-          onClose={closeViewer}
-          pages={post.media.map((media) =>
-            renderImage(media, { aspectRatio: POST_VIEWER_IMAGE_ASPECT_RATIO }, viewerTestID),
-          )}
-          testID={viewerTestID}
-          title={displayName}
-          visible={viewerOpen}
-        >
-          {viewerOpen ? sheets : null}
-        </PostMediaViewer>
-      ) : null}
+      {sheets}
     </View>
   );
 }

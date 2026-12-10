@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { ChatBubbleEmpty, Repeat, ShareIos, ThumbsUp } from 'iconoir-react-native';
+import { ChatBubbleEmpty, Heart, Repeat, ShareIos } from 'iconoir-react-native';
 
 import { spacing, Text, useSpotlightTheme } from '@spotlight/design-system';
 
@@ -54,18 +54,18 @@ export function PostMetricsRow({
 }: PostMetricsRowProps) {
   const theme = useSpotlightTheme();
   const primaryColor = onDark ? theme.colors.gray0 : theme.colors.gray900;
-  // Liked = solid purple thumb (stroke + fill) with a matching count.
-  const likeColor = liked ? theme.colors.purple500 : primaryColor;
+  // Liked = solid red heart (stroke + fill) with a matching count.
+  const likeColor = liked ? theme.colors.red500 : primaryColor;
   // Reposted tints stroke + count, but does NOT fill: the repeat glyph is an
   // open path (two arrows), so filling it floods the space between them.
   const repostColor = reposted ? theme.colors.purple500 : primaryColor;
 
   const likeIcon = (
-    <ThumbsUp
+    <Heart
       color={likeColor}
       // The glyph's outline is a closed path, so filling it with the same
       // color reads as a single solid shape.
-      fill={liked ? theme.colors.purple500 : 'none'}
+      fill={liked ? theme.colors.red500 : 'none'}
       height={ICON_SIZE}
       strokeWidth={ICON_STROKE}
       testID={`${testID}-like-icon`}

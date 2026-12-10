@@ -136,9 +136,9 @@ async function pressById(testID: string) {
 }
 
 const likeCountText = () => screen.getByTestId('post-card-like-count').props.children;
-// The thumbs-up has no solid variant; it tints to the accent color when liked.
-// (gray900 unliked, purple500 liked — see PostCard's `likeColor`.)
+// The heart fills red when liked (gray900 unliked, red500 liked — see PostMetricsRow's `likeColor`).
 const likeIconColor = () => screen.getByTestId('post-card-like-icon').props.color;
+const RED = '#D93025';
 const ACCENT = '#A54BFA';
 const GRAY900 = '#1A1A1A';
 
@@ -155,7 +155,7 @@ describe('PostCard likes', () => {
     (unlikePost as jest.Mock).mockResolvedValue(true);
   });
 
-  it('optimistically tints the thumbs-up + bumps the count, then rolls both back when the write fails', async () => {
+  it('optimistically fills the heart + bumps the count, then rolls both back when the write fails', async () => {
     (likePost as jest.Mock).mockResolvedValue(false);
     await renderCard();
 
@@ -167,7 +167,7 @@ describe('PostCard likes', () => {
 
     // Optimistic: accent-tinted thumbs-up + count bumped BEFORE the write resolves.
     expect(likeCountText()).toBe(3);
-    expect(likeIconColor()).toBe(ACCENT);
+    expect(likeIconColor()).toBe(RED);
 
     // The write returned false → both the tint and the count roll back.
     await waitFor(() => expect(likeCountText()).toBe(2));
@@ -184,7 +184,7 @@ describe('PostCard likes', () => {
     await waitFor(() => expect(likePost as jest.Mock).toHaveBeenCalledWith('post-1'));
     // Success → no rollback: stays liked at 3, thumbs-up stays accent-tinted.
     expect(likeCountText()).toBe(3);
-    expect(likeIconColor()).toBe(ACCENT);
+    expect(likeIconColor()).toBe(RED);
   });
 
   it('the like count opens who liked it, without liking; no separate "N likes" line', async () => {
@@ -914,67 +914,38 @@ describe('PostCard reposts', () => {
 
 // Tapping a photo opens the full-screen viewer (Figma 6322:8404) and the X returns
 // to the page, with interaction state shared rather than copied.
-describe('PostCard full-screen photo', () => {
-  const VIEWER = 'post-card-viewer';
+describe('PostCard photo double-tap', () => {
   const mediaPost = buildPost({
     media: [{ id: 'media-1', width: 800, height: 1000, blurhash: null }],
   });
-  const openViewer = async () => {
-    await renderCard(mediaPost, { apiBaseUrl: 'https://api.test', accessToken: 'token' });
-    await pressById('post-card-image-button-media-1');
-  };
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockCurrentUser = mockSignedInUser;
     (fetchLikedPostIds as jest.Mock).mockResolvedValue(new Set());
+    (likePost as jest.Mock).mockResolvedValue(true);
+    (unlikePost as jest.Mock).mockResolvedValue(true);
   });
 
-  it('opens with the author, body and photo, and closes back to the card', async () => {
-    await openViewer();
-
-    expect(screen.getByTestId(`${VIEWER}-title`)).toHaveTextContent('Ash Ketchum');
-    expect(screen.getByTestId(`${VIEWER}-body`)).toHaveTextContent('Nice pull today');
-    expect(screen.getByTestId(`${VIEWER}-image-media-1`)).toBeTruthy();
-
-    await pressById(`${VIEWER}-close`);
-
-    expect(screen.queryByTestId(VIEWER)).toBeNull();
-    expect(screen.getByTestId('post-card-body')).toBeTruthy();
-  });
-
-  it('shares like state with the card underneath', async () => {
-    await openViewer();
-
-    await pressById(`${VIEWER}-like-button`);
-    expect(likePost).toHaveBeenCalledWith('post-1');
-    expect(screen.getByTestId(`${VIEWER}-like-count`)).toHaveTextContent('3');
-
-    await pressById(`${VIEWER}-close`);
-    expect(screen.getByTestId('post-card-like-count')).toHaveTextContent('3');
-  });
-
-  it('closes before routing to the author', async () => {
-    await openViewer();
-
-    await pressById(`${VIEWER}-author-name-button`);
-
-    expect(mockPush).toHaveBeenCalledWith('/u/ash');
-    expect(screen.queryByTestId(VIEWER)).toBeNull();
-  });
-
-  // The Delete confirmation is a screen-level modal that cannot present over this one.
-  it('leaves own-post delete on the card', async () => {
-    await render(
-      <PostCard
-        accessToken="token"
-        apiBaseUrl="https://api.test"
-        onRequestDelete={jest.fn()}
-        post={{ ...mediaPost, authorId: 'me' }}
-      />,
-      { wrapper: Wrapper },
-    );
+  it('a double tap likes (red heart, count +1); one tap does nothing and nothing opens full screen', async () => {
+    await renderCard(mediaPost, { apiBaseUrl: 'https://api.test', accessToken: 'token' });
     await pressById('post-card-image-button-media-1');
-    expect(screen.queryByTestId(`${VIEWER}-more-button`)).toBeNull();
+    expect(likePost as jest.Mock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('post-card-viewer')).toBeNull();
+
+    await pressById('post-card-image-button-media-1');
+    expect(likeCountText()).toBe(3);
+    expect(likeIconColor()).toBe(RED);
+    await waitFor(() => expect(likePost as jest.Mock).toHaveBeenCalledWith('post-1'));
+  });
+
+  it('a double tap on an already-liked post never unlikes it', async () => {
+    (fetchLikedPostIds as jest.Mock).mockResolvedValue(new Set(['post-1']));
+    await renderCard(mediaPost, { apiBaseUrl: 'https://api.test', accessToken: 'token' });
+    await waitFor(() => expect(likeIconColor()).toBe(RED));
+    await pressById('post-card-image-button-media-1');
+    await pressById('post-card-image-button-media-1');
+    expect(unlikePost as jest.Mock).not.toHaveBeenCalled();
+    expect(likeIconColor()).toBe(RED);
   });
 });
