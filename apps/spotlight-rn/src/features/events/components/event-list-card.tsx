@@ -17,6 +17,7 @@ const FLYER_WIDTH = 117;
 const FLYER_RADIUS = 6;
 const PIN_SIZE = 16;
 const TIMING_DIVIDER_HEIGHT = 16;
+const TIMING_DIVIDER_HEIGHT_SHORT = 12;
 const TAG_PADDING_H = 6;
 const TAG_PADDING_V = 2;
 // Figma 7073:24819 compact row and past-show rail card.
@@ -62,18 +63,32 @@ export function EventTag({ label, testID, tone }: EventTagProps) {
  */
 export type EventTimingTone = 'default' | 'muted';
 
+/**
+ * `regular` (default): Regular 13 with a 16pt divider.
+ * `medium`: Medium 13 with a 12pt divider (Profile → CARD SHOWS' UPCOMING rail, Figma 7373:17677).
+ */
+export type EventTimingWeight = 'regular' | 'medium';
+
 /** "JAN. 30–31 | 10AM - 5PM": the compact / poster timing line. The divider takes the text colour. */
-export function EventTimingLine({ event, tone = 'default' }: { event: SpotlightEvent; tone?: EventTimingTone }) {
+export function EventTimingLine({
+  event,
+  tone = 'default',
+  weight = 'regular',
+}: {
+  event: SpotlightEvent;
+  tone?: EventTimingTone;
+  weight?: EventTimingWeight;
+}) {
   const theme = useSpotlightTheme();
   const hours = formatEventHours(event);
   const color = tone === 'muted' ? theme.colors.gray600 : theme.colors.gray700;
-  const style = [theme.typography.caption, { color }];
+  const style = [weight === 'medium' ? theme.typography.captionMedium : theme.typography.caption, { color }];
   return (
     <View style={styles.row}>
       <Text numberOfLines={1} style={style}>{formatEventDateRange(event).toUpperCase()}</Text>
       {hours ? (
         <>
-          <View style={[styles.divider, { backgroundColor: color }]} />
+          <View style={[styles.divider, weight === 'medium' ? styles.dividerShort : null, { backgroundColor: color }]} />
           <Text numberOfLines={1} style={style}>{hours.toUpperCase()}</Text>
         </>
       ) : null}
@@ -329,6 +344,9 @@ const styles = StyleSheet.create({
   divider: {
     height: TIMING_DIVIDER_HEIGHT,
     width: borderWidths.containerRule,
+  },
+  dividerShort: {
+    height: TIMING_DIVIDER_HEIGHT_SHORT,
   },
   location: {
     alignItems: 'center',

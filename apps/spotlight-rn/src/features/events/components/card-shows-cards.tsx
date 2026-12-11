@@ -29,6 +29,8 @@ const BUTTON_HEIGHT = 32;
 const ROW_POSTER_WIDTH = 99;
 const ROW_POSTER_HEIGHT = 124;
 const ROW_BOOKMARK_SIZE = 16;
+// Figma 7373:17672: Profile → CARD SHOWS' UPCOMING rail card, 344 wide, 112×140 poster.
+export const CARD_SHOW_RAIL_CARD_WIDTH = 344;
 
 type CardShowProps = {
   event: SpotlightEvent;
@@ -116,35 +118,53 @@ export function CardShowHeroCard({ event, onPress, saved, onToggleSave, testID }
   );
 }
 
+type CardShowRowProps = CardShowProps & {
+  /**
+   * `row` (default): the full-width ALL SHOWS / SAVED SHOWS row (Figma 7347:6285, 7373:17625).
+   * `rail`: Profile → CARD SHOWS' UPCOMING rail card (Figma 7373:17672) — 344
+   * wide, 112×140 poster, Regular-12 state, Medium-13 timing, 10 text padding.
+   */
+  variant?: 'row' | 'rail';
+};
+
 /**
  * One ALL SHOWS row on Home → CARD SHOWS (Figma 7347:6285): gray-50, poster
  * flush left, state, Bold-15 title, dates | hours, 16pt bookmark.
  */
-export function CardShowRow({ event, onPress, saved, onToggleSave, testID }: CardShowProps) {
+export function CardShowRow({ event, onPress, saved, onToggleSave, testID, variant = 'row' }: CardShowRowProps) {
   const theme = useSpotlightTheme();
+  const isRail = variant === 'rail';
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel(event)}
       accessibilityRole="button"
       onPress={onPress}
-      style={({ pressed }) => [styles.row, { backgroundColor: theme.colors.gray50, opacity: pressed ? 0.85 : 1 }]}
+      style={({ pressed }) => [
+        styles.row,
+        isRail ? styles.railCard : null,
+        { backgroundColor: theme.colors.gray50, opacity: pressed ? 0.85 : 1 },
+      ]}
       testID={testID}
     >
       <EventFlyer
-        height={ROW_POSTER_HEIGHT}
+        height={isRail ? HERO_POSTER_HEIGHT : ROW_POSTER_HEIGHT}
         radius={radii.sm}
         style={styles.rowPoster}
         uri={event.flyerUrl}
-        width={ROW_POSTER_WIDTH}
+        width={isRail ? HERO_POSTER_WIDTH : ROW_POSTER_WIDTH}
       />
-      <View style={styles.rowText}>
-        <Text numberOfLines={1} style={[theme.typography.captionTiny, { color: theme.colors.gray700 }]} testID={`${testID}-state`}>
+      <View style={[styles.rowText, isRail ? styles.railText : null]}>
+        <Text
+          numberOfLines={1}
+          style={[isRail ? theme.typography.overline : theme.typography.captionTiny, { color: theme.colors.gray700 }]}
+          testID={`${testID}-state`}
+        >
           {eventStateLabel(event).toUpperCase()}
         </Text>
         <Text numberOfLines={1} style={[theme.typography.feedRowTitle, { color: theme.colors.gray900 }]}>
           {showTitle(event)}
         </Text>
-        <EventTimingLine event={event} />
+        <EventTimingLine event={event} weight={isRail ? 'medium' : 'regular'} />
         <EventBookmarkButton onPress={onToggleSave} saved={saved} size={ROW_BOOKMARK_SIZE} testID={`${testID}-save`} />
       </View>
     </Pressable>
@@ -205,5 +225,14 @@ const styles = StyleSheet.create({
     gap: spacing.xxxs,
     minWidth: 0,
     paddingRight: spacing.xs,
+  },
+  // No row gap: the text block carries 10 on both sides instead.
+  railCard: {
+    gap: 0,
+    width: CARD_SHOW_RAIL_CARD_WIDTH,
+  },
+  // Figma 7373:17674: px-10, between the 8 and 12 steps.
+  railText: {
+    paddingHorizontal: 10,
   },
 });

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   type FlatList,
+  type LayoutChangeEvent,
   Linking,
   type ScrollView,
   StyleSheet,
@@ -24,6 +26,7 @@ import {
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { FocusedStatusBar } from '@/components/focused-status-bar';
 import {
   AnimatedFlatList,
   AnimatedScrollView,
@@ -787,6 +790,34 @@ export function PublicProfileScreen({
     [renderRow],
   );
 
+  // STATUS BAR over the cover: white glyphs while the cover is under them, dark
+  // once the white tab sheet scrolls up under the bar (or with no cover at all).
+  // Mirrors your own Profile (portfolio-screen's FocusedStatusBar). The pager
+  // writes its offset into `pagerScrollY`; this only reads it, flipping on the
+  // crossing rather than per frame. Shared code path: expo-status-bar drives
+  // both iOS and Android (edge-to-edge) the same way.
+  const pagerScrollY = useRef(new Animated.Value(0)).current;
+  const [pagerHeaderHeight, setPagerHeaderHeight] = useState(0);
+  const handlePagerHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    setPagerHeaderHeight(event.nativeEvent.layout.height);
+  }, []);
+  const [isBarOverCover, setIsBarOverCover] = useState(true);
+  useEffect(() => {
+    const update = (value: number) => {
+      const next = isStatusBarOverProfileCover({
+        scrollOffset: value,
+        headerHeight: pagerHeaderHeight,
+        statusBarHeight: insets.top,
+      });
+      setIsBarOverCover((current) => (current === next ? current : next));
+    };
+    const listenerId = pagerScrollY.addListener(({ value }) => update(value));
+    return () => pagerScrollY.removeListener(listenerId);
+  }, [insets.top, pagerHeaderHeight, pagerScrollY]);
+  const statusBar = (
+    <FocusedStatusBar style={isBarOverCover && Boolean(profile?.coverURL) ? 'light' : 'dark'} />
+  );
+
   const backButton = onBack ? (
     <ChromeBackButton
       onPress={onBack}
@@ -876,7 +907,11 @@ export function PublicProfileScreen({
     // once and the corners notch into the cover (deep enough that they finish
     // over the photo — see `PROFILE_SHEET_OVERLAP`). NO zIndex — the bar must
     // paint above this sibling.
-    <View style={[styles.chrome, { backgroundColor: theme.colors.gray0, marginBottom: -PROFILE_SHEET_OVERLAP }]}>
+    <View
+      onLayout={handlePagerHeaderLayout}
+      style={[styles.chrome, { backgroundColor: theme.colors.gray0, marginBottom: -PROFILE_SHEET_OVERLAP }]}
+      testID={`${testID}-pager-header`}
+    >
       <ProfileHeader
         // Same top section as your own Profile (Figma 7373:15018 / 7373:15353),
         // avatar row at its default 62 under the status bar.
@@ -1187,6 +1222,7 @@ export function PublicProfileScreen({
       style={[styles.safeArea, { backgroundColor: theme.colors.gray0 }]}
       testID={testID}
     >
+      {statusBar}
       {/*
         Collapsing profile header, pinned tab bar, drag-following pages beneath —
         the same shape the owner's Portfolio has. The left-edge band is spoken
@@ -1199,6 +1235,7 @@ export function PublicProfileScreen({
         order={profileTabOrder}
         pageRefs={pageScrollRefs}
         renderPage={renderProfilePage}
+        scrollY={pagerScrollY}
         tabBar={pagerTabBar}
         testID={`${testID}-page-tab-pager`}
         value={activeTab}
@@ -1227,6 +1264,28 @@ export function PublicProfileScreen({
       />
     </SafeAreaView>
   );
+}
+
+/**
+ * Is the cover still under the status bar's glyphs? The white tab sheet's top
+ * sits at `headerHeight - PROFILE_SHEET_OVERLAP` at rest and rises with the
+ * scroll; the bar flips once that edge passes the middle of the status bar.
+ * Unmeasured header (0) = at rest, over the cover.
+ */
+export function isStatusBarOverProfileCover({
+  scrollOffset,
+  headerHeight,
+  statusBarHeight,
+}: {
+  scrollOffset: number;
+  headerHeight: number;
+  statusBarHeight: number;
+}): boolean {
+  if (headerHeight <= 0) {
+    return true;
+  }
+  const sheetTop = headerHeight - PROFILE_SHEET_OVERLAP - Math.max(scrollOffset, 0);
+  return sheetTop > statusBarHeight / 2;
 }
 
 const styles = StyleSheet.create({

@@ -162,6 +162,8 @@ const devScreens: Record<string, () => ReactElement> = {
   'portfolio-masterset': () => <PortfolioScreen requestedProfileTab="masterset" />,
   'portfolio-watchlist': () => <PortfolioScreen requestedProfileTab="watchlist" />,
   'portfolio-market': () => <PortfolioScreen requestedProfileTab="market" />,
+  // Profile → CARD SHOWS (Figma 7373:17283).
+  'portfolio-events': () => <PortfolioScreen requestedProfileTab="events" />,
   // The WATCHLIST bottom tab's two pages (Figma 6775:16938).
   'watchlist-tab': () => <WatchlistTabScreen />,
   'watchlist-tab-market': () => <WatchlistTabScreen requestedTab="market" />,

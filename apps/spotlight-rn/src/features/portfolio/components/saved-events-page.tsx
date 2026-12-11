@@ -1,26 +1,23 @@
 import { useRouter } from 'expo-router';
 import { useCallback, useMemo, useState, type RefObject } from 'react';
-import { RefreshControl, type ScrollView, StyleSheet, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
-import { InlineLoader, StateCard, layout, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import { InlineLoader, SectionEyebrowHeader, StateCard, layout, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import {
   AnimatedScrollView,
+  PageSwipeGuard,
   type CollapsiblePageProps,
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
+import { CardShowHeroCard, CardShowRow } from '@/features/events/components/card-shows-cards';
 import { FindMoreShowsRow } from '@/features/events/components/find-more-shows-row';
-import { ShowSections } from '@/features/events/components/show-sections';
+import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { useSavedEvents } from '@/features/events/saved-events-store';
-import { allShowsHref, splitShows } from '@/features/events/show-sections';
+import { allShowsHref, cardShowsOrder, upcomingEventsSoonestFirst } from '@/features/events/show-sections';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
-
-/** Compact rows under the hero before VIEW ALL (Figma 7085:28497 draws 3). */
-export const PROFILE_SHOW_ROW_LIMIT = 3;
-/** Unsaved upcoming shows listed under the saved ones. */
-const MORE_SHOWS_LIMIT = 4;
 
 type SavedEventsPageProps = {
   page: CollapsiblePageProps;
@@ -29,35 +26,36 @@ type SavedEventsPageProps = {
 };
 
 /**
- * Profile → SHOW (Figma 7085:28416): the shows you bookmarked, as the SHOW
- * sections (hero + compact rows, FIND MORE SHOWS, PAST SHOWS rail).
+ * Profile → CARD SHOWS (Figma 7373:17283), built from Home → CARD SHOWS' cards:
+ * UPCOMING SHOW = your soonest saved upcoming show, SAVED SHOWS = the rest of
+ * your saved shows (upcoming soonest first, then past), UPCOMING = a rail of
+ * upcoming shows you haven't saved, VIEW ALL → All Shows. Nothing saved: just
+ * the UPCOMING rail.
  */
 export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }: SavedEventsPageProps) {
   const theme = useSpotlightTheme();
   const router = useRouter();
   const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const { savedIds } = useSavedEvents();
+  const { isSaved, toggleSave } = useEventSave();
   const hasSaved = savedIds.size > 0;
-  // Always read: under your saved shows (or FIND MORE SHOWS) the page lists
-  // upcoming shows you haven't saved, so the pager's screen-tall page has
-  // something in it instead of empty space (owner, 2026-12-08).
   const { events, failed, loading, refresh } = useSpotlightEvents(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const saved = useMemo(() => events.filter((event) => savedIds.has(event.id)), [events, savedIds]);
-  const { hero, upcoming, past } = useMemo(() => splitShows(saved), [saved]);
-  const suggestions = useMemo(() => {
-    const unsaved = splitShows(events.filter((event) => !savedIds.has(event.id)));
-    return [unsaved.hero, ...unsaved.upcoming]
-      .filter((event): event is SpotlightEvent => event != null)
-      .slice(0, MORE_SHOWS_LIMIT);
-  }, [events, savedIds]);
+  const { hero, rows } = useMemo(
+    () => cardShowsOrder(events.filter((event) => savedIds.has(event.id))),
+    [events, savedIds],
+  );
+  const upcoming = useMemo(
+    () => upcomingEventsSoonestFirst(events.filter((event) => !savedIds.has(event.id))),
+    [events, savedIds],
+  );
 
   const openEvent = useCallback(
     (event: SpotlightEvent) => router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never),
     [router],
   );
-  const findMore = useCallback(() => router.push(allShowsHref() as never), [router]);
+  const viewAll = useCallback(() => router.push(allShowsHref() as never), [router]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -65,45 +63,95 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
     setRefreshing(false);
   }, [refresh]);
 
-  const findMoreRow = <FindMoreShowsRow onPress={findMore} testID={`${testID}-find-more`} />;
-
   const renderBody = () => {
-    if (saved.length > 0) {
-      return (
-        <ShowSections
-          footer={findMoreRow}
-          hero={hero}
-          onOpen={openEvent}
-          past={past}
-          pastAction={{ label: 'View all', onPress: () => router.push(allShowsHref({ saved: true, past: true }) as never) }}
-          rowGap={spacing.xxs}
-          rowTimingTone="muted"
-          rows={upcoming.slice(0, PROFILE_SHOW_ROW_LIMIT)}
-          testID={`${testID}-sections`}
-          upcomingAction={{ label: 'View all', onPress: () => router.push(allShowsHref({ saved: true }) as never) }}
-        />
-      );
+    if (events.length === 0) {
+      if (failed) {
+        return (
+          <View style={styles.padded}>
+            <StateCard
+              actionLabel="Try again"
+              message="Check your connection and try again."
+              onActionPress={() => void refresh()}
+              testID={`${testID}-error`}
+              title="Couldn't load events"
+            />
+          </View>
+        );
+      }
+      if (loading) {
+        return <InlineLoader label="Loading shows" testID={`${testID}-loading`} />;
+      }
     }
-    if (hasSaved && events.length === 0 && !failed && loading) {
-      return <InlineLoader label="Loading your shows" testID={`${testID}-loading`} />;
-    }
-    if (hasSaved && failed) {
-      return (
-        <View style={styles.padded}>
-          <StateCard
-            actionLabel="Try again"
-            message="Check your connection and try again."
-            onActionPress={() => void refresh()}
-            testID={`${testID}-error`}
-            title="Couldn't load events"
-          />
-        </View>
-      );
-    }
+    const hasSavedSections = Boolean(hero) || rows.length > 0;
     return (
-      // Nothing saved: just FIND MORE SHOWS (owner 2026-12-06), no empty card.
-      <View style={styles.padded} testID={`${testID}-empty`}>
-        {findMoreRow}
+      <View style={styles.sections} testID={`${testID}-sections`}>
+        {hero ? (
+          <View style={[styles.section, styles.padded]}>
+            <SectionEyebrowHeader testID={`${testID}-upcoming-show-header`} title="Upcoming show" />
+            <CardShowHeroCard
+              event={hero}
+              onPress={() => openEvent(hero)}
+              onToggleSave={() => toggleSave(hero.id, 'hero')}
+              saved={isSaved(hero.id)}
+              testID={`${testID}-hero`}
+            />
+          </View>
+        ) : null}
+        {rows.length > 0 ? (
+          <View style={[styles.section, styles.padded]}>
+            <SectionEyebrowHeader testID={`${testID}-saved-header`} title="Saved shows" />
+            <View style={styles.rows} testID={`${testID}-saved-rows`}>
+              {rows.map((event) => (
+                <CardShowRow
+                  key={event.id}
+                  event={event}
+                  onPress={() => openEvent(event)}
+                  onToggleSave={() => toggleSave(event.id, 'compact')}
+                  saved={isSaved(event.id)}
+                  testID={`event-card-${event.id}`}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+        {upcoming.length > 0 ? (
+          <View style={styles.section} testID={`${testID}-upcoming`}>
+            <View style={styles.padded}>
+              <SectionEyebrowHeader
+                actionLabel="View all"
+                onActionPress={viewAll}
+                testID={`${testID}-upcoming-header`}
+                title="Upcoming"
+              />
+            </View>
+            {/* Guarded so a sideways drag scrolls the rail, not the profile pager. */}
+            <PageSwipeGuard>
+              <ScrollView
+                contentContainerStyle={styles.rail}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                testID={`${testID}-upcoming-rail`}
+              >
+                {upcoming.map((event) => (
+                  <CardShowRow
+                    key={event.id}
+                    event={event}
+                    onPress={() => openEvent(event)}
+                    onToggleSave={() => toggleSave(event.id, 'rail')}
+                    saved={isSaved(event.id)}
+                    testID={`event-card-${event.id}`}
+                    variant="rail"
+                  />
+                ))}
+              </ScrollView>
+            </PageSwipeGuard>
+          </View>
+        ) : !hasSavedSections ? (
+          // Nothing saved and nothing upcoming: the old FIND MORE SHOWS row, no empty card.
+          <View style={styles.padded} testID={`${testID}-empty`}>
+            <FindMoreShowsRow onPress={viewAll} testID={`${testID}-find-more`} />
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -113,7 +161,7 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
       // `automatic`, like every page in the profile pager (its top math assumes UIKit's inset).
       contentInsetAdjustmentBehavior="automatic"
       // Keeps the pager's minHeight: dropping it (1d17a77e) or locking the
-      // scroll (b70824f6) slid FIND MORE SHOWS under the tabs.
+      // scroll (b70824f6) slid the page's content under the tabs.
       contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
       onScroll={page.onScroll}
       ref={scrollRef as unknown as RefObject<ScrollView>}
@@ -132,37 +180,32 @@ export function SavedEventsPage({ page, scrollRef, testID = 'portfolio-events' }
       showsVerticalScrollIndicator={false}
       testID={`${testID}-page`}
     >
-      <View style={styles.body}>
-        {renderBody()}
-        {suggestions.length > 0 ? (
-          <View style={styles.more}>
-            <ShowSections
-              hero={null}
-              onOpen={openEvent}
-              past={[]}
-              rowGap={spacing.xxs}
-              rowTimingTone="muted"
-              rows={suggestions}
-              testID={`${testID}-more`}
-              upcomingAction={{ label: 'View all', onPress: findMore }}
-              upcomingTitle="More upcoming shows"
-            />
-          </View>
-        ) : null}
-      </View>
+      <View style={styles.body}>{renderBody()}</View>
     </AnimatedScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  // Figma: 24 from the tab rule to UPCOMING.
+  // Figma 7373:17283: 24 from the tab rule to UPCOMING SHOW.
   body: {
     paddingTop: spacing.lg,
   },
-  more: {
-    paddingTop: spacing.lg,
-  },
   padded: {
+    paddingHorizontal: layout.pageGutter,
+  },
+  // 32 between UPCOMING SHOW, SAVED SHOWS and UPCOMING.
+  sections: {
+    gap: spacing.xxl,
+  },
+  // Eyebrow to its content.
+  section: {
+    gap: spacing.xxs,
+  },
+  rows: {
+    gap: spacing.xxs,
+  },
+  rail: {
+    gap: spacing.xxs,
     paddingHorizontal: layout.pageGutter,
   },
 });

@@ -226,14 +226,16 @@ describe('PortfolioScreen × new_tab_layout', () => {
       expect(screen.queryByTestId('collection-search-row-collection')).not.toBeOnTheScreen();
     });
 
-    it('shows only FIND MORE SHOWS on CARD SHOWS with nothing saved', async () => {
+    it('shows only the UPCOMING rail on CARD SHOWS with nothing saved (Figma 7373:17283)', async () => {
       renderScreen();
       await screen.findByTestId('portfolio-header-title');
 
       await act(async () => {
         fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-events'));
       });
-      expect(await screen.findByText('FIND MORE SHOWS')).toBeOnTheScreen();
+      expect(await screen.findByTestId('portfolio-events-upcoming-rail')).toBeOnTheScreen();
+      expect(screen.queryByText('UPCOMING SHOW')).toBeNull();
+      expect(screen.queryByText('SAVED SHOWS')).toBeNull();
       expect(screen.queryByText('No saved shows')).toBeNull();
     });
 

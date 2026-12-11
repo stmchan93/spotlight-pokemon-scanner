@@ -14,7 +14,11 @@ import {
 } from '@/features/profile/profile-service';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { fetchAuthorActivity } from '@/features/social/social-service';
-import { PublicProfileScreen } from '@/features/profile/screens/public-profile-screen';
+import {
+  PublicProfileScreen,
+  isStatusBarOverProfileCover,
+} from '@/features/profile/screens/public-profile-screen';
+import { PROFILE_SHEET_OVERLAP } from '@/features/profile/components/profile-header';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
 
@@ -25,6 +29,16 @@ const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
 }));
+
+// Surfaces the requested status-bar style so tests can read it.
+jest.mock('@/components/focused-status-bar', () => {
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    FocusedStatusBar: ({ style }: { style: string }) => (
+      <View accessibilityValue={{ text: style }} testID="focused-status-bar" />
+    ),
+  };
+});
 
 // The `new_tab_layout` switch; off unless a test turns it on.
 let mockNewTabLayout = false;
@@ -210,6 +224,38 @@ describe('PublicProfileScreen', () => {
       fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
       await waitFor(() => expect(screen.getByText('Pulled a Charizard')).toBeTruthy());
       expect(fetchAuthorActivity).toHaveBeenCalledWith('user-1');
+    });
+  });
+
+  describe('status bar over the cover', () => {
+    const statusBarStyle = () => screen.getByTestId('focused-status-bar').props.accessibilityValue.text;
+
+    it('is light over a cover photo at rest', async () => {
+      (fetchProfileByHandle as jest.Mock).mockResolvedValue({ ...profile, coverURL: 'https://example.com/cover.jpg' });
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-header')).toBeTruthy());
+      expect(statusBarStyle()).toBe('light');
+    });
+
+    it('is dark when the collector has no cover', async () => {
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-header')).toBeTruthy());
+      expect(statusBarStyle()).toBe('dark');
+    });
+
+    it('flips dark once the white sheet scrolls under the bar', () => {
+      const header = 400;
+      const statusBarHeight = 59;
+      // Unmeasured header = at rest.
+      expect(isStatusBarOverProfileCover({ scrollOffset: 9999, headerHeight: 0, statusBarHeight })).toBe(true);
+      // At rest, and iOS's negative rest offset, the cover is under the bar.
+      expect(isStatusBarOverProfileCover({ scrollOffset: 0, headerHeight: header, statusBarHeight })).toBe(true);
+      expect(isStatusBarOverProfileCover({ scrollOffset: -statusBarHeight, headerHeight: header, statusBarHeight })).toBe(true);
+      // The sheet top crosses the middle of the status bar.
+      const crossing = header - PROFILE_SHEET_OVERLAP - statusBarHeight / 2;
+      expect(isStatusBarOverProfileCover({ scrollOffset: crossing - 1, headerHeight: header, statusBarHeight })).toBe(true);
+      expect(isStatusBarOverProfileCover({ scrollOffset: crossing, headerHeight: header, statusBarHeight })).toBe(false);
+      expect(isStatusBarOverProfileCover({ scrollOffset: header, headerHeight: header, statusBarHeight })).toBe(false);
     });
   });
 
