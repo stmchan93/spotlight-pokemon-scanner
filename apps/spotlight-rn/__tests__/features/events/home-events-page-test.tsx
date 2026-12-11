@@ -73,7 +73,7 @@ describe('HomeEventsPage (CARD SHOWS)', () => {
     expect(within(hero).getByLabelText(/^Spotlight Pomona, Oct\. 1/)).toBeTruthy();
     expect(within(hero).getByText('CALIFORNIA')).toBeTruthy();
     expect(within(hero).getByText('SPOTLIGHT POMONA')).toBeTruthy();
-    // No table count: the VENDORS column is hidden.
+    // No table count: the TABLES column is hidden.
     expect(screen.getByTestId('home-events-sections-hero-stat-dates')).toBeTruthy();
     expect(screen.queryByTestId('home-events-sections-hero-stat-vendors')).toBeNull();
     // Guests: upcoming only, no View all.
@@ -103,10 +103,10 @@ describe('HomeEventsPage (CARD SHOWS)', () => {
     expect(within(screen.getByTestId('event-card-seattle-2026-05')).getByText('WASHINGTON')).toBeTruthy();
   });
 
-  it('shows the VENDORS count as "275+"', async () => {
+  it('shows the TABLES count as "275+"', async () => {
     renderPage(async () => ({ items: [upcomingFeatured] }));
     const vendors = await screen.findByTestId('home-events-sections-hero-stat-vendors');
-    expect(within(vendors).getByText('VENDORS')).toBeTruthy();
+    expect(within(vendors).getByText('TABLES')).toBeTruthy();
     expect(within(vendors).getByText(`${upcomingFeatured.tableCount}+`)).toBeTruthy();
     expect(screen.queryByText('ALL SHOWS')).toBeNull();
   });

@@ -48,8 +48,8 @@ function accessibilityLabel(event: SpotlightEvent): string {
 
 /**
  * Home → CARD SHOWS' UPCOMING SHOW card (Figma 7347:6601): poster beside the
- * state, title and bookmark; DATES / HOURS / VENDORS between rules; VIEW SHOW.
- * VENDORS drops out when the table count is unknown.
+ * state, title and bookmark; DATES / HOURS / TABLES between rules; VIEW SHOW.
+ * TABLES drops out when the table count is unknown.
  */
 export function CardShowHeroCard({ event, onPress, saved, onToggleSave, testID }: CardShowProps) {
   const theme = useSpotlightTheme();
@@ -57,7 +57,7 @@ export function CardShowHeroCard({ event, onPress, saved, onToggleSave, testID }
   const stats = [
     { key: 'dates', label: 'DATES', value: formatEventDateRange(event).toUpperCase() },
     { key: 'hours', label: 'HOURS', value: hours },
-    { key: 'vendors', label: 'VENDORS', value: eventVendorsLabel(event) },
+    { key: 'vendors', label: 'TABLES', value: eventVendorsLabel(event) },
   ].filter((stat): stat is { key: string; label: string; value: string } => Boolean(stat.value));
   const rule = [styles.rule, { backgroundColor: theme.colors.gray200 }];
 
