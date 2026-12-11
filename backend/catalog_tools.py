@@ -6676,7 +6676,14 @@ def main_raw_cell_series_by_variant(
     # The main printing's cells belong to the Scrydex printing they ARE
     # (Computer Search: "Normal" -> "Unlimited"), so its NM line is the one the
     # merged PDP chip draws.
-    main_key, main_label = served_main_printing_alias(price_snapshot_row(connection, card_id))
+    snapshot = price_snapshot_row(connection, card_id)
+    main_key, main_label = served_main_printing_alias(snapshot)
+    # The card's own keying first: "Unlimited Holofoil" is a TCGplayer subtype
+    # AND a Scrydex label, so a label-keyed cell must not be read as a subtype
+    # (base1-4's NM line split in two on 2026-09-14 when the sync's keys changed).
+    cell_labels = printing_labels_by_cell_key(
+        _cell_field(snapshot, "main_raw_printings_json") if snapshot is not None else None
+    )
     result: dict[str, dict[str, Any]] = {}
     for row in connection.execute(query, params).fetchall():
         sub_type = str(_cell_field(row, "variant_key") or "").strip()
@@ -6684,7 +6691,7 @@ def main_raw_cell_series_by_variant(
         # already the label (the sync keys subtype-collision printings — One
         # Piece alt arts, Poke Ball reverses — by label).
         aliased = main_label is not None and sub_type == main_key
-        label = main_label if aliased else printing_label(sub_type)
+        label = main_label if aliased else (cell_labels.get(sub_type) or printing_label(sub_type))
         if label is None:
             continue
         market = _coerce_price_float(_cell_field(row, "market"))
