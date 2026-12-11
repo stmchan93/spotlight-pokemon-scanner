@@ -34,6 +34,22 @@ export function splitShows(events: readonly SpotlightEvent[]): ShowSectionsData 
   };
 }
 
+export type CardShowsOrder = {
+  /** UPCOMING SHOW: the soonest upcoming (or live) show by start date, featured or not. */
+  hero: SpotlightEvent | null;
+  /** ALL SHOWS: the other upcoming shows soonest first, then past shows most recent first. */
+  rows: SpotlightEvent[];
+};
+
+/** Home → CARD SHOWS (Figma 7347:6232). `includePast: false` for guests (upcoming only). */
+export function cardShowsOrder(
+  events: readonly SpotlightEvent[],
+  { includePast = true }: { includePast?: boolean } = {},
+): CardShowsOrder {
+  const [hero = null, ...upcoming] = upcomingEventsSoonestFirst(events);
+  return { hero, rows: includePast ? [...upcoming, ...pastEventsNewestFirst(events)] : upcoming };
+}
+
 /** "6 RESULTS" / "1 RESULT". */
 export function formatResultsCount(count: number): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? 'RESULT' : 'RESULTS'}`;

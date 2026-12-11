@@ -153,8 +153,10 @@ const devScreens: Record<string, () => ReactElement> = {
   'feed-your-posts': () => <FeedScreen initialTab="yourPosts" />,
   insights: () => <InsightsScreen />,
   portfolio: () => <PortfolioScreen />,
-  // Home → OVERVIEW (collection card chart scrub, trending, shows).
+  // Home → FOR YOU (the default tab).
   home: () => <HomeScreen />,
+  // Home → CARD SHOWS (Figma 7347:6232).
+  'home-events': () => <HomeScreen requestedTab="events" />,
   // Home's other profile tabs (Figma 6642:5964 + owner, 2026-11-22), opened the
   // way `/?tab=…` opens them.
   'portfolio-masterset': () => <PortfolioScreen requestedProfileTab="masterset" />,

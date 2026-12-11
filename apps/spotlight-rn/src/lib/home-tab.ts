@@ -3,7 +3,7 @@ import { parseHomeProfileTabParam, type HomeProfileTabParam } from '@/lib/home-p
 /**
  * Route contract for the NEW tab layout (`new_tab_layout` on):
  *
- *   `/?tab=overview|social|events`  Home, on that top tab
+ *   `/?tab=social|events`           Home, on FOR YOU (`social`) or CARD SHOWS (`events`)
  *   `/profile?tab=collection|…`     PROFILE, on that profile tab
  *
  * and where each old link goes. Today's `/?tab=watchlist|masterset|…` meant the
@@ -11,9 +11,15 @@ import { parseHomeProfileTabParam, type HomeProfileTabParam } from '@/lib/home-p
  */
 export const HOME_TAB_PARAM = 'tab';
 
-export const HOME_TABS = ['overview', 'social', 'events'] as const;
+export const HOME_TABS = ['social', 'events'] as const;
 
 export type HomeTab = (typeof HOME_TABS)[number];
+
+/** Signed-in Home opens on FOR YOU (owner, 2026-12-10). */
+export const DEFAULT_HOME_TAB: HomeTab = 'social';
+
+// OVERVIEW left Home (owner, 2026-12-10); its old links land on FOR YOU.
+const LEGACY_HOME_TAB_ALIASES: ReadonlyMap<string, HomeTab> = new Map([['overview', 'social']]);
 
 /** What a guest sees on Home: Events only. */
 export const GUEST_HOME_TAB: HomeTab = 'events';
@@ -34,7 +40,10 @@ export function parseHomeTabParam(value: unknown): HomeTab | null {
     return null;
   }
   const normalized = raw.trim().toLowerCase();
-  return (HOME_TABS as readonly string[]).includes(normalized) ? (normalized as HomeTab) : null;
+  if ((HOME_TABS as readonly string[]).includes(normalized)) {
+    return normalized as HomeTab;
+  }
+  return LEGACY_HOME_TAB_ALIASES.get(normalized) ?? null;
 }
 
 /** `/?tab=…` on Home: a Home tab stays, a profile tab forwards to PROFILE. */

@@ -30,20 +30,7 @@ jest.mock('@/features/social/use-unread-notification-count', () => ({
   useUnreadNotificationCount: () => mockUnread,
 }));
 
-// The three pages are their own agents' work; here only which one is shown matters.
-jest.mock('@/features/home/pages/overview-page', () => {
-  const { Text } = jest.requireActual('react-native');
-  return {
-    OverviewPage: (props: Record<string, () => void>) => (
-      <>
-        <Text testID="page-overview">overview</Text>
-        <Text onPress={props.onOpenCollection} testID="overview-open-collection">collection</Text>
-        <Text onPress={props.onViewAllCards} testID="overview-view-all-cards">cards</Text>
-        <Text onPress={props.onViewAllShows} testID="overview-view-all-shows">shows</Text>
-      </>
-    ),
-  };
-});
+// The pages are their own agents' work; here only which one is shown matters.
 jest.mock('@/features/home/pages/social-page', () => {
   const { Text } = jest.requireActual('react-native');
   const { useContext } = jest.requireActual('react');
@@ -126,45 +113,44 @@ describe('HomeScreen (new tab layout)', () => {
     expect(mockPush).toHaveBeenCalledWith('/notifications');
   });
 
-  it('opens on OVERVIEW and switches between OVERVIEW · SOCIAL · SHOW', () => {
+  it('opens on FOR YOU and switches between FOR YOU · CARD SHOWS (no OVERVIEW)', () => {
     renderWithProviders(<HomeScreen />);
-    // Label SHOW, value still `events` (Figma 7073:24819).
+    // Labels FOR YOU / CARD SHOWS, values still `social` / `events` (Figma 7347:6232).
+    expect(screen.getByTestId('home-tabs-tab-social')).toHaveTextContent('FOR YOU');
     expect(screen.getByTestId('home-tabs-tab-events')).toHaveTextContent('CARD SHOWS');
-    expect(screen.getByTestId('home-tabs-tab-overview').props.accessibilityState).toEqual({ selected: true });
-    expect(screen.getByTestId('page-overview')).toBeTruthy();
+    expect(screen.queryByTestId('home-tabs-tab-overview')).toBeNull();
+    expect(screen.getByTestId('home-tabs-tab-social').props.accessibilityState).toEqual({ selected: true });
+    expect(screen.getByTestId('page-social')).toBeTruthy();
     // Lazy: unvisited pages are not mounted.
-    expect(screen.queryByTestId('page-social')).toBeNull();
-
-    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
-    expect(visible('home-page-social')).toBe(true);
-    // Visited pages stay mounted, hidden.
-    expect(visible('home-page-overview')).toBe(false);
+    expect(screen.queryByTestId('page-events')).toBeNull();
 
     fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
     expect(visible('home-page-events')).toBe(true);
+    // Visited pages stay mounted, hidden.
+    expect(visible('home-page-social')).toBe(false);
   });
 
   it('reports home_tab_viewed for the first tab and each switch, once per tab change', () => {
     renderWithProviders(<HomeScreen />);
     const tabViews = () => mockCapturePostHogEvent.mock.calls.filter(([event]) => event === 'home_tab_viewed');
-    expect(tabViews()).toEqual([['home_tab_viewed', { tab: 'overview' }]]);
-    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
+    expect(tabViews()).toEqual([['home_tab_viewed', { tab: 'social' }]]);
     fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
     fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
+    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
     expect(tabViews()).toEqual([
-      ['home_tab_viewed', { tab: 'overview' }],
       ['home_tab_viewed', { tab: 'social' }],
       ['home_tab_viewed', { tab: 'events' }],
+      ['home_tab_viewed', { tab: 'social' }],
     ]);
   });
 
   it('ticks once per top-tab switch, never for the tab already shown', () => {
     renderWithProviders(<HomeScreen />);
-    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
-    expect(Haptics.impactAsync).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
-    expect(Haptics.impactAsync).toHaveBeenCalledTimes(1);
+    expect(Haptics.impactAsync).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
+    expect(Haptics.impactAsync).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
     expect(Haptics.impactAsync).toHaveBeenCalledTimes(2);
   });
 
@@ -176,22 +162,11 @@ describe('HomeScreen (new tab layout)', () => {
 
   it('lets only the visible page answer a HOME tab reselect', () => {
     renderWithProviders(<HomeScreen />);
-    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
     const active = () =>
       screen.getByTestId('page-social-reselect-active', { includeHiddenElements: true }).props.children;
     expect(active()).toBe('true');
-    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
+    fireEvent.press(screen.getByTestId('home-tabs-tab-events'));
     expect(active()).toBe('false');
-  });
-
-  it('wires Overview: ↗ to PROFILE → Collection, TRENDING VIEW ALL to Trending, shows to EVENTS', () => {
-    renderWithProviders(<HomeScreen />);
-    fireEvent.press(screen.getByTestId('overview-open-collection'));
-    expect(mockNavigate).toHaveBeenCalledWith('/profile?tab=collection');
-    fireEvent.press(screen.getByTestId('overview-view-all-cards'));
-    expect(mockPush).toHaveBeenCalledWith('/trending');
-    fireEvent.press(screen.getByTestId('overview-view-all-shows'));
-    expect(screen.getByTestId('home-tabs-tab-events').props.accessibilityState).toEqual({ selected: true });
   });
 
   it('selects a requested tab and hands the request back', () => {
@@ -201,18 +176,17 @@ describe('HomeScreen (new tab layout)', () => {
     expect(handled).toHaveBeenCalled();
   });
 
-  it('guest: EVENTS only — the other tabs, search and the bell ask to sign in', () => {
+  it('guest: CARD SHOWS only — FOR YOU, search and the bell ask to sign in', () => {
     mockIsGuest = true;
     renderWithProviders(<HomeScreen requestedTab="social" />);
     expect(screen.getByTestId('home-tabs-tab-events').props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId('page-events')).toBeTruthy();
-    expect(screen.queryByTestId('page-overview')).toBeNull();
     expect(screen.queryByTestId('page-social')).toBeNull();
     // The requested Social tab asked for sign-in instead.
     expect(mockPush).toHaveBeenCalledWith('/login');
 
     mockPush.mockClear();
-    fireEvent.press(screen.getByTestId('home-tabs-tab-overview'));
+    fireEvent.press(screen.getByTestId('home-tabs-tab-social'));
     fireEvent.press(screen.getByTestId('home-search'));
     fireEvent.press(screen.getByTestId('home-notifications'));
     expect(mockPush.mock.calls).toEqual([['/login'], ['/login'], ['/login']]);

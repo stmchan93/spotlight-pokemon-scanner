@@ -34,8 +34,8 @@ jest.mock('@/providers/auth-provider', () => ({
   }),
 }));
 
-// Hawaii (10/24) is featured, so it is the hero over the sooner shows.
-const pomona = makeEvent({ id: 'pomona-2026-10', featured: false, shortTitle: 'Spotlight Pomona', startDate: '2026-10-01', endDate: '2026-10-01' });
+// Pomona (10/01) is the soonest upcoming show, so it is the hero over the featured Hawaii (10/24).
+const pomona = makeEvent({ id: 'pomona-2026-10', featured: false, shortTitle: 'Spotlight Pomona', city: 'Pomona, CA', startDate: '2026-10-01', endDate: '2026-10-01', tableCount: null });
 const austin = makeEvent({ id: 'austin-2027-01', featured: false, city: 'Austin, TX', startDate: '2027-01-30', endDate: '2027-01-31' });
 const dallas = makeEvent({ id: 'dallas-2027-02', featured: false, city: 'Dallas, TX', startDate: '2027-02-10', endDate: '2027-02-10' });
 const reno = makeEvent({ id: 'renos-2027-03', featured: false, city: 'Reno, NV', startDate: '2027-03-10', endDate: '2027-03-10' });
@@ -52,7 +52,7 @@ function ids(container: ReturnType<typeof screen.getByTestId>) {
   return within(container).queryAllByTestId(/^event-card-[a-z]+-\d{4}-\d{2}$/).map((node) => node.props.testID);
 }
 
-describe('HomeEventsPage (SHOW)', () => {
+describe('HomeEventsPage (CARD SHOWS)', () => {
   beforeEach(() => {
     mockIsGuest = true;
     mockPush.mockClear();
@@ -65,47 +65,65 @@ describe('HomeEventsPage (SHOW)', () => {
     jest.restoreAllMocks();
   });
 
-  it('features the featured show, then the next 3 upcoming as compact rows', async () => {
+  it('UPCOMING SHOW is the soonest show (not the featured one); ALL SHOWS lists every other upcoming show', async () => {
     renderPage();
     const hero = await screen.findByTestId('home-events-sections-hero');
-    expect(within(hero).getByLabelText(/^Spotlight Hawaii, Oct\. 24/)).toBeTruthy();
-    expect(within(hero).getByText('HAWAII')).toBeTruthy();
-    expect(within(hero).getByText('275+')).toBeTruthy();
-    expect(within(hero).getByText('TIX ON SALE')).toBeTruthy();
+    expect(screen.getByText('UPCOMING SHOW')).toBeTruthy();
+    expect(screen.getByText('ALL SHOWS')).toBeTruthy();
+    expect(within(hero).getByLabelText(/^Spotlight Pomona, Oct\. 1/)).toBeTruthy();
+    expect(within(hero).getByText('CALIFORNIA')).toBeTruthy();
+    expect(within(hero).getByText('SPOTLIGHT POMONA')).toBeTruthy();
+    // No table count: the VENDORS column is hidden.
+    expect(screen.getByTestId('home-events-sections-hero-stat-dates')).toBeTruthy();
+    expect(screen.queryByTestId('home-events-sections-hero-stat-vendors')).toBeNull();
+    // Guests: upcoming only, no View all.
     expect(ids(screen.getByTestId('home-events-sections-rows'))).toEqual([
-      'event-card-pomona-2026-10',
+      'event-card-hawaii-2026-10',
       'event-card-austin-2027-01',
       'event-card-dallas-2027-02',
+      'event-card-renos-2027-03',
     ]);
-    expect(screen.queryByTestId('event-card-renos-2027-03')).toBeNull();
+    expect(within(screen.getByTestId('event-card-austin-2027-01')).getByText('TEXAS')).toBeTruthy();
+    expect(screen.queryByText('VIEW ALL')).toBeNull();
+    expect(screen.queryByText('PAST SHOWS')).toBeNull();
   });
 
-  it('guests get no PAST SHOWS; signed in, the rail is newest first', async () => {
-    const { unmount } = renderPage();
+  it('signed in, past shows follow the upcoming rows, most recent first', async () => {
+    mockIsGuest = false;
+    renderPage();
     await screen.findByTestId('home-events-sections-hero');
-    expect(screen.queryByTestId('home-events-sections-past-rail')).toBeNull();
-    unmount();
-
-    mockIsGuest = false;
-    renderPage();
-    const rail = await screen.findByTestId('home-events-sections-past-rail');
-    expect(ids(rail)).toEqual(['event-card-ontario-2026-08', 'event-card-seattle-2026-05']);
-    expect(within(rail).getByText('SEATTLE')).toBeTruthy();
+    expect(ids(screen.getByTestId('home-events-sections-rows'))).toEqual([
+      'event-card-hawaii-2026-10',
+      'event-card-austin-2027-01',
+      'event-card-dallas-2027-02',
+      'event-card-renos-2027-03',
+      'event-card-ontario-2026-08',
+      'event-card-seattle-2026-05',
+    ]);
+    expect(within(screen.getByTestId('event-card-seattle-2026-05')).getByText('WASHINGTON')).toBeTruthy();
   });
 
-  it('VIEW ALL opens All Shows (PAST SHOWS opens it on past)', async () => {
+  it('shows the VENDORS count as "275+"', async () => {
+    renderPage(async () => ({ items: [upcomingFeatured] }));
+    const vendors = await screen.findByTestId('home-events-sections-hero-stat-vendors');
+    expect(within(vendors).getByText('VENDORS')).toBeTruthy();
+    expect(within(vendors).getByText(`${upcomingFeatured.tableCount}+`)).toBeTruthy();
+    expect(screen.queryByText('ALL SHOWS')).toBeNull();
+  });
+
+  it('signed in with no upcoming shows, skips the hero and lists past shows', async () => {
     mockIsGuest = false;
-    renderPage();
-    fireEvent.press(await screen.findByTestId('home-events-sections-upcoming-header-action'));
-    expect(mockPush).toHaveBeenLastCalledWith('/shows');
-    fireEvent.press(screen.getByTestId('home-events-sections-past-header-action'));
-    expect(mockPush).toHaveBeenLastCalledWith('/shows?past=1');
+    renderPage(async () => ({ items: [olderPast, pastFeatured] }));
+    const rows = await screen.findByTestId('home-events-sections-rows');
+    expect(ids(rows)).toEqual(['event-card-ontario-2026-08', 'event-card-seattle-2026-05']);
+    expect(screen.queryByTestId('home-events-sections-hero')).toBeNull();
+    expect(screen.queryByText('UPCOMING SHOW')).toBeNull();
   });
 
   it('opens a show from VIEW SHOW and from a row', async () => {
     renderPage();
     fireEvent.press(await screen.findByTestId('home-events-sections-hero-view'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'hawaii-2026-10' } });
+    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'pomona-2026-10' } });
     fireEvent.press(screen.getByTestId('event-card-austin-2027-01'));
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'austin-2027-01' } });
   });
@@ -125,22 +143,22 @@ describe('HomeEventsPage (SHOW)', () => {
     fireEvent.press(heroSave);
     expect(screen.getByTestId('home-events-sections-hero-save').props.accessibilityLabel).toBe('Remove from saved shows');
     expect(capturePostHogEvent).toHaveBeenCalledWith('event_save_toggled', {
-      event_id: 'hawaii-2026-10',
+      event_id: 'pomona-2026-10',
       saved: true,
       source: 'hero',
     });
 
-    fireEvent.press(screen.getByTestId('event-card-pomona-2026-10-save'));
-    expect(screen.getByTestId('event-card-pomona-2026-10-save').props.accessibilityState).toMatchObject({ selected: true });
+    fireEvent.press(screen.getByTestId('event-card-austin-2027-01-save'));
+    expect(screen.getByTestId('event-card-austin-2027-01-save').props.accessibilityState).toMatchObject({ selected: true });
     expect(capturePostHogEvent).toHaveBeenLastCalledWith('event_save_toggled', {
-      event_id: 'pomona-2026-10',
+      event_id: 'austin-2027-01',
       saved: true,
       source: 'compact',
     });
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('shows the empty state when only past shows remain', async () => {
+  it('a guest sees the empty state when only past shows remain', async () => {
     renderPage(async () => ({ items: [pastFeatured] }));
     expect(await screen.findByTestId('home-events-empty')).toBeTruthy();
   });

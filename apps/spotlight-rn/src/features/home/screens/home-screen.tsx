@@ -24,18 +24,16 @@ import {
   AI_SEARCH_PLACEHOLDER,
 } from '@/features/catalog/ai-search-copy';
 import { HomeEventsPage } from '@/features/home/pages/events-page';
-import { OverviewPage } from '@/features/home/pages/overview-page';
 import { SocialPage } from '@/features/home/pages/social-page';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { tabSwitchHaptic } from '@/lib/haptics';
-import { GUEST_HOME_TAB, SEARCH_PUSH_HREF, profileHref, type HomeTab } from '@/lib/home-tab';
+import { DEFAULT_HOME_TAB, GUEST_HOME_TAB, SEARCH_PUSH_HREF, type HomeTab } from '@/lib/home-tab';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { useInPageTabViewed } from '@/lib/observability/use-in-page-tab-viewed';
 
+// Figma 7347:6232. Values stay `social` / `events` for ?tab= links and analytics.
 const HOME_TABS: readonly PageTab<HomeTab>[] = [
-  { label: 'OVERVIEW', value: 'overview' },
-  { label: 'SOCIAL', value: 'social' },
-  // Figma 7073:24819 labels it SHOW; the value stays `events` for ?tab=events links.
+  { label: 'FOR YOU', value: 'social' },
   { label: 'CARD SHOWS', value: 'events' },
 ];
 
@@ -45,22 +43,22 @@ const AI_FLARE_SIZE = 20;
 export const HOME_SEARCH_LABEL = AI_SEARCH_PLACEHOLDER;
 
 type HomeScreenProps = {
-  /** `/?tab=overview|social|events`: selected when it changes, then handed back. */
+  /** `/?tab=social|events`: selected when it changes, then handed back. */
   requestedTab?: HomeTab | null;
   onRequestedTabHandled?: () => void;
 };
 
 /**
- * HOME in the new tab layout (Figma 7104:36581 / 6977:9085 / 7073:24819): the AI search
- * pill + bell, then OVERVIEW · SOCIAL · SHOW. Guests get SHOW only; the
- * other tabs, search and the bell ask them to sign in.
+ * HOME in the new tab layout (Figma 7347:6232): the AI search pill + bell, then
+ * FOR YOU · CARD SHOWS. Guests get CARD SHOWS only; FOR YOU, search and the
+ * bell ask them to sign in.
  */
 export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeScreenProps) {
   const theme = useSpotlightTheme();
   const router = useRouter();
   const { isGuest, openLogin } = useGuestGate();
   const unreadCount = useUnreadNotificationCount();
-  const [tab, setTab] = useState<HomeTab>(isGuest ? GUEST_HOME_TAB : 'overview');
+  const [tab, setTab] = useState<HomeTab>(isGuest ? GUEST_HOME_TAB : DEFAULT_HOME_TAB);
   // Pages mount on first visit and stay mounted, so switching back keeps scroll and data.
   const [visited, setVisited] = useState<ReadonlySet<HomeTab>>(() => new Set([tab]));
 
@@ -109,13 +107,6 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
     router.push('/notifications' as Href);
   }, [isGuest, openLogin, router]);
 
-  const openTrending = useCallback(() => {
-    router.push('/trending' as Href);
-  }, [router]);
-  const openCollection = useCallback(() => {
-    router.navigate(profileHref('collection') as Href);
-  }, [router]);
-  const openEvents = useCallback(() => selectTab('events'), [selectTab]);
   // A user's tap on the top tabs ticks; links and the guest fallback select silently.
   const pressTab = useCallback(
     (next: HomeTab) => {
@@ -129,15 +120,6 @@ export function HomeScreen({ onRequestedTabHandled, requestedTab = null }: HomeS
 
   const renderPage = (page: HomeTab): ReactNode => {
     switch (page) {
-      case 'overview':
-        return (
-          <OverviewPage
-            onOpenCollection={openCollection}
-            onViewAllCards={openTrending}
-            onViewAllShows={openEvents}
-            testID="home-overview"
-          />
-        );
       case 'social':
         return <SocialPage testID="home-social" />;
       case 'events':

@@ -99,6 +99,28 @@ export function eventCityLabel(event: Pick<SpotlightEvent, 'city'>): string {
   return event.city.replace(/,\s*[A-Za-z]{2}\s*$/, '').trim() || event.city;
 }
 
+const US_STATE_NAMES: ReadonlyMap<string, string> = new Map(Object.entries({
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado',
+  CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia',
+  HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky',
+  LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota',
+  MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire',
+  NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota',
+  OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', PR: 'Puerto Rico', RI: 'Rhode Island',
+  SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont',
+  VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+}));
+
+/**
+ * The full US state name from `city` ("Seattle, WA" -> "Washington"), the
+ * Home → CARD SHOWS eyebrow. Falls back to the city text when there is no
+ * known state code.
+ */
+export function eventStateLabel(event: Pick<SpotlightEvent, 'city'>): string {
+  const code = /,\s*([A-Za-z]{2})\s*$/.exec(event.city)?.[1]?.toUpperCase();
+  return (code ? US_STATE_NAMES.get(code) : undefined) ?? event.city;
+}
+
 /** Distinct regions in feed order, for the ALL / HAWAII / CALIFORNIA... tabs. */
 export function eventRegions(events: readonly Pick<SpotlightEvent, 'city'>[]): EventRegion[] {
   const seen = new Map<string, EventRegion>();

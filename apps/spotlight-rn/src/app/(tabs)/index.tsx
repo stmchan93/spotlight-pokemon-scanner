@@ -18,7 +18,7 @@ import { MARKET_ANALYTICS_HREF, WATCHLIST_HREF } from '@/lib/watchlist-tab';
  * `(tabs)/portfolio` redirect here.
  *
  * New tab layout (switch on): the Home screen — search pill + bell, then
- * OVERVIEW · SOCIAL · EVENTS. `/?tab=overview|social|events` picks the tab;
+ * FOR YOU · CARD SHOWS. `/?tab=social|events` picks the tab (old `overview` → FOR YOU);
  * the old `/?tab=collection|watchlist|…` profile links forward to PROFILE.
  *
  * NO `<StatusBar>` on today's branch: `PortfolioScreen` owns a scroll-aware one,

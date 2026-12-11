@@ -414,6 +414,19 @@ export const shadows = {
     },
     elevation: 2,
   } satisfies ViewStyle,
+  // Tight even halo (Figma 7347:6601: drop shadow 0/0, blur 4 @ 12%) — Home →
+  // CARD SHOWS' upcoming-show card. Blur 4 -> shadowRadius 2; Android gets the
+  // lowest elevation so the card only just lifts.
+  haloTight: {
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 2,
+    shadowOffset: {
+      width: 0,
+      height: 0,
+    },
+    elevation: 1,
+  } satisfies ViewStyle,
 } as const;
 
 const numericFontVariant = {

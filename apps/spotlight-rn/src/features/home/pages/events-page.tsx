@@ -4,6 +4,7 @@ import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
 import {
+  SectionEyebrowHeader,
   SkeletonBlock,
   StateCard,
   layout,
@@ -14,17 +15,16 @@ import {
 
 import { useScrollToTopOnTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { ShowSections } from '@/features/events/components/show-sections';
+import { CardShowHeroCard, CardShowRow } from '@/features/events/components/card-shows-cards';
+import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
-import { allShowsHref, splitShows } from '@/features/events/show-sections';
+import { cardShowsOrder } from '@/features/events/show-sections';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 export { upcomingEventsSoonestFirst } from '@/features/events/show-sections';
 
-/** Compact rows under the hero before VIEW ALL (Figma 7073:24819 draws 3). */
-export const HOME_SHOW_ROW_LIMIT = 3;
-const SKELETON_HERO_HEIGHT = 370;
-const SKELETON_ROW_HEIGHT = 96;
+const SKELETON_HERO_HEIGHT = 306;
+const SKELETON_ROW_HEIGHT = 124;
 
 type HomeEventsPageProps = {
   /** Prefix for every testID; the scroller is `${testID}-scroll`. */
@@ -32,9 +32,10 @@ type HomeEventsPageProps = {
 };
 
 /**
- * Home → SHOW (Figma 7073:24819): featured hero, the next shows as compact
- * rows, then the PAST SHOWS rail. Guest-visible; guests get upcoming only
- * (owner, 2026-11-21) and a bookmark tap asks them to sign in.
+ * Home → CARD SHOWS (Figma 7347:6232): UPCOMING SHOW = the soonest upcoming
+ * show, then ALL SHOWS = every other show as rows (upcoming soonest first, then
+ * past most recent first). Guest-visible; guests get upcoming only (owner,
+ * 2026-11-21) and a bookmark tap asks them to sign in.
  */
 export function HomeEventsPage({ testID = 'home-events' }: HomeEventsPageProps) {
   const theme = useSpotlightTheme();
@@ -45,13 +46,13 @@ export function HomeEventsPage({ testID = 'home-events' }: HomeEventsPageProps) 
   useScrollToTopOnTabReselect(scrollRef);
   const { events, failed, refresh } = useSpotlightEvents();
   const [refreshing, setRefreshing] = useState(false);
-  const { hero, upcoming, past } = useMemo(() => splitShows(events), [events]);
+  const { isSaved, toggleSave } = useEventSave();
+  const { hero, rows } = useMemo(() => cardShowsOrder(events, { includePast: !isGuest }), [events, isGuest]);
 
   const openEvent = useCallback(
     (event: SpotlightEvent) => router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never),
     [router],
   );
-  const openAll = useCallback((pastOnly: boolean) => router.push(allShowsHref({ past: pastOnly }) as never), [router]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -83,24 +84,49 @@ export function HomeEventsPage({ testID = 'home-events' }: HomeEventsPageProps) 
         </View>
       );
     }
-    return (
-      <ShowSections
-        hero={hero}
-        onOpen={openEvent}
-        past={isGuest ? [] : past}
-        pastAction={{ label: 'View all', onPress: () => openAll(true) }}
-        rowGap={spacing.sm}
-        rows={upcoming.slice(0, HOME_SHOW_ROW_LIMIT)}
-        testID={`${testID}-sections`}
-        upcomingAction={{ label: 'View all', onPress: () => openAll(false) }}
-        upcomingFallback={
+    if (!hero && rows.length === 0) {
+      return (
+        <View style={styles.padded}>
           <StateCard
             message="New shows are announced here first."
             testID={`${testID}-empty`}
             title="No upcoming events"
           />
-        }
-      />
+        </View>
+      );
+    }
+    return (
+      <View style={[styles.padded, styles.sections]} testID={`${testID}-sections`}>
+        {hero ? (
+          <View style={styles.section}>
+            <SectionEyebrowHeader testID={`${testID}-sections-upcoming-header`} title="Upcoming show" />
+            <CardShowHeroCard
+              event={hero}
+              onPress={() => openEvent(hero)}
+              onToggleSave={() => toggleSave(hero.id, 'hero')}
+              saved={isSaved(hero.id)}
+              testID={`${testID}-sections-hero`}
+            />
+          </View>
+        ) : null}
+        {rows.length > 0 ? (
+          <View style={styles.section}>
+            <SectionEyebrowHeader testID={`${testID}-sections-all-header`} title="All shows" />
+            <View style={styles.rows} testID={`${testID}-sections-rows`}>
+              {rows.map((event) => (
+                <CardShowRow
+                  key={event.id}
+                  event={event}
+                  onPress={() => openEvent(event)}
+                  onToggleSave={() => toggleSave(event.id, 'compact')}
+                  saved={isSaved(event.id)}
+                  testID={`event-card-${event.id}`}
+                />
+              ))}
+            </View>
+          </View>
+        ) : null}
+      </View>
     );
   };
 
@@ -136,7 +162,18 @@ const styles = StyleSheet.create({
   padded: {
     paddingHorizontal: layout.pageGutter,
   },
+  // Figma 7347:6232: hero bottom to ALL SHOWS ≈ 20.
+  sections: {
+    gap: spacing.md,
+  },
+  // Eyebrow to its content.
+  section: {
+    gap: spacing.xxs,
+  },
+  rows: {
+    gap: spacing.xxs,
+  },
   skeleton: {
-    gap: spacing.sm,
+    gap: spacing.xxs,
   },
 });

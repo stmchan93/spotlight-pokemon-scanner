@@ -119,10 +119,14 @@ describe('new-layout route contract', () => {
     expect(parseHomeTabParam('Events')).toBe('events');
     expect(parseHomeTabParam(['social'])).toBe('social');
     expect(parseHomeTabParam('watchlist')).toBeNull();
+    expect(parseHomeTabParam('Overview')).toBe('social');
+    expect(parseHomeTabParam('constructor')).toBeNull();
   });
 
   it('keeps Home tabs on Home and forwards old profile tabs to PROFILE', () => {
-    expect(resolveHomeTabRequest('overview')).toEqual({ kind: 'home', tab: 'overview' });
+    // OVERVIEW left Home (2026-12-10): its old links land on FOR YOU (`social`).
+    expect(resolveHomeTabRequest('overview')).toEqual({ kind: 'home', tab: 'social' });
+    expect(resolveHomeTabRequest('events')).toEqual({ kind: 'home', tab: 'events' });
     expect(resolveHomeTabRequest('watchlist')).toEqual({ kind: 'profile', tab: 'watchlist' });
     expect(resolveHomeTabRequest('wishlist')).toEqual({ kind: 'profile', tab: 'watchlist' });
     expect(resolveHomeTabRequest('masterset')).toEqual({ kind: 'profile', tab: 'masterset' });
