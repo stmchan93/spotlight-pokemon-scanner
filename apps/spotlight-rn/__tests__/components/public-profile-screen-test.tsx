@@ -173,7 +173,7 @@ describe('PublicProfileScreen', () => {
       expect(screen.queryByTestId('public-profile-tabs-tab-events')).toBeNull();
     });
 
-    it('shows Collection · Post · Master Set · Events with the switch on', async () => {
+    it('shows Collection · Post · Master Set · Card Shows with the switch on', async () => {
       mockNewTabLayout = true;
       renderPublicProfile();
       await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
@@ -181,7 +181,7 @@ describe('PublicProfileScreen', () => {
       expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
       expect(screen.getByTestId('public-profile-tabs-tab-activity')).toHaveTextContent('POST');
       expect(screen.getByTestId('public-profile-tabs-tab-masterset')).toHaveTextContent('MASTER SET');
-      expect(screen.getByTestId('public-profile-tabs-tab-events')).toHaveTextContent('EVENTS');
+      expect(screen.getByTestId('public-profile-tabs-tab-events')).toHaveTextContent('CARD SHOWS');
       expect(screen.queryByTestId('public-profile-tabs-tab-wishlist')).toBeNull();
       expect(screen.queryByTestId('public-profile-tabs-tab-forsale')).toBeNull();
     });
@@ -228,7 +228,8 @@ describe('PublicProfileScreen', () => {
       expect(screen.getByTestId('public-profile-header')).toBeTruthy();
     });
 
-    expect(screen.getByText('ASH KETCHUM')).toBeTruthy();
+    // Same top section as your own Profile (Figma 7373:15018): the handle, no name line.
+    expect(screen.queryByText('ASH KETCHUM')).toBeNull();
     expect(screen.getByTestId('public-profile-header-name').props.children).toBe('ash');
     expect(screen.getByText('12')).toBeTruthy();
     expect(screen.getByText('34')).toBeTruthy();

@@ -1,66 +1,67 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export const PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY = '@spotlight/portfolio/summary-hidden';
+import { useAppServices } from '@/providers/app-providers';
 
-const listeners = new Set<(hidden: boolean) => void>();
-let cachedValue = false;
-let hasHydratedCache = false;
-let hydrationPromise: Promise<void> | null = null;
-// Set the first time the owner toggles in this session. The read from disk is
-// async, so a tap that lands before it resolves would otherwise be overwritten
-// by the older stored value — the toggle visibly springing back, which reads as
-// "it doesn't stick".
-let hasLocalWrite = false;
+/*
+  Whether the Profile balance (and its change line) is masked, on device.
+  Shown by default; the eye button hides it until tapped again, across
+  launches. Keyed by `sessionOwnerKey` so one account's choice never applies to
+  another on a shared phone.
+*/
+const STORAGE_KEY_PREFIX = '@spotlight/portfolio/summary-hidden/';
+/**
+ * The pre-owner-scoping key (one value for the whole device). Read only as a
+ * fallback for an owner with no value of their own, so a balance someone hid
+ * before this change stays hidden.
+ */
+export const LEGACY_PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY = '@spotlight/portfolio/summary-hidden';
 
-function notifyListeners(value: boolean) {
-  cachedValue = value;
-  hasLocalWrite = true;
-  for (const listener of listeners) {
-    listener(value);
-  }
+export function portfolioSummaryHiddenStorageKey(ownerKey: string): string {
+  return `${STORAGE_KEY_PREFIX}${ownerKey}`;
 }
 
-function parseStoredValue(raw: string | null): boolean {
-  return raw === '1';
+type Snapshot = { ownerKey: string | null; hidden: boolean };
+
+let snapshot: Snapshot = { ownerKey: null, hidden: false };
+const listeners = new Set<() => void>();
+
+function emit(next: Snapshot) {
+  snapshot = next;
+  listeners.forEach((listener) => listener());
 }
 
-async function hydrateCache(): Promise<void> {
-  if (hasHydratedCache) {
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+async function loadHidden(ownerKey: string): Promise<void> {
+  if (snapshot.ownerKey === ownerKey) {
     return;
   }
-
-  if (!hydrationPromise) {
-    hydrationPromise = (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY);
-        if (!hasLocalWrite) {
-          cachedValue = parseStoredValue(raw);
-        }
-      } catch {
-        if (!hasLocalWrite) {
-          cachedValue = false;
-        }
-      } finally {
-        hasHydratedCache = true;
-      }
-    })();
-  }
-
-  await hydrationPromise;
-}
-
-async function persistValue(value: boolean): Promise<void> {
+  // Never show the previous owner's choice under this one.
+  const pending: Snapshot = { ownerKey, hidden: false };
+  emit(pending);
   try {
-    if (value) {
-      await AsyncStorage.setItem(PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY, '1');
-    } else {
-      await AsyncStorage.removeItem(PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY);
+    let raw = await AsyncStorage.getItem(portfolioSummaryHiddenStorageKey(ownerKey));
+    if (raw == null) {
+      raw = await AsyncStorage.getItem(LEGACY_PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY);
+    }
+    // A tap made while storage was read wins.
+    if (snapshot === pending) {
+      emit({ ownerKey, hidden: raw === '1' });
     }
   } catch {
-    // The in-memory cache still reflects the latest value so the UI stays
-    // consistent during this session even when persistence fails.
+    // Unreadable: keep the default (shown).
   }
+}
+
+function persistHidden(ownerKey: string, hidden: boolean) {
+  // '0' rather than a removal, so the legacy fallback can't resurrect a hide.
+  void AsyncStorage.setItem(portfolioSummaryHiddenStorageKey(ownerKey), hidden ? '1' : '0').catch(() => undefined);
 }
 
 export type UsePortfolioSummaryVisibilityResult = {
@@ -70,55 +71,32 @@ export type UsePortfolioSummaryVisibilityResult = {
 };
 
 export function usePortfolioSummaryVisibility(): UsePortfolioSummaryVisibilityResult {
-  const [isHidden, setHiddenState] = useState<boolean>(cachedValue);
+  const { sessionOwnerKey } = useAppServices();
+  const current = useSyncExternalStore(subscribe, () => snapshot);
 
   useEffect(() => {
-    let cancelled = false;
+    void loadHidden(sessionOwnerKey);
+  }, [sessionOwnerKey]);
 
-    if (!hasHydratedCache) {
-      void hydrateCache().then(() => {
-        if (!cancelled) {
-          setHiddenState(cachedValue);
-        }
-      });
-    } else {
-      setHiddenState(cachedValue);
-    }
-
-    const listener = (value: boolean) => {
-      if (!cancelled) {
-        setHiddenState(value);
-      }
-    };
-    listeners.add(listener);
-
-    return () => {
-      cancelled = true;
-      listeners.delete(listener);
-    };
-  }, []);
+  const isHidden = current.ownerKey === sessionOwnerKey ? current.hidden : false;
 
   const setHidden = useCallback((value: boolean) => {
-    if (cachedValue === value) {
+    if (snapshot.ownerKey === sessionOwnerKey && snapshot.hidden === value) {
       return;
     }
-    notifyListeners(value);
-    void persistValue(value);
-  }, []);
+    emit({ ownerKey: sessionOwnerKey, hidden: value });
+    persistHidden(sessionOwnerKey, value);
+  }, [sessionOwnerKey]);
 
   const toggle = useCallback(() => {
-    const next = !cachedValue;
-    notifyListeners(next);
-    void persistValue(next);
-  }, []);
+    const wasHidden = snapshot.ownerKey === sessionOwnerKey ? snapshot.hidden : false;
+    emit({ ownerKey: sessionOwnerKey, hidden: !wasHidden });
+    persistHidden(sessionOwnerKey, !wasHidden);
+  }, [sessionOwnerKey]);
 
   return { isHidden, setHidden, toggle };
 }
 
 export function __resetPortfolioSummaryVisibilityForTests(): void {
-  cachedValue = false;
-  hasHydratedCache = false;
-  hydrationPromise = null;
-  hasLocalWrite = false;
-  listeners.clear();
+  snapshot = { ownerKey: null, hidden: false };
 }

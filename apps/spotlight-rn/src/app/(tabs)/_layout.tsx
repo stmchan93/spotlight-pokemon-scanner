@@ -9,8 +9,8 @@ import { rememberActiveTab } from '@/lib/last-active-tab';
  *   Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, Your posts, Events]
  *
  * With the `new_tab_layout` switch on (staging/dev, `@/lib/new-tab-layout`):
- * Home [For you, Card shows] | Scan | Watchlist [Watchlist, Market Analytics] |
- * Chat | Profile; the other old tab routes become redirects (see `@/lib/home-tab`).
+ * Home [For you, Card shows] | Chat | Scan | Watchlist [Watchlist, Market Analytics] |
+ * Profile; the other old tab routes become redirects (see `@/lib/home-tab`).
  *
  * Settings is not a page: Home's gear bubble pushes `/settings`.
  *

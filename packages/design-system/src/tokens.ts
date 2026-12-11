@@ -111,6 +111,8 @@ export const colors = {
   // Blue ramp from Figma (Color/blue/100 + Color/blue/500). Used for the
   // "traded" transaction badge; 100 = pale fill, 400 = saturated text/icon.
   blue100: '#ADCFFF',
+  // Color/blue/300 — the profile header's link (Figma 7373:14032).
+  blue300: '#5BA0FA',
   blue400: '#1A6FE8',
   textPrimary: '#1A1A1A',
   textSecondary: '#4D4F57',

@@ -9,16 +9,16 @@ import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
  * Two orders, picked once at module load by the `new_tab_layout` switch:
  *
  *   today: Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, …, Events]
- *   new:   Home [For you, Card shows] | Scan | Watchlist [Watchlist, Market Analytics] | Chat | Profile [Collection, …]
+ *   new:   Home [For you, Card shows] | Chat | Scan | Watchlist [Watchlist, Market Analytics] | Profile [Collection, …]
  *
  * Today's order per Figma "Tab Bar - iPhone" (6775:16938), the new one per
- * 6977:15963 plus WATCHLIST back as a tab after SCAN, where the old order had
- * it (owner, 2026-12-10). Settings is not a page. Routes that are not pages in the active
+ * 6977:15963 plus WATCHLIST as a tab, with SCAN in the middle (owner,
+ * 2026-12-10). Settings is not a page. Routes that are not pages in the active
  * order (`/events`, `/wishlist`, … ) are redirect routes.
  */
 
 export const LEGACY_TAB_PAGER_ORDER = ['index', 'search', 'scan', 'wishlist', 'social'] as const;
-export const NEW_TAB_PAGER_ORDER = ['index', 'scan', 'wishlist', 'chat', 'profile'] as const;
+export const NEW_TAB_PAGER_ORDER = ['index', 'chat', 'scan', 'wishlist', 'profile'] as const;
 
 export type PagerTab = (typeof LEGACY_TAB_PAGER_ORDER)[number] | (typeof NEW_TAB_PAGER_ORDER)[number];
 

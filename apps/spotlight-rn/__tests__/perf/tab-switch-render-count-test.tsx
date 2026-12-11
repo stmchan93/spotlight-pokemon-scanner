@@ -163,14 +163,16 @@ describe('tab switching render counts (perf harness)', () => {
     await waitFor(() => expect(screen.getByTestId('home-screen')).toBeTruthy());
     await settle();
 
-    // Scan's neighbours first, so the swipe below doesn't count their first mount.
+    // Mount Watchlist once so the steps below don't count its first visit.
     for (const tab of ['wishlist', 'index']) {
       fireEvent.press(screen.getByTestId(`app-tab-${tab}`));
       await settle();
     }
 
-    // (b) a settled SWIPE: Home -> Scan, measured BEFORE Chat / Profile are first
-    // visited. RNGH is required here, not imported: loaded before expo-router's
+    // (b) a settled SWIPE: Home -> Chat (Home's right-hand neighbour; Scan sits
+    // in the middle), measured BEFORE Chat / Profile are otherwise visited — the
+    // swipe is Chat's first mount. The harness's swipe always starts at page 0
+    // (fireGestureHandler skips onTouchesDown). RNGH is required here, not imported: loaded before expo-router's
     // testing-library mocks it, GestureHandlerRootView throws. Run after Chat or
     // Profile have been visited and frozen, this settle sends jest's act() into an
     // endless re-render of a react-freeze'd page and OOMs (a test-environment
@@ -179,7 +181,7 @@ describe('tab switching render counts (perf harness)', () => {
     const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
       typeof import('react-native-gesture-handler/jest-utils')
     >('react-native-gesture-handler/jest-utils');
-    const swipe = await measure('swipe home->scan', () => {
+    const swipe = await measure('swipe home->chat', () => {
       fireGestureHandler(getByGestureTestId('tab-pager-pan'), [
         { state: State.BEGAN, translationX: 0 },
         { state: State.ACTIVE, translationX: -10 },
@@ -187,7 +189,7 @@ describe('tab switching render counts (perf harness)', () => {
         { state: State.END, translationX: -300, velocityX: -900 },
       ]);
     });
-    expect(app.getPathname()).toBe('/scan');
+    expect(app.getPathname()).toBe('/chat');
 
     fireEvent.press(screen.getByTestId('app-tab-index'));
     await settle();

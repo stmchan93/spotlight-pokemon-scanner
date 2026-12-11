@@ -89,16 +89,18 @@ describe('tab pager order under the switch', () => {
     expect(pager.pageIndexForRoute('profile')).toBe(-1);
   });
 
-  it('on: HOME · SCAN · WATCHLIST · CHAT · PROFILE, guests on Scan + Home (Events)', () => {
+  it('on: HOME · CHAT · SCAN · WATCHLIST · PROFILE, guests on Scan + Home (Events)', () => {
     const pager = loadTabPager('1');
-    expect(pager.TAB_PAGER_ORDER).toEqual(['index', 'scan', 'wishlist', 'chat', 'profile']);
+    expect(pager.TAB_PAGER_ORDER).toEqual(['index', 'chat', 'scan', 'wishlist', 'profile']);
     expect(pager.TAB_PAGE_COUNT).toBe(5);
-    expect(pager.SCAN_PAGE_INDEX).toBe(1);
-    expect(pager.pageIndexForRoute('wishlist')).toBe(2);
-    expect(pager.guestBlockedPages(true)).toEqual([false, false, true, true, true]);
+    // Scan sits in the middle of the strip.
+    expect(pager.SCAN_PAGE_INDEX).toBe(2);
+    expect(pager.pageIndexForRoute('chat')).toBe(1);
+    expect(pager.pageIndexForRoute('wishlist')).toBe(3);
+    expect(pager.guestBlockedPages(true)).toEqual([false, true, false, true, true]);
     expect(pager.guestBlockedPages(false)).toEqual([false, false, false, false, false]);
     // …but a guest still LANDS on the Scanner, never on Home.
-    expect(pager.guestLaunchBlockedPages(true)).toEqual([true, false, true, true, true]);
+    expect(pager.guestLaunchBlockedPages(true)).toEqual([true, true, false, true, true]);
     // Old tab routes are redirects now, not pages.
     for (const route of ['search', 'social', 'events']) {
       expect(pager.pageIndexForRoute(route)).toBe(-1);
@@ -111,8 +113,9 @@ describe('tab pager order under the switch', () => {
     expect(pager.resolveOuterSwipe(1, 'next', null, pager.TAB_PAGE_COUNT)).toEqual({ owner: 'outer', target: 2 });
     expect(pager.resolveOuterSwipe(4, 'next', null, pager.TAB_PAGE_COUNT)).toEqual({ owner: 'outer', target: null });
     expect(pager.resolveSettlePage({ position: 3.6, startPage: 3, velocityX: 0 })).toBe(4);
-    expect(pager.scanProximity(1)).toBe(1);
-    expect(pager.scanProximity(2)).toBe(0);
+    expect(pager.scanProximity(2)).toBe(1);
+    expect(pager.scanProximity(1)).toBe(0);
+    expect(pager.scanProximity(3)).toBe(0);
   });
 });
 

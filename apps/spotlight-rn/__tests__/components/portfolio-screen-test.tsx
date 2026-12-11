@@ -17,7 +17,7 @@ import * as loadDeadline from '@/lib/load-deadline';
 import * as posthog from '@/lib/observability/posthog';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import {
-  PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY,
+  portfolioSummaryHiddenStorageKey,
   __resetPortfolioSummaryVisibilityForTests,
 } from '@/features/portfolio/use-portfolio-summary-visibility';
 import { __resetPortfolioViewModeForTests } from '@/features/portfolio/hooks/use-portfolio-view-mode';
@@ -1172,7 +1172,12 @@ describe('PortfolioScreen', () => {
 
     // Hiding is a choice about privacy, so it has to outlive the screen — and
     // reach disk, or it dies with the process.
-    expect(setItem).toHaveBeenCalledWith(PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY, '1');
+    // Owner-scoped (the sessionOwnerKey rule): one account's choice never
+    // masks another's balance on a shared phone.
+    expect(setItem).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${portfolioSummaryHiddenStorageKey('')}.+`)),
+      '1',
+    );
 
     view.unmount();
     renderPortfolioScreen();

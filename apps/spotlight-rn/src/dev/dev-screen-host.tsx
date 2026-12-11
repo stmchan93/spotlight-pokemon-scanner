@@ -258,6 +258,8 @@ const devScreens: Record<string, () => ReactElement> = {
   // The gear on Home (Figma 6642:6202); replaced the hamburger drawer.
   settings: () => <SettingsScreen />,
   'public-profile': () => <PublicProfileScreen handle={DEV_PROFILE_HANDLE} onBack={noop} />,
+  // The same profile WITH a cover photo (Figma 7373:15018's header variant).
+  'public-profile-cover': () => <PublicProfileScreen handle={DEV_PROFILE_HANDLE} onBack={noop} />,
   'follow-list': () => <FollowListScreen mode="followers" onBack={noop} userID={DEV_PROFILE_ID} />,
   'post-detail': () => <PostDetailScreen postId={DEV_POST_ID} />,
   'new-post': () => <NewPostScreen />,
@@ -491,6 +493,7 @@ function DevScanReviewScreen() {
 const socialOverrideScreens = new Set([
   'feed-your-posts',
   'public-profile',
+  'public-profile-cover',
   'search-people',
   'follow-list',
   'post-detail',
@@ -499,6 +502,14 @@ const socialOverrideScreens = new Set([
   'conversation',
   'blocked-accounts',
 ]);
+
+// A bundled landscape photo stands in for an uploaded cover.
+const DEV_COVER_URI = Image.resolveAssetSource(require('../../assets/images/events/events-header.jpg'))?.uri ?? null;
+const devCoverProfileOverrides = {
+  ...devProfileOverrides,
+  profiles: devProfileOverrides.profiles.map((candidate) =>
+    candidate.userID === devProfile.userID ? { ...candidate, coverURL: DEV_COVER_URI } : candidate),
+};
 
 function setSocialOverridesInstalled(installed: boolean) {
   setDevSocialOverrides(installed ? devSocialOverrides : null);
@@ -656,6 +667,9 @@ export function DevScreenHost({ screen }: { screen: string }) {
   }
   if (screen === 'search-results-collectors') {
     setDevProfileOverrides(devSearchCollectorOverrides);
+  }
+  if (screen === 'public-profile-cover') {
+    setDevProfileOverrides(devCoverProfileOverrides);
   }
 
   useEffect(() => {

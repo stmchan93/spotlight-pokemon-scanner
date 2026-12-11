@@ -16,13 +16,11 @@ import {
   spacing,
   Button,
   InlineLoader,
-  PageTabs,
   type PageTab,
   StateCard,
   Text,
   Toast,
   useSpotlightTheme,
-  radii,
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
@@ -49,7 +47,11 @@ import {
   unfollowUser,
 } from '@/features/profile/profile-service';
 import { normalizeSocialLink } from '@/features/profile/social-link';
-import { PROFILE_SHEET_OVERLAP, ProfileHeader } from '@/features/profile/components/profile-header';
+import {
+  PROFILE_SHEET_OVERLAP,
+  ProfileHeader,
+  ProfileTabRail,
+} from '@/features/profile/components/profile-header';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { PostCard } from '@/features/social/components/post-card';
@@ -97,7 +99,8 @@ const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'activity', label: 'Post' },
   { value: 'masterset', label: 'Master Set' },
-  { value: 'events', label: 'Events' },
+  // Same label as your own Profile's rail (Figma 7373:15089).
+  { value: 'events', label: 'Card Shows' },
 ];
 const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
 
@@ -789,7 +792,8 @@ export function PublicProfileScreen({
       onPress={onBack}
       style={[
         styles.backButton,
-        { left: theme.layout.pageGutter, top: insets.top + 8 },
+        // On the same row as your own Profile's menu bubble (Figma 7373:15786).
+        { left: theme.layout.pageGutter, top: insets.top },
       ]}
       testID={`${testID}-back`}
     />
@@ -874,9 +878,8 @@ export function PublicProfileScreen({
     // paint above this sibling.
     <View style={[styles.chrome, { backgroundColor: theme.colors.gray0, marginBottom: -PROFILE_SHEET_OVERLAP }]}>
       <ProfileHeader
-        // 22 between the floating back bubble and the avatar (Figma
-        // 4157:74176 -> 74405): bubble spans insets.top+8..+52, so 52+22 = 74.
-        avatarTop={74}
+        // Same top section as your own Profile (Figma 7373:15018 / 7373:15353),
+        // avatar row at its default 62 under the status bar.
         avatarUrl={profile?.avatarURL}
         bio={profile?.bio}
         coverUrl={profile?.coverURL}
@@ -900,29 +903,14 @@ export function PublicProfileScreen({
     </View>
   );
 
+  // The same white sheet + underline rail as your own Profile.
   const pagerTabBar = (
-    // Same decomposition as Portfolio: opaque 16 above the labels, pulled 16
-    // up over the cover at rest, with the sheet's rounded top corners on the
-    // bar itself (Figma 4157:74399).
-    <View
-      style={{
-        backgroundColor: theme.colors.gray0,
-        borderCurve: 'continuous',
-        // Figma 5938:21765: the profile's white sheet has 20pt top corners.
-        borderTopLeftRadius: radii.xl,
-        borderTopRightRadius: radii.xl,
-        paddingTop: 16,
-      }}
-    >
-      <PageTabs
-        labelSize="caption"
-        onChange={setActiveTab}
-        tabs={profileTabs}
-        testID={`${testID}-tabs`}
-        uppercase
-        value={activeTab}
-      />
-    </View>
+    <ProfileTabRail
+      onChange={setActiveTab}
+      tabs={profileTabs}
+      testID={`${testID}-tabs`}
+      value={activeTab}
+    />
   );
 
   // ── The Collection page's OWN header ───────────────────────────────────────

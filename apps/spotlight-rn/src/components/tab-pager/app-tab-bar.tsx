@@ -10,7 +10,7 @@ import Reanimated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { G, Path } from 'react-native-svg';
 
 import {
   GlassSurface,
@@ -22,7 +22,6 @@ import {
 } from '@spotlight/design-system';
 
 import { useCircularTabAvatar } from '@/components/circular-tab-avatar';
-import { EkalightMark } from '@/components/ekalight-mark';
 import {
   NEW_TAB_LAYOUT,
   SCAN_PAGE_INDEX,
@@ -249,12 +248,33 @@ function ViewfinderGlyph({ color }: { color: string }) {
   );
 }
 
-// The mark's own 56:52 aspect, fitted to the icon box's width.
-const CHAT_GLYPH_HEIGHT = (SMALL_ICON_SIZE * 52) / 56;
+// Figma 7373:16525 "flare": a 22pt box — the 19pt four-point star at (0,3) and
+// the 8pt flare at (14,0). Outlines as Figma exports them (stroke already
+// expanded to fills), so the weight matches the design at any tint.
+const CHAT_GLYPH_SIZE = 22;
+const SPARKLE_STAR_PATH =
+  'M9.5 1.48151L7.12908 6.56205C7.01254 6.81179 6.81179 7.01254 6.56205 7.12908L1.48151 9.5L6.56205 11.8709C6.81179 11.9875 7.01254 12.1882 7.12908 12.4379L9.5 17.5185L11.8709 12.4379C11.9875 12.1882 12.1882 11.9875 12.4379 11.8709L17.5185 9.5L12.4379 7.12908C12.1882 7.01254 11.9875 6.81179 11.8709 6.56205L9.5 1.48151ZM8.43682 0.6771C8.85813 -0.2257 10.1419 -0.2257 10.5632 0.677099L13.0322 5.96782L18.3229 8.43682C19.2257 8.85813 19.2257 10.1419 18.3229 10.5632L13.0322 13.0322L10.5632 18.3229C10.1419 19.2257 8.85813 19.2257 8.43682 18.3229L5.96782 13.0322L0.6771 10.5632C-0.2257 10.1419 -0.2257 8.85813 0.677099 8.43682L5.96782 5.96782L8.43682 0.6771Z';
+const SPARKLE_FLARE_PATH =
+  'M4 1.09521L3.10155 3.02046C3.05738 3.1151 2.98131 3.19117 2.88667 3.23534L0.961416 4.13379L2.88667 5.03224C2.98131 5.07641 3.05738 5.15248 3.10155 5.24712L4 7.17237L4.89845 5.24712C4.94262 5.15248 5.01869 5.07641 5.11333 5.03224L7.03858 4.13379L5.11333 3.23534C5.01869 3.19117 4.94262 3.1151 4.89845 3.02046L4 1.09521ZM3.59711 0.790374C3.75676 0.448261 4.24324 0.448261 4.40289 0.790374L5.33851 2.79528L7.34342 3.7309C7.68553 3.89055 7.68553 4.37703 7.34342 4.53668L5.33851 5.4723L4.40289 7.4772C4.24324 7.81932 3.75676 7.81932 3.59711 7.4772L2.66149 5.4723L0.656585 4.53668C0.314472 4.37703 0.314472 3.89055 0.656585 3.7309L2.66149 2.79528L3.59711 0.790374Z';
 
-/** CHAT: the Ekalight mark (Figma 6977:16110). */
+/** CHAT: the outlined sparkles (Figma 7373:16526 star + 7373:16527 flare). */
 function ChatGlyph({ color }: { color: string }) {
-  return <EkalightMark color={color} height={CHAT_GLYPH_HEIGHT} testID="app-tab-chat-glyph" width={SMALL_ICON_SIZE} />;
+  return (
+    <Svg
+      fill="none"
+      height={CHAT_GLYPH_SIZE}
+      testID="app-tab-chat-glyph"
+      viewBox={`0 0 ${CHAT_GLYPH_SIZE} ${CHAT_GLYPH_SIZE}`}
+      width={CHAT_GLYPH_SIZE}
+    >
+      <G transform="translate(0 3)">
+        <Path clipRule="evenodd" d={SPARKLE_STAR_PATH} fill={color} fillRule="evenodd" />
+      </G>
+      <G transform="translate(14 0)">
+        <Path clipRule="evenodd" d={SPARKLE_FLARE_PATH} fill={color} fillRule="evenodd" />
+      </G>
+    </Svg>
+  );
 }
 
 /** Two copies of a glyph that cannot take an animated colour, cross-faded light -> dark. */

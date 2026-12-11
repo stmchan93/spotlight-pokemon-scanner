@@ -28,11 +28,11 @@ describe('AppTabBar (new tab layout)', () => {
     mockAvatarURL = null;
   });
 
-  it('draws HOME · SCAN · WATCHLIST · CHAT · PROFILE as icons only, named for screen readers', () => {
+  it('draws HOME · CHAT · SCAN · WATCHLIST · PROFILE as icons only, named for screen readers', () => {
     renderBar();
-    const tabs = ['index', 'scan', 'wishlist', 'chat', 'profile'];
+    const tabs = ['index', 'chat', 'scan', 'wishlist', 'profile'];
     const spoken = tabs.map((tab) => screen.getByTestId(`app-tab-${tab}`).props.accessibilityLabel);
-    expect(spoken).toEqual(['Home', 'Scan', 'Watchlist', 'Chat', 'Profile']);
+    expect(spoken).toEqual(['Home', 'Chat', 'Scan', 'Watchlist', 'Profile']);
     for (const tab of tabs) {
       expect(screen.queryByTestId(`app-tab-label-${tab}`)).toBeNull();
     }
@@ -51,10 +51,16 @@ describe('AppTabBar (new tab layout)', () => {
     expect(new Set(sources).size).toBeGreaterThanOrEqual(2);
   });
 
-  it('draws CHAT as the Ekalight mark and PROFILE as the account photo', () => {
+  it('draws CHAT as the sparkles and PROFILE as the account photo', () => {
     mockAvatarURL = 'https://example.test/me.png';
     renderBar();
-    expect(screen.getAllByTestId('app-tab-chat-glyph').length).toBeGreaterThan(0);
+    const glyphs = screen.getAllByTestId('app-tab-chat-glyph');
+    expect(glyphs.length).toBeGreaterThan(0);
+    // Figma 7373:16525: one 22pt glyph, the big star + the small flare.
+    expect(glyphs[0]!.props.width).toBe(22);
+    expect(glyphs[0]!.props.height).toBe(22);
+    expect(screen.getByTestId('app-tab-chat')).toContainElement(glyphs[0]!);
+    expect(screen.queryByTestId('ekalight-mark')).toBeNull();
     expect(screen.getByTestId('app-tab-profile')).toContainElement(screen.getByTestId('app-tab-bar-avatar-image'));
   });
 
@@ -66,11 +72,12 @@ describe('AppTabBar (new tab layout)', () => {
   });
 
   it('reports taps by new page index and marks the focused one', () => {
-    const onSelect = renderBar(3);
+    const onSelect = renderBar(1);
     expect(screen.getByTestId('app-tab-chat').props.accessibilityState).toEqual({ selected: true });
     fireEvent.press(screen.getByTestId('app-tab-profile'));
     fireEvent.press(screen.getByTestId('app-tab-wishlist'));
-    expect(onSelect.mock.calls).toEqual([[4], [2]]);
+    fireEvent.press(screen.getByTestId('app-tab-scan'));
+    expect(onSelect.mock.calls).toEqual([[4], [3], [2]]);
   });
 
   it('lays out five equal icon cells side by side, gap 0', () => {
@@ -78,7 +85,7 @@ describe('AppTabBar (new tab layout)', () => {
     expect(TAB_BAR_ROW_WIDTH).toBe(324);
     renderBar();
     const cell = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-${tab}`).props.style);
-    for (const tab of ['index', 'scan', 'wishlist', 'chat', 'profile']) {
+    for (const tab of ['index', 'chat', 'scan', 'wishlist', 'profile']) {
       expect(cell(tab)).toMatchObject({ marginRight: 0, width: 64 });
     }
     const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);

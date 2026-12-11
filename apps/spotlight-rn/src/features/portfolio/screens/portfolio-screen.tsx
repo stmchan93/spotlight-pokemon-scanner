@@ -38,14 +38,12 @@ import type {
 import {
   EmptyStatePrompt,
   InlineLoader,
-  PageTabs,
   type PageTab,
   SectionHeader,
   StateCard,
   Text,
   Toast,
   useSpotlightTheme,
-  radii,
   spacing,
   cardGrid,
 } from '@spotlight/design-system';
@@ -119,7 +117,12 @@ import { AnalyticsEvent, watchlistKindForCardId } from '@/lib/observability/anal
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useInPageTabViewed } from '@/lib/observability/use-in-page-tab-viewed';
 import { normalizeSocialLink } from '@/features/profile/social-link';
-import { PROFILE_SHEET_OVERLAP, ProfileHeader } from '@/features/profile/components/profile-header';
+import {
+  PROFILE_HEADER_AVATAR_TOP,
+  PROFILE_SHEET_OVERLAP,
+  ProfileHeader,
+  ProfileTabRail,
+} from '@/features/profile/components/profile-header';
 import { FOR_SALE_TAB_ENABLED } from '@/features/profile/for-sale-tab';
 import { getResolvedDisplayName, getUserInitials } from '@/features/auth/auth-models';
 import { watchlistCardBasicsFromInventoryEntry } from '@/features/wishlist/watchlist-store';
@@ -154,9 +157,6 @@ const COLLECTION_EMPTY_MESSAGE = 'Let’s build your collection';
 
 // Figma nav-glyph size, shared with the bottom tab bar (node 1313:7454).
 const SCAN_GLYPH_SIZE = 22;
-
-// Status bar → avatar slot on Home's cover (Figma 6775:16424: slot at y128 under a 59pt bar).
-const HOME_AVATAR_TOP = 69;
 
 // Home's profile tabs (Figma 6775:16424): COLLECTION | MASTER SET. Watchlist and
 // Market Analytics live on the WATCHLIST bottom tab in both layouts. For Sale
@@ -1676,15 +1676,13 @@ export function PortfolioScreen({
       style={[styles.pinnedBlock, { backgroundColor: theme.colors.gray0 }]}
     >
       <ProfileHeader
-        avatarTop={HOME_AVATAR_TOP + livePillOffset}
+        avatarTop={PROFILE_HEADER_AVATAR_TOP + livePillOffset}
         avatarUrl={currentUser?.avatarURL}
         bio={currentUser?.bio}
         // Without this your cover shows on Edit Profile and on your PUBLIC
         // profile, but not on your own Portfolio — the one place you look first.
         coverUrl={currentUser?.coverURL}
         displayName={profileName}
-        // Figma 6642:5964: the handle and the link, no name line under them.
-        showDisplayName={false}
         followerCount={currentUser?.followerCount}
         followingCount={currentUser?.followingCount}
         handle={currentUser?.handle}
@@ -1707,38 +1705,24 @@ export function PortfolioScreen({
   // Focus-gated: this screen stays MOUNTED while the user is on another tab, and
   // an un-gated <StatusBar> would keep setting the style from off-screen — which
   // is exactly what stole the scanner's white bar. See `FocusedStatusBar`.
-  const statusBar = <FocusedStatusBar style={isBarOverCover ? 'light' : 'dark'} />;
+  // No cover = a plain white header (Figma 7373:15353): dark status bar throughout.
+  const hasCoverPhoto = Boolean(currentUser?.coverURL);
+  const statusBar = <FocusedStatusBar style={isBarOverCover && hasCoverPhoto ? 'light' : 'dark'} />;
 
+  // The shared white sheet + underline rail (Figma 7373:15089). At rest it is
+  // pulled up over the cover's bottom edge (pinnedBlock's negative margin), so
+  // its rounded corners notch into the cover; pinned they sit white-on-white
+  // under the toolbar backdrop.
   const pagerTabBar = (
-    // paddingTop 16 = the designed gap above the labels, OPAQUE so nothing
-    // slides through it pinned. The rounded top corners live HERE (Figma
-    // 4157:74399): at rest the bar is pulled 16 up over the cover's bottom
-    // edge (pinnedBlock's negative margin), so the corners notch into the
-    // cover; pinned they sit white-on-white under the toolbar backdrop.
-    <View
+    <ProfileTabRail
+      onChange={setActiveProfileTab}
       onLayout={(event) => {
         tabBarHeightRef.current = event.nativeEvent.layout.height;
       }}
-      style={{
-        backgroundColor: theme.colors.gray0,
-        borderCurve: 'continuous',
-        borderTopLeftRadius: radii.sheet,
-        borderTopRightRadius: radii.sheet,
-        paddingTop: spacing.sm,
-      }}
-    >
-      <PageTabs
-        align="gutter-flush"
-        onChange={setActiveProfileTab}
-        // Five labels outrun a phone's width in the new layout; the rail scrolls.
-        scrollable={newTabLayout}
-        tabs={profileTabs}
-        testID="portfolio-profile-tabs"
-        uppercase
-        value={activeProfileTab}
-        variant="underline"
-      />
-    </View>
+      tabs={profileTabs}
+      testID="portfolio-profile-tabs"
+      value={activeProfileTab}
+    />
   );
 
   // ── The Collection page's OWN header ───────────────────────────────────────

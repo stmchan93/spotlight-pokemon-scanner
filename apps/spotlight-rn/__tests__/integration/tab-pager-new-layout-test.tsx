@@ -68,11 +68,11 @@ beforeEach(() => {
 });
 
 describe('tab pager, new tab layout', () => {
-  it('draws HOME · SCAN · WATCHLIST · CHAT · PROFILE and moves the route on a tap', async () => {
+  it('draws HOME · CHAT · SCAN · WATCHLIST · PROFILE and moves the route on a tap', async () => {
     const app = renderAppRouter('/', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
     expect(screen.getAllByTestId(/^app-tab-(index|search|scan|wishlist|social|chat|profile)$/).map((n) => n.props.testID))
-      .toEqual(['app-tab-index', 'app-tab-scan', 'app-tab-wishlist', 'app-tab-chat', 'app-tab-profile']);
+      .toEqual(['app-tab-index', 'app-tab-chat', 'app-tab-scan', 'app-tab-wishlist', 'app-tab-profile']);
 
     fireEvent.press(screen.getByTestId('app-tab-wishlist'));
     await waitFor(() => expect(app.getPathname()).toBe('/wishlist'));
