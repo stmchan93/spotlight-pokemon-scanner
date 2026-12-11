@@ -9,12 +9,12 @@ const ICON_SIZE = 20;
 // showed ~1.25 and read thin.
 const ICON_STROKE = 2;
 const REPOST_ICON_SIZE = 24;
-// The comment icon and its count are two separate targets 4px apart, so their
-// hit slops are trimmed on the facing edges instead of overlapping.
-// Bigger targets (owner 2026-12-10: the count was too hard to tap). The icon and
-// its count split the 8pt gap between them so a tap never lands on the wrong one.
-const COMMENT_ICON_HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 4 } as const;
-const COMMENT_COUNT_HIT_SLOP = { top: 12, bottom: 12, left: 4, right: 12 } as const;
+// Figma 7127:4916: icon and count sit 4pt apart, groups 16pt apart, counts are
+// 12pt SemiBold. The tap areas stay big (owner 2026-12-10: counts were hard to
+// tap) through hit slop instead of visible space: icon and count split the 4pt
+// gap between them, and each group reaches 8pt out, half the 16pt gap.
+const COMMENT_ICON_HIT_SLOP = { top: 12, bottom: 12, left: 8, right: 2 } as const;
+const COMMENT_COUNT_HIT_SLOP = { top: 12, bottom: 12, left: 2, right: 8 } as const;
 
 export type PostMetricsRowProps = {
   liked: boolean;
@@ -75,7 +75,7 @@ export function PostMetricsRow({
     />
   );
   const likeCountText = (
-    <Text style={[theme.typography.labelStrong, { color: likeColor }]} testID={`${testID}-like-count`}>
+    <Text style={[theme.typography.captionStrong, { color: likeColor }]} testID={`${testID}-like-count`}>
       {likeCount}
     </Text>
   );
@@ -102,8 +102,7 @@ export function PostMetricsRow({
               disabled={likeCount === 0}
               hitSlop={COMMENT_COUNT_HIT_SLOP}
               onPress={onOpenLikes}
-              style={styles.count}
-              testID={`${testID}-like-count-button`}
+                testID={`${testID}-like-count-button`}
             >
               {likeCountText}
             </Pressable>
@@ -137,11 +136,10 @@ export function PostMetricsRow({
             accessibilityRole="button"
             hitSlop={COMMENT_COUNT_HIT_SLOP}
             onPress={onOpenComments}
-            style={styles.count}
             testID={`${testID}-comment-count-button`}
           >
             <Text
-              style={[theme.typography.labelStrong, { color: primaryColor }]}
+              style={[theme.typography.captionStrong, { color: primaryColor }]}
               testID={`${testID}-comment-count`}
             >
               {commentCount}
@@ -170,7 +168,7 @@ export function PostMetricsRow({
             width={REPOST_ICON_SIZE}
           />
           <Text
-            style={[theme.typography.labelStrong, { color: repostColor }]}
+            style={[theme.typography.captionStrong, { color: repostColor }]}
             testID={`${testID}-repost-count`}
           >
             {repostCount}
@@ -193,20 +191,15 @@ export function PostMetricsRow({
 }
 
 const styles = StyleSheet.create({
-  // A one-digit count is still a thumb-sized target.
-  count: {
-    minWidth: spacing.lg,
-  },
   item: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: spacing.xxs,
+    gap: spacing.xxxs,
   },
   left: {
     alignItems: 'center',
     flexDirection: 'row',
-    // Wider than Figma 4299:94902 (20 / 4) so each count is easy to tap.
-    gap: spacing.lg,
+    gap: spacing.sm,
   },
   row: {
     // Figma 3505:14440 baselines the row on its bottom edge, so the share glyph

@@ -179,7 +179,7 @@ describe('PostCard layout', () => {
     expect(within(left).getByTestId('post-card-repost-count')).toBeTruthy();
     expect(within(left).queryByTestId('post-card-share-button')).toBeNull();
 
-    // Wider than Figma 4299:94902 so each count is easy to tap: 24 between groups.
-    expect(flatten(left).gap).toBe(24);
+    // Figma 7127:4916: 16 between groups (tap areas grow through hit slop instead).
+    expect(flatten(left).gap).toBe(16);
   });
 });
