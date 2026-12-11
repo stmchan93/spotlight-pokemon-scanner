@@ -9,15 +9,16 @@ import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
  * Two orders, picked once at module load by the `new_tab_layout` switch:
  *
  *   today: Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, …, Events]
- *   new:   Home [Overview, Social, Events] | Scan | Chat | Profile [Collection, …]
+ *   new:   Home [For you, Card shows] | Scan | Watchlist [Watchlist, Market Analytics] | Chat | Profile [Collection, …]
  *
  * Today's order per Figma "Tab Bar - iPhone" (6775:16938), the new one per
- * 6977:15963. Settings is not a page. Routes that are not pages in the active
+ * 6977:15963 plus WATCHLIST back as a tab after SCAN, where the old order had
+ * it (owner, 2026-12-10). Settings is not a page. Routes that are not pages in the active
  * order (`/events`, `/wishlist`, … ) are redirect routes.
  */
 
 export const LEGACY_TAB_PAGER_ORDER = ['index', 'search', 'scan', 'wishlist', 'social'] as const;
-export const NEW_TAB_PAGER_ORDER = ['index', 'scan', 'chat', 'profile'] as const;
+export const NEW_TAB_PAGER_ORDER = ['index', 'scan', 'wishlist', 'chat', 'profile'] as const;
 
 export type PagerTab = (typeof LEGACY_TAB_PAGER_ORDER)[number] | (typeof NEW_TAB_PAGER_ORDER)[number];
 
@@ -35,7 +36,7 @@ export const SCAN_PAGE_INDEX = TAB_PAGER_ORDER.indexOf('scan');
  * The tabs a GUEST can open. Today: Scan and Social (it shows a guest its
  * Events page); Home, Search and Watchlist need an account (Search: owner,
  * 2026-12-02). New layout: Scan and Home (which shows a guest only its Events
- * tab); Chat and Profile need an account. Tapping a gated tab opens sign-in and
+ * tab); Watchlist, Chat and Profile need an account. Tapping a gated tab opens sign-in and
  * stays put. Guests can't swipe the strip at all; they tap.
  */
 export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(
@@ -201,7 +202,7 @@ export function scanProximity(position: number): number {
   return Math.max(0, 1 - Math.abs(position - SCAN_PAGE_INDEX));
 }
 
-/** How selected bar item `page` is, 0..1, for its icon/label blend. */
+/** How selected bar item `page` is, 0..1, for its icon blend. */
 export function pageSelectedness(position: number, page: number): number {
   'worklet';
   return Math.max(0, 1 - Math.abs(position - page));

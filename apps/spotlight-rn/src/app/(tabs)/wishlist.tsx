@@ -1,10 +1,10 @@
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 
 import { FocusedStatusBar } from '@/components/focused-status-bar';
 import { GuestScannerRedirect } from '@/features/auth/components/guest-scanner-redirect';
+import { GuestTabSignIn } from '@/features/auth/components/guest-tab-sign-in';
 import { WatchlistTabScreen } from '@/features/wishlist/screens/watchlist-tab-screen';
-import { WISHLIST_REDIRECT_HREF } from '@/lib/home-tab';
 import { NEW_TAB_LAYOUT } from '@/lib/tab-pager';
 import { WATCHLIST_TAB_PARAM, parseWatchlistPageTabParam } from '@/lib/watchlist-tab';
 import { useAuth } from '@/providers/auth-provider';
@@ -14,13 +14,10 @@ import { useAuth } from '@/providers/auth-provider';
  * MARKET ANALYTICS. `/wishlist?tab=market` opens on MARKET ANALYTICS. The route
  * keeps its internal `wishlist` name so pushes already sent still land here.
  *
- * New tab layout: not a tab; it forwards to PROFILE's WATCHLIST tab.
+ * A tab in both layouts: the new one has it between SCAN and CHAT (owner,
+ * 2026-12-10), so PROFILE no longer carries a Watchlist tab.
  */
 export default function WatchlistRoute() {
-  return NEW_TAB_LAYOUT ? <Redirect href={WISHLIST_REDIRECT_HREF as never} /> : <WatchlistTab />;
-}
-
-function WatchlistTab() {
   const { isGuest } = useAuth();
   const router = useRouter();
   const requestedTab = parseWatchlistPageTabParam(useLocalSearchParams()[WATCHLIST_TAB_PARAM]);
@@ -29,9 +26,14 @@ function WatchlistTab() {
     router.setParams({ [WATCHLIST_TAB_PARAM]: undefined } as never);
   }, [router]);
 
-  // The watchlist is an account's; guests get the sign-in page in place, as on Home.
+  // The watchlist is an account's. The pager keeps guests off it; should one
+  // land here anyway, they get a sign-in page in place, like the other gated tabs.
   if (isGuest) {
-    return <GuestScannerRedirect />;
+    return NEW_TAB_LAYOUT ? (
+      <GuestTabSignIn message="Sign in to watch cards and get price alerts." title="Your watchlist" />
+    ) : (
+      <GuestScannerRedirect />
+    );
   }
 
   return (

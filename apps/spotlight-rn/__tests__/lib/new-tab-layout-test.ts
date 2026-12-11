@@ -89,17 +89,18 @@ describe('tab pager order under the switch', () => {
     expect(pager.pageIndexForRoute('profile')).toBe(-1);
   });
 
-  it('on: HOME · SCAN · CHAT · PROFILE, guests on Scan + Home (Events)', () => {
+  it('on: HOME · SCAN · WATCHLIST · CHAT · PROFILE, guests on Scan + Home (Events)', () => {
     const pager = loadTabPager('1');
-    expect(pager.TAB_PAGER_ORDER).toEqual(['index', 'scan', 'chat', 'profile']);
-    expect(pager.TAB_PAGE_COUNT).toBe(4);
+    expect(pager.TAB_PAGER_ORDER).toEqual(['index', 'scan', 'wishlist', 'chat', 'profile']);
+    expect(pager.TAB_PAGE_COUNT).toBe(5);
     expect(pager.SCAN_PAGE_INDEX).toBe(1);
-    expect(pager.guestBlockedPages(true)).toEqual([false, false, true, true]);
-    expect(pager.guestBlockedPages(false)).toEqual([false, false, false, false]);
+    expect(pager.pageIndexForRoute('wishlist')).toBe(2);
+    expect(pager.guestBlockedPages(true)).toEqual([false, false, true, true, true]);
+    expect(pager.guestBlockedPages(false)).toEqual([false, false, false, false, false]);
     // …but a guest still LANDS on the Scanner, never on Home.
-    expect(pager.guestLaunchBlockedPages(true)).toEqual([true, false, true, true]);
+    expect(pager.guestLaunchBlockedPages(true)).toEqual([true, false, true, true, true]);
     // Old tab routes are redirects now, not pages.
-    for (const route of ['search', 'wishlist', 'social', 'events']) {
+    for (const route of ['search', 'social', 'events']) {
       expect(pager.pageIndexForRoute(route)).toBe(-1);
     }
   });
@@ -107,8 +108,9 @@ describe('tab pager order under the switch', () => {
   it('on: the swipe chain and the Scan blend follow the new order', () => {
     const pager = loadTabPager('1');
     expect(pager.resolveOuterSwipe(0, 'next', null, pager.TAB_PAGE_COUNT)).toEqual({ owner: 'outer', target: 1 });
-    expect(pager.resolveOuterSwipe(3, 'next', null, pager.TAB_PAGE_COUNT)).toEqual({ owner: 'outer', target: null });
-    expect(pager.resolveSettlePage({ position: 2.6, startPage: 2, velocityX: 0 })).toBe(3);
+    expect(pager.resolveOuterSwipe(1, 'next', null, pager.TAB_PAGE_COUNT)).toEqual({ owner: 'outer', target: 2 });
+    expect(pager.resolveOuterSwipe(4, 'next', null, pager.TAB_PAGE_COUNT)).toEqual({ owner: 'outer', target: null });
+    expect(pager.resolveSettlePage({ position: 3.6, startPage: 3, velocityX: 0 })).toBe(4);
     expect(pager.scanProximity(1)).toBe(1);
     expect(pager.scanProximity(2)).toBe(0);
   });

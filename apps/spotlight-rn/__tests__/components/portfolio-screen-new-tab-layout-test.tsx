@@ -186,54 +186,34 @@ describe('PortfolioScreen × new_tab_layout', () => {
       expect(push).toHaveBeenCalledWith('/notifications');
     });
 
-    it('tabs COLLECTION · WATCHLIST · POST · MASTER SET · CARD SHOWS', async () => {
+    it('tabs COLLECTION · POST · MASTER SET · CARD SHOWS (Watchlist is its own bottom tab)', async () => {
       renderScreen();
       await screen.findByTestId('portfolio-header-title');
 
       const row = screen.getByTestId('portfolio-profile-tabs-row');
-      const labels = ['collection', 'watchlist', 'post', 'masterset', 'events'].map((value) =>
+      const labels = ['collection', 'post', 'masterset', 'events'].map((value) =>
         within(row).getByTestId(`portfolio-profile-tabs-tab-${value}`));
       expect(labels[0]).toHaveTextContent('COLLECTION');
-      expect(labels[1]).toHaveTextContent('WATCHLIST');
-      expect(labels[2]).toHaveTextContent('POST');
-      expect(labels[3]).toHaveTextContent('MASTER SET');
-      expect(labels[4]).toHaveTextContent('CARD SHOWS');
-      expect(within(row).queryByText(/wishlist/i)).toBeNull();
+      expect(labels[1]).toHaveTextContent('POST');
+      expect(labels[2]).toHaveTextContent('MASTER SET');
+      expect(labels[3]).toHaveTextContent('CARD SHOWS');
+      // Moved to the WATCHLIST bottom tab, not duplicated here.
+      expect(within(row).queryByTestId('portfolio-profile-tabs-tab-watchlist')).toBeNull();
+      expect(within(row).queryByText(/watchlist|wishlist/i)).toBeNull();
+      expect(screen.queryByTestId('portfolio-watchlist-placeholder')).toBeNull();
     });
 
-    it('WATCHLIST tab mounts the Watchlist page on first visit', async () => {
-      const { getCardFavorites } = renderScreen();
+    it('ignores a watchlist tab request (the route forwards it) and still clears it', async () => {
+      const handled = jest.fn();
+      const { getCardFavorites } = renderScreen(undefined, {
+        onRequestedProfileTabHandled: handled,
+        requestedProfileTab: 'watchlist',
+      });
       await screen.findByText('Owned Pikachu');
 
-      // Lazy: nothing read, nothing mounted until the tab is opened.
-      expect(getCardFavorites).not.toHaveBeenCalled();
-      expect(screen.getByTestId('portfolio-watchlist-placeholder')).toBeOnTheScreen();
-
-      await act(async () => {
-        fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-watchlist'));
-      });
-
-      expect(await screen.findByTestId('wishlist-scroll')).toBeOnTheScreen();
-      // The page lists every watch, owned ones included.
-      expect(await screen.findByText('Watched Mew')).toBeOnTheScreen();
-      expect(screen.getByText('Owned Watch')).toBeOnTheScreen();
-
-      // Pull to refresh re-reads the shared watchlist store.
-      const readsBefore = getCardFavorites.mock.calls.length;
-      const refreshControl = screen.getByTestId('wishlist-scroll').props.refreshControl;
-      await act(async () => {
-        await refreshControl.props.onRefresh();
-      });
-      expect(getCardFavorites.mock.calls.length).toBeGreaterThan(readsBefore);
-    });
-
-    it('opens on WATCHLIST for /profile?tab=watchlist and clears the request', async () => {
-      const handled = jest.fn();
-      renderScreen(undefined, { onRequestedProfileTabHandled: handled, requestedProfileTab: 'watchlist' });
-
-      expect(await screen.findByText('Watched Mew')).toBeOnTheScreen();
       expect(handled).toHaveBeenCalled();
-      expect(screen.getByTestId('portfolio-profile-tabs-tab-watchlist')).toHaveProp(
+      expect(getCardFavorites).not.toHaveBeenCalled();
+      expect(screen.getByTestId('portfolio-profile-tabs-tab-collection')).toHaveProp(
         'accessibilityState',
         expect.objectContaining({ selected: true }),
       );

@@ -2,7 +2,7 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 
 /**
  * THE `new_tab_layout` SWITCH (docs/home-profile-tabs-refactor-plan-2026-12-02.md):
- * HOME · SCAN · CHAT · PROFILE instead of HOME · SEARCH · SCAN · WATCHLIST · SOCIAL.
+ * HOME · SCAN · WATCHLIST · CHAT · PROFILE instead of HOME · SEARCH · SCAN · WATCHLIST · SOCIAL.
  *
  * On for every build since production 1.5.0 (owner, 2026-12-09: 1.5.0 ships the
  * new layout; production was off only while 1.3.5 kept the old one).

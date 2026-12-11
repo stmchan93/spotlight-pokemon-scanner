@@ -7,7 +7,7 @@ import {
   AppTabBar,
   getAppTabBarHeight,
   getTabBarGeometry,
-  TAB_BAR_LABELS,
+  TAB_ACCESSIBILITY_LABELS,
   TAB_BAR_ROW_WIDTH,
   valueAtPosition,
 } from '@/components/tab-pager/app-tab-bar';
@@ -44,16 +44,27 @@ describe('AppTabBar', () => {
     mockLiquidGlass = false;
   });
 
-  it('labels the five tabs in bar order, in capitals (Figma 6775:16938)', () => {
+  it('draws icons only, naming each tab for screen readers in bar order', () => {
     renderBar();
-    const labels = screen.UNSAFE_getAllByType(Text).map((node) => node.props.children);
-    expect(labels).toEqual(['HOME', 'SEARCH', 'SCAN', 'WATCHLIST', 'SOCIAL']);
+    // No text labels under the icons (owner, 2026-12-10).
+    expect(screen.UNSAFE_queryAllByType(Text)).toHaveLength(0);
+    expect(screen.queryByTestId('app-tab-label-index')).toBeNull();
+    const spoken = ['index', 'search', 'scan', 'wishlist', 'social'].map(
+      (tab) => screen.getByTestId(`app-tab-${tab}`).props.accessibilityLabel,
+    );
+    expect(spoken).toEqual(['Home', 'Search', 'Scan', 'Watchlist', 'Social']);
     expect(screen.queryByTestId('app-tab-settings')).toBeNull();
-    // Owner rule: never "Wishlist" in any casing — not in a label, not in a spoken label.
-    expect(Object.values(TAB_BAR_LABELS)).not.toContain('WISHLIST');
-    expect(screen.queryByText(/wishlist/i)).toBeNull();
-    expect(screen.getByTestId('app-tab-search').props.accessibilityLabel).toBe('search');
-    expect(screen.getByTestId('app-tab-wishlist').props.accessibilityLabel).toBe('watchlist');
+    // Owner rule: never "Wishlist" in any casing, not even in a spoken label.
+    expect(Object.values(TAB_ACCESSIBILITY_LABELS).join(' ')).not.toMatch(/wishlist/i);
+  });
+
+  it('centres the icon in the full row height now that there is no label', () => {
+    renderBar();
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-index').props.style)).toMatchObject({
+      alignItems: 'center',
+      justifyContent: 'center',
+    });
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-index').props.style).paddingTop).toBeUndefined();
   });
 
   it('draws WATCHLIST from the eye rasters, outline + filled', () => {
@@ -73,15 +84,6 @@ describe('AppTabBar', () => {
       .map((node: { props: { source?: unknown } }) => node.props.source);
     // Outline + filled, cross-faded by selection.
     expect(new Set(sources).size).toBeGreaterThanOrEqual(2);
-  });
-
-  it('keeps labels whole: they ignore the system text size and shrink before clipping', () => {
-    renderBar();
-    const label = screen.getByTestId('app-tab-label-search');
-    expect(label.props.children).toBe('SEARCH');
-    expect(label.props.maxFontSizeMultiplier).toBe(1);
-    expect(label.props.adjustsFontSizeToFit).toBe(true);
-    expect(label.props.numberOfLines).toBe(1);
   });
 
   it('marks the focused page selected for accessibility', () => {
@@ -284,15 +286,6 @@ describe('AppTabBar', () => {
     screen.unmount();
     renderBar();
     expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-avatar').props.style)).toMatchObject({ height: 21, width: 21 });
-  });
-
-  it('sets labels SemiBold 10/13 with no tracking', () => {
-    renderBar();
-    expect(StyleSheet.flatten(screen.getByTestId('app-tab-label-index').props.style)).toMatchObject({
-      fontSize: 10,
-      letterSpacing: 0,
-      lineHeight: 13,
-    });
   });
 
   it('draws the iOS 26 glass capsule 4pt outside the row with the 0/8 blur-40 12% lift', () => {

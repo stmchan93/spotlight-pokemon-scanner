@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
 import { AppTabBar, TAB_BAR_ROW_WIDTH } from '@/components/tab-pager/app-tab-bar';
 
@@ -28,15 +28,27 @@ describe('AppTabBar (new tab layout)', () => {
     mockAvatarURL = null;
   });
 
-  it('labels HOME · SCAN · CHAT · PROFILE in bar order (Figma 6977:15963)', () => {
+  it('draws HOME · SCAN · WATCHLIST · CHAT · PROFILE as icons only, named for screen readers', () => {
     renderBar();
-    const labels = ['index', 'scan', 'chat', 'profile'].map(
-      (tab) => screen.getByTestId(`app-tab-label-${tab}`).props.children,
-    );
-    expect(labels).toEqual(['HOME', 'SCAN', 'CHAT', 'PROFILE']);
+    const tabs = ['index', 'scan', 'wishlist', 'chat', 'profile'];
+    const spoken = tabs.map((tab) => screen.getByTestId(`app-tab-${tab}`).props.accessibilityLabel);
+    expect(spoken).toEqual(['Home', 'Scan', 'Watchlist', 'Chat', 'Profile']);
+    for (const tab of tabs) {
+      expect(screen.queryByTestId(`app-tab-label-${tab}`)).toBeNull();
+    }
+    expect(screen.UNSAFE_queryAllByType(Text)).toHaveLength(0);
     expect(screen.queryByTestId('app-tab-search')).toBeNull();
-    expect(screen.queryByTestId('app-tab-wishlist')).toBeNull();
     expect(screen.queryByTestId('app-tab-social')).toBeNull();
+  });
+
+  it('draws WATCHLIST as the eye, outline + filled', () => {
+    renderBar();
+    expect(screen.getByTestId('app-tab-wishlist')).toContainElement(screen.getByTestId('app-tab-icon-wishlist'));
+    const sources = screen
+      .getByTestId('app-tab-wishlist')
+      .findAll((node: { props: { source?: unknown } }) => node.props.source != null)
+      .map((node: { props: { source?: unknown } }) => node.props.source);
+    expect(new Set(sources).size).toBeGreaterThanOrEqual(2);
   });
 
   it('draws CHAT as the Ekalight mark and PROFILE as the account photo', () => {
@@ -54,24 +66,29 @@ describe('AppTabBar (new tab layout)', () => {
   });
 
   it('reports taps by new page index and marks the focused one', () => {
-    const onSelect = renderBar(2);
+    const onSelect = renderBar(3);
     expect(screen.getByTestId('app-tab-chat').props.accessibilityState).toEqual({ selected: true });
     fireEvent.press(screen.getByTestId('app-tab-profile'));
-    expect(onSelect).toHaveBeenCalledWith(3);
+    fireEvent.press(screen.getByTestId('app-tab-wishlist'));
+    expect(onSelect.mock.calls).toEqual([[4], [2]]);
   });
 
-  it('lays out Figma 7073:24960: four cells side by side, gap 0 (was -8)', () => {
-    // 68 + 66 + 65 + 78 + 2 x 2 padding, no overlap.
-    expect(TAB_BAR_ROW_WIDTH).toBe(281);
+  it('lays out five equal icon cells side by side, gap 0', () => {
+    // 5 x 64 + 2 x 2 padding, no overlap.
+    expect(TAB_BAR_ROW_WIDTH).toBe(324);
     renderBar();
     const cell = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-${tab}`).props.style);
-    expect(cell('index')).toMatchObject({ marginRight: 0, width: 68 });
-    expect(cell('scan')).toMatchObject({ marginRight: 0, width: 66 });
-    expect(cell('chat')).toMatchObject({ marginRight: 0, width: 65 });
-    expect(cell('profile')).toMatchObject({ marginRight: 0, width: 78 });
+    for (const tab of ['index', 'scan', 'wishlist', 'chat', 'profile']) {
+      expect(cell(tab)).toMatchObject({ marginRight: 0, width: 64 });
+    }
     const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);
-    // Selection = the HOME cell grown by 2 either side (Figma Selection x -2, w 72).
-    expect(pill.width).toBe(72);
+    // Selection = the HOME cell grown by 2 either side.
+    expect(pill.width).toBe(68);
     expect(pill.transform).toEqual([{ translateX: 0 }]);
+  });
+
+  it('keeps the bar height: 16 + 54 + inset on light pages', () => {
+    renderBar(0);
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style)).toMatchObject({ height: 104 });
   });
 });

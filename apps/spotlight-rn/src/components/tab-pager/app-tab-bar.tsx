@@ -19,7 +19,6 @@ import {
   layout,
   radii,
   shadows,
-  textStyles,
 } from '@spotlight/design-system';
 
 import { useCircularTabAvatar } from '@/components/circular-tab-avatar';
@@ -40,9 +39,12 @@ import { useAuth } from '@/providers/auth-provider';
  * ONE BAR, TWO LOOKS, BLENDED BY THE DRAG. Every page but Scan gets the light
  * bar; Scan gets the solid black scanner bar (Figma 6145:5694 / 6322:9081).
  * Both are drawn at once and cross-faded by `scanProximity(position)`, and every
- * colour (labels, icon tints, the selection pill) is interpolated on the UI
+ * colour (icon tints, the selection pill) is interpolated on the UI
  * thread from the same strip position, so dragging toward Scan darkens the bar
  * in step with the finger.
+ *
+ * ICONS ONLY (owner, 2026-12-10): no text labels; each icon sits centred in the
+ * row and the tab's name lives on as its accessibility label.
  *
  * LIGHT MATERIAL, per platform — the same rule `GlassSurface` follows:
  *   - iOS 26 (real Liquid Glass): a `GlassView` capsule behind the items, like
@@ -54,40 +56,32 @@ import { useAuth } from '@/providers/auth-provider';
  * GEOMETRY (Figma 6711:2913 light, 6813:14890 Scan). Both looks share the
  * ROW: a centered 349pt row of five uneven cells (68/77/66/91/75, each
  * overlapping the next by 8) sitting `max(25, home indicator)` above the
- * bottom edge. The new layout (Figma 7073:24960) is a 281pt row of four cells
- * with no overlap. They differ only ABOVE the row: 16pt on the light bar, 8pt on
+ * bottom edge. The new layout (Figma 7073:24960, plus WATCHLIST) is a row of
+ * five equal icon cells with no overlap. They differ only ABOVE the row: 16pt on the light bar, 8pt on
  * Scan's dark bar. The bar is anchored at the bottom and its height follows the
  * drag, so only its top edge moves and nothing inside it jumps.
  * `getAppTabBarHeight(inset, look)` gives each look's height: pages inset by
  * the light one, the scanner reserves the Scan one.
  */
 
-export const TAB_BAR_LABELS: Record<PagerTab, string> = {
-  index: 'HOME',
-  search: 'SEARCH',
-  scan: 'SCAN',
-  wishlist: 'WATCHLIST',
-  social: 'SOCIAL',
-  chat: 'CHAT',
-  profile: 'PROFILE',
+/** What a screen reader announces for each tab (the bar draws no text). */
+export const TAB_ACCESSIBILITY_LABELS: Record<PagerTab, string> = {
+  index: 'Home',
+  search: 'Search',
+  scan: 'Scan',
+  wishlist: 'Watchlist',
+  social: 'Social',
+  chat: 'Chat',
+  profile: 'Profile',
 };
 
 // Figma 6711:2913: home and eye draw at 24, search / viewfinder / avatar at 20.
 const ICON_SIZE = 25;
 const SMALL_ICON_SIZE = 21;
 const AVATAR_SIZE = SMALL_ICON_SIZE;
-// Figma tab cell: column, gap 1, padding 6/7 vertical — not on the spacing scale.
-const TAB_PADDING_TOP = 6;
-const TAB_PADDING_BOTTOM = 7;
-const TAB_GAP = 1;
-// Labels never grow with the system text size (each cell is a fixed width)
-// and may shrink to 80% before ellipsizing.
-const TAB_LABEL_MAX_FONT_SCALE = 1;
-const TAB_LABEL_MIN_FONT_SCALE = 0.8;
 
-// Legacy cell widths: 18pt side padding + the label's width. Labels and icons follow
-// the iOS tab bar defaults (10pt label, ~25pt icon; owner 2026-12-01) instead of
-// Figma's 9pt; the tighter padding keeps Figma's 349pt row.
+// Legacy cell widths, sized when each cell still carried its label: 18pt side
+// padding + the label's width (Figma's 349pt row).
 const LEGACY_TAB_CELL_WIDTHS: Record<PagerTab, number> = {
   index: 67,
   search: 77,
@@ -97,14 +91,18 @@ const LEGACY_TAB_CELL_WIDTHS: Record<PagerTab, number> = {
   chat: 64,
   profile: 78,
 };
-// New layout: Figma 7073:24960's cells (68/66/65/78), which sit side by side
-// with no overlap (gap 0, was -8; owner 2026-12-06).
+// New layout: five equal icon-only cells side by side, no overlap (gap 0,
+// owner 2026-12-06). Not a Figma value: Figma 7073:24960 still sized four
+// labelled cells (68/66/65/78).
+const NEW_TAB_CELL_WIDTH = 64;
 const NEW_TAB_CELL_WIDTHS: Record<PagerTab, number> = {
-  ...LEGACY_TAB_CELL_WIDTHS,
-  index: 68,
-  scan: 66,
-  chat: 65,
-  profile: 78,
+  index: NEW_TAB_CELL_WIDTH,
+  search: NEW_TAB_CELL_WIDTH,
+  scan: NEW_TAB_CELL_WIDTH,
+  wishlist: NEW_TAB_CELL_WIDTH,
+  social: NEW_TAB_CELL_WIDTH,
+  chat: NEW_TAB_CELL_WIDTH,
+  profile: NEW_TAB_CELL_WIDTH,
 };
 const TAB_CELL_WIDTHS = NEW_TAB_LAYOUT ? NEW_TAB_CELL_WIDTHS : LEGACY_TAB_CELL_WIDTHS;
 // Adjacent cells overlap by this much: none in the new layout, Figma's -8 in the legacy one.
@@ -114,7 +112,7 @@ const ROW_PADDING_X = 2;
 // The selection pill overhangs its cell by 2 on each side (Figma inset 0/-2).
 const PILL_OVERHANG = 2;
 const CELL_WIDTHS = TAB_PAGER_ORDER.map((tab) => TAB_CELL_WIDTHS[tab]);
-/** The row's natural width: 349 at Figma scale. */
+/** The row's natural width: 349 legacy, 324 new layout. */
 export const TAB_BAR_ROW_WIDTH = CELL_WIDTHS.reduce((sum, w) => sum + w, 0)
   - CELL_OVERLAP * (CELL_WIDTHS.length - 1)
   + ROW_PADDING_X * 2;
@@ -352,41 +350,6 @@ function SocialAvatar({ focused, scan }: { focused: boolean; scan: SharedValue<n
   );
 }
 
-function TabLabel({
-  label,
-  page,
-  position,
-  scan,
-  tab,
-}: {
-  label: string;
-  page: number;
-  position: SharedValue<number>;
-  scan: SharedValue<number>;
-  tab: PagerTab;
-}) {
-  const color = useAnimatedStyle(() => ({
-    color: blendColor(pageSelectedness(position.value, page), scan.value),
-  }));
-  return (
-    <Reanimated.Text
-      // WATCHLIST, then the longest label, was ellipsized under larger text sizes
-      // ("watchlist label is blocked", design review 2026-11-16): this raw Text
-      // took the device's full font scale into a fixed 1/5-width cell. Tab
-      // labels hold their size like UITabBar's, and shrink rather than clip on
-      // the narrowest phones.
-      adjustsFontSizeToFit
-      maxFontSizeMultiplier={TAB_LABEL_MAX_FONT_SCALE}
-      minimumFontScale={TAB_LABEL_MIN_FONT_SCALE}
-      numberOfLines={1}
-      style={[styles.label, color]}
-      testID={`app-tab-label-${tab}`}
-    >
-      {label}
-    </Reanimated.Text>
-  );
-}
-
 const GLASS_LIFT_SHADOW_OPACITY = shadows.tabBarCapsule.shadowOpacity;
 
 function LightMaterial({
@@ -563,7 +526,6 @@ export function AppTabBar({
       <View style={[styles.row, { width: rowWidth, paddingHorizontal: ROW_PADDING_X * (rowWidth / TAB_BAR_ROW_WIDTH) }]} testID="app-tab-bar-row">
         <Reanimated.View pointerEvents="none" style={[styles.selection, pill]} testID="app-tab-bar-selection" />
         {TAB_PAGER_ORDER.map((tab, page) => {
-          const label = TAB_BAR_LABELS[tab];
           const isSelected = page === focusedPage;
           const icons = TAB_ICONS[tab];
           let icon: ReactNode;
@@ -593,7 +555,7 @@ export function AppTabBar({
           }
           return (
             <Pressable
-              accessibilityLabel={label.toLowerCase()}
+              accessibilityLabel={TAB_ACCESSIBILITY_LABELS[tab]}
               accessibilityRole="tab"
               accessibilityState={{ selected: isSelected }}
               key={tab}
@@ -615,7 +577,6 @@ export function AppTabBar({
               testID={`app-tab-${tab}`}
             >
               <View style={styles.iconSlot}>{icon}</View>
-              <TabLabel label={label} page={page} position={position} scan={scan} tab={tab} />
             </Pressable>
           );
         })}
@@ -710,9 +671,6 @@ const styles = StyleSheet.create({
     height: layout.tabBarIconSlotHeight,
     justifyContent: 'center',
   },
-  label: {
-    ...textStyles.tabLabel,
-  },
   row: {
     flexDirection: 'row',
     height: layout.tabBarRowHeight,
@@ -729,9 +687,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.canvasElevated,
   },
   tab: {
+    // No label under the icon: the icon slot centres in the full row height.
     alignItems: 'center',
-    gap: TAB_GAP,
-    paddingBottom: TAB_PADDING_BOTTOM,
-    paddingTop: TAB_PADDING_TOP,
+    justifyContent: 'center',
   },
 });

@@ -7,8 +7,8 @@ import { FocusedStatusBar } from '@/components/focused-status-bar';
 import { AssistantScreen } from '@/features/assistant/screens/assistant-screen';
 import { GuestTabSignIn } from '@/features/auth/components/guest-tab-sign-in';
 import { LOGIN_HREF } from '@/features/auth/use-guest-gate';
-import { WISHLIST_REDIRECT_HREF } from '@/lib/home-tab';
 import { NEW_TAB_LAYOUT } from '@/lib/tab-pager';
+import { WATCHLIST_HREF } from '@/lib/watchlist-tab';
 import { useAuth } from '@/providers/auth-provider';
 
 /**
@@ -37,7 +37,7 @@ function ChatTab() {
       }),
     [router],
   );
-  const openWatchlist = useCallback(() => router.navigate(WISHLIST_REDIRECT_HREF as Href), [router]);
+  const openWatchlist = useCallback(() => router.navigate(WATCHLIST_HREF as Href), [router]);
   const openLogin = useCallback(() => router.push(LOGIN_HREF), [router]);
 
   if (isGuest) {

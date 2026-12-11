@@ -1,7 +1,7 @@
 /**
  * PERF HARNESS — renders per interaction on the bottom-tab pager and the
  * Profile sub-tabs (owner report 2026-12-08: "scrolling / tapping tabs is kinda
- * slow"). Real Home / Chat / Profile routes on the mock repository with a
+ * slow"). Real Home / Watchlist / Chat / Profile routes on the mock repository with a
  * 300-card collection; Scan is a stub (the camera is its own concern).
  *
  * It records, per interaction: commits of each mounted route subtree
@@ -149,6 +149,7 @@ afterAll(() => {
 
 const ROUTES = {
   '(tabs)/index': profiled('home', require('@/app/(tabs)/index').default),
+  '(tabs)/wishlist': profiled('watchlist', require('@/app/(tabs)/wishlist').default),
   '(tabs)/chat': profiled('chat', require('@/app/(tabs)/chat').default),
   '(tabs)/profile': profiled('profile', require('@/app/(tabs)/profile').default),
   '(tabs)/scan': profiled('scan', ScanStub),
@@ -160,6 +161,35 @@ describe('tab switching render counts (perf harness)', () => {
   it('measures bottom-tab taps, a swipe settle, Profile sub-tabs and page scroll', async () => {
     const app = renderAppRouter('/', ROUTES);
     await waitFor(() => expect(screen.getByTestId('home-screen')).toBeTruthy());
+    await settle();
+
+    // Scan's neighbours first, so the swipe below doesn't count their first mount.
+    for (const tab of ['wishlist', 'index']) {
+      fireEvent.press(screen.getByTestId(`app-tab-${tab}`));
+      await settle();
+    }
+
+    // (b) a settled SWIPE: Home -> Scan, measured BEFORE Chat / Profile are first
+    // visited. RNGH is required here, not imported: loaded before expo-router's
+    // testing-library mocks it, GestureHandlerRootView throws. Run after Chat or
+    // Profile have been visited and frozen, this settle sends jest's act() into an
+    // endless re-render of a react-freeze'd page and OOMs (a test-environment
+    // artifact: it reproduces with every route stubbed).
+    const { State } = jest.requireActual<typeof import('react-native-gesture-handler')>('react-native-gesture-handler');
+    const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
+      typeof import('react-native-gesture-handler/jest-utils')
+    >('react-native-gesture-handler/jest-utils');
+    const swipe = await measure('swipe home->scan', () => {
+      fireGestureHandler(getByGestureTestId('tab-pager-pan'), [
+        { state: State.BEGAN, translationX: 0 },
+        { state: State.ACTIVE, translationX: -10 },
+        { translationX: -250, velocityX: -900 },
+        { state: State.END, translationX: -300, velocityX: -900 },
+      ]);
+    });
+    expect(app.getPathname()).toBe('/scan');
+
+    fireEvent.press(screen.getByTestId('app-tab-index'));
     await settle();
 
     // Mount every page once (first visits are not the steady state we care about).
@@ -183,35 +213,26 @@ describe('tab switching render counts (perf harness)', () => {
     await measure('tap chat->home', () => {
       fireEvent.press(screen.getByTestId('app-tab-index'));
     });
-
-    // (b) a settled SWIPE: Home -> Scan. RNGH is required here, not imported: loaded
-    // before expo-router's testing-library mocks it, GestureHandlerRootView throws.
-    const { State } = jest.requireActual<typeof import('react-native-gesture-handler')>('react-native-gesture-handler');
-    const { fireGestureHandler, getByGestureTestId } = jest.requireActual<
-      typeof import('react-native-gesture-handler/jest-utils')
-    >('react-native-gesture-handler/jest-utils');
-    const swipe = await measure('swipe home->scan', () => {
-      fireGestureHandler(getByGestureTestId('tab-pager-pan'), [
-        { state: State.BEGAN, translationX: 0 },
-        { state: State.ACTIVE, translationX: -10 },
-        { translationX: -250, velocityX: -900 },
-        { state: State.END, translationX: -300, velocityX: -900 },
-      ]);
+    const tapToWatchlist = await measure('tap home->watchlist', () => {
+      fireEvent.press(screen.getByTestId('app-tab-wishlist'));
     });
-    expect(app.getPathname()).toBe('/scan');
+    expect(app.getPathname()).toBe('/wishlist');
+    await measure('tap watchlist->home', () => {
+      fireEvent.press(screen.getByTestId('app-tab-index'));
+    });
 
     // (c) Profile SUB-TABS.
     fireEvent.press(screen.getByTestId('app-tab-profile'));
     await settle();
     // First visits mount the lazy pages; measure the second round.
-    for (const tab of ['watchlist', 'post', 'masterset', 'events', 'collection']) {
+    for (const tab of ['post', 'masterset', 'events', 'collection']) {
       fireEvent.press(screen.getByTestId(`portfolio-profile-tabs-tab-${tab}`));
       await settle();
     }
-    const subTab = await measure('profile sub-tab collection->watchlist', () => {
-      fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-watchlist'));
+    const subTab = await measure('profile sub-tab collection->post', () => {
+      fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-post'));
     });
-    await measure('profile sub-tab watchlist->collection', () => {
+    await measure('profile sub-tab post->collection', () => {
       fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-collection'));
     });
 
@@ -234,9 +255,12 @@ describe('tab switching render counts (perf harness)', () => {
     const rows = (snap: { renders: Record<string, number> }) =>
       (snap.renders.CollectionGridRow ?? 0) + (snap.renders.CollectionGridSingleRow ?? 0) + (snap.renders.CollectionListRow ?? 0);
     const tapToChatBack = results['tap chat->home']!;
-    const subTabBack = results['profile sub-tab watchlist->collection']!;
+    const subTabBack = results['profile sub-tab post->collection']!;
+    const tapToWatchlistBack = results['tap watchlist->home']!;
     // Collection rows never re-render on a tab switch, sub-tab switch or scroll (was 10-20 per step in jest's 10-row window).
-    for (const snap of [tapToProfile, tapToHome, tapToChat, tapToChatBack, swipe, subTab, subTabBack, scroll]) {
+    for (const snap of [
+      tapToProfile, tapToHome, tapToChat, tapToChatBack, tapToWatchlist, tapToWatchlistBack, swipe, subTab, subTabBack, scroll,
+    ]) {
       expect(rows(snap)).toBe(0);
     }
     // Profile re-renders only for its own active flip / deferred updates (was 2 / 1 / 1).
@@ -249,11 +273,12 @@ describe('tab switching render counts (perf harness)', () => {
     expect(tapToHome.renders.OverviewPage ?? 0).toBe(0);
     expect(tapToChatBack.renders.OverviewPage ?? 0).toBe(0);
     expect(swipe.renders.OverviewPage ?? 0).toBe(0);
-    // A Watchlist revisit inside the freshness window reads nothing (was favorites + deal alerts + pro gate).
+    // A Profile sub-tab revisit reads nothing.
     expect(subTab.loaders).toEqual({});
     expect(subTab.renders.PortfolioScreen ?? 0).toBeLessThanOrEqual(1);
-    // No tab tap or swipe fires a repository read.
-    for (const snap of [tapToProfile, tapToHome, tapToChat, tapToChatBack, swipe]) {
+    // No tab tap or swipe fires a repository read — a WATCHLIST revisit inside
+    // the freshness window included (was favorites + deal alerts + pro gate).
+    for (const snap of [tapToProfile, tapToHome, tapToChat, tapToChatBack, tapToWatchlist, tapToWatchlistBack, swipe]) {
       expect(snap.loaders).toEqual({});
     }
   });
