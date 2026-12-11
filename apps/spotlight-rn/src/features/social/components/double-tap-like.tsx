@@ -10,7 +10,7 @@ export const DOUBLE_TAP_MS = 300;
 const HEART_SIZE = 96;
 
 /**
- * A post photo you double-tap to like, like Instagram: a big white heart pops
+ * A post photo you double-tap to like, like Instagram: a big red heart (the liked color) pops
  * over the photo. A double tap only ever likes (never unlikes); a single tap
  * does nothing.
  */
@@ -47,7 +47,7 @@ export function DoubleTapLike({
       {children}
       <View pointerEvents="none" style={styles.overlay}>
         <Animated.View style={heartStyle} testID={`${testID}-heart`}>
-          <HeartSolid color={theme.colors.gray0} height={HEART_SIZE} width={HEART_SIZE} />
+          <HeartSolid color={theme.colors.red500} height={HEART_SIZE} width={HEART_SIZE} />
         </Animated.View>
       </View>
     </Pressable>
