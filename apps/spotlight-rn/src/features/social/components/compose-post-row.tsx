@@ -13,7 +13,8 @@ const IMAGE_ICON_STROKE = 1.25;
  * Home → SOCIAL's composer entry (Figma 7172:10061): a gray-50 band holding a
  * white row — "+ WHATS ON YOUR MIND?" opens the new-post flow, the image glyph
  * opens it straight into the photo picker. Copy has no apostrophe, as drawn.
- * The prompt is 15pt like the Home search pill (owner, 2026-12-06: 12pt read too small).
+ * The prompt is Figma 7132:9793's Overline (12pt Regular, gray 600); owner
+ * asked for it back down from 15pt on 2026-12-10.
  */
 export function ComposePostRow({
   onCompose,
@@ -41,7 +42,7 @@ export function ComposePostRow({
             strokeWidth={PLUS_ICON_STROKE}
             width={PLUS_ICON_SIZE}
           />
-          <Text numberOfLines={1} style={[theme.typography.searchPillLabel, { color: theme.colors.gray600 }]}>
+          <Text numberOfLines={1} style={[theme.typography.overline, { color: theme.colors.gray600 }]}>
             WHATS ON YOUR MIND?
           </Text>
         </Pressable>
