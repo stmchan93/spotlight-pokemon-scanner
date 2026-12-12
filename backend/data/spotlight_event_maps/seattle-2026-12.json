@@ -2271,6 +2271,15 @@
    "y": 0.06941,
    "width": 0.01964,
    "height": 0.02484
+  },
+  {
+   "id": "33",
+   "block": "WALL",
+   "number": 33,
+   "x": 0.95076,
+   "y": 0.04472,
+   "width": 0.01964,
+   "height": 0.02484
   }
  ],
  "vendors": [
@@ -3941,6 +3950,20 @@
    "instagram": "ScarFaceTCG"
   },
   {
+   "id": "seattle-tyler-cards",
+   "name": "Seattle Tyler Cards",
+   "location": "33",
+   "tableIds": [
+    "33"
+   ],
+   "tags": [
+    "Sports",
+    "Football"
+   ],
+   "instagram": "Seattletylercards",
+   "description": "All sports!! Tons of high quality cards from all eras. Usually have a few autographed items in hand as well. Jerseys, pictures..etc"
+  },
+  {
    "id": "shiny-hunting-hq",
    "name": "Shiny Hunting HQ",
    "location": "B11",
@@ -4409,5 +4432,5 @@
   "Japanese"
  ],
  "vector": null,
- "updatedAt": "2026-12-07T00:27:57Z"
+ "updatedAt": "2026-12-12T14:47:55Z"
 }
