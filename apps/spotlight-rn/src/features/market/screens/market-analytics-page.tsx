@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState, type MutableRefObject, type RefObject } from 'react';
-import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useState, type MutableRefObject, type ReactNode, type RefObject } from 'react';
+import { Keyboard, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Xmark } from 'iconoir-react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Reanimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -22,6 +24,7 @@ import {
   type CollapsiblePageProps,
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
+import { useInPageBack } from '@/components/tab-pager/in-page-back';
 import type { AssistantPageExtra } from '@/features/assistant/page-context/assistant-page-context';
 import { InsightsGameSheet } from '@/features/insights/components/insights-game-sheet';
 import {
@@ -41,7 +44,9 @@ import { useMarketAnalytics } from '@/features/market/use-market-analytics';
 import { useCalendar } from '@/features/meta-feed/hooks/use-meta-feed';
 import { useMetaFeedNavigation } from '@/features/meta-feed/hooks/use-meta-feed-navigation';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { keyboardClearance } from '@/lib/keyboard-insets';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const CLEAR_ICON_SIZE = 16;
 
@@ -60,6 +65,8 @@ type MarketAnalyticsPageProps = {
   /** Dev screens: open on a query or a zoomed set. */
   initialQuery?: string;
   initialZoomedSet?: ZoomedSet | null;
+  /** Told while a set is zoomed, so the host's inner pager stands down (the zoom owns right swipes). */
+  onZoomedChange?: (zoomed: boolean) => void;
   testID?: string;
 };
 
@@ -76,10 +83,11 @@ export function MarketAnalyticsPage({
   initialGame = DEFAULT_CARD_GAME,
   initialQuery = '',
   initialZoomedSet = null,
+  onZoomedChange,
   testID = 'market-analytics-page',
 }: MarketAnalyticsPageProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const router = useRouter();
   const navigation = useMetaFeedNavigation();
   const [game, setGame] = useState<CardGame>(initialGame);
@@ -90,7 +98,23 @@ export function MarketAnalyticsPage({
   const [zoomed, setZoomed] = useState<ZoomedSet | null>(initialZoomedSet);
   const [zoomWindow, setZoomWindow] = useState<MarketWindow>('30d');
   const [openingCardId, setOpeningCardId] = useState<string | null>(null);
+  // The set chart's scrub holds the page still, as on Collection.
+  const [isChartScrubbing, setIsChartScrubbing] = useState(false);
+  // iOS: the chart's active pan already keeps the page from scrolling, and flipping
+  // `scrollEnabled` mid-touch makes UIKit re-clamp the content offset, so the page jumped
+  // under a held finger. Android has no such side effect and keeps the explicit lock.
+  const lockPageScroll = Platform.OS !== 'ios' && isChartScrubbing;
   const search = useMarketSearch(query, game, window);
+  const keyboardReserve = useAndroidKeyboardReserve();
+
+  // A zoomed set is a drill-down: a right swipe (or Android back) returns to
+  // the overview / results instead of paging to WATCHLIST.
+  const isZoomed = zoomed != null;
+  const zoomBack = useInPageBack(isZoomed, () => setZoomed(null));
+  useEffect(() => {
+    onZoomedChange?.(isZoomed);
+  }, [isZoomed, onZoomedChange]);
+  useEffect(() => () => onZoomedChange?.(false), [onZoomedChange]);
 
   // Double-tap guard for the card push; cleared when the tab regains focus.
   useFocusEffect(
@@ -132,6 +156,7 @@ export function MarketAnalyticsPage({
       return;
     }
     setOpeningCardId(card.cardId);
+    capturePostHogEvent(AnalyticsEvent.marketCardOpened, { source: 'set_page' });
     router.push({ pathname: '/cards/[cardId]', params: { cardId: card.cardId, name: card.name } });
   }, [openingCardId, router]);
 
@@ -178,7 +203,10 @@ export function MarketAnalyticsPage({
               <UpcomingSetCard
                 event={event}
                 key={event.id}
-                onPress={() => navigation.openCalendarEvent(event)}
+                onPress={() => {
+                  capturePostHogEvent(AnalyticsEvent.marketUpcomingSetOpened);
+                  navigation.openCalendarEvent(event);
+                }}
                 testID={`${testID}-upcoming-${event.id}`}
               />
             ))}
@@ -190,7 +218,10 @@ export function MarketAnalyticsPage({
 
   return (
     <AnimatedScrollView
-      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: insets.bottom + spacing.lg }]}
+      // iOS: UIKit insets the scroller by the keyboard and scrolls the focused
+      // field above it. Android has no equivalent; see `useAndroidKeyboardReserve`.
+      automaticallyAdjustKeyboardInsets
+      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
       contentInsetAdjustmentBehavior="automatic"
       onScroll={page.onScroll}
       ref={scrollRef as never}
@@ -203,8 +234,10 @@ export function MarketAnalyticsPage({
           tintColor={theme.colors.gray400}
         />
       }
+      scrollEnabled={!lockPageScroll}
       scrollEventThrottle={page.scrollEventThrottle}
       scrollToOverflowEnabled={page.scrollToOverflowEnabled}
+      style={keyboardReserve > 0 ? { marginBottom: keyboardReserve } : null}
       testID={testID}
     >
       {/* Search: results replace the overview while a query is typed. */}
@@ -243,15 +276,18 @@ export function MarketAnalyticsPage({
       ) : null}
 
       {zoomed ? (
-        <SetPerformanceView
-          key={`${zoomed.game}|${zoomed.setId}`}
-          onBack={() => setZoomed(null)}
-          onChangeWindow={changeZoomWindow}
-          onPressCard={openCard}
-          set={zoomed}
-          testID={`${testID}-set`}
-          window={zoomWindow}
-        />
+        <ZoomSwipeArea back={zoomBack}>
+          <SetPerformanceView
+            key={`${zoomed.game}|${zoomed.setId}`}
+            onBack={() => setZoomed(null)}
+            onChangeWindow={changeZoomWindow}
+            onPressCard={openCard}
+            onScrubLockChange={setIsChartScrubbing}
+            set={zoomed}
+            testID={`${testID}-set`}
+            window={zoomWindow}
+          />
+        </ZoomSwipeArea>
       ) : search.active ? (
         <MarketSearchResults
           onOpenCard={openCard}
@@ -329,6 +365,9 @@ export function MarketAnalyticsPage({
         games={CARD_GAMES}
         onClose={() => setGameSheetOpen(false)}
         onSelect={(next) => {
+          if (next !== game) {
+            capturePostHogEvent(AnalyticsEvent.marketGameChanged, { game: next });
+          }
           setGame(next);
           setGameSheetOpen(false);
         }}
@@ -338,6 +377,40 @@ export function MarketAnalyticsPage({
       />
     </AnimatedScrollView>
   );
+}
+
+/**
+ * Android: how far the page's viewport must end above the screen bottom to
+ * clear the keyboard (0 while it is down; always 0 on iOS).
+ *
+ * Edge-to-edge means the window never resizes for the IME, so the keyboard
+ * covered the set's "Search this set" field. Shrinking the scroll VIEWPORT
+ * (as `edit-profile-screen` does) lets Android's own `ScrollView.onSizeChanged`
+ * scroll the focused field into what is left, and adds the scroll room to do it.
+ */
+function useAndroidKeyboardReserve() {
+  const insets = useSafeAreaInsets();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') {
+      return undefined;
+    }
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      setKeyboardHeight(Math.max(0, event?.endCoordinates?.height ?? 0));
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return Platform.OS === 'android' ? keyboardClearance(keyboardHeight, insets.bottom) : 0;
+}
+
+/** The zoomed set, slid by its back swipe (a plain view outside the tab pager). */
+function ZoomSwipeArea({ back, children }: { back: ReturnType<typeof useInPageBack>; children: ReactNode }) {
+  const view = <Reanimated.View style={back.style}>{children}</Reanimated.View>;
+  return back.gesture ? <GestureDetector gesture={back.gesture}>{view}</GestureDetector> : view;
 }
 
 const styles = StyleSheet.create({

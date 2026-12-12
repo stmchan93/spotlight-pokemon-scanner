@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   DEFAULT_CARD_GAME,
@@ -33,6 +33,7 @@ import {
 } from '@/features/meta-feed/screens/components/meta-format';
 import { MetaPageHeader, useSignedColor } from '@/features/meta-feed/screens/components/meta-page-chrome';
 import { useMetaGroupPageData } from '@/features/meta-feed/screens/components/meta-page-data';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Owned cards shown before "See all N ›". */
 export const GROUP_OWNED_PREVIEW = 2;
@@ -84,7 +85,7 @@ export function MetaGroupScreen({
   onOpenCard,
 }: MetaGroupScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const [refreshing, setRefreshing] = useState(false);
   const { data: detail, refresh, status } = useMetaGroupPageData({ game, groupKey, lane, windowDays });
   const { data: exposure, refresh: refreshExposure } = useMetaExposure({ game, windowDays });
@@ -140,7 +141,7 @@ export function MetaGroupScreen({
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safeArea, { backgroundColor: theme.colors.gray0 }]}>
       <MetaPageHeader onBack={onBack} testID="meta-group-header" />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg }}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
         refreshControl={<RefreshControl onRefresh={handleRefresh} refreshing={refreshing} />}
         testID="meta-group-scroll"
       >

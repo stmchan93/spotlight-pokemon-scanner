@@ -4,11 +4,12 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Button,
   CardRailTile,
+  CenteredToolbar,
   colors,
   DeltaPill,
   EmptyStatePrompt,
@@ -40,6 +41,8 @@ import {
   SearchEntryPill,
   SearchField,
   SegmentedControl,
+  SectionBand,
+  SectionEyebrowHeader,
   SectionHeader,
   SheetHeader,
   spacing,
@@ -54,6 +57,7 @@ import {
 import { ShareIos, Trash } from 'iconoir-react-native';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type DesignSystemCatalogScreenProps = {
   onBack: () => void;
@@ -67,7 +71,7 @@ export function DesignSystemCatalogScreen({
   onBack,
 }: DesignSystemCatalogScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const [segmentValue, setSegmentValue] = useState<'portfolio' | 'scan'>('portfolio');
   const [visibleRows, setVisibleRows] = useState(6);
 
@@ -118,14 +122,14 @@ export function DesignSystemCatalogScreen({
 
   return (
     <SafeAreaView
-      edges={['top', 'left', 'right', 'bottom']}
+      edges={['top', 'left', 'right']}
       style={[styles.safeArea, { backgroundColor: colors.gray0 }]}
     >
       <ScrollView
         contentContainerStyle={[
           styles.content,
           {
-            paddingBottom: insets.bottom + 40,
+            paddingBottom: bottomPadding,
             paddingHorizontal: theme.layout.pageGutter,
             paddingTop: theme.layout.pageTopInset,
           },
@@ -303,6 +307,7 @@ export function DesignSystemCatalogScreen({
                 testID="catalog-pill-button-soft"
                 tone="soft"
               />
+              <PillButton label="Selling" testID="catalog-pill-button-brand" tone="brand" uppercase />
             </View>
 
             {/* Grader wordmarks: each mark is keyed by its own grader; unknown
@@ -462,6 +467,20 @@ export function DesignSystemCatalogScreen({
               onPress={() => {}}
               subtitle="Shared section header with count, action, and expansion affordance."
               title="Inventory"
+            />
+
+            <SectionEyebrowHeader
+              actionLabel="View all"
+              onActionPress={() => {}}
+              testID="catalog-section-eyebrow"
+              title="Upcoming"
+            />
+            <SectionBand testID="catalog-section-band" />
+            <CenteredToolbar
+              leading={<ChromeBackButton onPress={() => {}} />}
+              subtitle="6 results"
+              testID="catalog-centered-toolbar"
+              title="All shows"
             />
 
             {/*

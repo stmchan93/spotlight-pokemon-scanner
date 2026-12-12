@@ -151,7 +151,7 @@ class ParseTests(unittest.TestCase):
 
     def test_each_param_activates(self) -> None:
         for params in ({"games": "pokemon"}, {"sort": "newest"}, {"priceMin": "1"}, {"priceMax": "9"},
-                       {"condition": "graded"}, {"condition": "ungraded"}, {"language": "japanese"}):
+                       {"condition": "graded"}, {"condition": "ungraded"}):
             self.assertTrue(_filters(**params).active, params)
 
     def test_games_parsing(self) -> None:
@@ -159,14 +159,6 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(_filters(games="One-Piece, junk ,pokemon,pokemon").games, (GAME_ONE_PIECE, GAME_POKEMON))
         self.assertIsNone(_filters(games="junk").games)
         self.assertEqual(len(_filters(games="all").games or ()), len(spi.SUPPORTED_GAMES))
-
-    def test_language_parsing(self) -> None:
-        self.assertEqual(_filters(language="english").language, "English")
-        self.assertEqual(_filters(language=" Japanese ").language, "Japanese")
-        # all / any / unknown = every language, and leave the request inactive.
-        for value in ("all", "any", "klingon", ""):
-            self.assertIsNone(_filters(language=value).language, value)
-            self.assertFalse(_filters(language=value).active, value)
 
     def test_conditions_and_grades_parsing(self) -> None:
         parsed = _filters(conditions="nm,DMG,xx,LP", grades="PSA:10,psa:9.5,TAG:10,ACE:9,CGC:7-,BGS:x,PSA:10")
@@ -212,24 +204,6 @@ class FilterBehaviorMixin:
         self.assertEqual(by_id["dr-alpha"]["displayPrice"]["label"], "NEAR MINT")
         self.assertIsNone(by_id["dr-delta"]["displayPrice"])
         self.assertNotIn("pricing", by_id["dr-delta"])
-
-    def _make_japanese(self, *card_ids: str) -> None:
-        for card_id in card_ids:
-            self.service.connection.execute("UPDATE cards SET language = 'Japanese' WHERE id = ?", (card_id,))
-        self.service.connection.commit()
-
-    def test_language_filter_typed_query(self) -> None:
-        self._make_japanese("dr-beta", "dr-gamma")
-        english = [c["id"] for c in self.search(language="english")["results"]]
-        japanese = [c["id"] for c in self.search(language="japanese")["results"]]
-        self.assertEqual(sorted(english), ["dr-alpha", "dr-delta", "dr-epsilon"])
-        self.assertEqual(sorted(japanese), ["dr-beta", "dr-gamma"])
-        # Relevance order and live prices match the unfiltered search, minus the other language.
-        plain = self.service.search("dragon", game=GAME_POKEMON, limit=30)
-        self.assertEqual([c["id"] for c in plain["results"] if c["id"] in english], english)
-        # Combines with the other filters.
-        priced = self.search(language="english", condition="ungraded", sort="price_asc")
-        self.assertEqual([c["id"] for c in priced["results"]], ["dr-epsilon", "dr-alpha"])
 
     def test_games_only_keeps_relevance_order_and_live_price(self) -> None:
         plain = self.service.search("dragon", game=GAME_POKEMON, limit=30)
@@ -361,6 +335,10 @@ class FilterBehaviorMixin:
             self.assertIsNone(asc["results"][2]["displayPrice"])
             ranged = self.search(kind="sealed", priceMin="100", condition="graded", grades="PSA:10")
             self.assertEqual([c["id"] for c in ranged["results"]], ["sealed-dragon-box"])
+            # The count is every match after the filters, not the page.
+            self.assertEqual(asc["total"], 3)
+            self.assertEqual(ranged["total"], 1)
+            self.assertEqual(self.search(kind="sealed", sort="price_asc", limit=1)["total"], 3)
             # Sealed never leaks into card results.
             self.assertNotIn("sealed-dragon-box", [c["id"] for c in self.search(sort="price_desc")["results"]])
 
@@ -403,17 +381,6 @@ class StoredIndexFilterTests(FilterBehaviorMixin, _FixtureCase):
         self.assertEqual([c["id"] for c in self.search("", games="onepiece", sort="price_desc")["results"]],
                          ["onepiece~OP01-001"])
 
-    def test_browse_language(self) -> None:
-        self._make_japanese("dr-alpha", "dr-gamma")
-        self.build_index()
-        for params in ({"sort": "price_desc"}, {"condition": "graded", "sort": "price_asc"}):
-            for language in ("english", "japanese"):
-                typed = self.shown(self.search("dragon", language=language, **params))
-                browsed = self.shown(self.search("", language=language, **params))
-                self.assertEqual(typed, browsed, (language, params))
-        japanese = [c["id"] for c in self.search("", language="japanese", sort="price_desc")["results"]]
-        self.assertEqual(japanese, ["dr-alpha", "dr-gamma"])
-
     def test_browse_rarity_bucket(self) -> None:
         payload = self.service.search("", game=GAME_POKEMON, limit=30, rarity_bucket_filter="secret",
                                       filters=_filters(sort="price_desc"))
@@ -452,6 +419,71 @@ class LiveFacetFilterTests(FilterBehaviorMixin, _FixtureCase):
     def test_browse_before_first_build_is_pending(self) -> None:
         payload = self.search("", sort="price_desc")
         self.assertEqual(payload, {"results": [], "hasMore": False, "priceIndexPending": True})
+
+
+class LanguageFilterTests(_FixtureCase):
+    """`language=en|ja`: Beta and Gamma are Japanese printings, the rest English."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.connection.execute("UPDATE cards SET language = 'Japanese' WHERE id IN ('dr-beta', 'dr-gamma')")
+        self.connection.commit()
+
+    def ids(self, payload: dict) -> list[str]:
+        return [card["id"] for card in payload["results"]]
+
+    def test_parsing(self) -> None:
+        self.assertEqual(_filters(language="ja").language, "ja")
+        self.assertEqual(_filters(language="JP").language, "ja")
+        self.assertEqual(_filters(language="English").language, "en")
+        self.assertTrue(_filters(language="en").active)
+        # Unknown or absent = every language, and alone keeps today's path.
+        self.assertIsNone(_filters(language="fr").language)
+        self.assertFalse(_filters(language="fr").active)
+        self.assertIsNone(spi.parse_search_filters({}).language)
+
+    def test_typed_query_live_and_stored(self) -> None:
+        for stored in (False, True):
+            if stored:
+                self.build_index()
+            self.assertEqual(sorted(self.ids(self.search(language="ja"))), ["dr-beta", "dr-gamma"], stored)
+            self.assertEqual(sorted(self.ids(self.search(language="en"))), ["dr-alpha", "dr-delta", "dr-epsilon"], stored)
+            # Combines with the other filters (Beta's only raw price is LP $30).
+            self.assertEqual(self.shown(self.search(language="ja", condition="ungraded", sort="price_desc")),
+                             [("dr-beta", "LIGHTLY PLAYED", 30.0), ("dr-gamma", "NEAR MINT", 5.0)])
+            # Every game (`?game=all`): One Piece's English card stays out of ja.
+            self.assertNotIn("onepiece~OP01-001", self.ids(self.search(game=None, language="ja")))
+            self.assertIn("onepiece~OP01-001", self.ids(self.search(game=None, language="en")))
+
+    def test_empty_query_browse(self) -> None:
+        self.build_index()
+        self.assertEqual(self.ids(self.search("", language="ja", sort="price_desc")), ["dr-beta", "dr-gamma"])
+        typed = self.shown(self.search("dragon", language="en", condition="ungraded", sort="price_asc"))
+        browsed = self.shown(self.search("", language="en", condition="ungraded", sort="price_asc"))
+        self.assertEqual(typed, browsed)
+        self.assertEqual([cid for cid, _, _ in browsed], ["dr-epsilon", "dr-alpha"])
+
+    def test_browse_on_an_index_built_before_the_language_column(self) -> None:
+        self.build_index()
+        table = spi.stored_run(self.service.connection)["table"]
+        self.connection.execute(f"DROP INDEX idx_{table}_browse")
+        self.connection.execute(f"ALTER TABLE {table} DROP COLUMN language")
+        self.connection.commit()
+        self.assertEqual(self.ids(self.search("", language="ja", sort="price_desc")), ["dr-beta", "dr-gamma"])
+
+    def test_sealed_ignores_language(self) -> None:
+        with patch.dict(os.environ, {"RAW_MAIN_PRICE_SOURCE": "tcgcsv"}):
+            self.assertEqual(len(self.ids(self.search(kind="sealed", language="ja"))), 3)
+
+    def test_route_passes_language(self) -> None:
+        handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
+        handler.path = "/api/v1/cards/search?q=dragon&language=ja"
+        handler.service = self.service
+        captured: dict = {}
+        handler._write_json = lambda status, payload: captured.update(status=status, payload=payload)  # type: ignore[method-assign]
+        handler.do_GET()
+        self.assertEqual(captured["status"], HTTPStatus.OK)
+        self.assertEqual(sorted(self.ids(captured["payload"])), ["dr-beta", "dr-gamma"])
 
 
 class RouteTests(_FixtureCase):

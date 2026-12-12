@@ -14,15 +14,18 @@ import type {
 
 import { TabsPageContext } from '@/contexts/tabs-page-context';
 import * as loadDeadline from '@/lib/load-deadline';
+import * as posthog from '@/lib/observability/posthog';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import {
-  PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY,
+  portfolioSummaryHiddenStorageKey,
   __resetPortfolioSummaryVisibilityForTests,
 } from '@/features/portfolio/use-portfolio-summary-visibility';
 import { __resetPortfolioViewModeForTests } from '@/features/portfolio/hooks/use-portfolio-view-mode';
 
 import * as mockApiClient from '../mock-api-client';
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
+import { makeLiveEvent } from '../features/events/event-fixtures';
+import { resetLiveShowPillForTests } from '@/features/events/live-show-pill-store';
 
 jest.mock('expo-router', () => ({
   useRouter: jest.fn(),
@@ -381,6 +384,8 @@ describe('PortfolioScreen', () => {
     // search bubble only.
     expect(screen.queryByTestId('collection-search-row-search-card')).toBeNull();
     expect(screen.queryByTestId('collection-add-fab')).toBeNull();
+    // "Grade my collection" is off Collection (owner, 12/6).
+    expect(screen.queryByTestId('collection-grading-actions')).toBeNull();
   });
 
   it('renders the collection summary line in place of the old "My Portfolio" title', async () => {
@@ -1167,7 +1172,12 @@ describe('PortfolioScreen', () => {
 
     // Hiding is a choice about privacy, so it has to outlive the screen — and
     // reach disk, or it dies with the process.
-    expect(setItem).toHaveBeenCalledWith(PORTFOLIO_SUMMARY_HIDDEN_STORAGE_KEY, '1');
+    // Owner-scoped (the sessionOwnerKey rule): one account's choice never
+    // masks another's balance on a shared phone.
+    expect(setItem).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^${portfolioSummaryHiddenStorageKey('')}.+`)),
+      '1',
+    );
 
     view.unmount();
     renderPortfolioScreen();
@@ -1477,10 +1487,10 @@ describe('PortfolioScreen', () => {
     expect(screen.queryByTestId('collection-masonry-grid-tile-fav-3')).toBeNull();
   });
 
-  // Since added (same as the Watchlist): card view shows the arrow + percent;
-  // list view adds a sparkline from the add date with the added-at price
-  // dashed across it. The old 30d `sparkPoints` feed neither.
-  it('shows the since-added dollar change in card view and adds the sparkline in list view', async () => {
+  // Since added, dated (owner 2026-12-08): card view "▲ $142.00 (31%) SINCE
+  // MAR 26’" under the price (Figma 7257:4530); list view the amount with the
+  // date under it (Figma 7259:6242). No sparkline in either.
+  it('shows the since-added dollar change in card view and as text (no sparkline) in list view', async () => {
     const inventory = [
       buildInventoryEntry({
         id: 'trend-1',
@@ -1490,6 +1500,7 @@ describe('PortfolioScreen', () => {
         sinceAddedChangeAmount: 142,
         sinceAddedChangePercent: 31,
         sinceAddedBaselinePrice: 458,
+        sinceAddedBaselineDate: '2026-03-12',
         sinceAddedPoints: [458, 470, 520, 600],
         sparkTrendPct: 12,
         sparkPoints: [500, 520, 600],
@@ -1507,8 +1518,10 @@ describe('PortfolioScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('collection-masonry-grid-tile-trend-1')).toBeTruthy();
     });
-    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-trend-arrow-up')).toBeTruthy();
-    expect(screen.getByText('+$142.00 since added')).toBeTruthy();
+    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-price-change-arrow-up')).toBeTruthy();
+    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-price-change-label'))
+      .toHaveTextContent('$142.00 (31%) SINCE MAR 26’');
+    expect(screen.getByTestId('collection-masonry-grid-tile-trend-1-quality')).toHaveTextContent('NEAR MINT · QTY 1');
 
     await act(async () => {
       fireEvent.press(screen.getByTestId('collection-search-row-view-toggle'));
@@ -1516,9 +1529,12 @@ describe('PortfolioScreen', () => {
     await waitFor(() => {
       expect(screen.getByTestId('card-list-row-card-trend-1')).toBeTruthy();
     });
-    expect(screen.getByText('+$142.00 since added')).toBeTruthy();
-    expect(screen.getByTestId('card-list-row-card-trend-1-sparkline')).toBeTruthy();
-    expect(screen.getByTestId('card-list-row-card-trend-1-sparkline-baseline')).toBeTruthy();
+    // List rows: triangle + unsigned amount, then the dated caption; no sparkline.
+    expect(screen.getByTestId('card-list-row-card-trend-1-trend-arrow-up')).toBeTruthy();
+    expect(screen.getByText('$142.00')).toBeTruthy();
+    expect(screen.getByTestId('card-list-row-card-trend-1-trend-suffix')).toHaveTextContent('SINCE MAR 26’');
+    expect(screen.getByTestId('card-list-row-card-trend-1-quality')).toHaveTextContent('NEAR MINT · QTY 1');
+    expect(screen.queryByTestId('card-list-row-card-trend-1-sparkline')).toBeNull();
   });
 
   it('long-pressing a card opens the actions menu; Wishlist toggles the favorite', async () => {
@@ -1599,6 +1615,43 @@ describe('PortfolioScreen', () => {
       fireEvent.press(screen.getByTestId('portfolio-edit-done'));
     });
     expect(screen.queryByTestId('portfolio-edit-bar')).toBeNull();
+  });
+
+  it('the pencil left of the view toggle enters multi-select with nothing picked; its check leaves', async () => {
+    const inventory = [
+      buildInventoryEntry({ id: 'ms-1', name: 'Gengar VMAX', cardId: 'card-ms-1' }),
+      buildInventoryEntry({ id: 'ms-2', name: 'Pikachu', cardId: 'card-ms-2' }),
+    ];
+    const dashboard = buildDashboardWithInventory(inventory);
+    const repository = createTestSpotlightRepository({
+      loadInventoryEntries: async () => ({ state: 'success', data: inventory, errorMessage: null }),
+      loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
+    });
+
+    renderPortfolioScreen({ repository });
+
+    await screen.findByTestId('collection-masonry-grid-tile-ms-1');
+    const select = screen.getByTestId('collection-search-row-select');
+    expect(select.props.accessibilityLabel).toBe('Select cards');
+    await act(async () => {
+      fireEvent.press(select);
+    });
+    expect(await screen.findByText('0 items selected')).toBeTruthy();
+    expect(screen.getByTestId('collection-search-row-select').props.accessibilityLabel).toBe('Done selecting');
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('collection-masonry-grid-tile-ms-1'));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('collection-masonry-grid-tile-ms-2'));
+    });
+    expect(screen.getByText('2 items selected')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('collection-search-row-select'));
+    });
+    expect(screen.queryByTestId('portfolio-edit-bar')).toBeNull();
+    expect(screen.getByTestId('collection-search-row-select').props.accessibilityLabel).toBe('Select cards');
   });
 
   it('omits Duplicate from the card actions menu', async () => {
@@ -1769,6 +1822,21 @@ describe('PortfolioScreen', () => {
     exactly what happened to For Sale and Activity when only the Collection list
     carried the prop.
   */
+  it('reports profile_tab_viewed for the first tab and each switch', async () => {
+    const capture = jest.spyOn(posthog, 'capturePostHogEvent');
+    renderPortfolioScreen();
+    await screen.findByTestId('portfolio-header-title');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('portfolio-profile-tabs-tab-masterset'));
+    });
+    const tabViews = capture.mock.calls.filter(([event]) => event === 'profile_tab_viewed');
+    expect(tabViews).toEqual([
+      ['profile_tab_viewed', { tab: 'collection' }],
+      ['profile_tab_viewed', { tab: 'masterset' }],
+    ]);
+    capture.mockRestore();
+  });
+
   it('runs every page on the same content-inset behaviour', async () => {
     renderPortfolioScreen();
     await screen.findByTestId('portfolio-header-title');
@@ -2451,6 +2519,7 @@ describe('PortfolioScreen', () => {
 
     expect(screen.queryByTestId('card-list-row-since-none-trend')).toBeNull();
     expect(screen.queryByText('since added')).toBeNull();
+    expect(screen.queryByText('SINCE ADDED')).toBeNull();
     expect(screen.queryByTestId('card-list-row-since-none-sparkline')).toBeNull();
   });
 
@@ -2625,6 +2694,89 @@ describe('PortfolioScreen', () => {
     });
   });
 
+  it('MASTERSET rows are full-bleed and read MARKET VALUE; one game shows search but no game chips', async () => {
+    const repository = createTestSpotlightRepository({
+      getSetProgress: async (game: string) => ({
+        game,
+        sets: game === 'pokemon' ? [{ expansionId: 'near', ownedCount: 9 }] : [],
+      }),
+      listExpansions: async (game?: string) => (game === 'pokemon'
+        ? [{
+            id: 'near', name: 'Near Set', series: null, code: null, releaseDate: '2023-01-01',
+            imageUrl: null, cardCount: 10, setValue: 1012.78,
+          }]
+        : []),
+    } as never);
+    renderPortfolioScreen({ repository, requestedProfileTab: 'masterset' });
+
+    const row = await screen.findByTestId('portfolio-masterset-page-set-pokemon:near');
+    const rowStyle = StyleSheet.flatten(row.props.style);
+    expect(rowStyle).toMatchObject({ backgroundColor: colors.gray0, padding: 16 });
+    expect(rowStyle.borderWidth).toBeUndefined();
+    expect(rowStyle.borderRadius).toBeUndefined();
+    expect(screen.getByTestId('portfolio-masterset-page-set-pokemon:near-total-value'))
+      .toHaveTextContent('MARKET VALUE: $1,012.78');
+    expect(screen.getByTestId('portfolio-masterset-page-search')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-games')).toBeNull();
+  });
+
+  it('MASTERSET filters by set name and by game chip (only games with sets)', async () => {
+    const repository = createTestSpotlightRepository({
+      getSetProgress: async (game: string) => ({
+        game,
+        sets: game === 'pokemon'
+          ? [{ expansionId: 'dri', ownedCount: 5 }, { expansionId: 'pfo', ownedCount: 2 }]
+          : game === 'onepiece'
+            ? [{ expansionId: 'op01', ownedCount: 3 }]
+            : [],
+      }),
+      listExpansions: async (game?: string) => (game === 'pokemon'
+        ? [
+            { id: 'dri', name: 'Delta Reign', series: null, code: null, releaseDate: null, imageUrl: null, cardCount: 10 },
+            { id: 'pfo', name: 'Perfect Order', series: null, code: null, releaseDate: null, imageUrl: null, cardCount: 10 },
+          ]
+        : game === 'onepiece'
+          ? [{ id: 'op01', name: 'Romance Dawn', series: null, code: null, releaseDate: null, imageUrl: null, cardCount: 10 }]
+          : []),
+    } as never);
+    renderPortfolioScreen({ repository, requestedProfileTab: 'masterset' });
+
+    await screen.findByTestId('portfolio-masterset-page-set-pokemon:dri');
+    // Chips only for games present, first one picked.
+    const pokemon = screen.getByTestId('portfolio-masterset-page-game-pokemon');
+    const onePiece = screen.getByTestId('portfolio-masterset-page-game-onepiece');
+    expect(screen.queryByTestId('portfolio-masterset-page-game-lorcana')).toBeNull();
+    expect(within(pokemon).getByText('POKEMON')).toBeTruthy();
+    expect(within(onePiece).getByText('ONE PIECE')).toBeTruthy();
+    expect(StyleSheet.flatten(pokemon.props.style)).toMatchObject({ backgroundColor: colors.gray900, minHeight: 32 });
+    expect(StyleSheet.flatten(onePiece.props.style)).toMatchObject({
+      backgroundColor: colors.gray0,
+      borderColor: colors.gray200,
+    });
+    expect(screen.getByTestId('portfolio-masterset-page-set-pokemon:pfo')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-set-onepiece:op01')).toBeNull();
+
+    // Search narrows by set name, case-insensitively.
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('portfolio-masterset-page-search'), 'delta');
+    });
+    expect(screen.getByTestId('portfolio-masterset-page-set-pokemon:dri')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-set-pokemon:pfo')).toBeNull();
+
+    // Switching game keeps the query.
+    await act(async () => {
+      fireEvent.press(onePiece);
+    });
+    expect(screen.queryByTestId('portfolio-masterset-page-set-pokemon:dri')).toBeNull();
+    expect(screen.getByTestId('portfolio-masterset-page-no-match')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.changeText(screen.getByTestId('portfolio-masterset-page-search'), '  ROMANCE ');
+    });
+    expect(screen.getByTestId('portfolio-masterset-page-set-onepiece:op01')).toBeTruthy();
+    expect(screen.queryByTestId('portfolio-masterset-page-no-match')).toBeNull();
+  });
+
   // Collection FLOATS its bar, unlike Home. The pager already owns a pinned
   // chrome layer (profile block + tab bar, absolutely positioned and translated
   // on scroll); a second in-flow bar inside that layer fought the pinning and
@@ -2654,5 +2806,48 @@ describe('PortfolioScreen', () => {
       fireEvent.press(screen.getByTestId('portfolio-header-settings'));
     });
     expect(push).toHaveBeenLastCalledWith('/settings');
+  });
+
+  describe('LIVE show pill', () => {
+    beforeEach(() => {
+      resetLiveShowPillForTests();
+    });
+
+    function avatarPaddingTop() {
+      return StyleSheet.flatten(screen.getByTestId('portfolio-header-title-content').props.style).paddingTop as number;
+    }
+
+    it('sits under the Chat pill and gear while a show runs today, with the profile pushed below it', async () => {
+      const quiet = renderPortfolioScreen();
+      await waitFor(() => expect(screen.getByTestId('portfolio-header-title-content')).toBeTruthy());
+      expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
+      const basePadding = avatarPaddingTop();
+      quiet.unmount();
+
+      renderPortfolioScreen({
+        repository: createTestSpotlightRepository({ fetchSpotlightEvents: async () => ({ items: [makeLiveEvent()] }) }),
+      });
+      const pill = await screen.findByTestId('portfolio-live-show-pill');
+      expect(within(screen.getByTestId('portfolio-header-below-row')).getByTestId('portfolio-live-show-pill')).toBe(pill);
+      expect(avatarPaddingTop()).toBe(basePadding + 52);
+
+      fireEvent.press(screen.getByTestId('portfolio-live-show-pill-open'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+
+      // ✕: the red chip just left of the gear, profile back at its normal offset.
+      fireEvent.press(screen.getByTestId('portfolio-live-show-pill-dismiss'));
+      expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
+      const trailing = within(screen.getByTestId('portfolio-header-trailing'));
+      expect(trailing.getByTestId('portfolio-live-show-chip')).toBeTruthy();
+      expect(trailing.getByTestId('portfolio-header-settings')).toBeTruthy();
+      expect(avatarPaddingTop()).toBe(basePadding);
+
+      push.mockClear();
+      fireEvent.press(screen.getByTestId('portfolio-live-show-chip'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+      expect(screen.getByTestId('portfolio-live-show-pill')).toBeTruthy();
+      expect(screen.queryByTestId('portfolio-live-show-chip')).toBeNull();
+      expect(avatarPaddingTop()).toBe(basePadding + 52);
+    });
   });
 });

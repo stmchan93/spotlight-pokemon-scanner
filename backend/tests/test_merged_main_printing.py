@@ -324,6 +324,30 @@ class MergedMainPrintingTests(unittest.TestCase):
         self.assertEqual(next(iter(matrix)), "Unlimited Holofoil")
         self.assertNotIn("Holofoil", self._chips(card_id))
 
+    def test_nm_line_survives_the_cell_key_change(self):
+        # Until 2026-09-13 the main cell was keyed by subtype ("Holofoil"), from
+        # 09-14 by label ("Unlimited Holofoil"): still one NM line, newest last.
+        card_id = self._seed_charizard()
+        old_day = (datetime.now(timezone.utc).date() - timedelta(days=30)).isoformat()
+        self.connection.execute(
+            """
+            INSERT INTO card_price_history_cell (
+                card_id, provider, price_date, lane, cell_key, variant_key, condition,
+                grader, grade, is_perfect, is_signed, is_error,
+                currency_code, low, market, mid, high, direct_low, trend, updated_at
+            ) VALUES (?, 'tcgcsv', ?, 'raw_main', 'raw_main|Holofoil|NM', 'Holofoil', 'NM',
+                      NULL, NULL, 0, 0, 0, 'USD', NULL, 869.02, NULL, NULL, NULL, 869.02, ?)
+            """,
+            (card_id, old_day, _now_iso()),
+        )
+        self.connection.commit()
+        nm = [key for key in self._series(card_id) if key[1] == "NM" and key[0] == "unlimitedholofoil"]
+        self.assertEqual(len([k for k in self._series(card_id) if k[1] == "NM" and "unlimited" in k[0]
+                              and "shadowless" not in k[0]]), 1)
+        points = self._series(card_id)[nm[0]]["points"]
+        self.assertEqual(points[0]["market"], 869.02)
+        self.assertEqual(points[-1]["market"], 1001.05)
+
     # --- nothing proven, nothing merged ----------------------------------
 
     def test_unproven_matches_stay_separate(self):

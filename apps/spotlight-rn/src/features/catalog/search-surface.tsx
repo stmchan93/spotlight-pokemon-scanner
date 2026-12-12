@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 
 import { assistantHref } from '@/features/assistant/assistant-route';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
+import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 import {
   saveCardDetailPreviewFromCatalogResult,
   saveCardDetailPreviewFromForeignInventoryEntry,
@@ -31,6 +32,10 @@ export function SearchSurface({
       }}
       onClose={() => router.back()}
       onOpenCard={(result) => {
+        // A repeat tap while the page is still opening would stack a second one.
+        if (!claimCardDetailOpen(result.cardId)) {
+          return;
+        }
         prefetchCardDetail(spotlightRepository, result.cardId, undefined, result.imageUrl);
         router.push({
           pathname: '/cards/[cardId]',
@@ -41,12 +46,16 @@ export function SearchSurface({
         });
       }}
       onOpenCardId={(cardId, imageUrl) => {
+        if (!claimCardDetailOpen(cardId)) {
+          return;
+        }
         prefetchCardDetail(spotlightRepository, cardId, undefined, imageUrl);
         router.push({ pathname: '/cards/[cardId]', params: { cardId } });
       }}
       onOpenEvent={(event) => {
         router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never);
       }}
+      onViewAllShows={() => router.push('/events' as never)}
       onOpenHolding={(_profile, entry) => {
         // Someone else's copy: a display-only preview, never their entry id —
         // that would open the card page as an UPDATE of their row.

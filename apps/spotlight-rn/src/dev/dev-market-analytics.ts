@@ -12,6 +12,8 @@ import {
   type MarketHeatmapTile,
   type MarketIndex,
   type MarketPoint,
+  type MarketSetCard,
+  type MarketSetCards,
   type MarketSetPerformance,
   type MarketSetStats,
   type MarketSetSearchHit,
@@ -432,6 +434,43 @@ export function buildDevMarketSetPerformance(
     risers: sorted.filter((item) => item.changePct > 0).slice(0, 10),
     fallers: [...sorted].reverse().filter((item) => item.changePct < 0).slice(0, 10),
   };
+}
+
+const SET_CARD_RARITIES = ['Common', 'Uncommon', 'Rare', 'Double Rare', 'Illustration Rare', 'Special Illustration Rare'];
+
+/**
+ * Every card in a set for the set page's full list (null for an unknown set,
+ * like the 404): a bulk tail under $1, a few chase cards, ~1 in 12 with no
+ * window change and ~1 in 30 unpriced.
+ */
+export function buildDevMarketSetCards(game: CardGame, setId: string, window: MarketWindow): MarketSetCards | null {
+  const seed = (SETS_BY_GAME[game] ?? []).find((candidate) => candidate.setId === setId);
+  if (!seed) {
+    return null;
+  }
+  const setChange = scaledChange(seed, window);
+  const cards = Array.from({ length: seed.cardCount }, (_, index): MarketSetCard => {
+    const number = String(index + 1);
+    // Later numbers are the rarer printings, as in most sets.
+    const tier = Math.min(SET_CARD_RARITIES.length - 1, Math.floor(Math.pow(index / seed.cardCount, 2.2) * SET_CARD_RARITIES.length));
+    const r = unit(`${setId}:card:${number}`);
+    const unpriced = unit(`${setId}:card:${number}:priced`) < 0.033;
+    const noChange = unpriced || unit(`${setId}:card:${number}:${window}:null`) < 0.08;
+    const priceUsd = unpriced ? null : round(tier === 0 ? 0.05 + r * 0.9 : 0.8 * Math.pow(3.1, tier) * (0.6 + r * 0.9));
+    const changePct = noChange
+      ? null
+      : round(setChange + (unit(`${setId}:card:${number}:${window}`) - 0.5) * (tier === 0 ? 60 : 30) * WINDOW_SCALE[window], 1);
+    const thenPriceUsd = priceUsd != null && changePct != null ? round(priceUsd / (1 + changePct / 100)) : null;
+    return {
+      ...card(game, setId, number, CARD_NAMES[(index * 7 + seed.name.length) % CARD_NAMES.length], seed.name),
+      rarity: SET_CARD_RARITIES[tier],
+      priceUsd,
+      thenPriceUsd,
+      changePct,
+      changeUsd: priceUsd != null && thenPriceUsd != null ? round(priceUsd - thenPriceUsd) : null,
+    };
+  });
+  return { setId, game, window, asOf: AS_OF, cards };
 }
 
 const SPARK_POINTS = 30;

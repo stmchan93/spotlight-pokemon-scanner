@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Dimensions,
@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, MapPin, MediaImage, Xmark } from 'iconoir-react-native';
@@ -21,8 +21,6 @@ import { ChromeBackButton } from '@/components/chrome-back-button';
 import { Avatar, Button, PillButton, SheetHeader, Text, textStyles, useSpotlightTheme } from '@spotlight/design-system';
 
 import { getResolvedDisplayName, getUserInitials } from '@/features/auth/auth-models';
-import { fetchBrowsingNow } from '@/features/events/booth-service';
-import { useActiveBooth } from '@/features/events/hooks/use-active-booth';
 import { useActiveShow } from '@/features/events/hooks/use-active-show';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -36,8 +34,6 @@ import { useAuth } from '@/providers/auth-provider';
 // Max post length. Mirrors the backend `posts.body` guard; the counter warns as
 // the author approaches it and `maxLength` hard-stops at it.
 const BODY_MAX_LENGTH = 500;
-// How long the booth confirmation waits for the live crowd count before going without it.
-const CROWD_LOOKUP_MS = 1500;
 
 // Post images are downscaled to this width before upload — enough for a
 // full-bleed feed image without shipping a multi-megabyte original.
@@ -47,6 +43,8 @@ const POST_IMAGE_WIDTH = 1080;
 const MAX_POST_IMAGES = 4;
 // With more than one photo the previews become a horizontal strip of tiles.
 const PREVIEW_TILE_WIDTH = 160;
+/** Opened with `pickPhoto`: open the picker anyway if no `transitionEnd` arrives by then. */
+const PICK_PHOTO_FALLBACK_MS = 800;
 
 // NOTE ON FOCUS — the composer deliberately does NOT focus its body on open.
 //
@@ -263,24 +261,18 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
   const { currentUser } = useAuth();
-  // The map's "Post to your booth" passes both ids; otherwise the hook looks
-  // for a claimed booth at a show in its window.
-  const params = useLocalSearchParams<{ eventId?: string; vendorId?: string }>();
+  // A show's feed passes its id. Posting to a booth was removed with booth
+  // claiming (owner, 2026-12-01).
+  // `pickPhoto` (Home → SOCIAL's composer-row image glyph) opens the photo picker on arrival.
+  const params = useLocalSearchParams<{ eventId?: string; pickPhoto?: string }>();
   const paramEventId = firstParam(params?.eventId);
-  const paramVendorId = firstParam(params?.vendorId);
-  const booth = useActiveBooth({ eventId: paramEventId, vendorId: paramVendorId });
-  // ONE "Post to <show>" switch (user, 2026-11-16). Owning a booth at that show
-  // attaches the post to the booth too, with no second switch. On by default
-  // from a show's feed or when you have a booth there; off otherwise.
+  const pickPhotoOnOpen = firstParam(params?.pickPhoto) === '1';
+  // ONE "Post to <show>" switch (user, 2026-11-16). On by default from a
+  // show's feed; off otherwise.
   const show = useActiveShow({ eventId: paramEventId, enabled: currentUser != null });
   const [showTagChoice, setShowTagChoice] = useState<boolean | null>(null);
-  const showTarget = booth
-    ? { id: booth.eventId, title: show?.id === booth.eventId ? show.shortTitle : booth.eventName }
-    : show
-      ? { id: show.id, title: show.shortTitle }
-      : null;
-  const showTagOn = showTagChoice ?? (paramEventId != null || booth != null);
-  const boothOn = booth != null && showTagOn;
+  const showTarget = show ? { id: show.id, title: show.shortTitle } : null;
+  const showTagOn = showTagChoice ?? paramEventId != null;
   const eventTagId = showTarget && showTagOn ? showTarget.id : null;
   // Optional show post type; only offered, and only sent, while tagged to a show.
   const [intentChoice, setIntentChoice] = useState<PostIntent | null>(null);
@@ -462,12 +454,7 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
     }
 
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (permission?.granted === false) {
-        Alert.alert('Photos access needed', 'Allow photo access to add an image.');
-        return;
-      }
-
+      // The system photo picker needs no Photos permission (see assistant-photo-scan).
       const result = await ImagePicker.launchImageLibraryAsync({
         allowsEditing: false,
         // iOS 14+ / Android; older pickers ignore these and return one asset.
@@ -490,6 +477,40 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
       // Never surface picker/resize failures — leave the composer as-is.
     }
   }, [remainingImages, stagePickedImages]);
+
+  /*
+    Opened from the composer row's image glyph: present the picker once the
+    modal has finished presenting — UIKit drops a presentation started while
+    another is still animating. new-post is a ROOT route, so its own
+    navigation reports the transition. Once only.
+  */
+  const navigation = useNavigation();
+  const pickOnOpenRef = useRef(handlePickImage);
+  pickOnOpenRef.current = handlePickImage;
+  const didPickOnOpenRef = useRef(false);
+  useEffect(() => {
+    if (!pickPhotoOnOpen) {
+      return;
+    }
+    const pickOnce = () => {
+      if (!didPickOnOpenRef.current) {
+        didPickOnOpenRef.current = true;
+        void pickOnOpenRef.current();
+      }
+    };
+    const unsubscribe = navigation?.addListener?.('transitionEnd' as never, ((event: {
+      data?: { closing?: boolean };
+    }) => {
+      if (!event?.data?.closing) {
+        pickOnce();
+      }
+    }) as never);
+    const fallback = setTimeout(pickOnce, PICK_PHOTO_FALLBACK_MS);
+    return () => {
+      clearTimeout(fallback);
+      unsubscribe?.();
+    };
+  }, [navigation, pickPhotoOnOpen]);
 
   const handleCaptureImage = useCallback(async () => {
     const ImagePicker = loadNativeImagePicker();
@@ -531,22 +552,11 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
         // Card attach is no longer a composer affordance; the data layer still
         // accepts a cardId for other callers, so pass an explicit null here.
         cardId: null,
-        ...(boothOn
-          ? { booth: { eventId: booth.eventId, vendorId: booth.vendorId } }
-          : eventTagId
-            ? { eventId: eventTagId }
-            : {}),
+        ...(eventTagId ? { eventId: eventTagId } : {}),
         ...(intent ? { intent } : {}),
       });
       if (!postId) {
-        // A booth tag is rejected by the DB when the claim is gone; say so
-        // instead of quietly posting untagged.
-        Alert.alert(
-          "Couldn't post",
-          boothOn
-            ? `This post couldn't be added to your booth at ${booth.eventName}. Check that the booth is still yours, or turn off "Post to ${booth.eventName}" and try again.`
-            : 'Something went wrong. Please try again.',
-        );
+        Alert.alert("Couldn't post", 'Something went wrong. Please try again.');
         // Back to a usable composer: POST re-enables and the discard guard
         // re-arms, because the text really is still unsaved.
         setSubmitState('idle');
@@ -588,19 +598,11 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
         has_image: hasImage,
         image_count: imageUris.length,
       });
-      if (boothOn) {
-        capturePostHogEvent(AnalyticsEvent.boothPostCreated, {
-          event_id: booth.eventId,
-          has_image: hasImage,
-          vendor_id: booth.vendorId,
-        });
-      }
       if (eventTagId) {
         capturePostHogEvent(AnalyticsEvent.eventPostCreated, {
           event_id: eventTagId,
           has_image: hasImage,
           intent: intent ?? 'none',
-          is_booth: boothOn,
         });
       }
 
@@ -609,19 +611,6 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
       // anything that re-arms the discard guard inside that window resurrects
       // the screen (see the SubmitState note above).
       setSubmitState('posted');
-      if (boothOn) {
-        // Photos wait for the moderation worker (~2 min cron). The composer
-        // closes from the alert, not under it: an alert raised during an iOS
-        // modal dismissal can fail to present.
-        const crowd = await browsingNowWithin(booth.eventId, CROWD_LOOKUP_MS);
-        Alert.alert(
-          'Posted to your booth',
-          boothPostedMessage(crowd),
-          [{ onPress: () => router.back(), text: 'OK' }],
-          { cancelable: false },
-        );
-        return;
-      }
       router.back();
     } catch {
       /*
@@ -638,7 +627,7 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
       Alert.alert("Couldn't post", 'Something went wrong. Please try again.');
       setSubmitState('idle');
     }
-  }, [booth, boothOn, canPost, eventTagId, imageUris, intent, router, spotlightRepository, trimmedBody]);
+  }, [canPost, eventTagId, imageUris, intent, router, spotlightRepository, trimmedBody]);
 
   const counterColor = useMemo(
     () =>
@@ -810,7 +799,7 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
           {showTarget && !keyboardUp ? (
             <View
               style={[
-                styles.boothRow,
+                styles.showRow,
                 {
                   backgroundColor: theme.colors.gray50,
                   borderCurve: 'continuous',
@@ -822,7 +811,7 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
               <MapPin color={theme.colors.gray900} height={18} width={18} />
               <Text
                 numberOfLines={2}
-                style={[theme.typography.captionMedium, styles.boothLabel, { color: theme.colors.gray900 }]}
+                style={[theme.typography.captionMedium, styles.showLabel, { color: theme.colors.gray900 }]}
               >
                 {`Post to ${showTarget.title}`}
               </Text>
@@ -901,20 +890,6 @@ export function NewPostScreen({ testID = 'new-post' }: { testID?: string }) {
   );
 }
 
-/** The live crowd, or null if it doesn't arrive in time: the confirmation never waits on it. */
-function browsingNowWithin(eventId: string, ms: number): Promise<number | null> {
-  return Promise.race([
-    fetchBrowsingNow(eventId).catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
-  ]);
-}
-
-/** "12 people are at the show right now…"; just the timing note when the count is unknown or only you. */
-export function boothPostedMessage(crowd: number | null): string {
-  const timing = 'Your post will appear on your booth in a couple of minutes.';
-  return crowd != null && crowd >= 2 ? `${crowd} people are at the show right now. ${timing}` : timing;
-}
-
 function firstParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
   return first && first.trim().length > 0 ? first : null;
@@ -933,10 +908,10 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingTop: 16,
   },
-  boothLabel: {
+  showLabel: {
     flex: 1,
   },
-  boothRow: {
+  showRow: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 8,

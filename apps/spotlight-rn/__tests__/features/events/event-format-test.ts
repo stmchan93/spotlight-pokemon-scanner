@@ -1,6 +1,7 @@
 import {
   eventRegion,
   eventRegions,
+  eventStateLabel,
   formatEventDateRange,
   formatEventHours,
   formatEventNumericDateRange,
@@ -112,5 +113,18 @@ describe('eventRegion', () => {
         (region) => region.value,
       ),
     ).toEqual(['CA', 'HI']);
+  });
+});
+
+describe('eventStateLabel', () => {
+  it('spells out the state from the city', () => {
+    expect(eventStateLabel({ city: 'Seattle, WA' })).toBe('Washington');
+    expect(eventStateLabel({ city: 'Austin, tx' })).toBe('Texas');
+    expect(eventStateLabel({ city: 'St. Louis, MO' })).toBe('Missouri');
+  });
+
+  it('falls back to the city text without a known state code', () => {
+    expect(eventStateLabel({ city: 'Tokyo' })).toBe('Tokyo');
+    expect(eventStateLabel({ city: 'Vancouver, BC' })).toBe('Vancouver, BC');
   });
 });

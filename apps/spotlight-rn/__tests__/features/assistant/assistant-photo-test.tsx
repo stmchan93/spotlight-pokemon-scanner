@@ -7,6 +7,7 @@ import {
   mockAssistantCards,
   mockAssistantUsage,
   type AssistantSendPayload,
+  type BinderPagePrepareResult,
   type AssistantSendResult,
   type CatalogSearchResult,
   type ScannerCapturePayload,
@@ -44,6 +45,21 @@ const CANDIDATES = [
 
 function matchResult(candidates = CANDIDATES): ScannerMatchResult {
   return { scanID: 'scan-1', candidates };
+}
+
+/** The backend found `count` cards in the photo (one pocket each). */
+function prepared(count: number): BinderPagePrepareResult {
+  return {
+    pageToken: 'tok',
+    pocketCount: count,
+    expiresInSeconds: 600,
+    emptyPocketIndexes: [],
+    cards: Array.from({ length: count }, (_, index) => ({
+      pocketIndexes: [index],
+      box: [index / count, 0, (index + 1) / count, 1] as [number, number, number, number],
+      inferred: false,
+    })),
+  };
 }
 
 function reply(userId = 'u1'): AssistantSendResult {
@@ -139,31 +155,79 @@ describe('AssistantComposer "+"', () => {
 });
 
 describe('AssistantScreen photo in chat', () => {
-  it('identifies a library photo, switches to an alternate, and sends its card as attachedCardIds', async () => {
+  it('a library photo attaches with no guessed card; send alone asks what is in it and sends the best match', async () => {
     const matchScannerCapture = jest.fn(async (_payload: ScannerCapturePayload) => matchResult());
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
-    renderScreen({ matchScannerCapture, sendAssistantMessage }, { game: 'pokemon' });
+    const prepareBinderPage = jest.fn(async (_page: { detectCards?: boolean }) => prepared(1));
+    renderScreen({ matchScannerCapture, prepareBinderPage, sendAssistantMessage }, { game: 'pokemon' });
 
     await attachFromLibrary();
-    expect(await screen.findByTestId('assistant-photo-match')).toHaveTextContent('Charizard · Base Set 4/102');
-    expect(launchLibrary).toHaveBeenCalledWith(expect.objectContaining({ allowsEditing: true, aspect: [5, 7] }));
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-photo-change')).not.toBeOnTheScreen();
+    // The whole photo goes up: no crop step.
+    expect(launchLibrary).toHaveBeenCalledWith(expect.objectContaining({ allowsEditing: false }));
+    expect(prepareBinderPage.mock.calls[0][0]).toMatchObject({ detectCards: true });
     expect(matchScannerCapture).toHaveBeenCalledTimes(1);
-    expect(matchScannerCapture.mock.calls[0][0]).toMatchObject({ mode: 'raw', game: 'pokemon', width: 630, height: 880 });
+    expect(matchScannerCapture.mock.calls[0][0]).toMatchObject({
+      mode: 'raw', game: 'pokemon', width: 630, height: 880, binderPage: { pageToken: 'tok', pocketIndex: 0 },
+    });
 
-    // The top match can be wrong: pick the Base Set 2 printing.
-    fireEvent.press(screen.getByTestId('assistant-photo-change'));
-    expect(screen.getByTestId('assistant-photo-sheet')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('assistant-photo-candidate-1'));
-    expect(screen.queryByTestId('assistant-photo-sheet')).not.toBeOnTheScreen();
-    expect(screen.getByTestId('assistant-photo-match')).toHaveTextContent('Charizard · Base Set 2 4/130');
-
-    fireEvent.changeText(screen.getByTestId('assistant-input'), 'Is this worth grading?');
+    // No text needed: the photo alone sends.
+    expect(screen.getByTestId('assistant-send')).not.toBeDisabled();
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
-    expect(sendAssistantMessage.mock.calls[0][0].context).toEqual({ source: 'home', game: 'pokemon', attachedCardIds: ['base2-4'] });
+    expect(sendAssistantMessage.mock.calls[0][0].text).toBe('What cards are in this photo?');
+    expect(sendAssistantMessage.mock.calls[0][0].context).toEqual({ source: 'home', game: 'pokemon', attachedCardIds: ['base1-4'] });
     // The photo moves from the composer to the sent bubble.
     expect(await screen.findByTestId('assistant-photo-bubble')).toBeTruthy();
     expect(screen.queryByTestId('assistant-photo-chip')).not.toBeOnTheScreen();
+  });
+
+  it('the sent question keeps its photo thumbnail while sending and after the reply lands', async () => {
+    let resolveSend: (value: AssistantSendResult) => void = () => undefined;
+    const sendAssistantMessage = jest.fn(
+      (_payload: AssistantSendPayload) => new Promise<AssistantSendResult>((resolve) => { resolveSend = resolve; }),
+    );
+    renderScreen({ matchScannerCapture: async () => matchResult(), prepareBinderPage: async () => prepared(1), sendAssistantMessage });
+
+    await attachFromLibrary();
+    await screen.findByTestId('assistant-photo-ready');
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+
+    // Optimistic: the photo sits on the question before any answer.
+    expect(screen.getByTestId('assistant-pending-question')).toBeTruthy();
+    const pendingThumb = screen.getByTestId('assistant-photo-bubble');
+    const uri = screen.getAllByLabelText('Attached photo').at(-1)?.props.source?.uri;
+    expect(uri).toMatch(/^file:\/\//);
+    expect(pendingThumb).toBeTruthy();
+
+    // The server's user_message replaces the optimistic one; the local photo carries over.
+    await act(async () => resolveSend(reply('u-photo')));
+    expect(await screen.findByTestId('assistant-card-xyp-111')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-pending-question')).not.toBeOnTheScreen();
+    expect(screen.getByTestId('assistant-photo-bubble')).toBeTruthy();
+    expect(screen.getAllByLabelText('Attached photo').at(-1)?.props.source?.uri).toBe(uri);
+    expect(screen.queryByTestId('assistant-photo-bubble-placeholder')).not.toBeOnTheScreen();
+    // Never deleted while the bubble shows it.
+    expect(deleteAsync).not.toHaveBeenCalledWith(uri, expect.anything());
+  });
+
+  it('a thread reopened from history shows a Photo placeholder for a question sent with a photo', async () => {
+    const base = { threadId: 'thr_old', createdAt: '2026-11-21T10:00:00Z', status: 'ok' as const };
+    const getAssistantThreadMessages = jest.fn(async (_threadId: string) => [
+      { ...base, id: 'u-old', role: 'user' as const, text: 'What cards are in this photo?', cards: [], actions: [], photoCardCount: 2 },
+      { ...base, id: 'a-old', role: 'assistant' as const, text: 'Two cards.', cards: [], actions: [] },
+      { ...base, id: 'u-plain', role: 'user' as const, text: 'thanks', cards: [], actions: [] },
+    ]);
+    renderScreen({ getAssistantThreadMessages }, { initialThreadId: 'thr_old' });
+
+    expect(await screen.findByText('Two cards.')).toBeTruthy();
+    // One placeholder (the photo turn only), no stale local thumbnail.
+    expect(screen.getAllByTestId('assistant-photo-bubble-placeholder')).toHaveLength(1);
+    expect(screen.getByLabelText('Photo')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-photo-bubble')).not.toBeOnTheScreen();
   });
 
   it('a photo can ride a FOLLOW-UP turn, beside nothing else', async () => {
@@ -176,7 +240,7 @@ describe('AssistantScreen photo in chat', () => {
     await screen.findByTestId('assistant-card-xyp-111');
 
     await attachFromLibrary();
-    await screen.findByTestId('assistant-photo-match');
+    await screen.findByTestId('assistant-photo-ready');
     fireEvent.changeText(screen.getByTestId('assistant-input'), 'What about this one?');
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(2));
@@ -194,7 +258,7 @@ describe('AssistantScreen photo in chat', () => {
       { source: 'scanner', cardIds: ['xyp-111'] },
     );
     await attachFromLibrary();
-    await screen.findByTestId('assistant-photo-match');
+    await screen.findByTestId('assistant-photo-ready');
     fireEvent.changeText(screen.getByTestId('assistant-input'), 'Compare these');
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
@@ -203,26 +267,27 @@ describe('AssistantScreen photo in chat', () => {
     });
   });
 
-  it('blocks send while identifying; a failed match offers Try again; X removes and deletes the crop', async () => {
+  it('a failed match offers Try again; X removes and deletes the crop', async () => {
     let resolveMatch: (value: ScannerMatchResult) => void = () => undefined;
     const matchScannerCapture = jest.fn()
       .mockRejectedValueOnce(new Error('offline'))
       .mockImplementationOnce(() => new Promise<ScannerMatchResult>((resolve) => { resolveMatch = resolve; }));
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
-    renderScreen({ matchScannerCapture, sendAssistantMessage });
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(1), sendAssistantMessage });
 
     fireEvent.press(screen.getByTestId('assistant-attach'));
     fireEvent.press(screen.getByTestId('assistant-photo-menu-camera'));
     expect(await screen.findByTestId('assistant-photo-failed')).toBeTruthy();
     expect(launchCamera).toHaveBeenCalled();
 
+    // A failed photo alone can't send.
+    expect(screen.getByTestId('assistant-send')).toBeDisabled();
     fireEvent.press(screen.getByTestId('assistant-photo-retry'));
     expect(await screen.findByTestId('assistant-photo-identifying')).toBeTruthy();
-    fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
-    expect(screen.getByTestId('assistant-send')).toBeDisabled();
     await act(async () => resolveMatch(matchResult()));
-    expect(await screen.findByTestId('assistant-photo-match')).toBeTruthy();
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
     expect(screen.getByTestId('assistant-send')).not.toBeDisabled();
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
 
     fireEvent.press(screen.getByTestId('assistant-photo-remove'));
     expect(screen.queryByTestId('assistant-photo-chip')).not.toBeOnTheScreen();
@@ -230,6 +295,102 @@ describe('AssistantScreen photo in chat', () => {
     fireEvent.press(screen.getByTestId('assistant-send'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
     expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toBeUndefined();
+  });
+
+  it('nothing sends until the photo is read: send is off while finding cards, on once ready', async () => {
+    let resolveMatch: (value: ScannerMatchResult) => void = () => undefined;
+    const matchScannerCapture = jest.fn(() => new Promise<ScannerMatchResult>((resolve) => { resolveMatch = resolve; }));
+    const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(1), sendAssistantMessage });
+
+    await attachFromLibrary();
+    expect(await screen.findByTestId('assistant-photo-identifying')).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'worth it?');
+    expect(screen.getByTestId('assistant-send')).toBeDisabled();
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    expect(sendAssistantMessage).not.toHaveBeenCalled();
+
+    await act(async () => resolveMatch(matchResult()));
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
+    expect(screen.getByTestId('assistant-send')).not.toBeDisabled();
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+    expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base1-4']);
+  });
+
+  it('a photo of several cards sends every card found', async () => {
+    const pikachu = candidate('base1-58', 'Pikachu', 'Base Set', '#58/102');
+    const priced = (card: CatalogSearchResult, marketPrice: number) => ({ ...card, marketPrice, currencyCode: 'USD' });
+    const byPocket: Record<number, CatalogSearchResult[]> = {
+      0: [priced(CANDIDATES[0], 300), priced(CANDIDATES[1], 120)],
+      1: [priced(pikachu, 10)],
+      2: [priced(CANDIDATES[2], 50)],
+    };
+    const matchScannerCapture = jest.fn(async (payload: ScannerCapturePayload) => (
+      matchResult(byPocket[payload.binderPage?.pocketIndex ?? -1] ?? [])
+    ));
+    const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(3), sendAssistantMessage });
+
+    await attachFromLibrary();
+    expect(await screen.findByTestId('assistant-photo-ready')).toBeTruthy();
+    expect(matchScannerCapture).toHaveBeenCalledTimes(3);
+
+    fireEvent.changeText(screen.getByTestId('assistant-input'), 'What are these worth?');
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+    expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base1-4', 'base1-58', 'lc-3']);
+  });
+
+  it('a sideways card keeps the better of its two upright guesses; an empty grid spot is dropped', async () => {
+    const pikachu = { ...candidate('base1-58', 'Pikachu', 'Base Set', '#58/102'), matchScore: 0.8 };
+    const weak = { ...CANDIDATES[0], matchScore: 0.4 };
+    const matchScannerCapture = jest.fn(async (payload: ScannerCapturePayload): Promise<ScannerMatchResult> => {
+      const pocket = payload.binderPage?.pocketIndex;
+      if (pocket === 2) {
+        return { ...matchResult([weak]), emptyPocket: true };
+      }
+      return matchResult([pocket === 1 ? pikachu : weak]);
+    });
+    const prepareBinderPage = jest.fn(async (): Promise<BinderPagePrepareResult> => ({
+      ...prepared(0),
+      pocketCount: 3,
+      cards: [
+        { pocketIndexes: [0, 1], box: [0, 0, 0.5, 1], inferred: false },
+        { pocketIndexes: [2], box: [0.5, 0, 1, 1], inferred: true },
+      ],
+    }));
+    const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
+    renderScreen({ matchScannerCapture, prepareBinderPage, sendAssistantMessage });
+    await attachFromLibrary();
+    await screen.findByTestId('assistant-photo-ready');
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+    expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base1-58']);
+  });
+
+  it('no card edge found: the photo is read as one card (old single-card match)', async () => {
+    const matchScannerCapture = jest.fn(async (_payload: ScannerCapturePayload) => matchResult());
+    const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply());
+    renderScreen({ matchScannerCapture, prepareBinderPage: async () => prepared(0), sendAssistantMessage });
+    await attachFromLibrary();
+    await screen.findByTestId('assistant-photo-ready');
+    expect(matchScannerCapture).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
+    expect(sendAssistantMessage.mock.calls[0][0].context?.attachedCardIds).toEqual(['base1-4']);
+    expect(matchScannerCapture.mock.calls[0][0].binderPage).toBeUndefined();
+  });
+
+  it('the library opens even with Photos access denied (system picker needs none)', async () => {
+    (ImagePicker.requestMediaLibraryPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false });
+    launchLibrary.mockResolvedValueOnce({ canceled: true, assets: null });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    renderScreen({ matchScannerCapture: jest.fn(async () => matchResult()) });
+    await attachFromLibrary();
+    await waitFor(() => expect(launchLibrary).toHaveBeenCalled());
+    expect(alert).not.toHaveBeenCalledWith('Photos access needed', expect.anything());
+    alert.mockRestore();
   });
 
   it('a cancelled pick changes nothing; a missing picker says update needed', async () => {

@@ -181,6 +181,11 @@ export type ScannerBatchPageImage = {
   width: number;
   height: number;
   layout?: BinderPageLayoutSpec | null;
+  /**
+   * Chat photos: the backend finds the cards itself (any layout) instead of
+   * cutting a fixed grid; the result's `cards` maps each card to its pockets.
+   */
+  detectCards?: boolean;
 };
 
 export type ScannerMatchOptions = {
@@ -233,6 +238,21 @@ export type BinderPagePrepareResult = {
    * Empty on older backends.
    */
   emptyPocketIndexes: number[];
+  /** Only with `detectCards`: the cards found, in reading order. */
+  cards?: PhotoCardBox[];
+};
+
+/**
+ * One card the backend found in a full photo. A sideways card has two pockets
+ * (both upright guesses): match both and keep the better one. `inferred` cells
+ * came from the photo's grid, not a visible edge; the match marks an empty one
+ * `emptyPocket`.
+ */
+export type PhotoCardBox = {
+  pocketIndexes: number[];
+  /** [x0, y0, x1, y1] as fractions of the photo. */
+  box: [number, number, number, number];
+  inferred: boolean;
 };
 
 export type BinderPagePrepareOptions = {
@@ -771,6 +791,8 @@ export type Collection = {
    * so hiding is reversible; it means "don't count this", not "hide it away".
    */
   hidden: boolean;
+  /** Small image of the most valuable holding; null when empty or on older servers. */
+  coverImageUrl?: string | null;
 };
 
 export type CollectionsSnapshot = {
@@ -1226,6 +1248,10 @@ export type CatalogSearchResult = {
   productKind?: ProductKind;
   /** Sealed product type ("Elite Trainer Box", …); null for cards. */
   sealedProductType?: string | null;
+  /** Sealed only: the set's short code ("OP19"), drawn on the no-photo tile. */
+  sealedSetCode?: string | null;
+  /** Sealed only: release date 'YYYY-MM-DD'; a future one marks a PRE-ORDER. */
+  sealedReleaseDate?: string | null;
   name: string;
   cardNumber: string;
   setName: string;
@@ -1252,14 +1278,8 @@ export type CatalogSearchResult = {
    * later added it. Null/absent otherwise.
    */
   canonicalCardId?: string | null;
-  /**
-   * True when `marketPrice` is a GRADED reference (a slab comp) rather than the
-   * raw/ungraded price — set for cards that have no raw price of their own. The
-   * UI must tag the price so it isn't read as the ungraded value.
-   */
+  /** Legacy, only on saved tray rows: `marketPrice` was a slab's. Never show it. */
   priceIsGradedReference?: boolean;
-  /** Grade tag to show next to a graded-reference price, e.g. "PSA 10"; null otherwise. */
-  gradedReferenceLabel?: string | null;
   /**
    * The printing the backend priced `marketPrice` from (its default raw
    * variant, e.g. "Holofoil", "Unlimited"). The scanner shows it on the tray
@@ -1296,11 +1316,10 @@ export type CatalogSearchResult = {
 
 /** Search sort orders. `relevance` is the server default and is never sent. */
 export type CatalogSearchSort = 'relevance' | 'price_asc' | 'price_desc' | 'trending' | 'newest';
-/** Card print languages the search can filter to (`language=english`). Absent = every language. */
-export const CATALOG_SEARCH_LANGUAGES = ['english', 'japanese'] as const;
-export type CatalogSearchLanguage = (typeof CATALOG_SEARCH_LANGUAGES)[number];
 /** Which lane of prices a search matches: any, raw only, or slabs only. */
 export type CatalogConditionMode = 'all' | 'ungraded' | 'graded';
+/** Card language filter: `en` = English printings, `ja` = Japanese. Absent = every language. */
+export type CatalogSearchLanguage = 'en' | 'ja';
 /** Raw condition codes, the order the filter sheet lists them. */
 export const CATALOG_RAW_CONDITIONS = ['NM', 'LP', 'MP', 'HP', 'DMG'] as const;
 export type CatalogRawCondition = (typeof CATALOG_RAW_CONDITIONS)[number];
@@ -1804,6 +1823,44 @@ export type TopMovers = {
   games: TopMoversGame[];
 };
 
+// --- Trending cards (GET /api/v1/market/trending) ---
+export type TrendingDirection = 'rising' | 'falling';
+export type TrendingWindow = '1d' | '7d' | '30d';
+
+export type TrendingCard = {
+  cardId: string;
+  game: CardGame;
+  name: string;
+  number: string | null;
+  setName: string | null;
+  imageUrl: string | null;
+  /** Raw NM main price now, USD. */
+  priceNow: number;
+  /** Raw NM main price at the start of the window, USD. */
+  pricePrev: number;
+  /** Signed percent, e.g. 18.4 or -12.1. */
+  changePercent: number;
+  currencyCode: 'USD';
+  /** YYYY-MM-DD, or null when the set's release date is unknown. */
+  setReleaseDate: string | null;
+};
+
+export type TrendingCardsPayload = {
+  computedAt: string;
+  window: TrendingWindow;
+  direction: TrendingDirection;
+  /** A game id, or 'all'. */
+  game: string;
+  items: TrendingCard[];
+};
+
+export type TrendingCardsParams = {
+  direction?: TrendingDirection;
+  window?: TrendingWindow;
+  game?: string;
+  limit?: number;
+};
+
 // Meta feed blocks — contract in docs/meta-feed-api-contracts-2026-09-23.md.
 export type MetaLane = 'raw' | 'graded';
 export type MetaLaneFilter = 'all' | MetaLane;
@@ -1876,6 +1933,11 @@ export type HotCard = {
   priceNow: number | null;
   changePercent7d: number | null;
   currencyCode: string;
+  /** What `priceNow` prices: raw + condition ("NM"), or slab + grader/grade. Null on older backends. */
+  priceKind?: 'raw' | 'slab' | null;
+  condition?: string | null;
+  grader?: string | null;
+  grade?: string | null;
 };
 
 export type HotCards = {
@@ -2312,6 +2374,12 @@ export type CardFavoriteEntry = {
    * derives state/distance itself and has no momentum, listing or suggestions.
    */
   target?: WatchTarget | null;
+  /**
+   * Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): true when
+   * the paywall is on and this card is past the free price-alert cards, so its
+   * target and price-move alerts don't fire. Absent = alerts work.
+   */
+  alertsLocked?: boolean;
 } & PrintingImageFields;
 
 /** `none` = no target set (the entry still carries suggestions). */
@@ -3188,9 +3256,17 @@ export type AssistantCardRef = {
   grader: string | null;
   grade: string | null;
   quantityOwned: number | null;
+  /** Collections holding the owned copies, largest first; only sent when the user has 2+ collections. */
+  collections?: AssistantCardCollection[];
   appUrl: string | null;
   /** Small stored-history series on "near lows"/"new highs" tiles; null otherwise. */
   sparkline?: AssistantCardSparkline | null;
+};
+
+export type AssistantCardCollection = {
+  id: string;
+  name: string;
+  quantity: number;
 };
 
 export type AssistantCardSparkline = {
@@ -3236,13 +3312,19 @@ export type AssistantActionType =
   | 'create_collection'
   | 'add_tray_to_collection'
   | 'swap_tray_card'
-  | 'remove_tray_card';
+  | 'remove_tray_card'
+  | 'add_batch'
+  | 'remove_batch';
 /** `done` / `undone`: an add the server already made (direct add); the rest are proposals. */
 export type AssistantActionState = 'proposed' | 'confirmed' | 'dismissed' | 'done' | 'undone';
 
-/** Present on a server-executed add: Undo takes back exactly `quantityAdded` copies. */
+/**
+ * Present on a server-executed add: Undo takes back exactly `quantityAdded` copies.
+ * A batch add (`add_batch`) has no single holding: `deckEntryId` is null and
+ * `quantityAdded` is the number of cards; the server keeps the per-card details.
+ */
 export type AssistantActionUndo = {
-  deckEntryId: string;
+  deckEntryId: string | null;
   quantityAdded: number;
   /** ISO-8601; Undo is refused after this. */
   expiresAt: string | null;
@@ -3333,6 +3415,17 @@ export type AssistantRemoveTrayCardParams = {
   cardId: string;
 };
 
+/**
+ * A whole batch the server already ran (bulk_actions capability): "Added 29 Stunfisk to
+ * your Watchlist" with one Undo, or "Removed 12 cards from your Collection" after the
+ * user typed okay. Never proposed, never confirmed.
+ */
+export type AssistantBatchParams = {
+  target: 'collection' | 'watchlist';
+  cardIds: string[];
+  count: number;
+};
+
 type AssistantProposedActionBase = {
   id: string;
   /** Server-built, shown on the confirm card. */
@@ -3350,7 +3443,8 @@ export type AssistantProposedAction =
   | (AssistantProposedActionBase & { type: 'create_collection'; params: AssistantCreateCollectionParams })
   | (AssistantProposedActionBase & { type: 'add_tray_to_collection'; params: AssistantTrayAddParams })
   | (AssistantProposedActionBase & { type: 'swap_tray_card'; params: AssistantSwapTrayCardParams })
-  | (AssistantProposedActionBase & { type: 'remove_tray_card'; params: AssistantRemoveTrayCardParams });
+  | (AssistantProposedActionBase & { type: 'remove_tray_card'; params: AssistantRemoveTrayCardParams })
+  | (AssistantProposedActionBase & { type: 'add_batch' | 'remove_batch'; params: AssistantBatchParams });
 
 /** One card in a deal or trade verdict card. All prices USD. */
 export type AssistantVerdictItem = {
@@ -3476,6 +3570,8 @@ export type AssistantGradingListVerdict = {
     nextGradeGainVsRawUsd: number | null;
     gradingCostUsd: number;
   }[];
+  /** Ekalight Pro: the cards past the free rows (only for a free caller with the paywall on). */
+  locked?: { count: number; gainVsRawUsd: number | null } | null;
 };
 
 export type AssistantVerdict =
@@ -3535,6 +3631,12 @@ export type AssistantMessage = {
   feedback?: AssistantFeedback | null;
   /** Deal / trade / grading cards under the reply. Optional: older servers and rows don't send it. */
   verdicts?: AssistantVerdict[];
+  /**
+   * User messages only: how many cards the chat photo sent with this question
+   * held. The image itself is never stored server-side, so a reloaded thread
+   * draws a placeholder. Absent = no photo (or an older server).
+   */
+  photoCardCount?: number;
 };
 
 export type AssistantFeedbackRating = 'up' | 'down';
@@ -3855,6 +3957,33 @@ export type MarketSetPerformanceQuery = {
   game?: CardGame | null;
 };
 
+/*
+  Every card in a set (GET /api/v1/market/sets/{setId}/cards): the set page's
+  full list, sorted and searched client-side. Prices are raw NM USD; a card
+  without a price at both ends of the window has a null change.
+*/
+export type MarketSetCard = MarketCardTile & {
+  rarity: string | null;
+  priceUsd: number | null;
+  thenPriceUsd: number | null;
+  changePct: number | null;
+  changeUsd: number | null;
+};
+
+export type MarketSetCards = {
+  setId: string;
+  game: CardGame;
+  window: MarketWindow;
+  asOf: string | null;
+  cards: MarketSetCard[];
+};
+
+export type MarketSetCardsQuery = {
+  setId: string;
+  window: MarketWindow;
+  game?: CardGame | null;
+};
+
 export type CardPricePosition = {
   currentUsd: number;
   lowUsd: number;
@@ -4007,6 +4136,10 @@ export type CardGradingPlan = {
   /** Echo of the mode the server answered in (absent on older servers). */
   prefer?: GradingPrefer | null;
   alternative?: CardGradingPlanAlternative | null;
+  /** Pro gate: `graders` was cut to the verdict's grader (Compare graders is Pro). */
+  gradersLocked?: boolean;
+  /** Pro gate: Best Value Grader was asked for but answered as PSA. */
+  preferLocked?: boolean;
 };
 
 export type CardGradingPlanQuery = {
@@ -4053,11 +4186,17 @@ export type CollectionGradingPlanSummary = {
 export type CollectionGradingPlan = {
   asOf: string | null;
   checkedCount: number;
+  /** Raw cards left out because no grader prices them yet (e.g. most Gundam cards). */
+  noGradingDataCount?: number;
   /** Describes the whole GRADE group (v1.1). */
   headline: string;
   groups: Record<GradingAction, CollectionGradingPlanRow[]>;
   prefer?: GradingPrefer | null;
   summary?: CollectionGradingPlanSummary | null;
+  /** Pro gate: GRADE rows held back past the free ones (null/absent = the full plan). */
+  locked?: CollectionGradingPlanLocked | null;
+  /** Pro gate: Best Value Grader was asked for but answered as PSA. */
+  preferLocked?: boolean;
   suggestedSubmission: {
     grader: string;
     tier: string;
@@ -4067,6 +4206,13 @@ export type CollectionGradingPlan = {
     waitText?: string | null;
     hopedGrade?: string | null;
   } | null;
+};
+
+export type CollectionGradingPlanLocked = {
+  /** GRADE rows not shown. */
+  count: number;
+  /** What those rows would add, USD; null when the server didn't say. */
+  expectedProfitUsd: number | null;
 };
 
 /** `queued`: waiting for the server's one grading runner (older servers never send it). */
@@ -4084,6 +4230,13 @@ export type CollectionGradingPlanJob = {
   error?: string | null;
   /** 1-based place in line while `queued`; null otherwise. */
   queuePosition?: number | null;
+  /** Pro gate (job start only): Best Value Grader was asked for but the job runs as PSA. */
+  preferLocked?: boolean;
+  /**
+   * Daily cap (job start only): today's plan run was already used, so this is the
+   * last plan from earlier today. `message` is the server's copy.
+   */
+  dailyLimit?: { message: string | null; resetsAt: string | null } | null;
 };
 
 /*
@@ -4139,4 +4292,36 @@ export type SmartSearchResult = {
   chips: SmartSearchChip[];
   results: CatalogSearchResult[];
   nextCursor: string | null;
+  /**
+   * Set when the server found nothing for the filter as read and loosened it
+   * ("No Pikachu over $10,000, showing the closest matches."). Null otherwise.
+   */
+  relaxedMessage?: string | null;
+};
+
+/*
+  Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md).
+  GET /api/v1/me/entitlements. `paywallEnabled` false = today's behaviour for
+  everyone (no limits, no paywall). Guests get pro false + the flag.
+*/
+export type ProEntitlementSource = 'revenuecat' | 'grant';
+
+export type ProEntitlementLimits = {
+  chatPerDay: number | null;
+  priceAlertCards: number | null;
+  gradingPlanFreeRows: number | null;
+};
+
+export type ProEntitlementUsage = {
+  chatToday: number | null;
+  priceAlertCards: number | null;
+};
+
+export type ProEntitlements = {
+  pro: boolean;
+  source: ProEntitlementSource | null;
+  expiresAt: string | null;
+  paywallEnabled: boolean;
+  limits: ProEntitlementLimits;
+  usage: ProEntitlementUsage;
 };

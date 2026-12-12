@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
   type RefObject,
 } from 'react';
 import { useIsFocused } from '@react-navigation/native';
@@ -16,13 +15,15 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   View,
   type FlatList,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { ArrowDown, CheckCircle, EditPencil, Trash } from 'iconoir-react-native';
+import { ArrowDown, CheckCircle, EditPencil, ShareIos, Trash } from 'iconoir-react-native';
+import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
@@ -34,12 +35,14 @@ import {
   type RarityFilterBucket,
 } from '@spotlight/api-client';
 import {
+  AppliedFilterChips,
   IconButton,
   PillButton,
   SearchField,
   StateCard,
   Text,
   colors,
+  spacing,
   textStyles,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -51,11 +54,13 @@ import {
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
 import { EditDoneButton } from '@/components/edit-done-button';
-import { useTabPagerHideBackdrop, useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
+import { useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
+import { CardActionsSheet, type CardActionsSheetAction } from '@/features/cards/components/card-actions-sheet';
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
 import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
 import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
+import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 import {
   WISHLIST_HEADER_BAR_HEIGHT,
   WISHLIST_TITLE_HIDE_DISTANCE,
@@ -68,7 +73,6 @@ import {
   type TargetPriceSubmitMethod,
   type TargetPriceSubmitResult,
 } from '@/features/wishlist/components/target-price-sheet';
-import { WatchlistSwipeRow } from '@/features/wishlist/components/watchlist-swipe-row';
 import { WatchlistRow } from '@/features/wishlist/components/watchlist-row';
 import { WatchlistColumnHeader } from '@/features/wishlist/components/watchlist-column-header';
 import { nextWatchPillMode, watchChartPoints, type WatchPillMode } from '@/features/wishlist/watch-change';
@@ -82,6 +86,7 @@ import {
 } from '@/features/wishlist/watch-target';
 import { useWatchHitMoments } from '@/features/wishlist/watch-hit-moments';
 import { useDealAlerts } from '@/features/wishlist/use-deal-alerts';
+import { buildWatchShareContent } from '@/features/wishlist/wishlist-share';
 import {
   AnalyticsEvent,
   watchlistKindForCardId,
@@ -91,12 +96,14 @@ import { getCardImageUrl } from '@/lib/card-images';
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useForegroundRefetch } from '@/lib/use-foreground-refetch';
-import { LAST_CARD_TO_TAB_BAR_GAP, useFloatingAffordanceBottom } from '@/lib/tab-bar-insets';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 import {
   WATCHLIST_TREND_ACCESS,
 } from '@/features/wishlist/watchlist-trend-access';
 import { SharePostSheet } from '@/features/social/components/share-post-sheet';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { isNewTargetPastFreeAlerts, PAYWALL_AFTER_SHEET_MS } from '@/features/monetization/pro-gates';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useAppServices } from '@/providers/app-providers';
 
 // A watch is a (card, printing): one card watched in two printings is two rows,
@@ -207,6 +214,9 @@ export function WishlistScreen() {
   return <WatchlistView />;
 }
 
+/** A refocus this soon after a good read skips the re-read (bottom-tab / Profile sub-tab hopping). */
+const WATCHLIST_REFOCUS_FRESH_MS = 30_000;
+
 /**
  * The Watchlist as a page under the Home profile sheet: no top bar of its own
  * (Home's sheet is the chrome), so Edit moves beside the view toggle, and the
@@ -221,6 +231,15 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isGuest } = useGuestGate();
+  // Ekalight Pro: price alerts past the free cards (inert while the flag is off).
+  const {
+    gateActive: proGateActive,
+    isPro,
+    limits: proLimits,
+    noteWouldHit,
+    openGate: openProGate,
+    paywallEnabled,
+  } = useProGate();
   const isRouteFocused = useIsFocused();
   // Embedded, "in view" means Home is focused AND this is its active tab.
   const isFocused = isRouteFocused && (embedding?.isActive ?? true);
@@ -250,11 +269,20 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<WishlistFilterKey>('all');
+  // The applied filter as a removable chip (Figma 6813:15734); ALL is no filter.
+  const appliedFilterChips = useMemo(() => {
+    const applied = FILTERS.find((filter) => filter.key === activeFilter && filter.key !== 'all');
+    return applied
+      ? [{ accessibilityLabel: `Remove filter ${applied.label}`, id: applied.key, label: applied.label.toUpperCase() }]
+      : [];
+  }, [activeFilter]);
   // What every row's price pill shows; persisted per owner.
   const [pillMode, setPillMode] = useWatchPillMode();
   // Robinhood tap-to-flip: any pill cycles the mode for all rows.
   const handleCyclePillMode = useCallback(() => {
-    setPillMode(nextWatchPillMode(pillMode));
+    const next = nextWatchPillMode(pillMode);
+    capturePostHogEvent(AnalyticsEvent.watchlistPillModeChanged, { mode: next, via: 'tap' });
+    setPillMode(next);
   }, [pillMode, setPillMode]);
   // Picking "To target" from the menu also drops an explicit A-Z / Price sort,
   // so the list reads closest-to-target first (the default order).
@@ -262,6 +290,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     if (mode === 'toTarget' && isSortFilterKey(activeFilter)) {
       setActiveFilter('all');
     }
+    capturePostHogEvent(AnalyticsEvent.watchlistPillModeChanged, { mode, via: 'menu' });
     setPillMode(mode);
   }, [activeFilter, setPillMode]);
   // Bulk multi-select "edit mode" (mirrors the Collection screen). While active
@@ -277,7 +306,6 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   }, [editMode, onEditModeChange]);
   useEffect(() => () => onEditModeChange?.(false), [onEditModeChange]);
   // The edit bar sits above the tab bar; the blur under the bar would reach it.
-  useTabPagerHideBackdrop(editMode);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isDeleting, setIsDeleting] = useState(false);
@@ -286,9 +314,13 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const ownScrollRef = useRef<FlatList<WishlistRow>>(null);
   const scrollRef = (embedding?.scrollRef ?? ownScrollRef) as RefObject<FlatList<WishlistRow> | null>;
 
-  // The list is not inset by UIKit (see `LIST_REST_OFFSET`), so it runs under
-  // the tab bar: clear the bar, then rest the last card 16pt above it.
-  const listBottomPadding = useFloatingAffordanceBottom(LAST_CARD_TO_TAB_BAR_GAP);
+  // Last card rests 16pt above the tab bar. Standalone, the list is not inset
+  // by UIKit (see `LIST_REST_OFFSET`); embedded in the Watchlist pager it runs
+  // `contentInsetAdjustmentBehavior="automatic"`, so UIKit's home-indicator
+  // inset is netted out there.
+  const standaloneBottomPadding = usePageBottomPadding();
+  const embeddedBottomPadding = usePageBottomPadding({ automaticInset: true });
+  const listBottomPadding = embedding?.page ? embeddedBottomPadding : standaloneBottomPadding;
 
   const {
     alerts: dealAlerts,
@@ -302,6 +334,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   // A failed or timed-out read keeps whatever rows are already on screen and
   // surfaces a Retry; it never blanks the list or leaves the loader spinning.
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
+  const lastLoadedAtRef = useRef(0);
   const loadFavorites = useCallback(async () => {
     const readToken = watchlistStore.beginRead();
     try {
@@ -309,7 +342,8 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       const result = await withLoadDeadline(spotlightRepository.getCardFavorites());
       watchlistStore.commitRead(readToken, result);
       setErrorMessage(null);
-      setLastLoadedAt(Date.now());
+      lastLoadedAtRef.current = Date.now();
+      setLastLoadedAt(lastLoadedAtRef.current);
     } catch {
       setErrorMessage('Could not load your watchlist right now.');
     }
@@ -353,9 +387,15 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       return;
     }
     if (justFocused) {
-      const isMountFocus = !hasFocusedOnceRef.current && focusedAtMountRef.current;
+      const justFirstFocus = !hasFocusedOnceRef.current;
+      const isMountFocus = justFirstFocus && focusedAtMountRef.current;
       hasFocusedOnceRef.current = true;
       if (isMountFocus && !isStale) {
+        return;
+      }
+      // Tab hopping: a revisit inside the window keeps the fresh rows (watches made elsewhere mark it stale).
+      const isRevisit = !justFirstFocus;
+      if (isRevisit && !isStale && Date.now() - lastLoadedAtRef.current < WATCHLIST_REFOCUS_FRESH_MS) {
         return;
       }
       void loadFavorites();
@@ -516,6 +556,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
     targetSource: TargetSource,
   ): Promise<TargetPriceSubmitResult> => {
     const { cardId, watchKey } = target;
+    const hadTarget = target.targetPriceCents != null;
     const result = await spotlightRepository.setCardFavoriteTarget(cardId, targetPriceCents, {
       variant: target.watchVariant,
     });
@@ -532,15 +573,36 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       target_source: targetSource,
       cleared: targetPriceCents === null,
     });
+    // The target saves either way; past the free alert cards its alert is Pro.
+    const otherTargetedCards = favorites.filter((entry) => entry.watchKey !== watchKey && entry.targetPriceCents != null).length;
+    const beyondFree = isNewTargetPastFreeAlerts({
+      hadTarget,
+      hasTarget: result.target.targetPriceCents != null,
+      rowLocked: target.alertsLocked,
+      otherTargetedCards,
+      freeCards: proLimits?.priceAlertCards,
+    });
+    const pastFree = proGateActive && beyondFree;
+    if (beyondFree && !proGateActive) {
+      noteWouldHit('price_alert', { targeted_cards: otherTargetedCards + 1 });
+    }
     // The row re-derives its state from the new target right away.
     setFavorites((current) => current.map((entry) => (
       entry.watchKey === watchKey
-        ? { ...entry, targetPriceCents: result.target.targetPriceCents }
+        ? {
+          ...entry,
+          targetPriceCents: result.target.targetPriceCents,
+          ...(pastFree ? { alertsLocked: true } : {}),
+        }
         : entry
     )));
     void refreshDealAlerts();
+    if (pastFree) {
+      // After the target sheet (a Modal) has slid away.
+      setTimeout(() => openProGate('price_alert'), PAYWALL_AFTER_SHEET_MS);
+    }
     return 'saved';
-  }, [loadFavorites, refreshDealAlerts, setFavorites, spotlightRepository]);
+  }, [favorites, loadFavorites, noteWouldHit, openProGate, proGateActive, proLimits, refreshDealAlerts, setFavorites, spotlightRepository]);
 
   const handleSubmitTarget = useCallback(async (
     targetPriceCents: number | null,
@@ -594,6 +656,10 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
 
   const handleOpenDetail = useCallback((entry: CardFavoriteEntry) => {
+    // A repeat tap while the page is still opening would stack a second one.
+    if (!claimCardDetailOpen(entry.cardId)) {
+      return;
+    }
     // Favorites carry no owned slab → warm the default raw lane + hero image.
     prefetchCardDetail(
       spotlightRepository,
@@ -639,10 +705,11 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
       toggleSelected(entry.watchKey);
       return;
     }
+    capturePostHogEvent(AnalyticsEvent.watchlistRowOpened, { kind: watchlistKindForCardId(entry.cardId) });
     handleOpenDetail(entry);
   }, [editMode, handleOpenDetail, toggleSelected]);
 
-  // Swipe-to-delete on a row removes it from the wishlist. Drop it optimistically,
+  // The row menu's Remove (and VoiceOver's) takes it off the list. Drop it optimistically,
   // then persist; re-sync from the backend if the unfavorite didn't stick. The
   // event fires only once the write lands.
   // Only THIS printing leaves; another printing of the same card stays.
@@ -654,7 +721,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         capturePostHogEvent(AnalyticsEvent.watchlistItemRemoved, {
           count: 1,
           kind: watchlistKindForCardId(cardId),
-          source: 'watchlist_swipe',
+          source: 'watchlist_row_menu',
           has_printing: watchVariant != null,
         });
       })
@@ -662,6 +729,71 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         void loadFavorites();
       });
   }, [loadFavorites, setFavorites, spotlightRepository]);
+
+  // Long-press menu (owner 2026-11-30: replaced swipe-to-remove/target, which
+  // fought the tab pager's horizontal swipe). `menuEntry` outlives the open
+  // flag so the rows stay put while the sheet slides away.
+  const [menuEntry, setMenuEntry] = useState<CardFavoriteEntry | null>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  // Set target / Share open their own native presentation, which must wait for
+  // the menu's Modal to finish dismissing (presenting over it freezes iOS) —
+  // queued here and fired from the menu's `onDismiss`, as Collection does.
+  const pendingMenuActionRef = useRef<(() => void) | null>(null);
+  const openRowMenu = useCallback((entry: CardFavoriteEntry) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    capturePostHogEvent(AnalyticsEvent.watchlistRowMenuOpened);
+    setMenuEntry(entry);
+    setIsMenuOpen(true);
+  }, []);
+  const closeRowMenu = useCallback(() => setIsMenuOpen(false), []);
+  const handleRowMenuDismissed = useCallback(() => {
+    const run = pendingMenuActionRef.current;
+    pendingMenuActionRef.current = null;
+    run?.();
+  }, []);
+  const menuHasTarget = menuEntry != null
+    && (targetsByKey.get(menuEntry.watchKey)?.state ?? 'none') !== 'none';
+  const menuActions = useMemo<CardActionsSheetAction[]>(() => {
+    if (!menuEntry) {
+      return [];
+    }
+    return [
+      {
+        key: 'target',
+        label: menuHasTarget ? 'Edit target…' : 'Set target…',
+        Icon: EditPencil,
+        onPress: () => {
+          capturePostHogEvent(AnalyticsEvent.watchlistRowMenuAction, { action: 'target', has_target: menuHasTarget });
+          pendingMenuActionRef.current = () => openTargetSheet(menuEntry, menuHasTarget ? 'sheet' : 'row_prompt');
+          setIsMenuOpen(false);
+        },
+      },
+      {
+        key: 'share',
+        label: 'Share',
+        Icon: ShareIos,
+        onPress: () => {
+          capturePostHogEvent(AnalyticsEvent.watchlistRowMenuAction, { action: 'share' });
+          const { message, url } = buildWatchShareContent(menuEntry);
+          pendingMenuActionRef.current = () => {
+            void Share.share(url ? { message, url } : { message }).catch(() => undefined);
+          };
+          setIsMenuOpen(false);
+        },
+      },
+      {
+        key: 'remove',
+        label: 'Remove from Watchlist',
+        Icon: Trash,
+        destructive: true,
+        onPress: () => {
+          capturePostHogEvent(AnalyticsEvent.watchlistRowMenuAction, { action: 'remove' });
+          setIsMenuOpen(false);
+          handleRemoveEntry(menuEntry);
+        },
+      },
+    ];
+  }, [handleRemoveEntry, menuEntry, menuHasTarget, openTargetSheet]);
 
   const allVisibleSelected = visibleEntries.length > 0
     && visibleEntries.every((entry) => selectedIds.has(entry.watchKey));
@@ -769,44 +901,36 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
   const targetActions = useMemo<TargetActions>(() => ({
     onEditTarget: openTargetSheet,
+    // Server-locked alerts show a Pro way in, until this user is Pro; never while the paywall flag is off.
+    onUnlockAlerts: isPro || !paywallEnabled ? null : () => openProGate('price_alert'),
     targetsByKey,
-  }), [openTargetSheet, targetsByKey]);
+  }), [isPro, openProGate, openTargetSheet, paywallEnabled, targetsByKey]);
 
-  /*
-    THE ROW HOOK POINT. Every watch renders through here, so row-level wrappers
-    (swipe actions today; richer ones later) wrap ONE place. The wrapper gets
-    the screen's own remove / edit-target handlers.
-  */
+  // Every watch renders through here. Long-press opens the row menu; edit mode
+  // turns the row into a selection target instead (no menu then).
   const renderWatchRow = useCallback((entry: CardFavoriteEntry) => (
-    <WatchRowActions
+    <WishlistListRow
       editMode={editMode}
       entry={entry}
-      hasTarget={(targetsByKey.get(entry.watchKey)?.state ?? 'none') !== 'none'}
-      onEditTarget={openTargetSheet}
+      hitMoment={hitMoments.has(entry.watchKey)}
+      onCyclePillMode={handleCyclePillMode}
+      onOpenMenu={openRowMenu}
+      onPress={handlePressEntry}
       onRemove={handleRemoveEntry}
-    >
-      <WishlistListRow
-        editMode={editMode}
-        entry={entry}
-        hitMoment={hitMoments.has(entry.watchKey)}
-        onCyclePillMode={handleCyclePillMode}
-        onPress={handlePressEntry}
-        pillMode={pillMode}
-        selected={editMode && selectedIds.has(entry.watchKey)}
-        targetActions={targetActions}
-      />
-    </WatchRowActions>
+      pillMode={pillMode}
+      selected={editMode && selectedIds.has(entry.watchKey)}
+      targetActions={targetActions}
+    />
   ), [
     editMode,
     handleCyclePillMode,
     handlePressEntry,
     handleRemoveEntry,
     hitMoments,
-    openTargetSheet,
+    openRowMenu,
     pillMode,
     selectedIds,
     targetActions,
-    targetsByKey,
   ]);
 
   const renderItem = useCallback(
@@ -875,19 +999,19 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
           ) : null}
         </View>
 
-        {/* A drag on the chips scrolls them; it never switches tabs. */}
-        <PageSwipeGuard>
+        {/* A drag on the chips scrolls them; it never switches tabs. The row
+            bleeds to the screen edges (content starts on the gutter) so a
+            clipped chip at the right edge signals there is more to scroll. */}
+        <PageSwipeGuard style={{ marginHorizontal: -theme.layout.pageGutter }}>
         <ScrollView
-          contentContainerStyle={styles.filterRow}
+          contentContainerStyle={[styles.filterRow, { paddingHorizontal: theme.layout.pageGutter }]}
           horizontal
           showsHorizontalScrollIndicator={false}
           testID="wishlist-filter-row"
         >
-          {/* Same chips as the Collection tab: PillButton tone="filled" — borderless
-              gray100 chip when idle, solid gray900 pill with a white label when
-              selected. The Price chip carries its sort
-              arrow as a leading icon whose color follows the selected state
-              (mirrors the Insights chip row). */}
+          {/* Exactly the Collection chip (owner, 12/1): the same PillButton
+              props as FilterChipRow — tone="filter", caption, uppercase, and the
+              Price sort arrow trailing. */}
           {FILTERS.map((filter) => {
             const isSelected = filter.key === activeFilter;
             return (
@@ -896,24 +1020,40 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
                 label={filter.label}
                 labelRole="caption"
                 uppercase
-                leading={filter.hasArrow ? (
+                trailing={filter.hasArrow ? (
                   // Down, because the sort is descending (highest price first).
                   <ArrowDown
                     color={isSelected ? theme.colors.gray0 : theme.colors.gray900}
                     height={12}
-                    strokeWidth={2}
                     width={12}
                   />
                 ) : undefined}
-                onPress={() => setActiveFilter(filter.key)}
+                onPress={() => {
+                  if (filter.key !== activeFilter) {
+                    capturePostHogEvent(AnalyticsEvent.watchlistFilterSelected, { filter: filter.key });
+                  }
+                  setActiveFilter(filter.key);
+                }}
                 selected={isSelected}
                 testID={`wishlist-filter-${filter.key}`}
-                tone="filled"
+                tone="filter"
               />
             );
           })}
         </ScrollView>
         </PageSwipeGuard>
+
+        {appliedFilterChips.length > 0 ? (
+          <PageSwipeGuard style={{ marginHorizontal: -theme.layout.pageGutter }}>
+            <AppliedFilterChips
+              chips={appliedFilterChips}
+              inset={theme.layout.pageGutter}
+              onRemove={() => setActiveFilter('all')}
+              style={styles.appliedFilters}
+              testID="wishlist-applied-filters"
+            />
+          </PageSwipeGuard>
+        ) : null}
 
       </View>
 
@@ -1138,6 +1278,15 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
         />
       ) : null}
 
+      <CardActionsSheet
+        actions={menuActions}
+        onClose={closeRowMenu}
+        onDismiss={handleRowMenuDismissed}
+        testID="watchlist-row-menu"
+        title={menuEntry?.name ?? ''}
+        visible={isMenuOpen && menuEntry != null}
+      />
+
       <TargetPriceSheet
         entry={targetEntry}
         onClose={() => setTargetEntry(null)}
@@ -1149,8 +1298,10 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
 
 /** Target wiring for list rows. */
 type TargetActions = {
-  /** Long-press / target tap → sheet; the "+ Target" prompt passes `row_prompt`. */
+  /** Row menu / "$40" tag tap → sheet; a first target passes `row_prompt`. */
   onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
+  /** Ekalight Pro: opens the paywall from an alert-locked row; null once Pro. */
+  onUnlockAlerts: (() => void) | null;
   targetsByKey: ReadonlyMap<string, ResolvedWatchTarget>;
 };
 
@@ -1164,7 +1315,9 @@ type WishlistListRowProps = {
   /** The one-time "Hit target" moment: badge + green tint while it lasts. */
   hitMoment?: boolean;
   onCyclePillMode: () => void;
+  onOpenMenu?: (entry: CardFavoriteEntry) => void;
   onPress: (entry: CardFavoriteEntry) => void;
+  onRemove?: (entry: CardFavoriteEntry) => void;
   pillMode: WatchPillMode;
   selected?: boolean;
   targetActions: TargetActions;
@@ -1175,7 +1328,9 @@ function WishlistListRow({
   entry,
   hitMoment = false,
   onCyclePillMode,
+  onOpenMenu,
   onPress,
+  onRemove,
   pillMode,
   selected = false,
   targetActions,
@@ -1188,9 +1343,13 @@ function WishlistListRow({
     <WatchlistRow
       editMode={editMode}
       entry={entry}
+      alertsLocked={entry.alertsLocked === true && targetActions.onUnlockAlerts != null}
       hitMoment={hitMoment}
       onCyclePillMode={onCyclePillMode}
       onEditTarget={(origin) => targetActions.onEditTarget(entry, origin)}
+      onOpenMenu={onOpenMenu ? () => onOpenMenu(entry) : undefined}
+      onRemove={onRemove ? () => onRemove(entry) : undefined}
+      onUnlockAlerts={targetActions.onUnlockAlerts ?? undefined}
       onPress={() => onPress(entry)}
       pillMode={pillMode}
       selected={editMode && selected}
@@ -1198,36 +1357,6 @@ function WishlistListRow({
       target={target}
       testID={`wishlist-row-${rowTestKey(entry)}`}
     />
-  );
-}
-
-type WatchRowActionsProps = {
-  children: ReactNode;
-  editMode: boolean;
-  entry: CardFavoriteEntry;
-  hasTarget: boolean;
-  onEditTarget: (entry: CardFavoriteEntry, origin?: 'row_prompt' | 'sheet') => void;
-  onRemove: (entry: CardFavoriteEntry) => void;
-};
-
-/**
- * Row-level actions around one watch (`renderWatchRow` wraps every row in
- * this). Today: swipe left → Delete. `onEditTarget` is passed through for a
- * richer swipe set to use.
- */
-function WatchRowActions({ children, editMode, entry, hasTarget, onEditTarget, onRemove }: WatchRowActionsProps) {
-  // Robinhood-style: swipe left to remove, right to set / edit the target. Edit
-  // mode turns the row into a selection target, so no swipe then.
-  return (
-    <WatchlistSwipeRow
-      disabled={editMode}
-      hasTarget={hasTarget}
-      onEditTarget={() => onEditTarget(entry, hasTarget ? 'sheet' : 'row_prompt')}
-      onRemove={() => onRemove(entry)}
-      testID={`watchlist-swipe-${rowTestKey(entry)}`}
-    >
-      {children}
-    </WatchlistSwipeRow>
   );
 }
 
@@ -1239,9 +1368,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   controls: {
-    // 8 between the search row and the filter chips, same as Collection (Figma 5938:21808).
-    gap: 8,
-    marginTop: 24,
+    // 12 above and below the search input (owner, 2026-12-01).
+    gap: spacing.xs,
+    marginTop: spacing.xs,
   },
   // Same 24 rhythm the controls block uses, so the band reads as the first
   // block under the floating bar and the search row keeps its own gap.
@@ -1256,9 +1385,13 @@ const styles = StyleSheet.create({
   searchFieldWrap: {
     flex: 1,
   },
+  // Figma 6813:14257 chip rail: 8 between chips; the gutter inset is applied inline.
   filterRow: {
-    gap: 8,
-    paddingRight: 16,
+    gap: spacing.xxs,
+  },
+  // 12 under the filter row (the controls' gap), as Search (Figma 6813:15734).
+  appliedFilters: {
+    marginTop: 0,
   },
   // 16px gap below the filter row before the first ruled row (Figma 1874-21756
   // rhythm: search → 16 → chips → 16 → list). The old 32px doubled up the
@@ -1275,7 +1408,6 @@ const styles = StyleSheet.create({
     paddingVertical: 32,
     textAlign: 'center',
   },
-  // Swipe-to-delete action revealed behind a list row.
   editBar: {
     alignItems: 'center',
     bottom: 0,

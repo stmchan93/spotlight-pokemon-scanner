@@ -102,6 +102,13 @@ describe('parseSpotlightEventsPayload', () => {
     expect(parseOne({ ticketUrl: '/tickets' }).ticketUrl).toBeNull();
   });
 
+  it('keeps a YYYY-MM-DD ticketsOnSaleAt and nulls anything else', () => {
+    expect(parseOne({ ticketsOnSaleAt: '2026-12-01' }).ticketsOnSaleAt).toBe('2026-12-01');
+    expect(parseOne().ticketsOnSaleAt).toBeNull();
+    expect(parseOne({ ticketsOnSaleAt: 'Dec 1' }).ticketsOnSaleAt).toBeNull();
+    expect(parseOne({ ticketsOnSaleAt: 20261201 }).ticketsOnSaleAt).toBeNull();
+  });
+
   it('falls back to the full title when shortTitle is absent', () => {
     expect(parseOne({ shortTitle: undefined }).shortTitle).toBe('Spotlight at the Pomona Fairplex');
     expect(parseOne({ shortTitle: '' }).shortTitle).toBe('Spotlight at the Pomona Fairplex');

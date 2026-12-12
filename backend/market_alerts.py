@@ -66,6 +66,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import expo_push
+import pro_entitlements
 import watch_printings
 import watch_targets
 from catalog_tools import _table_columns
@@ -1152,10 +1153,17 @@ def price_moves_for_owner(
     now_utc: datetime,
     local_date: date,
     ref_date: date | None,
+    scope: pro_entitlements.AlertScope | None = None,
 ) -> list[PriceMove]:
     owned = owned_raw_quantities(connection, owner)
-    card_ids = list(dict.fromkeys([*owned.keys(), *watched_card_ids(connection, owner)]))
+    watched = watched_card_ids(connection, owner)
     printing_watches = watched_printings(connection, owner)
+    if scope is not None and not scope.unrestricted(owner):
+        # Ekalight Pro: watch moves only for the free owner's first N alert-enabled
+        # watches; owned cards are the user's collection and are never gated.
+        watched = [c for c in watched if scope.watch_allowed(owner, c, "")]
+        printing_watches = [(c, v) for c, v in printing_watches if scope.watch_allowed(owner, c, v)]
+    card_ids = list(dict.fromkeys([*owned.keys(), *watched]))
     if (not card_ids and not printing_watches) or ref_date is None:
         return []
     # Card level (owned raw + main-printing watches) and, separately, each
@@ -1454,6 +1462,8 @@ def run_market_alerts(
             summary["receipts"] = {"error": f"{type(error).__name__}: {error}"}
 
     tokens_by_owner = live_tokens_by_owner(connection, owner_user_ids)
+    # Ekalight Pro: unrestricted for everyone while the paywall flag is off.
+    scope = pro_entitlements.alert_scope(connection, list(tokens_by_owner), now=now_utc)
     ref_date = latest_price_date(connection) if KIND_PRICE_MOVE in kinds or KIND_WEEKLY_SUMMARY in kinds else None
 
     def _skip(reason: str) -> None:
@@ -1487,14 +1497,18 @@ def run_market_alerts(
                 KIND_DEAL in kinds and prefs["dealAlertsEnabled"]
                 and deal_pushes_this_week(connection, owner, local_date) < DEAL_WEEKLY_CAP
             ):
-                item.deals = pending_deals(connection, owner, now_utc)
+                # eBay listing alerts are Pro-only while the paywall is on.
+                item.deals = pending_deals(connection, owner, now_utc) if scope.unrestricted(owner) else []
                 if not prefs.get("targetHitsEnabled", True):
                     item.deals = [d for d in item.deals if d.kind != KIND_TARGET_HIT]
             if (
                 KIND_TARGET_HIT in kinds and prefs["dealAlertsEnabled"]
                 and prefs.get("targetHitsEnabled", True) and not item.deals
             ):
-                item.targets = watch_targets.pending_target_hits(connection, owner, now_utc)
+                item.targets = [
+                    hit for hit in watch_targets.pending_target_hits(connection, owner, now_utc)
+                    if scope.watch_allowed(owner, hit.card_id, hit.variant_key)
+                ]
             if (
                 KIND_MILESTONE in kinds and collection_value is not None
                 and prefs["milestoneAlertsEnabled"] and not item.deals and not item.targets
@@ -1509,7 +1523,8 @@ def run_market_alerts(
                 and not price_move_pushed_recently(connection, owner, local_date)
             ):
                 item.moves = price_moves_for_owner(
-                    connection, owner, now_utc=now_utc, local_date=local_date, ref_date=ref_date
+                    connection, owner, now_utc=now_utc, local_date=local_date, ref_date=ref_date,
+                    scope=scope,
                 )
         plan = plan_push(item, kinds)
         if plan is None:

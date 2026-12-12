@@ -91,7 +91,6 @@ from catalog_tools import (
     card_tcgplayer_id,
     card_text_from_card,
     tcgplayer_variants_subset,
-    build_headline_graded_reference,
     collision_guard,
     suppressed_raw_variant_labels,
     filter_suppressed_raw_variants,
@@ -100,6 +99,8 @@ from catalog_tools import (
     connect,
     contextual_pricing_summary_for_card,
     deck_entry_storage_key,
+    find_equivalent_deck_entry,
+    merge_duplicate_deck_entries,
     delete_card_transaction,
     delete_runtime_setting,
     finalize_raw_decision,
@@ -137,6 +138,9 @@ from catalog_tools import (
     normalize_game,
     SUPPORTED_GAMES,
     search_cards,
+    ManualSearchResults,
+    manual_search_relevance_filter,
+    manual_search_rewritten_query,
     _manual_search_parse_query,
     _normalized_alias_text,
     manual_search_rarity_labels,
@@ -183,7 +187,9 @@ from market_movers import (
     compute_top_movers,
     market_movers_version_token,
 )
+import market_trending
 import price_lows
+import for_you
 from price_insight import compute_price_insight
 import market_analytics
 import price_quality
@@ -200,8 +206,9 @@ import ebay_listings
 from sealed_products import (
     is_sealed_card,
     sealed_set_index,
+    count_sealed_products,
     search_sealed_products,
-    search_sealed_products_filtered,
+    search_sealed_products_filtered_with_total,
 )
 import search_price_index
 from expansion_eras import classify_expansions, parse_payload as parse_expansion_payload
@@ -213,12 +220,14 @@ import hot_cards
 import market_alerts
 import search_trends
 import user_ai_settings
-import vendor_offers
 import watch_printings
 import grading_analysis
 import grading_plan
 import grading_plan_jobs
+import grading_daily_caps
+import client_day
 import grading_submissions
+import pro_entitlements
 import collection_grading
 import meta_pulse
 import news_feed
@@ -1169,6 +1178,14 @@ BINDER_PAGE_PREPARE_PATH = "/api/v1/scan/binder-page/prepare"
 # Per-owner cap so one user's burst can't evict anyone else's; the global cap
 # is only a memory backstop (~0.5-1 MB of pocket JPEGs per page).
 BINDER_PAGE_STORE_TTL_SECONDS = 1200
+# Photo-cards mode of the same lane (chat photos: a screenshot, a Marketplace
+# listing, a binder page): the server finds the cards itself. A sideways card
+# stores two crops (both upright guesses), so the pocket cap is twice the card cap.
+PHOTO_CARDS_MAX_POCKETS = 60
+# An inferred (grid-completed) cell whose best match scores under this is an
+# empty spot, not a card. Real cards in the 2026-12-06 eval scored >= 0.55
+# except glare/art-window misreads; empty grid cells scored lower.
+PHOTO_INFERRED_MIN_SCORE = 0.55
 BINDER_PAGE_STORE_MAX_PER_OWNER = 40
 BINDER_PAGE_STORE_MAX_ENTRIES = 200
 # token -> {"owner_user_id", "created_at" (monotonic), "pockets": list[bytes]}
@@ -2240,11 +2257,13 @@ _ART_SCALAR_PARAMS = {
     "text": "text", "q": "text", "pokemonRole": "pokemon_role", "artist": "artist",
     "theme": "theme", "set": "set", "language": "language",
     "priceMinUsd": "price_min_usd", "priceMaxUsd": "price_max_usd",
+    "game": "game", "characterRole": "character_role", "artText": "art_text",
 }
 _ART_LIST_PARAMS = {
     "pokemon": "pokemon", "scene": "scene", "weatherTime": "weather_time",
     "activity": "activity", "mood": "mood", "artStyle": "art_style",
-    "palette": "palette", "rarityBucket": "rarity_bucket",
+    "palette": "palette", "rarityBucket": "rarity_bucket", "pose": "pose",
+    "character": "character", "objects": "objects",
 }
 
 
@@ -2268,6 +2287,13 @@ def _art_filter_from_query(query_params: dict[str, list[str]]) -> dict[str, Any]
 # as top-1 (ranking unchanged) but append the top 1-2 other-language matches to
 # the TAIL of the candidate list so a "Switch" can still reach the real card.
 SCAN_KEEP_CROSSLANG_CANDIDATES_MAX = 2
+# When a "Switch" row's language-unbiased visual score is at least the toggle-language
+# #1's (minus the margin), the user almost certainly has the wrong toggle on: move the
+# Switch rows up to this 1-based slot instead of the tail. Top-1 never changes.
+# Real-user holdout 2026-12-07: EN-toggle/JP-card top-5 0/45 -> 44/45, EN/EN top-1
+# unchanged. 0 disables (tail only).
+SCAN_CROSSLANG_PROMOTE_SLOT = int(os.environ.get("SPOTLIGHT_SCAN_CROSSLANG_PROMOTE_SLOT", "4") or 0)
+SCAN_CROSSLANG_PROMOTE_MARGIN = float(os.environ.get("SPOTLIGHT_SCAN_CROSSLANG_PROMOTE_MARGIN", "0.0") or 0.0)
 
 
 # Startup portfolio-dashboard prewarm: after a reboot the OS page cache is empty
@@ -2330,6 +2356,7 @@ META_EXPOSURE_CACHE_MAX_ENTRIES = 2048
 SET_SPOTLIGHT_CACHE_TTL_SECONDS = 3600.0
 SET_SPOTLIGHT_CACHE_MAX_ENTRIES = 256
 SET_PERFORMANCE_CACHE_MAX_ENTRIES = 512
+SET_CARDS_CACHE_MAX_ENTRIES = 256
 # Sets-list totals (cardCount/setValue) recompute at least this often even when
 # the pricing version token holds still.
 EXPANSION_TOTALS_CACHE_TTL_SECONDS = 2 * 60 * 60
@@ -2337,6 +2364,8 @@ EXPANSION_TOTALS_CACHE_TTL_SECONDS = 2 * 60 * 60
 EXPANSION_SEALED_CACHE_TTL_SECONDS = 15 * 60
 # PDP "More like this" (similar_cards.py; rows written by run_similar_cards_vm.sh).
 SIMILAR_CARDS_ENABLED_ENV = "SIMILAR_CARDS_ENABLED"
+# Home "For you" (for_you.py; nightly rows from run_for_you_vm.sh). Off → 404.
+FOR_YOU_ENABLED_ENV = for_you.FLAG_ENV
 
 
 def _market_movers_window_days() -> int:
@@ -2638,6 +2667,38 @@ def _deal_alert_price_split(item: dict[str, Any]) -> tuple[int, int] | None:
     return int(round(float(price) * 100)), max(0, int(round(float(shipping) * 100)))
 
 
+def _collection_cover_image_url(entries: list[dict[str, Any]]) -> str | None:
+    """A collection's cover: the small image of its most valuable holding (by
+    unit price), falling back to the first holding with any image."""
+    best_url: str | None = None
+    best_price = -1.0
+    for entry in entries:
+        card = entry.get("card") if isinstance(entry, dict) else None
+        if not isinstance(card, dict):
+            continue
+        url = str(
+            entry.get("printingImageSmallUrl")
+            or card.get("imageSmallURL")
+            or card.get("imageLargeURL")
+            or card.get("imageURL")
+            or ""
+        ).strip()
+        if not url:
+            continue
+        pricing = card.get("pricing") if isinstance(card.get("pricing"), dict) else {}
+        price = next(
+            (
+                float(pricing[key])
+                for key in ("market", "mid", "low", "trend")
+                if isinstance(pricing.get(key), (int, float))
+            ),
+            0.0,
+        )
+        if best_url is None or price > best_price:
+            best_url, best_price = url, price
+    return best_url
+
+
 class SpotlightScanService:
     def __init__(self, database_path: Path, repo_root: Path) -> None:
         self.database_path = database_path
@@ -2686,6 +2747,8 @@ class SpotlightScanService:
             # Small result tables for the feed jobs; no big-table indexes here.
             meta_pulse.ensure_schema(bootstrap_connection)
             price_lows.ensure_schema(bootstrap_connection)
+            # Home "For you": three small per-user tables, empty at birth.
+            for_you.ensure_schema(bootstrap_connection)
             hot_cards.ensure_schema(bootstrap_connection)
             spotlight_events_admin.ensure_schema(bootstrap_connection)
             spotlight_event_vendors_admin.ensure_schema(bootstrap_connection)
@@ -2695,12 +2758,18 @@ class SpotlightScanService:
             market_alerts.ensure_schema(bootstrap_connection)
             # "Let AI assistants edit my collection" + MCP write idempotency.
             user_ai_settings.ensure_schema(bootstrap_connection)
-            # Vendor price tags: buy/sell settings + the Bought log.
-            vendor_offers.ensure_schema(bootstrap_connection)
             # Grading submissions (draft/sent), owner-scoped; one small table + index.
             grading_submissions.ensure_schema(bootstrap_connection)
+            # Ekalight Pro: entitlements + RevenueCat webhook ledger; two tiny tables.
+            pro_entitlements.ensure_schema(bootstrap_connection)
+            # Free-release daily caps: card checks served today + collection plan runs.
+            grading_daily_caps.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
+            # The vendor pricing + Bought log feature was deleted (owner, 2026-12-01); drop its tables.
+            bootstrap_connection.execute("DROP INDEX IF EXISTS idx_vendor_purchases_owner")
+            bootstrap_connection.execute("DROP TABLE IF EXISTS vendor_purchases")
+            bootstrap_connection.execute("DROP TABLE IF EXISTS vendor_settings")
             bootstrap_connection.commit()
             self.index = load_index(bootstrap_connection)
         finally:
@@ -2768,6 +2837,11 @@ class SpotlightScanService:
         # there is exactly one payload to compute.
         self._market_movers_cache: dict[int, tuple[str, dict[str, Any]]] = {}
         self._market_movers_lock = threading.Lock()
+        # Trending cards: history pool per window + payload per
+        # (window, direction, game), both keyed on the movers version token.
+        self._trending_pool_cache: dict[int, tuple[str, Any]] = {}
+        self._trending_payload_cache: dict[tuple[str, str, str], tuple[str, dict[str, Any]]] = {}
+        self._trending_lock = threading.Lock()
         # Daily price-lows job (price_lows.py) runs on the ops prewarm hook only.
         self._price_lows_lock = threading.Lock()
         # Watchlist market-price target alerts (watch_targets.py), same hook.
@@ -2796,10 +2870,14 @@ class SpotlightScanService:
         self._meta_group_cache: dict[tuple[str, int, str], tuple[str, dict[str, Any] | None]] = {}
         self._meta_exposure_cache: dict[tuple[str, str, int], tuple[str, float, dict[str, Any]]] = {}
         self._hot_cards_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+        # Sealed search totals for a browse (empty query): (games) -> (stored_at, total).
+        self._sealed_total_cache: dict[tuple[str, ...] | None, tuple[float, int]] = {}
         self._set_spotlight_cache: dict[str, tuple[str, float, dict[str, Any]]] = {}
         self._set_catalog_cache: tuple[float, list[dict[str, Any]]] | None = None
         # Set performance: (set_id, window) -> (price version|day, payload or None).
         self._set_performance_cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any] | None]] = OrderedDict()
+        # Set card list: (set_id, window) -> (same version token, payload or None).
+        self._set_cards_cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any] | None]] = OrderedDict()
         # Sets list totals per game: (version token, computed-at monotonic, totals).
         # Sets list totals + per-card USD price per game:
         # (version token, computed-at monotonic, set totals, {card_id: usd}).
@@ -3022,6 +3100,20 @@ class SpotlightScanService:
             """,
             (owner_user_id, identity_key),
         ).fetchone()
+        if row is None:
+            # Same holding under a differently spelled key (e.g. a legacy
+            # printing-less row vs the printing the app shows) — the add path
+            # merges these, so resolution has to find them too.
+            row = find_equivalent_deck_entry(
+                self.connection,
+                owner_user_id=owner_user_id,
+                card_id=card_id,
+                grader=grader,
+                grade=grade,
+                cert_number=cert_number,
+                variant_name=variant_name,
+                condition=condition,
+            )
         return str(row["id"] or "").strip() or None if row is not None else None
 
     def _optional_owner_user_id(self) -> str | None:
@@ -3491,8 +3583,41 @@ class SpotlightScanService:
                 if self._candidate_is_japanese(getattr(match, "entry", {}) or {}) != want_japanese
                 and str(getattr(match, "entry", {}).get("providerCardId") or "") not in kept_ids
             ][:SCAN_KEEP_CROSSLANG_CANDIDATES_MAX]
+            matches, other_language_matches = self._promote_cross_language_matches(
+                matches,
+                other_language_matches,
+                slot=SCAN_CROSSLANG_PROMOTE_SLOT,
+                margin=SCAN_CROSSLANG_PROMOTE_MARGIN,
+            )
         visual_match_ms = (perf_counter() - started_at) * 1000.0
         return matches, dict(debug or {}), visual_match_ms, other_language_matches
+
+    @staticmethod
+    def _promote_cross_language_matches(
+        matches: list[Any],
+        other_language_matches: list[Any],
+        *,
+        slot: int,
+        margin: float,
+    ) -> tuple[list[Any], list[Any]]:
+        """Move Switch rows that visually outscore the toggle-language #1 (language
+        bias removed) into `slot`; the rest stay on the tail. Length is preserved."""
+        if slot < 2 or len(matches) < slot or not other_language_matches:
+            return matches, other_language_matches
+
+        def unbiased(match: Any) -> float:
+            entry = getattr(match, "entry", {}) or {}
+            return float(getattr(match, "similarity", 0.0) or 0.0) - float(entry.get("_visualLanguageAdjustment") or 0.0)
+
+        bar = unbiased(matches[0]) - margin
+        promoted = [match for match in other_language_matches if unbiased(match) >= bar]
+        if not promoted:
+            return matches, other_language_matches
+        index = slot - 1
+        reordered = (list(matches[:index]) + promoted + list(matches[index:]))[: len(matches)]
+        kept_ids = {id(match) for match in reordered}
+        remaining = [match for match in other_language_matches if id(match) not in kept_ids]
+        return reordered, remaining
 
     def _build_raw_visual_only_response(
         self,
@@ -5804,6 +5929,20 @@ class SpotlightScanService:
             self._flush_ebay_usage(connection, date=today_iso)
 
         baselines = watch_signals.watched_card_baselines(connection, today=today)
+        paywall_on = pro_entitlements.paywall_enabled(connection)
+        paywall_testers = frozenset() if paywall_on else pro_entitlements.paywall_testers(connection)
+        if paywall_on or paywall_testers:
+            # Ekalight Pro: eBay listing checks are Pro-only for whoever the paywall
+            # applies to (everyone with the flag on; only the testers while it's off).
+            pro_owners = pro_entitlements.pro_owner_ids(connection, now=moment)
+
+            def _deal_scan_blocked(owner: str) -> bool:
+                return owner not in pro_owners and (paywall_on or owner in paywall_testers)
+
+            summary["proOnlyOwnersSkipped"] = len(
+                {b.owner_user_id for b in baselines if _deal_scan_blocked(b.owner_user_id)}
+            )
+            baselines = [b for b in baselines if not _deal_scan_blocked(b.owner_user_id)]
         by_owner: dict[str, list[Any]] = {}
         for baseline in baselines:
             by_owner.setdefault(baseline.owner_user_id, []).append(baseline)
@@ -6997,24 +7136,6 @@ class SpotlightScanService:
                         pricing[_k] = None
                 pricing["suppressionReason"] = "phantom"
         return pricing
-
-    def _headline_graded_reference(
-        self,
-        card_id: str,
-        *,
-        snapshot_row: sqlite3.Row | None = None,
-    ) -> dict[str, Any] | None:
-        """Headline graded price for a graded-only card (no raw price), FX-decorated.
-        None when the card has raw pricing or no usable graded entry."""
-        row = snapshot_row if snapshot_row is not None else price_snapshot_row(self.connection, card_id)
-        if row is None:
-            return None
-        reference = build_headline_graded_reference(
-            card_id,
-            _raw_contexts_payload(row["raw_contexts_json"]),
-            _graded_contexts_payload(row["graded_contexts_json"]),
-        )
-        return decorate_pricing_summary_with_fx(self.connection, reference)
 
     def _raw_pricing_matches_context(
         self,
@@ -8813,7 +8934,8 @@ class SpotlightScanService:
         singles = collection_grading.owned_raw_singles_by_value(
             self.connection, owner_user_id, grading_plan.MAX_COLLECTION_CARDS
         )
-        today = datetime.now(timezone.utc).date().isoformat()
+        # The caller's local day (client_day.py): the day cache and the daily cap agree.
+        today = grading_daily_caps.usage_day()
         try:
             price_version = price_lows.price_lows_version_token(self.connection)
         except Exception:  # noqa: BLE001 - bookkeeping must never break the read
@@ -8861,7 +8983,8 @@ class SpotlightScanService:
     ) -> dict[str, Any]:
         """The one AI call (top rows' one-liners), then the payload goes into the day cache."""
         payload, ai_rows = grading_plan.build_collection_plan(
-            entries, context["fees"], as_of=context["today"], prefer=context["prefer"]
+            entries, context["fees"], as_of=context["today"], prefer=context["prefer"],
+            no_data_count=len(context["singles"]) - len(entries),
         )
         lines = grading_plan.ai_collection_lines(ai_rows)
         for index, row in enumerate(ai_rows):
@@ -8875,7 +8998,20 @@ class SpotlightScanService:
             context["cacheKey"], copy.deepcopy(payload),
             ttl_seconds=None if ai_ok else grading_analysis.FALLBACK_CACHE_TTL_SECONDS,
         )
+        # Kept for the day: a start past the daily cap serves it back.
+        grading_daily_caps.store_collection_plan(
+            self.connection, str(context["cacheKey"][0]), str(context["prefer"]), str(context["today"]), payload
+        )
         return payload
+
+    def admit_collection_grading_run(self, owner_user_id: str, prefer: str) -> Callable[[], None]:
+        """Count a NEW collection plan computation against the owner's daily cap; returns
+        the refund for a run that fails. Raises ``grading_daily_caps.CollectionPlanDailyLimit``.
+        One run a day across every mode, on the caller's local day."""
+        day = grading_daily_caps.usage_day()
+        limit = grading_daily_caps.collection_limit(self.connection, owner_user_id)
+        grading_daily_caps.admit_collection_run(self.connection, owner_user_id, prefer, limit=limit, day=day)
+        return lambda: grading_daily_caps.refund_collection_run(self.connection, owner_user_id, prefer, day)
 
     def collection_grading_plan(
         self, owner_user_id: str, *, with_ai: bool = True, prefer: str = grading_plan.DEFAULT_PREFER
@@ -8903,22 +9039,31 @@ class SpotlightScanService:
             if not with_ai:
                 # The chat reads numbers only: rules lines, no AI call, not cached, and
                 # only the most valuable cards so a tool call stays quick.
-                entries = self.collection_grading_entries(
-                    context["singles"][: grading_plan.CHAT_MAX_COLLECTION_CARDS], context["fees"], prefer
-                )
+                chat_singles = context["singles"][: grading_plan.CHAT_MAX_COLLECTION_CARDS]
+                entries = self.collection_grading_entries(chat_singles, context["fees"], prefer)
                 checked = len(entries)
                 payload, _ = grading_plan.build_collection_plan(
-                    entries, context["fees"], as_of=context["today"], prefer=prefer
+                    entries, context["fees"], as_of=context["today"], prefer=prefer,
+                    no_data_count=len(chat_singles) - len(entries),
                 )
                 source = payload["reasonSource"]
                 return payload
-            entries = self.collection_grading_entries(context["singles"], context["fees"], prefer)
-            checked = len(entries)
-            payload = self.finish_collection_grading_plan(context, entries)
+            # A new computation: counts against the owner's daily cap (refunded on failure).
+            refund = self.admit_collection_grading_run(owner_user_id, prefer)
+            try:
+                entries = self.collection_grading_entries(context["singles"], context["fees"], prefer)
+                checked = len(entries)
+                payload = self.finish_collection_grading_plan(context, entries)
+            except Exception:
+                refund()
+                raise
             source = payload["reasonSource"]
             return payload
         except grading_analysis.NoGradingData:
             outcome = "no_content"
+            raise
+        except grading_daily_caps.CollectionPlanDailyLimit:
+            outcome = "daily_limit"
             raise
         except Exception:
             outcome = "error"
@@ -11378,7 +11523,16 @@ class SpotlightScanService:
             inserted = self.connection.execute(
                 "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND identity_key = ? LIMIT 1",
                 (owner_user_id, identity_key),
-            ).fetchone() is None
+            ).fetchone() is None and find_equivalent_deck_entry(
+                self.connection,
+                owner_user_id=owner_user_id,
+                card_id=card_id,
+                grader=grader,
+                grade=grade,
+                cert_number=cert_number,
+                variant_name=variant_name,
+                condition=condition,
+            ) is None
             deck_entry_id = upsert_deck_entry(
                 self.connection,
                 owner_user_id=owner_user_id,
@@ -11582,6 +11736,9 @@ class SpotlightScanService:
                     # (EN/JP swap, grade, variant, condition) made the card
                     # vanish from the collection the user was looking at.
                     collection_id=target_collection_id,
+                    # The row being replaced is zeroed just below; merging the
+                    # new identity into it would zero the result too.
+                    exclude_deck_entry_id=previous_deck_entry_id,
                 )
                 self.connection.execute(
                     """
@@ -11746,6 +11903,21 @@ class SpotlightScanService:
             "AND id != ? LIMIT 1",
             (owner_user_id, row["identity_key"], target_id, source_id),
         ).fetchone()
+        if merge is None:
+            # Same holding filed under a differently spelled key (legacy
+            # printing-less row vs the printing it shows) — merge, as adds do.
+            merge = find_equivalent_deck_entry(
+                self.connection,
+                owner_user_id=owner_user_id,
+                card_id=card_id,
+                grader=row["grader"],
+                grade=row["grade"],
+                cert_number=row["cert_number"],
+                variant_name=row["variant_name"],
+                condition=row["condition"],
+                collection_id=target_id,
+                exclude_deck_entry_id=source_id,
+            )
         event_fields = {
             "owner_user_id": owner_user_id, "card_id": card_id, "event_kind": "replace", "created_at": now,
             "condition": str(row["condition"] or "").strip() or None,
@@ -11918,8 +12090,9 @@ class SpotlightScanService:
         ("card_likes", "owner_user_id = :owner"),
         ("user_ai_settings", "owner_user_id = :owner"),
         ("mcp_write_requests", "owner_user_id = :owner"),
-        *vendor_offers.OWNER_SCOPED_TABLES,
         *grading_submissions.OWNER_SCOPED_TABLES,
+        *pro_entitlements.OWNER_SCOPED_TABLES,
+        *grading_daily_caps.OWNER_SCOPED_TABLES,
         ("card_views", "owner_user_id = :owner"),
         ("card_transactions", "owner_user_id = :owner"),
         ("collections", "owner_user_id = :owner"),
@@ -15502,6 +15675,24 @@ class SpotlightScanService:
             )
             if found:
                 per_game.append(list(found))
+        # Each game ranks full-name matches first, so filtering the per-game
+        # lists keeps them as prefixes: a game whose cards only share one word
+        # by prefix ("zoro" → Zoroark for "roronoa zoro") drops out entirely.
+        # Judged against the text search_cards actually searched ("umbroen
+        # vmax" → "umbreon vmax", "dark charizards" → "dark charizard").
+        rewrite = manual_search_rewritten_query(self.connection, query)
+        kept = {
+            id(card)
+            for card in manual_search_relevance_filter(
+                [card for game_results in per_game for card in game_results],
+                rewrite[0] if rewrite is not None else query,
+            )
+        }
+        per_game = [
+            filtered
+            for filtered in ([card for card in game_results if id(card) in kept] for game_results in per_game)
+            if filtered
+        ]
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
         for rank in range(depth):
@@ -15516,7 +15707,11 @@ class SpotlightScanService:
                     continue
                 seen.add(card_id)
                 merged.append(card)
-        return merged[offset : offset + limit], len(merged) > offset + limit
+        page: list[dict[str, Any]] = merged[offset : offset + limit]
+        if rewrite is not None and rewrite[1] and page:
+            page = ManualSearchResults(page)
+            page.corrected_query = rewrite[0]
+        return page, len(merged) > offset + limit
 
     def search(
         self,
@@ -15547,6 +15742,7 @@ class SpotlightScanService:
                 kind=kind,
                 filters=filters,
             )
+        sealed_total: int | None = None
         if kind == "sealed":
             # Sealed product: its own small name/set search (sealed_products.py).
             raw = search_sealed_products(
@@ -15554,6 +15750,7 @@ class SpotlightScanService:
             )
             has_more = len(raw) > limit
             results = raw[:limit]
+            sealed_total = self._sealed_total(query, games=None if game is None else (normalize_game(game),))
         elif game is None:
             results, has_more = self._search_every_game(
                 query,
@@ -15585,12 +15782,30 @@ class SpotlightScanService:
             if isinstance(card, dict):
                 card["displayPrice"] = self._search_display_from_pricing(card, kind=kind)
         payload: dict[str, Any] = {"results": results, "hasMore": has_more}
+        if sealed_total is not None:
+            # Additive: every match across pages (the SEALED count).
+            payload["total"] = sealed_total
         # Typo-corrected retry fired: surface what was actually searched.
         # Additive field — clients ignore unknown keys.
         corrected_query = getattr(raw, "corrected_query", None)
         if corrected_query:
             payload["correctedQuery"] = corrected_query
         return payload
+
+    _SEALED_TOTAL_TTL_S = 3600.0
+
+    def _sealed_total(self, query: str, *, games: tuple[str, ...] | None) -> int:
+        """Sealed match count; a browse (no text) is cached for an hour, typed queries count live."""
+        if str(query or "").strip():
+            return count_sealed_products(self.connection, query, games=games)
+        now = monotonic()
+        cached = self._sealed_total_cache.get(games)
+        if cached is not None and now - cached[0] < self._SEALED_TOTAL_TTL_S:
+            return cached[1]
+        total = count_sealed_products(self.connection, "", games=games)
+        with self._feed_cache_lock:
+            self._sealed_total_cache[games] = (now, total)
+        return total
 
     # ------------------------------------------------------------------
     # Filtered catalog search (games / sort / price range / condition).
@@ -15697,7 +15912,7 @@ class SpotlightScanService:
         games = filters.games or ((game,) if game is not None else tuple(SUPPORTED_GAMES))
         if kind == "sealed":
             sealed_games = filters.games or ((game,) if game is not None else None)
-            cards, prices = search_sealed_products_filtered(
+            cards, prices, total = search_sealed_products_filtered_with_total(
                 self.connection, query, games=sealed_games, price_min=filters.price_min,
                 price_max=filters.price_max, sort=filters.sort, limit=limit + 1, offset=offset,
             )
@@ -15705,7 +15920,7 @@ class SpotlightScanService:
             self.hydrate_search_results(results, game=game, kind=kind)
             for card in results:
                 card["displayPrice"] = self._sealed_display_price(prices.get(str(card.get("id") or "")))
-            return {"results": results, "hasMore": len(cards) > limit}
+            return {"results": results, "hasMore": len(cards) > limit, "total": total}
 
         structured_filters, search_text = _manual_search_parse_query(query)
         if not _normalized_alias_text(search_text):
@@ -15729,6 +15944,15 @@ class SpotlightScanService:
             corrected_query = corrected_query or getattr(found, "corrected_query", None)
             if found:
                 pools.append(list(found))
+        if len(pools) > 1:
+            # Same cross-game relevance gate as _search_every_game.
+            rewrite = manual_search_rewritten_query(self.connection, query)
+            relevance_query = rewrite[0] if rewrite is not None else query
+            kept = {
+                id(card)
+                for card in manual_search_relevance_filter([c for pool in pools for c in pool], relevance_query)
+            }
+            pools = [p for p in ([card for card in pool if id(card) in kept] for pool in pools) if p]
         # Same round-robin as _search_every_game, so relevance order matches it.
         merged: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -15736,7 +15960,7 @@ class SpotlightScanService:
             for pool in pools:
                 if rank < len(pool):
                     card_id = str(pool[rank].get("id") or "")
-                    if card_id and card_id not in seen:
+                    if card_id and card_id not in seen and filters.language_matches(pool[rank]):
                         seen.add(card_id)
                         merged.append(pool[rank])
 
@@ -15754,8 +15978,6 @@ class SpotlightScanService:
         ranked: list[search_price_index._Ranked] = []
         for card in merged:
             card_id = str(card.get("id") or "")
-            if not filters.language_matches(card):
-                continue
             if live_main:
                 pick = search_price_index.Facet(search_price_index.LANE_MAIN, None)
             else:
@@ -17711,12 +17933,7 @@ class SpotlightScanService:
                 pricing = self._display_pricing_summary_for_context(card_id, pricing_context=pricing_context)
                 pricing_lookup_ms += (perf_counter() - fallback_started_at) * 1000.0
 
-        # Graded-only grails (no raw/ungraded price) otherwise carry NO price on a
-        # scan candidate. Surface the headline graded value instead, flagged so the
-        # client tags it (e.g. "PSA 10") rather than reading it as the raw worth.
-        if pricing is None and card_id and not pricing_context.is_graded:
-            pricing = self._headline_graded_reference(card_id, snapshot_row=snapshot_row)
-
+        # No raw price stays no price: a raw scan never shows a graded value.
         candidate = self._candidate_base_payload(resolved_card, card)
         if pricing is not None:
             candidate["pricing"] = pricing
@@ -18372,6 +18589,8 @@ class SpotlightScanService:
         page_b64 = str(page_payload.get("jpegBase64") or "").strip()
         if not page_b64:
             raise ValueError("pageImage.jpegBase64 is required")
+        if payload.get("detectCards") is True:
+            return self._prepare_photo_cards(base64.b64decode(page_b64))
         columns, rows, crop_rotation_degrees = _binder_layout_from_payload(payload)
         try:
             pockets = _binder_pocket_jpegs_from_page(
@@ -18391,6 +18610,79 @@ class SpotlightScanService:
             # from real pages without a redeploy-and-guess loop.
             "pocketEdgeEnergy": [None if e is None else round(e, 2) for e in pocket_edge_energies],
         })
+        token = self._store_binder_pockets(pockets, pocket_edge_energies)
+        return {
+            "pageToken": token,
+            "pocketCount": len(pockets),
+            # Pockets with no card in them (flat crop — see
+            # BINDER_EMPTY_POCKET_EDGE_ENERGY_MAX). The client skips these:
+            # no tray row, no inference slot.
+            "emptyPocketIndexes": empty_pocket_indexes,
+            "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
+        }
+
+    def _prepare_photo_cards(self, image_bytes: bytes) -> dict[str, Any]:
+        """Photo-cards mode: find every card in a full photo (photo_card_detector)
+        and store one crop per card, two for a sideways card (both upright
+        guesses; the client keeps the better match). ``cards`` maps each found
+        card to its pocket indexes, its box in the photo and whether it was
+        inferred from the grid (verified at match time)."""
+        import io  # noqa: PLC0415
+
+        import cv2  # noqa: PLC0415
+        import numpy as np  # noqa: PLC0415
+        from PIL import Image  # noqa: PLC0415
+
+        from photo_card_detector import find_photo_cards, normalized_box, warp_card  # noqa: PLC0415
+
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as decoded:
+                rgb = np.asarray(decoded.convert("RGB"))
+        except Exception as exc:  # noqa: BLE001 - a bad photo fails the request cleanly
+            raise ValueError(f"pageImage could not be decoded: {exc}") from exc
+        height, width = rgb.shape[:2]
+        found = find_photo_cards(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        pockets: list[bytes] = []
+        inferred: list[bool] = []
+        cards: list[dict[str, Any]] = []
+        for card in found:
+            indexes = []
+            # Inferred cells take one crop: there are many and most are empty.
+            for flip in ((False, True) if card.sideways and not card.inferred else (False,)):
+                out = io.BytesIO()
+                Image.fromarray(warp_card(rgb, card.quad, flip=flip)).save(out, format="JPEG", quality=85)
+                indexes.append(len(pockets))
+                pockets.append(out.getvalue())
+                inferred.append(card.inferred)
+            cards.append({
+                "pocketIndexes": indexes,
+                "box": normalized_box(card.quad, height, width),
+                "inferred": card.inferred,
+            })
+        self._emit_structured_log({
+            "event": "photo_cards_prepare",
+            "width": width,
+            "height": height,
+            "cardCount": len(cards),
+            "inferredCount": sum(1 for card in cards if card["inferred"]),
+            "pocketCount": len(pockets),
+        })
+        token = self._store_binder_pockets(pockets, [None] * len(pockets), inferred=inferred)
+        return {
+            "pageToken": token,
+            "pocketCount": len(pockets),
+            "emptyPocketIndexes": [],
+            "cards": cards,
+            "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
+        }
+
+    def _store_binder_pockets(
+        self,
+        pockets: list[bytes],
+        pocket_edge_energies: list[float | None],
+        *,
+        inferred: list[bool] | None = None,
+    ) -> str:
         token = uuid.uuid4().hex
         now = monotonic()
         with _binder_page_store_lock:
@@ -18431,16 +18723,9 @@ class SpotlightScanService:
                 # For the post-match empty gate: this pocket's energy vs the page's.
                 "pocket_edge_energy": pocket_edge_energies,
                 "energy_median": known_energies[len(known_energies) // 2] if known_energies else None,
+                "inferred": list(inferred or []),
             }
-        return {
-            "pageToken": token,
-            "pocketCount": len(pockets),
-            # Pockets with no card in them (flat crop — see
-            # BINDER_EMPTY_POCKET_EDGE_ENERGY_MAX). The client skips these:
-            # no tray row, no inference slot.
-            "emptyPocketIndexes": empty_pocket_indexes,
-            "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
-        }
+        return token
 
     def _inject_binder_page_pocket(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """Streamed binder lane, step 2: when the payload references a stored
@@ -18455,11 +18740,12 @@ class SpotlightScanService:
         if str(image_payload.get("jpegBase64") or "").strip():
             return None  # explicit bytes win; the reference is ignored
         pocket_index = reference.get("pocketIndex")
+        max_pockets = max(BINDER_PAGE_MAX_POCKETS, PHOTO_CARDS_MAX_POCKETS)
         if isinstance(pocket_index, bool) or not isinstance(pocket_index, int) or not (
-            0 <= pocket_index < BINDER_PAGE_MAX_POCKETS
+            0 <= pocket_index < max_pockets
         ):
             raise BinderPageTokenError(
-                f"binderPage.pocketIndex must be an integer in [0, {BINDER_PAGE_MAX_POCKETS - 1}]"
+                f"binderPage.pocketIndex must be an integer in [0, {max_pockets - 1}]"
             )
         token = str(reference.get("pageToken") or "").strip()
         owner_user_id = self._current_owner_user_id()
@@ -18480,19 +18766,32 @@ class SpotlightScanService:
             energies = entry.get("pocket_edge_energy") or []
             pocket_energy = energies[pocket_index] if pocket_index < len(energies) else None
             energy_median = entry.get("energy_median")
+            inferred_flags = entry.get("inferred") or []
+            pocket_inferred = bool(inferred_flags[pocket_index]) if pocket_index < len(inferred_flags) else False
         payload["image"] = {
             **image_payload,
             "jpegBase64": base64.b64encode(pocket_jpeg).decode("ascii"),
             "width": RAW_NORMALIZED_TARGET_SIZE[0],
             "height": RAW_NORMALIZED_TARGET_SIZE[1],
         }
-        return {"pocketIndex": pocket_index, "edgeEnergy": pocket_energy, "energyMedian": energy_median}
+        return {
+            "pocketIndex": pocket_index,
+            "edgeEnergy": pocket_energy,
+            "energyMedian": energy_median,
+            "inferred": pocket_inferred,
+        }
 
     @staticmethod
     def _binder_pocket_looks_empty(pocket_context: dict[str, Any] | None, response: dict[str, Any]) -> bool:
         """Post-match empty gate — see BINDER_EMPTY_POCKET_MATCH_SCORE_MAX."""
         if not pocket_context:
             return False
+        if pocket_context.get("inferred"):
+            # A grid-completed photo cell: only a confident match makes it a card.
+            candidates = response.get("topCandidates")
+            top = candidates[0] if isinstance(candidates, list) and candidates else None
+            score = top.get("finalScore") if isinstance(top, dict) else None
+            return not isinstance(score, (int, float)) or float(score) < PHOTO_INFERRED_MIN_SCORE
         energy = pocket_context.get("edgeEnergy")
         median = pocket_context.get("energyMedian")
         if not isinstance(energy, (int, float)) or not isinstance(median, (int, float)) or median <= 0:
@@ -19634,16 +19933,8 @@ class SpotlightScanService:
         watch_market_prices = self._watch_market_prices(watched_keys, card_id)
         like_row = self._like_row(card_id, owner_user_id=owner_user_id)
         resolved_variant = pricing_context.preferred_variant or (str((pricing or {}).get("variant") or "").strip() or None)
-        # Graded-only grails have no raw price, so the raw-lane PDP would be blank.
-        # Surface the headline graded lane so the client can open ON it (non-null
-        # ONLY when the card has no raw price but does have graded pricing).
         catalog_source = catalog_source_for_card_id(resolved_card["id"])
         has_graded_data = catalog_source != CATALOG_SOURCE_TCGPLAYER
-        graded_reference = (
-            self._headline_graded_reference(card_id, snapshot_row=snapshot_row)
-            if pricing is None and not pricing_context.is_graded and has_graded_data
-            else None
-        )
         payload: dict[str, Any] = {
             "card": {
                 "id": resolved_card["id"],
@@ -19747,20 +20038,9 @@ class SpotlightScanService:
             "isLiked": like_row is not None,
             "likedAt": like_row["created_at"] if like_row is not None else None,
             "cardText": card_text_from_card(resolved_card),
-            # Non-null ONLY for graded-only cards (no raw price): the headline
-            # graded lane the PDP should default to so a chart shows instead of a
-            # blank raw lane.
-            "gradedReference": (
-                {
-                    "grader": graded_reference["grader"],
-                    "grade": graded_reference["grade"],
-                    "market": graded_reference.get("market"),
-                    "currencyCode": graded_reference.get("currencyCode"),
-                    "label": f"{graded_reference['grader']} {graded_reference['grade']}".strip(),
-                }
-                if graded_reference is not None
-                else None
-            ),
+            # Always null: a card opens on Raw even with no raw price (owner,
+            # 12/7). Kept because shipped apps read it to switch to graded.
+            "gradedReference": None,
         }
         if include_social_counts:
             payload["likeCount"] = self._card_like_count(card_id)
@@ -23092,6 +23372,37 @@ class SpotlightScanService:
         )
         return summary
 
+    def merge_duplicate_holdings(
+        self,
+        *,
+        owner_user_id: str | None = None,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """Ops: fold duplicate holdings (same card + printing + condition/grade
+        in one collection, written under differently spelled identity keys)
+        into one row each. See `merge_duplicate_deck_entries`; dry-run by
+        default. Deleting rows moves the deck version token, so cached
+        Collection payloads refresh on the next read."""
+        started_at = perf_counter()
+        summary = merge_duplicate_deck_entries(
+            self.connection,
+            owner_user_id=owner_user_id,
+            dry_run=dry_run,
+        )
+        self._emit_structured_log(
+            {
+                "severity": "INFO",
+                "event": "merge_duplicate_holdings",
+                "ownerScoped": bool(str(owner_user_id or "").strip()),
+                "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
+                "dryRun": summary["dryRun"],
+                "ownersScanned": summary["ownersScanned"],
+                "groupsMerged": summary["groupsMerged"],
+                "rowsRemoved": summary["rowsRemoved"],
+            }
+        )
+        return summary
+
     def backfill_added_baselines(
         self,
         *,
@@ -24666,7 +24977,7 @@ class SpotlightScanService:
         collections: list[dict[str, Any]] = []
         for row in rows:
             collection_id = str(row["id"] or "").strip()
-            summary = self.deck_entries_for_owner(
+            scoped = self.deck_entries_for_owner(
                 owner_user_id,
                 limit=1000,
                 offset=0,
@@ -24674,7 +24985,8 @@ class SpotlightScanService:
                 compute_day_change=False,
                 collection_id=collection_id,
                 include_series=False,
-            )["summary"]
+            )
+            summary = scoped["summary"]
             collections.append(
                 {
                     "id": collection_id,
@@ -24685,6 +24997,8 @@ class SpotlightScanService:
                     "totalValue": round(float(summary.get("totalValue") or 0.0), 2),
                     "isDefault": collection_id == default_collection_id,
                     "hidden": bool(row["hidden"]),
+                    # Derived from the rows already read for the summary: no extra query.
+                    "coverImageUrl": _collection_cover_image_url(scoped.get("entries") or []),
                 }
             )
 
@@ -24747,6 +25061,8 @@ class SpotlightScanService:
                 "cardCount": 0,
                 "totalValue": 0.0,
                 "isDefault": False,
+                "hidden": False,
+                "coverImageUrl": None,
             }
         }
 
@@ -25856,6 +26172,62 @@ class SpotlightScanService:
             self._log_market_movers_timing(started_at, outcome="miss")
             return payload
 
+    def market_trending_cards(
+        self, *, direction: str, window: str, game: str, limit: int = market_trending.MAX_LIMIT
+    ) -> dict[str, Any]:
+        """Trending risers/fallers (market_trending.py). Params must already be
+        validated. Cached at the max limit and sliced per request."""
+        started_at = perf_counter()
+        try:
+            version = market_movers_version_token(self.connection, window_days=0)
+        except Exception:  # noqa: BLE001 - cache bookkeeping must never break the feed
+            traceback.print_exc()
+            version = None
+        key = (window, direction, game)
+        cached = self._trending_payload_cache.get(key)
+        if version is not None and cached is not None and cached[0] == version:
+            self._log_trending_timing(started_at, outcome="hit", key=key)
+            return market_trending.slice_payload(cached[1], limit)
+        with self._trending_lock:
+            cached = self._trending_payload_cache.get(key)
+            if version is not None and cached is not None and cached[0] == version:
+                self._log_trending_timing(started_at, outcome="hit_after_wait", key=key)
+                return market_trending.slice_payload(cached[1], limit)
+            window_days = market_trending.WINDOW_DAYS[window]
+            pool_entry = self._trending_pool_cache.get(window_days)
+            if version is not None and pool_entry is not None and pool_entry[0] == version:
+                pool = pool_entry[1]
+                outcome = "pool_hit"
+            else:
+                pool = market_trending.build_trending_pool(self.connection, window_days=window_days)
+                outcome = "miss"
+            payload = market_trending.select_trending(
+                self.connection, pool, direction=direction, game=game, window=window,
+                limit=market_trending.MAX_LIMIT,
+            )
+            if version is not None:
+                if pool_entry is None or pool_entry[0] != version:
+                    # New version: drop every stale payload at once.
+                    self._trending_payload_cache = {
+                        k: v for k, v in self._trending_payload_cache.items() if v[0] == version
+                    }
+                self._trending_pool_cache[window_days] = (version, pool)
+                self._trending_payload_cache[key] = (version, payload)
+            self._log_trending_timing(started_at, outcome=outcome, key=key)
+            return market_trending.slice_payload(payload, limit)
+
+    def _log_trending_timing(self, started_at: float, *, outcome: str, key: tuple[str, str, str]) -> None:
+        self._emit_structured_log(
+            {
+                "event": "market_trending_request",
+                "outcome": outcome,
+                "window": key[0],
+                "direction": key[1],
+                "game": key[2],
+                "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
+            }
+        )
+
     def _persist_market_movers(self, version: str, payload: dict[str, Any]) -> None:
         # The MCP process (assistant get_market_trends) reads this copy instead
         # of recomputing Top Trends itself.
@@ -26110,6 +26482,37 @@ class SpotlightScanService:
         """GET /api/v1/market/sets/{setId}/performance. None = unknown set."""
         return self._market_set_performances([set_id], window).get(set_id)
 
+    def _set_price_version(self, today: date) -> str | None:
+        """The set performance / set cards cache token: price version + day (the
+        day moves price_quality's stale cutoff) + payload schema. None = no token."""
+        try:
+            prices = price_lows.price_lows_version_token(self.connection)
+        except sqlite3.Error:
+            return None
+        if prices is None:
+            return None
+        return f"{prices}|{today.isoformat()}|schema:{market_analytics.PAYLOAD_SCHEMA}"
+
+    def market_set_cards(self, *, set_id: str, window: str) -> dict[str, Any] | None:
+        """GET /api/v1/market/sets/{setId}/cards. None = unknown set."""
+        today = datetime.now(timezone.utc).date()
+        version = self._set_price_version(today)
+        key = (set_id, window)
+        if version is not None:
+            with self._feed_cache_lock:
+                cached = self._set_cards_cache.get(key)
+                if cached is not None and cached[0] == version:
+                    self._set_cards_cache.move_to_end(key)
+                    return cached[1]
+        payload = market_analytics.set_cards(self.connection, set_id, window, today=today)
+        if version is not None:
+            with self._feed_cache_lock:
+                self._set_cards_cache[key] = (version, payload)
+                self._set_cards_cache.move_to_end(key)
+                while len(self._set_cards_cache) > SET_CARDS_CACHE_MAX_ENTRIES:
+                    self._set_cards_cache.popitem(last=False)
+        return payload
+
     def market_sets_search(self, *, query: str, window: str, game: str | None) -> dict[str, Any]:
         """GET /api/v1/market/sets/search: sets named like the text (from the
         cards, so sets missing from expansions still match) with their stats."""
@@ -26202,6 +26605,8 @@ class SpotlightScanService:
         warmed = False
         try:
             self.market_top_movers()
+            # Home → Overview's TRENDING THIS WEEK reads exactly this list.
+            self.market_trending_cards(direction="rising", window="7d", game="pokemon")
             warmed = True
         except Exception:  # noqa: BLE001 - prewarm is best-effort
             traceback.print_exc()
@@ -26381,6 +26786,22 @@ class SpotlightScanService:
             self._current_owner_user_id(),
             limit=watchlist_suggestions.DEFAULT_LIMIT if limit is None else limit,
         )
+
+    def for_you_suggestions(self, *, mode: str, limit: Any = None, cursor: Any = None) -> dict[str, Any]:
+        """Home "For you" for the caller only; DB reads, inline rebuild when stale."""
+        identity = self._current_request_identity()
+        return for_you.build_payload(
+            self.connection,
+            identity.user_id,
+            mode=mode,
+            limit=for_you.DEFAULT_LIMIT if limit is None else limit,
+            cursor=cursor,
+            is_guest=bool(getattr(identity, "is_anonymous", False)),
+        )
+
+    def for_you_dismiss(self, card_id: str) -> dict[str, Any]:
+        """"Not interested" on one suggestion, for the caller only."""
+        return for_you.dismiss(self.connection, self._current_owner_user_id(), card_id)
 
     def market_set_spotlight(self, *, set_id: str | None) -> dict[str, Any] | None:
         """This week's pick (set_id None) or any set. None → unknown set / no pick.
@@ -26816,12 +27237,26 @@ class SpotlightScanService:
         source = "error"
         payload: dict[str, Any] | None = None
         try:
+            owner_user_id = self._current_owner_user_id()
             payload, source = self._card_favorites_cached(
-                self._current_owner_user_id(), limit=limit, offset=offset
+                owner_user_id, limit=limit, offset=offset
             )
-            return payload
+            # Ekalight Pro: per-row `alertsLocked`, applied AFTER the cache (it depends
+            # on the paywall flag + entitlement, not on the cache's version token).
+            return self._with_alerts_locked(owner_user_id, payload)
         finally:
             self._log_card_favorites_timing(started_at, source=source, payload=payload)
+
+    def _with_alerts_locked(self, owner_user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        entries = payload.get("entries") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            return payload
+        try:
+            locked = pro_entitlements.mark_alerts_locked(self.connection, owner_user_id, entries)
+        except Exception:  # noqa: BLE001 - the flag must never break the watchlist
+            traceback.print_exc()
+            locked = [{**entry, "alertsLocked": False} for entry in entries]
+        return {**payload, "entries": locked}
 
     def _log_card_favorites_timing(
         self,
@@ -27769,16 +28204,72 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             record["reason"] = str(getattr(self, "_json_body_error_message", "") or "")[:120]
         print(json.dumps(record, separators=(",", ":")), flush=True)
 
-    def _optional_grading_owner(self) -> str | None:
-        """The caller's user id for the card grading plan's `owned` flag only; a
-        missing or bad token is just a guest here (the plan itself is public)."""
+    def _optional_grading_identity(self) -> RequestIdentity | None:
         header = self.headers.get("Authorization") if getattr(self, "headers", None) is not None else None
         if not str(header or "").strip():
             return None
         try:
-            return self.service.authenticator.resolve_identity(header).user_id
+            return self.service.authenticator.resolve_identity(header)
         except RequestAuthError:
             return None
+
+    def _optional_grading_owner(self) -> str | None:
+        """The caller's user id for the card grading plan's `owned` flag only; a
+        missing or bad token is just a guest here (the plan itself is public)."""
+        identity = self._optional_grading_identity()
+        return identity.user_id if identity is not None else None
+
+    def _client_timezone(self) -> str:
+        """The app's IANA zone (X-Client-Timezone): per-user daily caps reset at the
+        user's local midnight. Missing/invalid = UTC."""
+        return client_day.header_timezone(getattr(self, "headers", None))
+
+    @staticmethod
+    def _grading_cap_owner(identity: RequestIdentity | None) -> str | None:
+        """Who the free-release daily cap meters on the card grading reads: a definite
+        signed-in (non-guest) caller. Guests and token-less reads aren't metered."""
+        if identity is None or identity.is_anonymous is not False or not identity.user_id:
+            return None
+        return str(identity.user_id)
+
+    def _grading_card_cap_begin(
+        self, owner: str | None, card_id: str, variant: str | None, kind: str
+    ) -> tuple[str, dict[str, Any] | None]:
+        """("go", None) | ("stored", today's result for this card) | ("limit", 429 body).
+        A card + printing already checked today is served from what was stored: no
+        recompute, no model call, no second count."""
+        if owner is None:
+            return "go", None
+        connection = self.service.connection
+        day = client_day.local_day(self._client_timezone())
+        key = grading_daily_caps.card_key(card_id, variant)
+        stored = grading_daily_caps.stored_card_result(connection, owner, key, kind, day)
+        if stored is not None:
+            return "stored", stored
+        limit = grading_daily_caps.question_limit(connection, owner)
+        if grading_daily_caps.card_check_allowed(connection, owner, key, limit=limit, day=day):
+            return "go", None
+        return "limit", {
+            "error": grading_daily_caps.CARD_LIMIT_MESSAGE.format(limit=limit),
+            "errorType": grading_daily_caps.DAILY_LIMIT_ERROR,
+            "code": grading_daily_caps.DAILY_LIMIT_ERROR,
+            "usage": {
+                **grading_daily_caps.usage_payload(connection, owner, limit, day),
+                "resets_at": client_day.next_local_midnight(self._client_timezone()),
+            },
+        }
+
+    def _grading_card_cap_finish(
+        self, owner: str | None, card_id: str, variant: str | None, kind: str, payload: dict[str, Any] | None
+    ) -> None:
+        """A check was served: remember it for the day and count it once."""
+        if owner is None or not isinstance(payload, dict):
+            return
+        connection = self.service.connection
+        day = client_day.local_day(self._client_timezone())
+        key = grading_daily_caps.card_key(card_id, variant)
+        grading_daily_caps.store_card_result(connection, owner, key, kind, day, payload)
+        grading_daily_caps.charge_card_check(connection, owner, key, day)
 
     def _optional_market_owner(self) -> tuple[str | None, bool]:
         """(owner user id or None for a guest, ok). Public market reads: no
@@ -28862,11 +29353,11 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
 
-        # Vendor price tags: buy/sell settings + the Bought log (vendor_offers.py).
-        if vendor_offers.handle_http(self, "GET", parsed):
-            return
         # Grading submissions (grading_submissions.py).
         if grading_submissions.handle_http(self, "GET", parsed):
+            return
+        # Ekalight Pro entitlements (pro_entitlements.py).
+        if pro_entitlements.handle_http(self, "GET", parsed):
             return
 
         # --- Public App Store ACCESS GATE: status (auth, never access-gated) ---
@@ -29289,6 +29780,31 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/v1/ops/unmatched-scans":
             limit = int(query.get("limit", ["25"])[0])
             self._write_json(HTTPStatus.OK, self.service.unmatched_scans(limit=limit))
+            return
+
+        if parsed.path == "/api/v1/me/for-you":
+            if not _env_flag(FOR_YOU_ENABLED_ENV):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
+                return
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            mode = for_you.normalize_mode(query.get("mode", ["all"])[0])
+            if mode is None:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "mode must be all, dipping or rising"})
+                return
+            try:
+                with self.service.request_identity_context(identity):
+                    payload = self.service.for_you_suggestions(
+                        mode=mode,
+                        limit=query.get("limit", [None])[0],
+                        cursor=query.get("cursor", [None])[0],
+                    )
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"For you failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
             return
 
         if parsed.path == "/api/v1/watchlist/suggestions":
@@ -29946,6 +30462,36 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             self._write_json(HTTPStatus.OK, payload)
             return
 
+        if parsed.path == "/api/v1/market/trending":
+            query_params = parse_qs(parsed.query)
+            try:
+                direction, window, game, limit = market_trending.validate_params(
+                    direction=query_params.get("direction", [None])[0],
+                    window=query_params.get("window", [None])[0],
+                    game=query_params.get("game", [None])[0],
+                    limit=query_params.get("limit", [None])[0],
+                )
+            except ValueError as error:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                return
+            # Same slot as top-movers: only a cache miss scans history.
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_trending_cards(
+                    direction=direction, window=window, game=game, limit=limit
+                )
+            except Exception as error:  # noqa: BLE001 - surface as a 500, never a hang
+                traceback.print_exc()
+                self._write_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Trending cards failed: {error}"}
+                )
+                return
+            finally:
+                _release_heavy_read_slot()
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
         # --- Meta pulse search (Market Watch "search price trends"), public ---
         if parsed.path == "/api/v1/market/meta/search":
             if not _env_flag(META_PULSE_ENABLED_ENV):
@@ -30163,6 +30709,38 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             finally:
                 _release_heavy_read_slot()
+            self._write_json(HTTPStatus.OK, payload)
+            return
+
+        # Set card list (Market Analytics set view): public, stored prices only.
+        if parsed.path.startswith("/api/v1/market/sets/") and parsed.path.endswith("/cards"):
+            set_id = unquote(parsed.path[len("/api/v1/market/sets/"):-len("/cards")]).strip()
+            if not set_id or "/" in set_id:
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
+            query_params = parse_qs(parsed.query)
+            window = query_params.get("window", ["30d"])[0].strip().lower() or "30d"
+            if window not in market_analytics.WINDOWS:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "window must be 7d, 30d, 90d or 1y"})
+                return
+            game = query_params.get("game", [""])[0].strip().lower() or None
+            if game is not None and game not in SUPPORTED_GAMES:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "unsupported game"})
+                return
+            # A cache miss reads the set's price history for the window.
+            if not self._acquire_heavy_read_slot():
+                return
+            try:
+                payload = self.service.market_set_cards(set_id=set_id, window=window)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Set cards failed: {error}"})
+                return
+            finally:
+                _release_heavy_read_slot()
+            if payload is None or (game is not None and payload.get("game") != game):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
             self._write_json(HTTPStatus.OK, payload)
             return
 
@@ -30466,7 +31044,7 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             # means cards, which never include sealed rows.
             kind = "sealed" if query_params.get("kind", [""])[0].strip().lower() == "sealed" else "cards"
             # Optional filters (games, sort, priceMin/priceMax, condition,
-            # conditions, grades) — all absent means today's search exactly.
+            # conditions, grades, language) — all absent means today's search exactly.
             try:
                 search_filters = search_price_index.parse_search_filters(query_params)
             except search_price_index.FilterError as error:
@@ -30754,7 +31332,12 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             job_id = unquote(parsed.path.removeprefix("/api/v1/collection/grading-plan/jobs/").strip("/"))
             with self.service.request_identity_context(identity):
-                job = self.service.collection_grading_plan_job(self.service._current_owner_user_id(), job_id)
+                job_owner = self.service._current_owner_user_id()
+                job = self.service.collection_grading_plan_job(job_owner, job_id)
+            if job is not None and pro_entitlements.gated(self.service.connection, job_owner):
+                job = pro_entitlements.gate_collection_job(
+                    job, pro_entitlements.free_limits()["gradingPlanFreeRows"]
+                )
             if job is None:
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "Grading plan job not found"})
                 return
@@ -30772,10 +31355,30 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             if prefer is None:
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": "prefer must be psa or best"})
                 return
+            grading_identity = self._optional_grading_identity()
+            grading_owner = grading_identity.user_id if grading_identity is not None else None
+            # Ekalight Pro: Compare graders / Best Value Grader are Pro while the paywall is on.
+            pro_gated = pro_entitlements.gated(self.service.connection, grading_owner)
+            prefer_locked = pro_gated and prefer == "best"
+            if prefer_locked:
+                prefer = "psa"
+            cap_owner = self._grading_cap_owner(grading_identity)
+            cap_kind = f"plan:{prefer}"
             try:
-                payload = self.service.card_grading_plan(
-                    card_id, variant=variant, owner_user_id=self._optional_grading_owner(), prefer=prefer
-                )
+                cap_state, cap_payload = self._grading_card_cap_begin(cap_owner, card_id, variant, cap_kind)
+                if cap_state == "limit":
+                    self._write_json(HTTPStatus.TOO_MANY_REQUESTS, cap_payload or {})
+                    return
+                if cap_state == "stored" and cap_payload is not None:
+                    payload = cap_payload
+                    payload["owned"] = self.service._owner_holds_card(cap_owner, card_id)
+                else:
+                    payload = self.service.card_grading_plan(
+                        card_id, variant=variant, owner_user_id=grading_owner, prefer=prefer
+                    )
+                    self._grading_card_cap_finish(cap_owner, card_id, variant, cap_kind, payload)
+                if pro_gated and payload is not None:
+                    payload = pro_entitlements.gate_card_plan(payload, prefer_locked=prefer_locked)
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -30802,8 +31405,17 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": "grader must be 'PSA'"})
                 return
             variant = query.get("variant", [""])[0].strip() or None
+            cap_owner = self._grading_cap_owner(self._optional_grading_identity())
             try:
-                payload = self.service.card_grading_analysis(card_id, variant=variant)
+                cap_state, cap_payload = self._grading_card_cap_begin(cap_owner, card_id, variant, "analysis")
+                if cap_state == "limit":
+                    self._write_json(HTTPStatus.TOO_MANY_REQUESTS, cap_payload or {})
+                    return
+                if cap_state == "stored":
+                    payload = cap_payload
+                else:
+                    payload = self.service.card_grading_analysis(card_id, variant=variant)
+                    self._grading_card_cap_finish(cap_owner, card_id, variant, "analysis", payload)
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -31036,10 +31648,33 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
 
-        if vendor_offers.handle_http(self, "POST", parsed):
+        if grading_submissions.handle_http(self, "POST", parsed):
             return
 
-        if grading_submissions.handle_http(self, "POST", parsed):
+        # Ekalight Pro: entitlements refresh, RevenueCat webhook, ops grant/flag routes.
+        if pro_entitlements.handle_http(self, "POST", parsed):
+            return
+
+        if parsed.path == "/api/v1/me/for-you/dismiss":
+            if not _env_flag(FOR_YOU_ENABLED_ENV):
+                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
+                return
+            identity = self._require_request_identity()
+            if identity is None:
+                return
+            body = self._read_json_body()  # `{ "cardId" }`
+            card_id = str(body.get("cardId") or "").strip() if isinstance(body, dict) else ""
+            if not card_id:
+                self._write_json(HTTPStatus.BAD_REQUEST, {"error": "cardId is required"})
+                return
+            try:
+                with self.service.request_identity_context(identity):
+                    payload = self.service.for_you_dismiss(card_id)
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Dismiss failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, payload)
             return
 
         if parsed.path == "/api/v1/collection/grading-plan/jobs":
@@ -31059,9 +31694,29 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.service.request_identity_context(identity):
-                    job = self.service.start_collection_grading_plan_job(
-                        self.service._current_owner_user_id(), prefer
+                    job_owner = self.service._current_owner_user_id()
+                    pro_gated = pro_entitlements.gated(self.service.connection, job_owner)
+                    prefer_locked = pro_gated and prefer == "best"
+                    if prefer_locked:
+                        prefer = "psa"
+                    try:
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            job = self.service.start_collection_grading_plan_job(job_owner, prefer)
+                    except grading_daily_caps.CollectionPlanDailyLimit as limit_error:
+                        # Past the daily cap: today's last plan with the notice, else a 429.
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            job = grading_daily_caps.collection_limit_job(limit_error)
+                            limit_body = grading_daily_caps.collection_limit_error(limit_error)
+                        if job is None:
+                            self._write_json(HTTPStatus.TOO_MANY_REQUESTS, limit_body)
+                            return
+                if pro_gated:
+                    # Ekalight Pro: free users see the top N GRADE rows + a locked count.
+                    job = pro_entitlements.gate_collection_job(
+                        job, pro_entitlements.free_limits()["gradingPlanFreeRows"]
                     )
+                    if prefer_locked:
+                        job = {**job, "preferLocked": True}
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -31095,9 +31750,28 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 return
             try:
                 with self.service.request_identity_context(identity):
-                    payload = self.service.collection_grading_plan(
-                        self.service._current_owner_user_id(), prefer=prefer
+                    plan_owner = self.service._current_owner_user_id()
+                    pro_gated = pro_entitlements.gated(self.service.connection, plan_owner)
+                    prefer_locked = pro_gated and prefer == "best"
+                    if prefer_locked:
+                        prefer = "psa"
+                    try:
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            payload = self.service.collection_grading_plan(plan_owner, prefer=prefer)
+                    except grading_daily_caps.CollectionPlanDailyLimit as limit_error:
+                        with client_day.client_timezone_scope(self._client_timezone()):
+                            limited = grading_daily_caps.collection_limit_job(limit_error)
+                            limit_body = grading_daily_caps.collection_limit_error(limit_error)
+                        if limited is None:
+                            self._write_json(HTTPStatus.TOO_MANY_REQUESTS, limit_body)
+                            return
+                        payload = {**limited["plan"], "dailyLimit": limited["dailyLimit"]}
+                if pro_gated:
+                    payload = pro_entitlements.truncate_collection_plan(
+                        payload, pro_entitlements.free_limits()["gradingPlanFreeRows"]
                     )
+                    if prefer_locked and isinstance(payload, dict):
+                        payload = {**payload, "preferLocked": True}
             except grading_analysis.NoGradingData:
                 self._write_no_content()
                 return
@@ -31351,6 +32025,26 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                 return
             self._write_json(HTTPStatus.OK, alert_payload)
+            return
+
+        if parsed.path == "/api/v1/ops/merge-duplicate-holdings":
+            # Dry-run unless ?dryRun=0 is passed explicitly; ?ownerUserID= scopes
+            # it to one account. Synchronous: it is one indexed read + per-group
+            # writes, and the caller needs the merge report.
+            query = parse_qs(parsed.query)
+            expected_token = str(os.environ.get("SPOTLIGHT_OPS_REFRESH_TOKEN") or "").strip()
+            provided_token = query.get("token", [""])[0].strip()
+            if expected_token and provided_token != expected_token:
+                self._write_json(HTTPStatus.UNAUTHORIZED, {"error": "invalid ops token"})
+                return
+            dry_run = query.get("dryRun", ["1"])[0].strip().lower() not in {"0", "false", "no"}
+            owner_scope = query.get("ownerUserID", [""])[0].strip() or None
+            try:
+                summary = self.service.merge_duplicate_holdings(owner_user_id=owner_scope, dry_run=dry_run)
+            except sqlite3.Error as error:
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"merge failed: {error}"})
+                return
+            self._write_json(HTTPStatus.OK, summary)
             return
 
         if parsed.path == "/api/v1/ops/backfill-added-baselines":

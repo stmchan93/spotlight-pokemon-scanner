@@ -59,15 +59,11 @@ jest.mock('@/providers/auth-provider', () => ({
 }));
 
 jest.mock('@/features/events/booth-service', () => ({
-  claimBooth: jest.fn(async () => 'claimed'),
-  unclaimBooth: jest.fn(async () => true),
-  reportBoothClaim: jest.fn(async () => true),
   recordBoothEvent: jest.fn(),
   fetchBoothClaims: jest.fn(async () => new Map()),
   fetchBoothPosts: jest.fn(async () => []),
   touchEventPresence: jest.fn(),
   fetchBrowsingNow: jest.fn(async () => null),
-  suggestMyBooth: jest.fn(async () => []),
   fetchHotBooths: jest.fn(async () => []),
 }));
 
@@ -226,7 +222,7 @@ describe('guest on the Events list', () => {
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 
-  it('shows only the upcoming list: no search, share, SAVED/PAST EVENTS chips or hearts', async () => {
+  it('shows only the upcoming list: no search, share, SAVED/PAST EVENTS chips or bookmarks', async () => {
     renderList();
     expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
     expect(screen.getByTestId('events-filter-location')).toBeTruthy();
@@ -245,11 +241,11 @@ describe('guest on the Events list', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('signed in: SAVED, PAST EVENTS and the heart work', async () => {
+  it('signed in: SAVED and PAST EVENTS work; the legacy row has no bookmark', async () => {
     mockIsGuest = false;
     renderList();
-    fireEvent.press(await screen.findByTestId(`event-card-${upcomingFeatured.id}-save`));
-    await waitFor(() => expect(AsyncStorage.setItem).toHaveBeenCalled());
+    expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
+    expect(screen.queryByTestId(`event-card-${upcomingFeatured.id}-save`)).toBeNull();
     expect(screen.queryByTestId('events-menu')).toBeNull();
     fireEvent.press(screen.getByTestId('events-filter-past'));
     expect(screen.getByTestId('events-filter-past').props.accessibilityState).toMatchObject({ selected: true });
@@ -349,20 +345,20 @@ describe('signed in on a show page: unchanged', () => {
     mockIsGuest = false;
   });
 
-  it('has the Map | Feed switch, save, share and the claim link', async () => {
+  it('has the Map | Feed switch, save and share, and no claim link', async () => {
     const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
     await renderShow();
-    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('Feed'));
+    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('FEED'));
     expect(await screen.findByTestId('event-feed')).toBeTruthy();
-    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('Map'));
+    fireEvent.press(within(screen.getByTestId('event-detail-show-area')).getByText('MAP'));
 
     fireEvent.press(screen.getByTestId('event-detail-save'));
-    expect(screen.getByLabelText('Remove from saved events')).toBeTruthy();
+    expect(screen.getByLabelText('Remove from saved shows')).toBeTruthy();
     fireEvent.press(screen.getByTestId('event-detail-share'));
     expect(share).toHaveBeenCalled();
 
-    fireEvent.press(screen.getByTestId('event-vendors-find-booth'));
-    expect(screen.getByText('Tap Claim on your booth')).toBeTruthy();
+    // Booth claiming was removed from the app (owner, 2026-12-01).
+    expect(screen.queryByTestId('event-vendors-find-booth')).toBeNull();
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 
@@ -371,7 +367,8 @@ describe('signed in on a show page: unchanged', () => {
     fireEvent.press(screen.getByTestId(`event-vendor-${IG_VENDOR}`));
     expect(screen.getByTestId('event-vendor-card')).toBeTruthy();
     expect(screen.getByTestId('event-vendor-card-instagram')).toBeTruthy();
-    expect(screen.getByTestId('booth-claim')).toBeTruthy();
+    expect(screen.getByTestId('booth-panel')).toBeTruthy();
+    expect(screen.queryByTestId('booth-claim')).toBeNull();
     expect(mockPush).not.toHaveBeenCalledWith(LOGIN);
   });
 });

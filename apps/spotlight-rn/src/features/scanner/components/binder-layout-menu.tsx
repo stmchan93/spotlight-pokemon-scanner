@@ -118,7 +118,7 @@ export function BinderLayoutMenu({
               ]}
               testID={`${testID}-${row.id}`}
             >
-              <Text style={[theme.typography.label, styles.label, { color: theme.colors.gray900 }]}>
+              <Text style={[theme.typography.captionBold, styles.label, { color: theme.colors.gray900 }]}>
                 {row.label.toUpperCase()}
               </Text>
               {isSelected ? (

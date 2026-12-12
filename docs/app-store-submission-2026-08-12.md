@@ -262,6 +262,22 @@ sizes from the same shots — reuse).
 9. After approval: release manually (recommended: "Manually release this version") so launch
    timing is controlled; staging/TestFlight users are unaffected (separate app + backend).
 
+### Post-release smoke (every production build or OTA)
+
+The release lanes run `tools/audit_supabase_auth_parity.py` before any production build/OTA
+(staging vs production Supabase sign-in settings, incl. Google "Skip nonce check"). That
+checks config, not the real flow, so after any production build goes live (store release or
+`frontend:update:production`), on a real device running the production app:
+
+- [ ] Sign in with **Google** (new account and an existing one) — lands signed in, no error.
+- [ ] Sign in with **Apple** — lands signed in.
+- [ ] Sign in with **email** (OTP code arrives, code verifies).
+- [ ] Do both platforms if the release touched both (iOS + Android).
+- [ ] PostHog: no spike in `auth_sign_in_failed` by `provider` / `error_code` in the first hour.
+
+2026-12-02: production 1.3.5 broke every Google sign-in (prod "Skip nonce check" off, staging
+on); one Google sign-in on a real device right after release would have caught it in minutes.
+
 ## 7. After iOS
 
 Play submission picks up at `docs/android-play-store-submission-2026-07-20.md` — reuse the

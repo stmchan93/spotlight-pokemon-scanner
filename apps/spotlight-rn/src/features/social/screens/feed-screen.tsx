@@ -4,13 +4,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type ReactNode,
   type SetStateAction,
 } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Platform,
   RefreshControl,
@@ -22,16 +20,13 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 
-import { MapPin } from 'iconoir-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { NewsItem } from '@spotlight/api-client';
 
 import {
-  borderWidths,
   PageTabs,
   type PageTab,
-  PillButton,
   StateCard,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -44,9 +39,13 @@ import {
 } from '@/components/page-tab-pager';
 
 import { HOME_HEADER_BAR_HEIGHT, HomeHeader, type HomeHeaderTrailing } from '@/components/home-header';
-import { NewsArticleRow } from '@/features/social/components/news-article-row';
-import { PostCard } from '@/features/social/components/post-card';
-import { RepostAttribution } from '@/features/social/components/repost-attribution';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
+import {
+  LIVE_SHOW_PILL_GAP,
+  liveShowPillOffset,
+  useLiveShowPill,
+} from '@/features/events/hooks/use-live-show-pill';
+import { FeedRowView } from '@/features/social/components/feed-row-view';
 import {
   type ForYouRow,
   type MixedFeedSource,
@@ -58,28 +57,17 @@ import { getFeedRefreshVersion } from '@/features/social/screens/new-post-screen
 import { NewsPage } from '@/features/social/screens/news-page';
 import { YourPostsPage } from '@/features/social/screens/your-posts-page';
 import { EventsPage } from '@/features/events/screens/events-screen';
-import {
-  type FeedItem,
-  type FeedPost,
-  type FeedPostAuthor,
-  feedItemFromPost,
-  fetchEventPosts,
-  fetchFollowingFeed,
-  fetchGlobalFeedItems,
-} from '@/features/social/social-service';
-import { useFeedShow } from '@/features/events/hooks/use-active-show';
-import { AnalyticsEvent } from '@/lib/observability/analytics-events';
-import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { type FeedItem, fetchGlobalFeedItems } from '@/features/social/social-service';
 import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
 import { useNewsReactions } from '@/features/social/use-news-reactions';
-import { usePostDeletion } from '@/features/social/use-post-deletion';
-import { fetchFollowing, followUser, unfollowUser } from '@/features/profile/profile-service';
+import { useFeedFollowControls } from '@/features/social/use-feed-follow-controls';
+import { useFeedItemEditing } from '@/features/social/use-feed-item-editing';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
-import { useTabLanding, useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
-import { innerPageForLanding } from '@/lib/tab-pager';
+import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
 import { useAuth } from '@/providers/auth-provider';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { getAutomaticScrollInsetBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const PAGE_SIZE = 20;
 /** Articles per news read; the API caps a page at 50. */
@@ -131,35 +119,10 @@ const TOOLBAR_TO_TABS_GAP = 14;
  * subscriptions would remove the window entirely, at the cost of a live channel
  * per feed view; not worth it for a count.
  */
-const FEED_STALE_AFTER_MS = 30_000;
+export const FEED_STALE_AFTER_MS = 30_000;
 
 
 type FeedStatus = 'loading' | 'ready' | 'error';
-
-/**
- * The name for the "<name> reposted" line, or null to let `RepostAttribution`
- * say "You reposted".
- *
- * Matched on HANDLE — unique, and the only identifier `FeedPostAuthor` carries.
- * A handle-less viewer simply gets the reposter's display name, which is still
- * correct, just less personal.
- */
-function reposterAttributionName(
-  repostedBy: FeedPostAuthor,
-  viewerHandle: string | null,
-): string | null {
-  const reposterHandle = repostedBy.handle?.trim();
-  if (viewerHandle && reposterHandle && viewerHandle === reposterHandle) {
-    return null;
-  }
-  return repostedBy.displayName?.trim() || (reposterHandle ? `@${reposterHandle}` : 'Someone');
-}
-
-/**
- * Which feed the list shows. `forYou` is the Home feed; the chip row offering
- * the others only appears while there is a show to offer (see `useFeedShow`).
- */
-type FeedSource = 'forYou' | 'following' | 'show';
 
 /** Both sources' loaded rows plus where each one's next page starts. */
 type MixedFeedState = MixedFeedSources & {
@@ -176,13 +139,7 @@ const EMPTY_FEED: MixedFeedState = {
   newsCursor: null,
 };
 
-async function readFeed(source: FeedSource, showId: string | null, before?: string): Promise<FeedItem[]> {
-  if (source === 'following') {
-    return (await fetchFollowingFeed(PAGE_SIZE, before)).map(feedItemFromPost);
-  }
-  if (source === 'show' && showId) {
-    return (await fetchEventPosts(showId, PAGE_SIZE, { before })).map(feedItemFromPost);
-  }
+function readFeed(before?: string): Promise<FeedItem[]> {
   return fetchGlobalFeedItems(PAGE_SIZE, before);
 }
 
@@ -191,8 +148,7 @@ async function readFeed(source: FeedSource, showId: string | null, before?: stri
  * tabs.
  *
  * FOR YOU — people's posts (with reposts) from `fetchGlobalFeedItems`, newest
- * first; no news (that's the NEWS tab). During a show, chips swap them for the
- * Following or show feed.
+ * first; no news (that's the NEWS tab).
  *
  * NEWS — the news lane alone (`NewsPage`).
  *
@@ -200,13 +156,6 @@ async function readFeed(source: FeedSource, showId: string | null, before?: stri
  *
  * EVENTS — `EventsPage`.
  */
-/**
- * How many of the viewer's followees to read for the feed's follow controls.
- * A feed page shows a couple of dozen authors; anyone following past this many
- * people simply sees "Follow" on a row they already follow, and pressing it is
- * a no-op upsert rather than a wrong write.
- */
-const FOLLOW_SET_LIMIT = 500;
 
 export function FeedScreen({
   initialTab = 'forYou',
@@ -221,40 +170,31 @@ export function FeedScreen({
 }) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  // Rows close with their own 4pt band, which counts toward the 16.
+  const listBottomPadding = usePageBottomPadding({
+    automaticInset: true,
+    trailingSpace: theme.borderWidths.sectionBand,
+  });
   const router = useRouter();
-  const { accessToken, applyFollowingDelta, currentUser } = useAuth();
+  const { accessToken, currentUser } = useAuth();
   const apiBaseUrl = resolveRepositoryBaseUrl();
   // Lets a row you reposted yourself read "You reposted" rather than your name.
   const viewerHandle = currentUser?.handle?.trim() ?? null;
 
-  /*
-    WHO THE VIEWER ALREADY FOLLOWS — read ONCE for the whole feed, not per card.
-    Every author on screen needs the answer, and the answer is one set; asking
-    per card would be a query per row. `null` means "not read yet", which is
-    what keeps the control off the screen until it can say which state it is in
-    (a button that starts on "Follow" and flips to "Following" a beat later is
-    worse than one that arrives late).
-  */
-  const [followedAuthorIds, setFollowedAuthorIds] = useState<Set<string> | null>(null);
+  // Who the viewer follows, read once for the whole feed (see the hook).
+  const { followedAuthorIds, handleFollowAuthor, handleUnfollowAuthor } = useFeedFollowControls();
 
-  // A show in its window (or one the viewer saved) adds "For you · Following ·
-  // <show>" chips. If the show goes away, so does its selection.
-  const feedShow = useFeedShow();
   const { spotlightRepository } = useAppServices();
   const { activeTab, selectTab, visitedTabs } = useSocialHubTabs(
     SOCIAL_TAB_ORDER,
     requestedTab ?? initialTab,
     requestedTab,
   );
-  const [selectedSource, setSelectedSource] = useState<FeedSource>('forYou');
-  const source: FeedSource = feedShow ? selectedSource : 'forYou';
-  const showId = source === 'show' ? (feedShow?.id ?? null) : null;
   // FOR YOU is people's posts only; news lives on its own NEWS tab (owner,
   // 2026-11-28). The merge path stays for a future mixed source.
   const includeNews = false;
   // The reads below are stable callbacks; they read the current source here.
-  const readPostsRef = useRef((before?: string) => readFeed(source, showId, before));
-  readPostsRef.current = (before?: string) => readFeed(source, showId, before);
+  const readPostsRef = useRef(readFeed);
   const readNewsRef = useRef((cursor: string | null) =>
     spotlightRepository.fetchNewsFeed({ limit: NEWS_PAGE_SIZE, cursor }),
   );
@@ -262,7 +202,6 @@ export function FeedScreen({
     spotlightRepository.fetchNewsFeed({ limit: NEWS_PAGE_SIZE, cursor });
   const includeNewsRef = useRef(includeNews);
   includeNewsRef.current = includeNews;
-  const readKey = showId ? `show:${showId}` : source;
 
   /*
     FIRST PAGE OF BOTH SOURCES, side by side. One source failing still shows
@@ -368,76 +307,8 @@ export function FeedScreen({
   );
 
 
-  // Delete-your-own-post: confirm → optimistic removal from THIS list → restore
-  // + alert if the write fails. The sheet is rendered below the list, not by the
-  // row, so the confirmed delete can unmount the row safely.
-  /*
-    `usePostDeletion` speaks `FeedPost[]`; this list holds `FeedItem[]`. Adapt
-    between the two rather than making the hook generic for one caller — the
-    same shape Portfolio → Activity uses.
-
-    Rebuilding from the key map preserves the repost attribution across a failed
-    delete's restore; a row the map doesn't know can only be a plain post. A
-    delete removes EVERY row for that post, original and reposts alike, because
-    the post itself is gone.
-  */
-  const setFeedPosts = useCallback<Dispatch<SetStateAction<FeedPost[]>>>((action) => {
-    setItems((current) => {
-      // Rows are grouped by post id, in first-appearance order, so the hook sees
-      // each post ONCE even when the feed holds both an original and a repost of
-      // it — otherwise a delete would hand it duplicates to filter.
-      const rowsByPostId = new Map<string, FeedItem[]>();
-      for (const item of current) {
-        const rows = rowsByPostId.get(item.post.id);
-        if (rows) {
-          rows.push(item);
-        } else {
-          rowsByPostId.set(item.post.id, [item]);
-        }
-      }
-      const posts = Array.from(rowsByPostId.values(), (rows) => rows[0].post);
-      const next = typeof action === 'function' ? action(posts) : action;
-
-      // Rebuilt in THE HOOK'S order, not re-sorted: a failed delete restores the
-      // post at its original index, and re-sorting here would silently move it.
-      const rebuilt: FeedItem[] = [];
-      for (const post of next) {
-        const rows = rowsByPostId.get(post.id);
-        if (rows) {
-          // Every row for a surviving post survives — original and reposts alike.
-          rebuilt.push(...rows);
-        } else {
-          // A post we no longer hold can only be one the hook just restored,
-          // which can only be one the viewer wrote (you cannot delete a repost
-          // of someone else's post from here).
-          rebuilt.push({
-            key: `post:${post.id}`,
-            post,
-            repostedBy: null,
-            repostedById: null,
-            repostedAt: null,
-            activityAt: post.createdAt,
-          });
-        }
-      }
-      return rebuilt;
-    });
-  }, [setItems]);
-
-  // Blocking someone clears EVERY row they are in, not just the card that was
-  // tapped: their own posts AND their reposts (which carry someone else's post,
-  // so filtering on `post.authorId` alone leaves them on screen — the reported
-  // bug). The next read drops them server-side via RLS; this is what makes the
-  // block look instant instead of arriving on the next refresh.
-  const handleAuthorBlocked = useCallback((userId: string) => {
-    setItems((current) => current.filter((item) => (
-      item.post.authorId !== userId && item.repostedById !== userId
-    )));
-  }, [setItems]);
-
-  const { requestDelete, confirmSheet: deleteConfirmSheet } = usePostDeletion(setFeedPosts, {
-    testID: `${testID}-delete-confirm`,
-  });
+  // Delete-your-own-post and block, over feed rows (original + reposts).
+  const { deleteConfirmSheet, handleAuthorBlocked, requestDelete } = useFeedItemEditing(setItems, testID);
 
   // Load (or reload) the feed from the top. A per-load token guards against a
   // slower earlier response landing after a faster one (a refresh racing the
@@ -504,106 +375,9 @@ export function FeedScreen({
     })();
   }, [readFirstPage]);
 
-  // `readKey`: switching chips is a fresh load of a different feed.
   useEffect(() => {
     loadFeed();
-  }, [loadFeed, readKey]);
-
-  const selectSource = useCallback(
-    (next: FeedSource) => {
-      setSelectedSource(next);
-      if (next === 'show' && feedShow) {
-        capturePostHogEvent(AnalyticsEvent.eventFeedViewed, { event_id: feedShow.id, source: 'home_chip' });
-      }
-    },
-    [feedShow],
-  );
-
-  // The follow set, once per signed-in viewer. Signed out there is nobody to
-  // follow FOR, so it stays null and no card draws the control.
-  useEffect(() => {
-    const viewerId = currentUser?.id;
-    if (!viewerId) {
-      setFollowedAuthorIds(null);
-      return undefined;
-    }
-    let cancelled = false;
-    void fetchFollowing(viewerId, FOLLOW_SET_LIMIT).then((profiles) => {
-      if (!cancelled) {
-        setFollowedAuthorIds(new Set(profiles.map((profile) => profile.userID)));
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [currentUser?.id]);
-
-  /*
-    Follow, optimistically and ONE WAY. The row flips to "Following" on the tap
-    and the write follows; a failure puts it back, because a control that
-    silently keeps a state the server rejected is how someone ends up thinking
-    they follow a person they do not. There is no unfollow here by design — see
-    `FollowButton`.
-  */
-  const handleFollowAuthor = useCallback((authorId: string) => {
-    if (!authorId) {
-      return;
-    }
-    setFollowedAuthorIds((current) => {
-      const next = new Set(current ?? []);
-      next.add(authorId);
-      return next;
-    });
-    // Your own "Following" count moves with the tap, as on a profile page.
-    applyFollowingDelta(1);
-    void followUser(authorId).then((ok) => {
-      if (ok) {
-        return;
-      }
-      applyFollowingDelta(-1);
-      setFollowedAuthorIds((current) => {
-        if (!current) {
-          return current;
-        }
-        const next = new Set(current);
-        next.delete(authorId);
-        return next;
-      });
-    });
-  }, [applyFollowingDelta]);
-
-  /*
-    Unfollow from the feed (owner, 2026-11-22): FOLLOWING on a post is the way
-    out. Confirmed first — a stray tap on a status-looking box should not
-    silently drop someone — then optimistic, put back if the write fails.
-  */
-  const handleUnfollowAuthor = useCallback((authorId: string, displayName: string) => {
-    if (!authorId) {
-      return;
-    }
-    const unfollow = () => {
-      setFollowedAuthorIds((current) => {
-        if (!current) {
-          return current;
-        }
-        const next = new Set(current);
-        next.delete(authorId);
-        return next;
-      });
-      applyFollowingDelta(-1);
-      void unfollowUser(authorId).then((ok) => {
-        if (ok) {
-          return;
-        }
-        applyFollowingDelta(1);
-        setFollowedAuthorIds((current) => new Set(current ?? []).add(authorId));
-      });
-    };
-    Alert.alert(`Unfollow ${displayName}?`, undefined, [
-      { style: 'cancel', text: 'Cancel' },
-      { onPress: unfollow, style: 'destructive', text: 'Unfollow' },
-    ]);
-  }, [applyFollowingDelta]);
+  }, [loadFeed]);
 
   /*
     Refetch on focus, for two different reasons with two different urgencies.
@@ -779,71 +553,8 @@ export function FeedScreen({
 
   // From a show's feed the composer opens with "Post to <show>" on.
   const openComposer = useCallback(() => {
-    router.push((showId ? { pathname: '/new-post', params: { eventId: showId } } : '/new-post') as never);
-  }, [router, showId]);
-
-  /*
-    A show's feed only: the For you / Following / <show> source chips, as the
-    list's first row. Composing moved to the header's "+ POST" (Figma 6731:14459).
-    Closes with the same 4pt `gray50` band every feed row closes with.
-  */
-  const showSourceHeader = (
-    <View
-      style={[
-        styles.composeSection,
-        {
-          borderBottomColor: theme.colors.gray50,
-          // Only while the list is EMPTY. Once posts exist, the FIRST CELL draws
-          // this band (see renderItem): Android lays cell 0 over the header's
-          // bottom edge, and anything drawn from the header's side got shaved by
-          // the cell's background.
-          borderBottomWidth: rows.length > 0 ? 0 : borderWidths.sectionBand,
-        },
-      ]}
-      testID={`${testID}-compose-divider`}
-    >
-      {feedShow ? (
-        <View style={styles.sourceChips} testID={`${testID}-source-chips`}>
-          <PillButton
-            label="For you"
-            labelRole="caption"
-            onPress={() => selectSource('forYou')}
-            selected={source === 'forYou'}
-            testID={`${testID}-source-for-you`}
-            tone="filled"
-            uppercase
-          />
-          <PillButton
-            label="Following"
-            labelRole="caption"
-            onPress={() => selectSource('following')}
-            selected={source === 'following'}
-            testID={`${testID}-source-following`}
-            tone="filled"
-            uppercase
-          />
-          <PillButton
-            label={feedShow.shortTitle}
-            labelRole="caption"
-            uppercase
-            // An icon, not a 📍 emoji: the emoji font's wide bearings pushed the label off-centre.
-            leading={
-              <MapPin
-                color={source === 'show' ? theme.colors.gray0 : theme.colors.gray900}
-                height={SOURCE_CHIP_ICON_SIZE}
-                strokeWidth={1.5}
-                width={SOURCE_CHIP_ICON_SIZE}
-              />
-            }
-            onPress={() => selectSource('show')}
-            selected={source === 'show'}
-            testID={`${testID}-source-show`}
-            tone="filled"
-          />
-        </View>
-      ) : null}
-    </View>
-  );
+    router.push('/new-post' as never);
+  }, [router]);
 
   const openNotifications = useCallback(() => {
     router.push('/notifications' as never);
@@ -871,13 +582,7 @@ export function FeedScreen({
       />
     ) : (
       <StateCard
-        message={
-          source === 'following'
-            ? 'Posts from people you follow will show up here.'
-            : source === 'show'
-              ? 'Posts from the show floor will appear here.'
-              : 'No posts yet. Check back soon.'
-        }
+        message="No posts yet. Check back soon."
         style={styles.stateCard}
         testID={`${testID}-empty`}
         title="Nothing here yet"
@@ -941,7 +646,7 @@ export function FeedScreen({
             // No horizontal padding and no inter-item gap: rows are full-bleed,
             // carry their own top inset and close with their own 4pt band.
             // State cards re-inset themselves below.
-            { paddingBottom: insets.bottom + 24 },
+            { paddingBottom: listBottomPadding },
           ]}
           data={rows}
           // Keyed on the ROW, not the post: the same post can legitimately appear
@@ -949,7 +654,6 @@ export function FeedScreen({
           keyExtractor={(row: ForYouRow) => row.key}
           ListEmptyComponent={listEmpty}
           ListFooterComponent={listFooter}
-          ListHeaderComponent={feedShow ? showSourceHeader : null}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.5}
           // Measures the viewport the "Back to top" FAB uses as its threshold —
@@ -967,65 +671,23 @@ export function FeedScreen({
               tintColor={theme.colors.gray400}
             />
           }
-          renderItem={({ item: row, index }: { item: ForYouRow; index: number }) => (
-            <>
-              {/*
-                The composer's closing band, drawn BY THE FIRST CELL rather than by
-                the header above it: cell 0 paints over the header's bottom edge on
-                Android, so anything the header drew on the seam was shaved the
-                moment posts loaded. The row below supplies its own top inset.
-              */}
-              {index === 0 && feedShow ? (
-                <View
-                  style={{
-                    backgroundColor: theme.colors.gray50,
-                    height: borderWidths.sectionBand,
-                  }}
-                  testID={`${testID}-first-cell-rule`}
-                />
-              ) : null}
-              {row.kind === 'news' ? (
-                // Figma 6642:10973 / 6642:11002: a story with art gets the large
-                // image; one without is the text row.
-                <NewsArticleRow
-                  item={row.news}
-                  lead={Boolean(row.news.imageUrl)}
-                  liked={isNewsLiked(row.news.id)}
-                  reposted={isNewsReposted(row.news.id)}
-                  testID={`${testID}-news-${row.news.id}`}
-                  thread={newsReactions.threads.get(row.news.id) ?? null}
-                />
-              ) : (
-                <>
-                  {/*
-                    The card below carries the ORIGINAL author's name and avatar, so
-                    without this line a reposted row reads as though the reposter
-                    wrote it. Same component Your posts uses.
-                  */}
-                  {row.item.repostedBy ? (
-                    <RepostAttribution
-                      name={reposterAttributionName(row.item.repostedBy, viewerHandle)}
-                      testID={`${testID}-repost-attribution`}
-                    />
-                  ) : null}
-                  <PostCard
-                    accessToken={accessToken}
-                    apiBaseUrl={apiBaseUrl}
-                    isFollowingAuthor={
-                      followedAuthorIds ? followedAuthorIds.has(row.item.post.authorId) : null
-                    }
-                    onAuthorBlocked={handleAuthorBlocked}
-                    onFollowAuthor={handleFollowAuthor}
-                    onUnfollowAuthor={handleUnfollowAuthor}
-                    onPressCard={handleOpenCard}
-                    eventBadgeMode={source === 'show' ? 'booth' : 'show'}
-                    onRequestDelete={requestDelete}
-                    post={row.item.post}
-                    testID={`${testID}-post`}
-                  />
-                </>
-              )}
-            </>
+          renderItem={({ item: row }: { item: ForYouRow }) => (
+            <FeedRowView
+              accessToken={accessToken}
+              apiBaseUrl={apiBaseUrl}
+              followedAuthorIds={followedAuthorIds}
+              newsLiked={row.kind === 'news' && isNewsLiked(row.news.id)}
+              newsReposted={row.kind === 'news' && isNewsReposted(row.news.id)}
+              newsThread={row.kind === 'news' ? newsReactions.threads.get(row.news.id) ?? null : null}
+              onAuthorBlocked={handleAuthorBlocked}
+              onFollowAuthor={handleFollowAuthor}
+              onPressCard={handleOpenCard}
+              onRequestDelete={requestDelete}
+              onUnfollowAuthor={handleUnfollowAuthor}
+              row={row}
+              testID={testID}
+              viewerHandle={viewerHandle}
+            />
           )}
           testID={`${testID}-list`}
         />
@@ -1078,14 +740,6 @@ function useSocialHubTabs(order: readonly SocialTab[], initialTab: SocialTab, re
       selectTab(requestedTab);
     }
   }, [order, requestedTab, selectTab]);
-  // Revealed from the outer strip: land on the NEAR edge (FOR YOU from Scan, EVENTS
-  // coming back from the next tab), so the strip reads as one row of pages.
-  useTabLanding('social', (edge) => {
-    const page = innerPageForLanding(order, edge);
-    if (page) {
-      selectTab(page);
-    }
-  });
   // Lets the outer pager hand a drag past FOR YOU back to Scan, and past EVENTS on to the next tab.
   useTabPagerInnerPosition({ count: order.length, index: Math.max(order.indexOf(activeTab), 0) });
   return { activeTab, selectTab, visitedTabs };
@@ -1111,7 +765,6 @@ type SocialHubFrameProps = {
 function SocialHubFrame({
   activeTab,
   children,
-  hubHeaderHeight,
   listTopOffset,
   onChange,
   onPageScroll,
@@ -1122,9 +775,13 @@ function SocialHubFrame({
   tabs,
   testID,
   trailing,
+  hubHeaderHeight: baseHubHeaderHeight,
 }: SocialHubFrameProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  // The LIVE show pill hangs under the bubbles; the header grows by its slot.
+  const liveShowPill = useLiveShowPill();
+  const hubHeaderHeight = baseHubHeaderHeight + liveShowPillOffset(liveShowPill);
   return (
     <SafeAreaView
       // 'top' is consumed HERE, once. The bar is a row of the list below, so if
@@ -1135,6 +792,9 @@ function SocialHubFrame({
       testID={testID}
     >
       <CollapsibleTabPager
+        // UIKit's bottom (home-indicator) inset, netted out of the pages'
+        // minHeight floor like the top one below; see the prop.
+        contentInsetBottom={getAutomaticScrollInsetBottom()}
         // Pages run `contentInsetAdjustmentBehavior="automatic"`, so UIKit already
         // insets them by the top safe area; the chrome must not reserve it twice.
         contentInsetTop={Platform.OS === 'ios' ? insets.top : 0}
@@ -1169,13 +829,14 @@ function SocialHubFrame({
         testID={`${testID}-pager`}
         value={activeTab}
       />
-      {/* The blur/fade under the tab bar is drawn by the pager for every tab
-          page (`TabBarBackdrop`), so it is identical on all of them. */}
       {/*
         AFTER the pager so tree order paints it on top, and so UIKit's
         `subviews[0]` walk still reaches the scroller for minimize-on-scroll.
       */}
       <HomeHeader
+        belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID={`${testID}-live-show-pill`} /> : null}
+        belowRowGap={LIVE_SHOW_PILL_GAP}
+        trailingAccessory={<LiveShowChip pill={liveShowPill} testID={`${testID}-live-show-chip`} />}
         floating
         scrollRestOffset={listTopOffset}
         scrollY={scrollY}
@@ -1227,34 +888,10 @@ export function GuestSocialScreen({ testID = 'feed' }: { testID?: string }) {
   );
 }
 
-const SOURCE_CHIP_ICON_SIZE = 16;
-
 const styles = StyleSheet.create({
 
-  // The filled pill itself (Figma 4299:94902): 8 padding around a 24pt avatar
-  // makes the 40pt-tall capsule; fill + radius come from the theme inline.
-  // The band is a BORDER on this row, not a sibling View below it. As a
-  // sibling box on the seam between the list header and the first cell, it
-  // showed on first paint and vanished when the post below relaid it out
-  // (Android only). A border is painted inside a row that has real content, so
-  // it has nothing to lose — the same form the DM inbox and follow list use.
-  composeSection: {
-    alignSelf: 'stretch',
-    // 16 below the floating bar's reserved height, and 16 between the pill
-    // and the closing band.
-    paddingBottom: 16,
-    paddingTop: 16,
-    width: '100%',
-  },
   footerSpinner: {
     paddingVertical: 20,
-  },
-  sourceChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginHorizontal: 16,
-    marginTop: 12,
   },
   safeArea: {
     flex: 1,

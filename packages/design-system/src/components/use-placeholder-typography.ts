@@ -9,6 +9,10 @@ const placeholderInputStyle: TextStyle = {
   fontFamily: textStyles.placeholder.fontFamily,
   fontSize: textStyles.placeholder.fontSize,
 };
+const searchPlaceholderInputStyle: TextStyle = {
+  fontFamily: textStyles.searchPlaceholder.fontFamily,
+  fontSize: textStyles.searchPlaceholder.fontSize,
+};
 
 /**
  * RN TextInput can't font the placeholder separately from typed text, so the
@@ -19,7 +23,8 @@ export function usePlaceholderTypography({
   defaultValue,
   onChangeText,
   value,
-}: Pick<TextInputProps, 'defaultValue' | 'onChangeText' | 'value'>) {
+  size = 'default',
+}: Pick<TextInputProps, 'defaultValue' | 'onChangeText' | 'value'> & { size?: 'default' | 'search' }) {
   const [uncontrolledText, setUncontrolledText] = useState(defaultValue ?? '');
   const handleChangeText = useCallback(
     (text: string) => {
@@ -32,6 +37,6 @@ export function usePlaceholderTypography({
 
   return {
     onChangeText: handleChangeText,
-    placeholderStyle: isEmpty ? placeholderInputStyle : null,
+    placeholderStyle: isEmpty ? (size === 'search' ? searchPlaceholderInputStyle : placeholderInputStyle) : null,
   };
 }

@@ -3,7 +3,6 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-n
 import { Image as ExpoImage } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
 import { GraphDown, GraphUp } from 'iconoir-react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DEFAULT_CARD_GAME, type CalendarEvent, type CardGame, type MetaGroup } from '@spotlight/api-client';
 import {
@@ -32,6 +31,7 @@ import {
   splitMetaGroups,
 } from '@/features/meta-feed/screens/components/meta-format';
 import { GameFilterChips } from '@/features/market/components/game-filter-chips';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const TREND_WINDOW_DAYS = 30;
 const TREND_ROWS_PER_SECTION = 3;
@@ -95,7 +95,7 @@ export function MarketWatchPage({
   testID = 'market-watch-page',
 }: MarketWatchPageProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const navigation = useMetaFeedNavigation();
   const [game, setGame] = useState<CardGame>(DEFAULT_CARD_GAME);
   const [refreshing, setRefreshing] = useState(false);
@@ -176,7 +176,7 @@ export function MarketWatchPage({
 
   return (
     <AnimatedScrollView
-      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: insets.bottom + 24 }]}
+      contentContainerStyle={[page.contentContainerStyle, { paddingBottom: bottomPadding }]}
       contentInsetAdjustmentBehavior="automatic"
       onScroll={page.onScroll}
       ref={scrollRef as never}

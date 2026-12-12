@@ -91,13 +91,21 @@ function withoutHiddenMarketPage(url: string, cardId: string | null): string {
   return cardId ? `/cards/${encodeURIComponent(cardId)}` : FEED_MARKET_FALLBACK_URL;
 }
 
-export type PushOpenedKind = 'price_move' | 'weekly_summary' | 'deal' | 'target_hit' | 'other';
+export type PushOpenedKind =
+  | 'price_move'
+  | 'weekly_summary'
+  | 'deal'
+  | 'target_hit'
+  | 'show_doors_open'
+  | 'other';
 
 const PUSH_KIND_BY_DATA_TYPE: Record<string, PushOpenedKind> = {
   deal_alert: 'deal',
   target_hit: 'target_hit',
   price_move: 'price_move',
   weekly_summary: 'weekly_summary',
+  // backend/show_doors_push.py; its url is the show page, /events/<id>.
+  show_doors_open: 'show_doors_open',
 };
 
 /**

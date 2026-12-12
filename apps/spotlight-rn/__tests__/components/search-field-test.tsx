@@ -101,4 +101,14 @@ describe('SearchField', () => {
       expect(screen.getByPlaceholderText('Search')).toBeTruthy();
     });
   });
+
+  it('ai: the 44pt pill with the gradient ring and a 20pt glyph (Figma 7021:18626)', () => {
+    renderWithProviders(
+      <SearchField containerTestID="search-ai" onChangeText={jest.fn()} placeholder="Search" value="" variant="ai" />,
+    );
+    const container = screen.getByTestId('search-ai');
+    expect(StyleSheet.flatten(container.props.style)).toMatchObject({ height: 44, borderRadius: 999, paddingHorizontal: 10 });
+    fireEvent(container, 'layout', { nativeEvent: { layout: { height: 44, width: 280, x: 0, y: 0 } } });
+    expect(screen.getByTestId('search-ai-ai-ring')).toBeTruthy();
+  });
 });

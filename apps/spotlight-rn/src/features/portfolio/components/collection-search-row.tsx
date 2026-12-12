@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import type { ReactNode, RefObject } from 'react';
 import type { TextInput, TextInputProps } from 'react-native';
-import { NavArrowDown, Search as SearchIcon } from 'iconoir-react-native';
+import { Check, EditPencil, NavArrowDown, Search as SearchIcon } from 'iconoir-react-native';
 
 import { IconButton, SearchField, Text, colors, spacing, textStyles } from '@spotlight/design-system';
 
@@ -37,11 +37,19 @@ type CollectionSearchRowProps = {
   totalValueLabel?: string;
   /** Tap on the collection name + chevron. Inert (no picker) when omitted. */
   onPressCollection?: () => void;
+  /** False hides the name / TOTAL line (new layout: the picker sits above the balance, Figma 7104:36196). */
+  showSummary?: boolean;
   /**
    * Optional element rendered at the right edge of the search row, after the
    * icon buttons (e.g. the Select / Done edit-mode toggle).
    */
   trailingAction?: ReactNode;
+  /**
+   * Pencil button left of the view toggle: the visible way into multi-select
+   * (Apple's Photos/Files "Select"). A check while selecting. Hidden when omitted.
+   */
+  onToggleSelect?: () => void;
+  selecting?: boolean;
   testID?: string;
 };
 
@@ -56,7 +64,10 @@ export function CollectionSearchRow({
   collectionName = 'Main Collection',
   totalValueLabel,
   onPressCollection,
+  showSummary = true,
   trailingAction,
+  onToggleSelect,
+  selecting = false,
   testID = 'collection-search-row',
 }: CollectionSearchRowProps) {
   const showToggle = viewMode != null && onToggleViewMode != null;
@@ -68,27 +79,29 @@ export function CollectionSearchRow({
     <View style={styles.container} testID={testID}>
       {/* Collection summary line, Figma 2749:4749 — the collection picker on the
           left, the running total on the right. */}
-      <View style={styles.summaryRow}>
-        <Pressable
-          accessibilityLabel={`Collection: ${collectionName}`}
-          accessibilityRole="button"
-          disabled={!onPressCollection}
-          hitSlop={8}
-          onPress={onPressCollection}
-          style={styles.collectionPicker}
-          testID={`${testID}-collection`}
-        >
-          <Text numberOfLines={1} style={styles.summaryText}>
-            {collectionName.toUpperCase()}
-          </Text>
-          <NavArrowDown color={colors.gray900} height={24} width={24} />
-        </Pressable>
-        {totalValueLabel ? (
-          <Text style={styles.summaryText} testID={`${testID}-total-value`}>
-            {`Total: ${totalValueLabel}`.toUpperCase()}
-          </Text>
-        ) : null}
-      </View>
+      {showSummary ? (
+        <View style={styles.summaryRow}>
+          <Pressable
+            accessibilityLabel={`Collection: ${collectionName}`}
+            accessibilityRole="button"
+            disabled={!onPressCollection}
+            hitSlop={8}
+            onPress={onPressCollection}
+            style={styles.collectionPicker}
+            testID={`${testID}-collection`}
+          >
+            <Text numberOfLines={1} style={styles.summaryText}>
+              {collectionName.toUpperCase()}
+            </Text>
+            <NavArrowDown color={colors.gray900} height={24} width={24} />
+          </Pressable>
+          {totalValueLabel ? (
+            <Text style={styles.summaryText} testID={`${testID}-total-value`}>
+              {`Total: ${totalValueLabel}`.toUpperCase()}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.row}>
         <View style={styles.searchSlot}>
           <SearchField
@@ -109,6 +122,25 @@ export function CollectionSearchRow({
             value={query}
           />
         </View>
+        {onToggleSelect ? (
+          // A user deleted a whole collection one hold-menu at a time: Select was
+          // only inside that menu (owner, 2026-12-07). Pencil = edit (select);
+          // a check while selecting = done. Left of the view toggle.
+          <IconButton
+            accessibilityLabel={selecting ? 'Done selecting' : 'Select cards'}
+            onPress={onToggleSelect}
+            shape="rounded"
+            size={40}
+            testID={`${testID}-select`}
+            variant="filled"
+          >
+            {selecting ? (
+              <Check color={colors.gray900} height={18} width={18} />
+            ) : (
+              <EditPencil color={colors.gray900} height={16} width={16} />
+            )}
+          </IconButton>
+        ) : null}
         {showToggle ? (
           <IconButton
             accessibilityLabel={toggleLabel}

@@ -45,6 +45,7 @@ import {
   mockCardPricePosition,
   mockMarketAnalytics,
   mockMarketHeatmapSet,
+  mockMarketSetCards,
   mockMarketSetPerformance,
   mockMarketSetSearchHit,
 } from './market-analytics-mock-data';
@@ -52,9 +53,19 @@ import {
   parseCardPricePositionPayload,
   parseMarketAnalyticsPayload,
   parseMarketHeatmapSetPayload,
+  parseMarketSetCardsPayload,
   parseMarketSetPerformancePayload,
   parseMarketSetSearchPayload,
 } from './market-analytics-wire';
+import { mockTrendingCardsPayload, normalizeTrendingCardsParams, parseTrendingCardsPayload } from './trending-cards-wire';
+import {
+  disabledForYouPayload,
+  mockForYouPayload,
+  normalizeForYouParams,
+  parseForYouPayload,
+  type ForYouParams,
+  type ForYouPayload,
+} from './for-you-wire';
 import {
   mockCardGradingAnalysis,
   mockCardGradingAnalysisOnlyAt10,
@@ -91,6 +102,7 @@ import {
   parseNewsFeedPayload,
   parseSetSpotlightPayload,
 } from './meta-feed-wire';
+import { DEFAULT_PRO_ENTITLEMENTS, parseProEntitlementsPayload } from './entitlements-wire';
 import { parseSimilarCardsPayload } from './similar-cards-wire';
 import {
   buildSmartSearchBody,
@@ -99,16 +111,6 @@ import {
   parseSmartSearchResponse,
 } from './smart-search-wire';
 import { parseWatchlistSuggestionsPayload } from './watchlist-suggestions-wire';
-import {
-  DEFAULT_VENDOR_SETTINGS,
-  parseVendorBoughtLog,
-  parseVendorPurchaseResult,
-  parseVendorSettings,
-  type VendorBoughtLog,
-  type VendorPurchaseInput,
-  type VendorPurchaseResult,
-  type VendorSettings,
-} from './vendor-wire';
 import {
   ALL_COLLECTIONS_ID,
   CARD_GAMES,
@@ -120,6 +122,7 @@ import {
 } from './types';
 import type {
   PriceWithheldStatus,
+  ProEntitlements,
   AccessRedeemResult,
   AccessStatus,
   AccessWaitlistResult,
@@ -172,9 +175,9 @@ import type {
   CardTransactionRecord,
   CatalogConditionMode,
   CatalogGradeFilter,
-  CatalogSearchLanguage,
   CatalogRawCondition,
   CatalogSearchDisplayPrice,
+  CatalogSearchLanguage,
   CatalogSearchResult,
   CatalogSearchTrend,
   CatalogSearchSort,
@@ -231,6 +234,8 @@ import type {
   TopMovers,
   TopMoversGame,
   TopMoverItem,
+  TrendingCardsParams,
+  TrendingCardsPayload,
   CardPricePosition,
   CardPricePositionQuery,
   CardGradingAnalysis,
@@ -244,6 +249,8 @@ import type {
   MarketAnalyticsQuery,
   MarketHeatmapSet,
   MarketHeatmapSetQuery,
+  MarketSetCards,
+  MarketSetCardsQuery,
   MarketSetPerformance,
   MarketSetPerformanceQuery,
   MarketSetSearchQuery,
@@ -299,6 +306,7 @@ import type {
   ScanFeedbackPayload,
   BinderPagePrepareOptions,
   BinderPagePrepareResult,
+  PhotoCardBox,
   ScannerMatchBatchItemResult,
   ScannerMatchBatchOptions,
   ScannerMatchBatchResult,
@@ -334,6 +342,8 @@ import type {
 /** Catalog search load result augmented with the pagination `hasMore` flag. */
 export type CatalogSearchLoadResult = SpotlightRepositoryLoadResult<CatalogSearchResult[]> & {
   hasMore: boolean;
+  /** Every match across pages, when the server counts it (sealed search). */
+  total?: number;
   /** The server's price index is still building: filtered results are not ready yet. */
   priceIndexPending?: boolean;
 };
@@ -342,6 +352,8 @@ export type CatalogSearchLoadResult = SpotlightRepositoryLoadResult<CatalogSearc
 export type CatalogSearchPage = {
   cards: CatalogSearchResult[];
   hasMore: boolean;
+  /** Every match across pages (sealed search: the SEALED count). Absent on older backends. */
+  total?: number;
   /**
    * True while the server builds its first price index: a filtered search
    * comes back empty and should be retried, not read as "no results".
@@ -386,13 +398,13 @@ export type CatalogSearchOptions = {
   conditions?: readonly CatalogRawCondition[];
   /** Grader + grade pairs (`grades=PSA:10,CGC:9.5,PSA:7-`), with `condition: 'graded'`. */
   grades?: readonly CatalogGradeFilter[];
-  /** Card print language (`language=english`). Absent or null = every language. Cards only. */
+  /** Card language (`language=en|ja`); absent = every language. Cards only; sealed search ignores it. */
   language?: CatalogSearchLanguage | null;
 };
 
 /**
  * Mirrors the server's filtered-search rule: games, a non-relevance sort, a
- * price bound or (cards only) a condition makes an empty query a valid browse.
+ * price bound or (cards only) a condition or language makes an empty query a valid browse.
  */
 export function isFilteredCatalogSearch(options?: CatalogSearchOptions): boolean {
   if (!options) {
@@ -459,7 +471,7 @@ export function buildCatalogSearchQueryParams(
   if (priceMax != null) {
     params.set('priceMax', String(priceMax));
   }
-  // Sealed product has no condition or grade: the server supports price + sort only.
+  // Sealed product has no condition, grade or language: the server supports price + sort only.
   if (!sealed) {
     if (options?.condition && options.condition !== 'all') {
       params.set('condition', options.condition);
@@ -681,6 +693,19 @@ export interface SpotlightRepository {
    * last-good cache instead of flashing an empty rail.
    */
   getTopMovers(windowDays?: number): Promise<TopMovers>;
+  /**
+   * Biggest raw NM risers/fallers over a window (USD, >= $20). Defaults:
+   * rising, 7d, pokemon, limit 50. THROWS on transport/HTTP failure (the
+   * getTopMovers contract).
+   */
+  getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload>;
+  /**
+   * Home "For you": the caller's ranked suggestions (GET /api/v1/me/for-you).
+   * Server flag off (404) resolves `enabled: false`; other failures THROW.
+   */
+  getForYouCards(params?: ForYouParams): Promise<ForYouPayload>;
+  /** "Not interested" on one suggestion. THROWS on failure. */
+  dismissForYouCard(cardId: string): Promise<void>;
   /*
     Market Analytics tab (docs/market-analytics-2026-11-23.md).
     getMarketAnalytics THROWS on transport/HTTP failure (keep a last-good
@@ -694,6 +719,11 @@ export interface SpotlightRepository {
   getMarketHeatmapSet(query: MarketHeatmapSetQuery): Promise<MarketHeatmapSet | null>;
   /** Null for an unknown set (404); throws on transport/HTTP failure so the block can retry. */
   getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null>;
+  /**
+   * Every card in the set with its price and window move. Null on 404 (an
+   * unknown set, or a server that predates the route); throws on other failures.
+   */
+  getMarketSetCards(query: MarketSetCardsQuery): Promise<MarketSetCards | null>;
   /**
    * Sets named like the text (≤ 20, the game's first) with full-set stats.
    * No sets when the server predates the route (404); throws on other failures.
@@ -844,14 +874,6 @@ export interface SpotlightRepository {
   getAiSettings(): Promise<AiSettings | null>;
   /** Non-throwing; `status` is what an optimistic toggle reverts on. */
   setAiSettings(next: AiSettings): Promise<AiSettingsResult>;
-  /** Vendor buy/sell %. Never throws; null = couldn't load (the tray falls back to defaults). */
-  getVendorSettings(): Promise<VendorSettings | null>;
-  /** Partial write; null = failed (the screen reverts). */
-  setVendorSettings(patch: Partial<VendorSettings>): Promise<VendorSettings | null>;
-  /** Record accepted tray rows at the offer price. Throws on failure. */
-  recordVendorPurchase(input: VendorPurchaseInput): Promise<VendorPurchaseResult>;
-  /** The Bought log, newest first. Never throws; null = couldn't load. */
-  fetchVendorBoughtLog(): Promise<VendorBoughtLog | null>;
   /**
    * The Alerts screen's three switches. Never throws: a failed read is the
    * server defaults (all on), never "off".
@@ -921,6 +943,18 @@ export interface SpotlightRepository {
    */
   getSetProgress(game: CardGame): Promise<SetProgress>;
   getAccessStatus(): Promise<AccessStatus>;
+  /**
+   * Ekalight Pro (GET /api/v1/me/entitlements). Never throws: null = couldn't
+   * load (offline, or a server without the route), which callers treat as
+   * "paywall off" (today's behaviour) and never as Pro.
+   */
+  getEntitlements(): Promise<ProEntitlements | null>;
+  /**
+   * POST /api/v1/me/entitlements/refresh: the server re-checks RevenueCat (right
+   * after a purchase/restore, before the webhook lands; throttled 60s/user).
+   * Same payload as getEntitlements; never throws (null = failed / older server).
+   */
+  refreshEntitlements(): Promise<ProEntitlements | null>;
   redeemInviteCode(code: string): Promise<AccessRedeemResult>;
   joinAccessWaitlist(email: string): Promise<AccessWaitlistResult>;
   setCardShowMode(active: boolean, hours?: number): Promise<CardShowModeResult>;
@@ -965,6 +999,33 @@ export function isSpotlightRepositoryRequestError(
   error: unknown,
 ): error is SpotlightRepositoryRequestError {
   return error instanceof SpotlightRepositoryRequestError;
+}
+
+/** The device's IANA zone, sent on every request so daily caps reset at the user's midnight. */
+export const CLIENT_TIMEZONE_HEADER = 'X-Client-Timezone';
+
+export function clientTimeZone(): string | null {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' && zone.trim() ? zone.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export type SpotlightDailyLimitKind = 'daily_limit' | 'collection_plan_daily_limit';
+
+/**
+ * A daily cap's 429 (backend grading_daily_caps.py): card grading checks share the
+ * chat's `daily_limit`; "Grade my collection" has its own. Null for anything else.
+ */
+export function spotlightDailyLimitKind(error: unknown): SpotlightDailyLimitKind | null {
+  if (!isSpotlightRepositoryRequestError(error) || error.status !== 429) {
+    return null;
+  }
+  return error.errorType === 'daily_limit' || error.errorType === 'collection_plan_daily_limit'
+    ? error.errorType
+    : null;
 }
 
 type JsonRequestResult<T> =
@@ -1039,8 +1100,9 @@ const scanArtifactUploadTimeoutMs = 25000;
 const whosThatPokemonRequestTimeoutMs = 30000;
 // One assistant question runs up to 4 LLM tool rounds server-side.
 const assistantMessageRequestTimeoutMs = 60000;
-// Smart search is one short model call; past this the app quietly runs its normal search.
-const smartSearchRequestTimeoutMs = 6000;
+// Smart search is one model call plus the catalog query; Search waits on it
+// (no silent name-search swap), so give a slow model turn room before erroring.
+const smartSearchRequestTimeoutMs = 15000;
 // The consolidated dashboard endpoint computes every section server-side in one
 // request, so it gets a longer budget than a single section. Raised to 30s so a
 // cold-cache first load on the small VM (re-reading price history from disk) has
@@ -1195,6 +1257,8 @@ type CardCandidateDTO = {
   subtypes?: Array<string | null> | null;
   productKind?: string | null;
   sealedProductType?: string | null;
+  setPtcgoCode?: string | null;
+  setReleaseDate?: string | null;
   // 'scrydex' | 'tcgplayer'. Absent on older servers → 'scrydex'.
   catalogSource?: string | null;
   // The Scrydex card that superseded a TCGplayer-only card; null otherwise.
@@ -1368,6 +1432,7 @@ type PostMediaUploadResponseDTO = {
 type SearchResultsDTO = {
   results: CardCandidateDTO[];
   hasMore?: boolean;
+  total?: number;
   priceIndexPending?: boolean;
 };
 
@@ -1417,7 +1482,25 @@ type BinderPagePrepareResponseDTO = {
   pocketCount?: number | null;
   emptyPocketIndexes?: unknown;
   expiresInSeconds?: number | null;
+  cards?: unknown;
 };
+
+function normalizePhotoCardBoxes(value: unknown): PhotoCardBox[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item): PhotoCardBox[] => {
+    const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : null;
+    const indexes = Array.isArray(record?.pocketIndexes)
+      ? record.pocketIndexes.filter((index): index is number => Number.isInteger(index) && (index as number) >= 0)
+      : [];
+    const box = Array.isArray(record?.box) ? record.box.map((n) => Number(n)) : [];
+    if (!indexes.length || box.length !== 4 || box.some((n) => !Number.isFinite(n))) {
+      return [];
+    }
+    return [{ pocketIndexes: indexes, box: box as PhotoCardBox['box'], inferred: record?.inferred === true }];
+  });
+}
 
 type ScanCandidatesResponseDTO = {
   candidates?: ScanMatchCandidateDTO[] | null;
@@ -2081,6 +2164,7 @@ function mapCollection(value: unknown): Collection | null {
     totalValue: normalizeNumber(value.totalValue) ?? 0,
     isDefault: normalizeBoolean(value.isDefault) ?? false,
     hidden: normalizeBoolean(value.hidden) ?? false,
+    coverImageUrl: normalizeString(value.coverImageUrl) ?? null,
   };
 }
 
@@ -3020,12 +3104,9 @@ function mapScannerMatchCandidates(
 
     const matchedVariant = normalizeScanMatchedVariant(entry?.matchedVariant);
     const printingImages = normalizePrintingImages(entry?.printingImages);
-    // When the card has no raw price, `market` is a graded slab comp shown as a
-    // reference; tag it so the UI reads it as "PSA 10", not the ungraded value.
-    const priceIsGradedReference = card.pricing.pricingMode === 'graded_reference';
-    const gradedReferenceLabel = priceIsGradedReference
-      ? (`${card.pricing.grader ?? ''} ${card.pricing.grade ?? ''}`.trim() || null)
-      : null;
+    // Older backends sent a slab's price for a card with no raw price. A raw
+    // scan never shows one: no raw price means no price.
+    const marketPrice = card.pricing.pricingMode === 'graded_reference' ? null : card.pricing.market;
 
     return [{
       id: card.id,
@@ -3037,7 +3118,7 @@ function mapScannerMatchCandidates(
       imageUrl: pickImageUrl([card.imageLargeURL, card.imageSmallURL], baseUrl),
       smallImageUrl: pickImageUrl([card.imageSmallURL], baseUrl) || null,
       largeImageUrl: pickImageUrl([card.imageLargeURL], baseUrl) || null,
-      marketPrice: card.pricing.market,
+      marketPrice,
       currencyCode: card.pricing.currencyCode,
       // The printing the backend priced this candidate from — the tray chip
       // shows it so a guessed 1st Edition / non-holo is never silent.
@@ -3051,8 +3132,6 @@ function mapScannerMatchCandidates(
       game: card.game,
       catalogSource: card.catalogSource,
       canonicalCardId: card.canonicalCardId,
-      priceIsGradedReference,
-      gradedReferenceLabel,
       // Only set when served, so candidates without one keep their old shape.
       ...(card.tcgPlayerProductId ? { tcgPlayerProductId: card.tcgPlayerProductId } : {}),
       ...(matchedVariant ? { matchedVariant } : {}),
@@ -4610,6 +4689,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
         totalValue,
         isDefault: true,
         hidden: false,
+        coverImageUrl: null,
       },
       ...this.createdCollections,
     ];
@@ -4634,6 +4714,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       totalValue: 0,
       isDefault: false,
       hidden: false,
+      coverImageUrl: null,
     };
     this.createdCollections.push(collection);
     return collection;
@@ -4781,6 +4862,23 @@ export class MockSpotlightRepository implements SpotlightRepository {
     };
   }
 
+  async getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload> {
+    return mockTrendingCardsPayload(params);
+  }
+
+  private forYouDismissed = new Set<string>();
+
+  async getForYouCards(params?: ForYouParams): Promise<ForYouPayload> {
+    if (this.inventoryEntries.length === 0) {
+      return { ...mockForYouPayload(params), reason: 'empty_collection', total: 0, items: [], nextCursor: null };
+    }
+    return mockForYouPayload(params, this.forYouDismissed);
+  }
+
+  async dismissForYouCard(cardId: string): Promise<void> {
+    this.forYouDismissed.add(cardId);
+  }
+
   // Market Analytics: the fixed Pokémon payload, relabelled for the query.
   // Other games get the honest thin-data shape (empty lists) so the empty
   // states are reachable offline.
@@ -4816,6 +4914,15 @@ export class MockSpotlightRepository implements SpotlightRepository {
     }
     const base = structuredCloneMarket(mockMarketHeatmapSet);
     return { ...base, setId: tile.setId, name: tile.name, window: query.window };
+  }
+
+  async getMarketSetCards(query: MarketSetCardsQuery): Promise<MarketSetCards | null> {
+    const tile = mockMarketAnalytics.heatmap.find((item) => item.setId === query.setId);
+    if (!tile) {
+      return null;
+    }
+    const base = structuredCloneMarket(mockMarketSetCards);
+    return { ...base, setId: tile.setId, window: query.window };
   }
 
   async getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null> {
@@ -4882,13 +4989,15 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled || !query.cardId) {
       return null;
     }
-    const best = query.prefer === 'best';
+    const askedBest = query.prefer === 'best';
+    // Gated: Best Value Grader is answered as PSA.
+    const best = askedBest && !this.proGateActive();
     const base = query.cardId === mockCardGradingPlanSellRaw.cardId
       ? mockCardGradingPlanSellRaw
       : query.cardId === mockCardGradingPlanAlternative.cardId
         ? (best ? mockCardGradingPlanAlternativeBest : mockCardGradingPlanAlternative)
         : mockCardGradingPlanGrade;
-    return {
+    return this.gateCardGradingPlan({
       ...base,
       cardId: query.cardId,
       variant: query.variant ?? base.variant,
@@ -4898,6 +5007,39 @@ export class MockSpotlightRepository implements SpotlightRepository {
       checklist: [...base.checklist],
       prefer: best ? 'best' : 'psa',
       alternative: base.alternative ? { ...base.alternative } : null,
+    }, askedBest);
+  }
+
+  /** The server's Pro gate on one card: the verdict's grader only; best answered as PSA. */
+  private gateCardGradingPlan(plan: CardGradingPlan, askedBest: boolean): CardGradingPlan {
+    if (!this.proGateActive()) {
+      return plan;
+    }
+    const grader = plan.verdict.grader;
+    return {
+      ...plan,
+      graders: plan.graders.filter((item) => item.grader === grader).slice(0, 1),
+      gradersLocked: true,
+      ...(askedBest ? { preferLocked: true } : {}),
+    };
+  }
+
+  /** The server's Pro gate on the collection plan: the first N GRADE rows + `locked`. */
+  private gateCollectionGradingPlan(plan: CollectionGradingPlan, askedBest: boolean): CollectionGradingPlan {
+    if (!this.proGateActive()) {
+      return plan;
+    }
+    const free = this.proEntitlements?.limits.gradingPlanFreeRows ?? 3;
+    const hidden = plan.groups.grade.slice(free);
+    if (hidden.length === 0) {
+      return askedBest ? { ...plan, preferLocked: true } : plan;
+    }
+    const profit = hidden.reduce((sum, row) => sum + Math.max(0, row.netAt9Usd ?? row.netAt10Usd ?? 0), 0);
+    return {
+      ...plan,
+      groups: { ...plan.groups, grade: plan.groups.grade.slice(0, free) },
+      locked: { count: hidden.length, expectedProfitUsd: Math.round(profit) },
+      ...(askedBest ? { preferLocked: true } : {}),
     };
   }
 
@@ -4905,8 +5047,8 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled) {
       return null;
     }
-    const plan = query.prefer === 'best' ? mockCollectionGradingPlanBestValue : mockCollectionGradingPlan;
-    return {
+    const plan = query.prefer === 'best' && !this.proGateActive() ? mockCollectionGradingPlanBestValue : mockCollectionGradingPlan;
+    return this.gateCollectionGradingPlan({
       ...plan,
       summary: plan.summary ? { ...plan.summary } : null,
       groups: {
@@ -4918,7 +5060,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       suggestedSubmission: plan.suggestedSubmission
         ? { ...plan.suggestedSubmission, cardIds: [...plan.suggestedSubmission.cardIds] }
         : null,
-    };
+    }, query.prefer === 'best');
   }
 
   async startCollectionGradingPlanJob(query: CollectionGradingPlanQuery = {}): Promise<CollectionGradingPlanJob | null> {
@@ -5150,7 +5292,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
     const rarityBucket = options?.rarityBucket;
     const sealed = options?.kind === 'sealed';
     // Mirrors the HTTP repository: a rarity or Sealed chip alone is a valid search.
-    if (normalized.length < 2 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
+    if (normalized.length === 0 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 
@@ -5170,13 +5312,6 @@ export class MockSpotlightRepository implements SpotlightRepository {
       }
       if (games.length > 0 && !games.includes(result.game ?? DEFAULT_CARD_GAME)) {
         return false;
-      }
-      // Mock fixtures carry no language unless a test sets one: they read as English.
-      if (!sealed && options?.language) {
-        const language = (result as { language?: string | null }).language ?? 'English';
-        if (language.toLowerCase() !== options.language) {
-          return false;
-        }
       }
       if (normalized.length === 0) {
         return true;
@@ -5201,6 +5336,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
     return {
       ...buildLoadResult(results.length > 0 ? 'success' : 'empty', results),
       hasMore: matched.length > start + limit,
+      ...(sealed ? { total: matched.length } : {}),
     };
   }
 
@@ -5211,7 +5347,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
 
   async searchCatalogCardsPage(query: string, limit = 20, offset = 0, options?: CatalogSearchOptions): Promise<CatalogSearchPage> {
     const result = await this.loadCatalogCards(query, limit, offset, options);
-    return { cards: result.data ?? [], hasMore: result.hasMore };
+    return { cards: result.data ?? [], hasMore: result.hasMore, ...(result.total != null ? { total: result.total } : {}) };
   }
 
   async matchScannerCapture(payload: ScannerCapturePayload, _options?: ScannerMatchOptions) {
@@ -5242,6 +5378,15 @@ export class MockSpotlightRepository implements SpotlightRepository {
     pageImage: ScannerBatchPageImage,
     _options?: BinderPagePrepareOptions,
   ): Promise<BinderPagePrepareResult> {
+    if (pageImage.detectCards) {
+      // Three cards side by side, the way a photo of a few cards comes back.
+      const cards: PhotoCardBox[] = [0, 1, 2].map((index) => ({
+        pocketIndexes: [index],
+        box: [index / 3, 0.2, (index + 1) / 3, 0.8],
+        inferred: false,
+      }));
+      return { pageToken: createPseudoUUID(), pocketCount: 3, expiresInSeconds: 600, emptyPocketIndexes: [], cards };
+    }
     const layout = pageImage.layout;
     const pocketCount = layout ? layout.columns * layout.rows : 9;
     return { pageToken: createPseudoUUID(), pocketCount, expiresInSeconds: 600, emptyPocketIndexes: [] };
@@ -5325,6 +5470,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       actions: [],
       createdAt: now,
       status: 'ok',
+      ...(payload.context?.attachedCardIds?.length ? { photoCardCount: payload.context.attachedCardIds.length } : {}),
     };
     const message: AssistantMessage = {
       id: nextId('msg'),
@@ -5894,6 +6040,18 @@ export class MockSpotlightRepository implements SpotlightRepository {
         targetPriceCents: this.favoriteTargetCents.get(watchKey)?.cents ?? null,
       });
     }
+    if (this.proGateActive()) {
+      // The server's gate: alerts only on the oldest N targeted cards.
+      const free = this.proEntitlements?.limits.priceAlertCards ?? 3;
+      const targeted = entries
+        .filter((entry) => entry.targetPriceCents != null)
+        .sort((left, right) => ((left.favoritedAt ?? '') < (right.favoritedAt ?? '') ? -1 : 1));
+      const allowed = new Set(targeted.slice(0, free).map((entry) => entry.watchKey));
+      // Like the server: once the free targeted slots are used, every other row is locked.
+      for (const entry of entries) {
+        entry.alertsLocked = !allowed.has(entry.watchKey) && (entry.targetPriceCents != null || allowed.size >= free);
+      }
+    }
     return entries;
   }
 
@@ -6035,74 +6193,6 @@ export class MockSpotlightRepository implements SpotlightRepository {
   async setAiSettings(next: AiSettings): Promise<AiSettingsResult> {
     this.aiSettings = { allowMcpEdits: next.allowMcpEdits };
     return { status: 'ok', settings: { ...this.aiSettings } };
-  }
-
-  private vendorSettings: VendorSettings = {
-    ...DEFAULT_VENDOR_SETTINGS,
-    tiers: { ...DEFAULT_VENDOR_SETTINGS.tiers },
-  };
-
-  private vendorBought: VendorBoughtLog['entries'] = [];
-
-  async getVendorSettings(): Promise<VendorSettings | null> {
-    return { ...this.vendorSettings, tiers: { ...this.vendorSettings.tiers } };
-  }
-
-  async setVendorSettings(patch: Partial<VendorSettings>): Promise<VendorSettings | null> {
-    this.vendorSettings = {
-      ...this.vendorSettings,
-      ...patch,
-      tiers: { ...this.vendorSettings.tiers, ...(patch.tiers ?? {}) },
-    };
-    return this.getVendorSettings();
-  }
-
-  async recordVendorPurchase(input: VendorPurchaseInput): Promise<VendorPurchaseResult> {
-    const boughtAt = new Date().toISOString();
-    const recorded: number[] = [];
-    const already: number[] = [];
-    input.lines.forEach((line, lineIndex) => {
-      if (this.vendorBought.some((entry) => entry.batchId === input.batchId && entry.lineIndex === lineIndex)) {
-        already.push(lineIndex);
-        return;
-      }
-      recorded.push(lineIndex);
-      this.vendorBought.unshift({
-        batchId: input.batchId,
-        lineIndex,
-        cardId: line.cardId,
-        name: line.cardId,
-        setName: '',
-        number: '',
-        imageUrl: null,
-        variantName: line.variantName ?? null,
-        condition: line.condition ?? null,
-        grader: line.grader ?? null,
-        grade: line.grade ?? null,
-        quantity: line.quantity,
-        paidUsd: line.offerUsd * line.quantity,
-        marketAtBuyUsd: line.marketUsd == null ? null : line.marketUsd * line.quantity,
-        currentValueUsd: line.marketUsd == null ? null : line.marketUsd * line.quantity,
-        profitUsd: line.marketUsd == null ? null : (line.marketUsd - line.offerUsd) * line.quantity,
-        boughtAt,
-      });
-    });
-    return { recordedLineIndexes: recorded, alreadyRecordedLineIndexes: already };
-  }
-
-  async fetchVendorBoughtLog(): Promise<VendorBoughtLog | null> {
-    const entries = this.vendorBought.map((entry) => ({ ...entry }));
-    const sum = (pick: (entry: VendorBoughtLog['entries'][number]) => number | null) =>
-      entries.reduce((total, entry) => total + (pick(entry) ?? 0), 0);
-    return {
-      entries,
-      summary: {
-        count: entries.length,
-        paidUsd: sum((entry) => entry.paidUsd),
-        marketAtBuyUsd: sum((entry) => entry.marketAtBuyUsd),
-        currentValueUsd: sum((entry) => entry.currentValueUsd),
-      },
-    };
   }
 
   async setNotificationPrefs(patch: Partial<NotificationPrefs>): Promise<NotificationPrefsResult> {
@@ -6631,6 +6721,30 @@ export class MockSpotlightRepository implements SpotlightRepository {
     };
   }
 
+  /*
+    Ekalight Pro: paywall OFF by default (today's behaviour). Dev screens and
+    tests set `proEntitlements`; with the paywall on and not Pro the mock also
+    applies the server's gates (grading rows/graders, alert-locked watches).
+  */
+  proEntitlements: ProEntitlements | null = {
+    ...DEFAULT_PRO_ENTITLEMENTS,
+    limits: { ...DEFAULT_PRO_ENTITLEMENTS.limits },
+    usage: { ...DEFAULT_PRO_ENTITLEMENTS.usage },
+  };
+
+  private proGateActive(): boolean {
+    return Boolean(this.proEntitlements?.paywallEnabled && !this.proEntitlements.pro);
+  }
+
+  async refreshEntitlements(): Promise<ProEntitlements | null> {
+    return this.getEntitlements();
+  }
+
+  async getEntitlements(): Promise<ProEntitlements | null> {
+    const value = this.proEntitlements;
+    return value ? { ...value, limits: { ...value.limits }, usage: { ...value.usage } } : null;
+  }
+
   async redeemInviteCode(code: string): Promise<AccessRedeemResult> {
     const redeemed = code.trim() === 'ekalight_special_guest';
     return { redeemed, allowed: redeemed };
@@ -6751,17 +6865,20 @@ export class HttpSpotlightRepository implements SpotlightRepository {
   }
 
   private async requestInitWithAuth(init?: RequestInit) {
-    if (!this.getAccessToken) {
-      return init;
-    }
-
-    const accessToken = await this.getAccessToken();
-    if (!accessToken) {
+    const accessToken = this.getAccessToken ? await this.getAccessToken() : null;
+    const timeZone = clientTimeZone();
+    if (!accessToken && !timeZone) {
       return init;
     }
 
     const headers = new Headers(init?.headers ?? undefined);
-    headers.set('Authorization', `Bearer ${accessToken}`);
+    if (accessToken) {
+      headers.set('Authorization', `Bearer ${accessToken}`);
+    }
+    // Per-user daily caps reset at the user's own midnight (backend client_day.py).
+    if (timeZone && !headers.has(CLIENT_TIMEZONE_HEADER)) {
+      headers.set(CLIENT_TIMEZONE_HEADER, timeZone);
+    }
     return {
       ...init,
       headers,
@@ -7514,8 +7631,9 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     const rarityBucket = options?.rarityBucket;
     const sealed = options?.kind === 'sealed';
     // A rarity or Sealed chip alone is a valid search (browse with no text);
-    // text-only searches keep the existing 2-character minimum.
-    if (normalized.length < 2 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
+    // text-only searches need one character (Search's typeahead starts at the
+    // first letter; the hooks decide each surface's own minimum).
+    if (normalized.length === 0 && !rarityBucket && !sealed && !isFilteredCatalogSearch(options)) {
       return { ...buildLoadResult('empty', []), hasMore: false };
     }
 
@@ -7531,6 +7649,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
 
     const hasMore = Boolean(searchResponse.data?.hasMore);
     const priceIndexPending = searchResponse.data?.priceIndexPending === true;
+    const total = searchResponse.data?.total;
 
     const inventoryEntries = inventoryResult.data ?? [];
     const rawResults = Array.isArray(searchResponse.data?.results) ? searchResponse.data.results : [];
@@ -7540,6 +7659,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       ...buildLoadResult(results.length > 0 ? 'success' : 'empty', results),
       hasMore,
       ...(priceIndexPending ? { priceIndexPending } : {}),
+      ...(typeof total === 'number' && Number.isFinite(total) ? { total } : {}),
     };
   }
 
@@ -7560,6 +7680,12 @@ export class HttpSpotlightRepository implements SpotlightRepository {
         cardId: card.id,
         productKind: card.productKind,
         sealedProductType: card.sealedProductType,
+        ...(isSealed
+          ? {
+              sealedSetCode: normalizeString(result.setPtcgoCode),
+              sealedReleaseDate: normalizeString(result.setReleaseDate),
+            }
+          : {}),
         name: card.name,
         // Sealed product has no collector number.
         cardNumber: isSealed ? '' : withCardNumberPrefix(card.number),
@@ -7637,6 +7763,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       cards: result.data ?? [],
       hasMore: result.hasMore,
       ...(result.priceIndexPending ? { priceIndexPending: true } : {}),
+      ...(result.total != null ? { total: result.total } : {}),
     };
   }
 
@@ -8128,6 +8255,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           JSON.stringify({
             image: { width: pageImage.width, height: pageImage.height },
             binderLayout: pageImage.layout ?? undefined,
+            ...(pageImage.detectCards ? { detectCards: true } : {}),
           }),
         );
         appendMultipartJpegPart(form, 'page_image', pageImageFileUri, 'page.jpg');
@@ -8178,7 +8306,11 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       return this.requestJson<BinderPagePrepareResponseDTO>(
         `${this.baseUrl}/${endpointPath}`,
         {
-          body: JSON.stringify({ pageImage: materializedPage, binderLayout: pageImage.layout ?? undefined }),
+          body: JSON.stringify({
+            pageImage: materializedPage,
+            binderLayout: pageImage.layout ?? undefined,
+            ...(pageImage.detectCards ? { detectCards: true } : {}),
+          }),
           headers: {
             'Content-Type': 'application/json',
           },
@@ -8209,6 +8341,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       pocketCount: normalizeNumber(response.data?.pocketCount) ?? 9,
       expiresInSeconds: normalizeNumber(response.data?.expiresInSeconds) ?? 600,
       emptyPocketIndexes,
+      ...(pageImage.detectCards ? { cards: normalizePhotoCardBoxes(response.data?.cards) } : {}),
     } satisfies BinderPagePrepareResult;
   }
 
@@ -8447,6 +8580,7 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       intent: wire.intent,
       interpretation: wire.interpretation,
       nextCursor: wire.nextCursor,
+      relaxedMessage: wire.relaxedMessage,
       results: this.catalogResultsFromDTOs(wire.rawResults as CardCandidateDTO[], inventoryResult.data ?? []),
     };
   }
@@ -9011,6 +9145,8 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           ...(normalizeString(entry.targetSetAt) ? { targetSetAt: normalizeString(entry.targetSetAt) } : {}),
           // Absent on older servers; the row derives what it can client-side.
           ...(target ? { target } : {}),
+          // Pro gate (false whenever the paywall flag is off); absent on older servers.
+          ...(typeof entry.alertsLocked === 'boolean' ? { alertsLocked: entry.alertsLocked } : {}),
           ...normalizePrintingImageFields(entry),
         };
       })
@@ -9208,38 +9344,6 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     });
     const settings = response.kind === 'success' ? buildAiSettings(response.data) : null;
     return settings ? { status: 'ok', settings } : { status: 'failed', settings: null };
-  }
-
-  async getVendorSettings(): Promise<VendorSettings | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/vendor-settings`);
-    return response.kind === 'success' ? parseVendorSettings(response.data) : null;
-  }
-
-  async setVendorSettings(patch: Partial<VendorSettings>): Promise<VendorSettings | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/vendor-settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    return response.kind === 'success' ? parseVendorSettings(response.data) : null;
-  }
-
-  async recordVendorPurchase(input: VendorPurchaseInput): Promise<VendorPurchaseResult> {
-    const data = await this.requestJsonOrThrow<unknown>(`${this.baseUrl}/api/v1/vendor/bought`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, currencyCode: 'USD' }),
-    });
-    const result = parseVendorPurchaseResult(data);
-    if (!result) {
-      throw new SpotlightRepositoryRequestError('Unexpected Bought response.', 'invalid_response');
-    }
-    return result;
-  }
-
-  async fetchVendorBoughtLog(): Promise<VendorBoughtLog | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/vendor/bought`);
-    return response.kind === 'success' ? parseVendorBoughtLog(response.data) : null;
   }
 
   async fetchAlertPreferences(): Promise<AlertPreferences> {
@@ -9725,6 +9829,20 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     });
   }
 
+  async getEntitlements(): Promise<ProEntitlements | null> {
+    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements`);
+    return response.kind === 'success' ? parseProEntitlementsPayload(response.data) : null;
+  }
+
+  async refreshEntitlements(): Promise<ProEntitlements | null> {
+    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    return response.kind === 'success' ? parseProEntitlementsPayload(response.data) : null;
+  }
+
   async getAccessStatus(): Promise<AccessStatus> {
     const response = await this.requestJson<{
       accessOpen?: boolean | null;
@@ -10037,6 +10155,49 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     };
   }
 
+  async getForYouCards(params?: ForYouParams): Promise<ForYouPayload> {
+    const query = normalizeForYouParams(params);
+    const search = new URLSearchParams({ mode: query.mode, limit: String(query.limit) });
+    if (query.cursor) {
+      search.set('cursor', query.cursor);
+    }
+    const response = await this.requestJsonRead<unknown>(`${this.baseUrl}/api/v1/me/for-you?${search.toString()}`);
+    // Server flag off answers 404 {"error": "disabled"}: the client falls back.
+    if (response.kind === 'not_found' || (response.kind === 'error' && response.error.status === 404)) {
+      return disabledForYouPayload(query.mode);
+    }
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('for you read failed');
+    }
+    return parseForYouPayload(response.data, query.mode);
+  }
+
+  async dismissForYouCard(cardId: string): Promise<void> {
+    await this.requestJsonOrThrow<unknown>(`${this.baseUrl}/api/v1/me/for-you/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cardId }),
+    });
+  }
+
+  // Trending cards list; same read path and throw-on-failure as getTopMovers.
+  async getTrendingCards(params?: TrendingCardsParams): Promise<TrendingCardsPayload> {
+    const query = normalizeTrendingCardsParams(params);
+    const search = new URLSearchParams({
+      direction: query.direction,
+      window: query.window,
+      game: query.game,
+      limit: String(query.limit),
+    });
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/market/trending?${search.toString()}`,
+    );
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('trending cards read failed');
+    }
+    return parseTrendingCardsPayload(response.data, query);
+  }
+
   async getMarketAnalytics(query: MarketAnalyticsQuery): Promise<MarketAnalytics> {
     const params = new URLSearchParams({ game: query.game, window: query.window });
     const response = await this.requestJsonRead<unknown>(
@@ -10062,6 +10223,25 @@ export class HttpSpotlightRepository implements SpotlightRepository {
       throw new Error('market heatmap set read failed');
     }
     return parseMarketHeatmapSetPayload(response.data, query);
+  }
+
+  async getMarketSetCards(query: MarketSetCardsQuery): Promise<MarketSetCards | null> {
+    const params = new URLSearchParams({ window: query.window });
+    if (query.game) {
+      params.set('game', query.game);
+    }
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/market/sets/${encodeURIComponent(query.setId)}/cards?${params.toString()}`,
+      undefined,
+      { allowNotFound: true },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success' || response.data == null) {
+      throw new Error('market set cards read failed');
+    }
+    return parseMarketSetCardsPayload(response.data, query);
   }
 
   async getMarketSetPerformance(query: MarketSetPerformanceQuery): Promise<MarketSetPerformance | null> {

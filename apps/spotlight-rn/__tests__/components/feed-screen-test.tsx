@@ -19,7 +19,8 @@ import { FeedScreen, parseSocialTab, SOCIAL_TAB_ORDER } from '@/features/social/
 import { getFeedRefreshVersion, signalFeedNeedsRefresh } from '@/features/social/screens/new-post-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
-import { upcomingFeatured } from '../features/events/event-fixtures';
+import { makeLiveEvent, upcomingFeatured } from '../features/events/event-fixtures';
+import { resetLiveShowPillForTests } from '@/features/events/live-show-pill-store';
 
 jest.mock('expo-router', () => ({
   useRouter: jest.fn(),
@@ -242,52 +243,16 @@ describe('FeedScreen', () => {
     expect(screen.queryByTestId('feed-source-chips')).toBeNull();
   });
 
-  describe('show chip', () => {
-    const show = { id: 'hawaii-2026-10', shortTitle: 'Spotlight Hawaii' };
-
-    beforeEach(() => {
-      (useFeedShow as jest.Mock).mockReturnValue(show);
-    });
-
-    afterEach(() => {
+  it('shows no For you · Following · show chip row, even while a show is on', async () => {
+    (useFeedShow as jest.Mock).mockReturnValue({ id: 'hawaii-2026-10', shortTitle: 'Spotlight Hawaii' });
+    try {
+      renderFeed();
+      await screen.findByText('Feed post');
+      expect(screen.queryByTestId('feed-source-chips')).toBeNull();
+      expect(fetchEventPosts).not.toHaveBeenCalled();
+    } finally {
       (useFeedShow as jest.Mock).mockReturnValue(null);
-    });
-
-    it('offers For you · Following · the show while a show is on', async () => {
-      renderFeed();
-      await screen.findByText('Feed post');
-
-      expect(screen.getByTestId('feed-source-for-you')).toBeTruthy();
-      expect(screen.getByTestId('feed-source-following')).toBeTruthy();
-      // Chips are capitals app-wide (Figma 5938:13960).
-      expect(within(screen.getByTestId('feed-source-show')).getByText('SPOTLIGHT HAWAII')).toBeTruthy();
-    });
-
-    it("swaps the list for the show's feed and composes into it", async () => {
-      (fetchEventPosts as jest.Mock).mockResolvedValue([
-        buildPost({ id: 'floor', body: 'From the floor', eventId: show.id, boothVendorId: null }),
-      ]);
-      renderFeed();
-      await screen.findByText('Feed post');
-
-      fireEvent.press(screen.getByTestId('feed-source-show'));
-
-      expect(await screen.findByText('From the floor')).toBeTruthy();
-      expect(screen.queryByText('Feed post')).toBeNull();
-      expect(fetchEventPosts).toHaveBeenCalledWith(show.id, 20, { before: undefined });
-
-      fireEvent.press(screen.getByTestId('feed-header-post'));
-      expect(push).toHaveBeenCalledWith({ pathname: '/new-post', params: { eventId: show.id } });
-    });
-
-    it('reads the following feed from its chip', async () => {
-      (fetchFollowingFeed as jest.Mock).mockResolvedValue([buildPost({ id: 'f', body: 'Followed post' })]);
-      renderFeed();
-      await screen.findByText('Feed post');
-
-      fireEvent.press(screen.getByTestId('feed-source-following'));
-      expect(await screen.findByText('Followed post')).toBeTruthy();
-    });
+    }
   });
 
   /*
@@ -504,8 +469,8 @@ describe('FeedScreen', () => {
         spotlightRepository: createTestSpotlightRepository({ fetchSpotlightEvents }),
       });
       await waitFor(() => expect(screen.getByText('Feed post')).toBeTruthy());
+      // The page stays unmounted; the list itself is read up front for the LIVE show pill.
       expect(screen.queryByTestId('feed-events-scroll')).toBeNull();
-      expect(fetchSpotlightEvents).not.toHaveBeenCalled();
 
       fireEvent.press(screen.getByTestId('feed-tabs-tab-events'));
 
@@ -1135,6 +1100,52 @@ describe('FeedScreen', () => {
       expect(screen.getByTestId('feed-post-card-chip')).toBeTruthy();
     });
     expect(screen.getByText('View card')).toBeTruthy();
+  });
+
+  describe('LIVE show pill', () => {
+    beforeEach(() => {
+      resetLiveShowPillForTests();
+    });
+
+    function hubHeaderHeight() {
+      return StyleSheet.flatten(screen.getByTestId('feed-hub-header').props.style).height as number;
+    }
+
+    it('hangs under the bubbles while a show runs today and pushes the rail down by its slot', async () => {
+      const quiet = renderWithProviders(<FeedScreen />, {
+        spotlightRepository: createTestSpotlightRepository({ fetchSpotlightEvents: async () => ({ items: [upcomingFeatured] }) }),
+      });
+      await waitFor(() => expect(screen.getByText('Feed post')).toBeTruthy());
+      expect(screen.queryByTestId('feed-live-show-pill')).toBeNull();
+      const baseHeight = hubHeaderHeight();
+      quiet.unmount();
+
+      renderWithProviders(<FeedScreen />, {
+        spotlightRepository: createTestSpotlightRepository({ fetchSpotlightEvents: async () => ({ items: [makeLiveEvent()] }) }),
+      });
+      const pill = await screen.findByTestId('feed-live-show-pill');
+      expect(within(screen.getByTestId('feed-header-below-row')).getByTestId('feed-live-show-pill')).toBe(pill);
+      expect(hubHeaderHeight()).toBe(baseHeight + 52);
+
+      fireEvent.press(screen.getByTestId('feed-live-show-pill-open'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+
+      // ✕: the red chip beside the bell, content back at its normal offset.
+      fireEvent.press(screen.getByTestId('feed-live-show-pill-dismiss'));
+      expect(screen.queryByTestId('feed-live-show-pill')).toBeNull();
+      const trailing = within(screen.getByTestId('feed-header-trailing'));
+      expect(trailing.getByTestId('feed-live-show-chip')).toBeTruthy();
+      expect(trailing.getByTestId('feed-header-notifications')).toBeTruthy();
+      expect(hubHeaderHeight()).toBe(baseHeight);
+
+      // Chip tap: opens the show and the full pill comes back.
+      push.mockClear();
+      fireEvent.press(screen.getByTestId('feed-live-show-chip'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
+      expect(screen.getByTestId('feed-live-show-pill')).toBeTruthy();
+      expect(screen.queryByTestId('feed-live-show-chip')).toBeNull();
+      expect(hubHeaderHeight()).toBe(baseHeight + 52);
+    });
   });
 });
 

@@ -1,5 +1,7 @@
 import { createRef, type MutableRefObject } from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { Keyboard, Platform, StyleSheet } from 'react-native';
+import { getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
 
 import type {
   CatalogSearchResult,
@@ -9,15 +11,21 @@ import type {
   SmartSearchResult,
 } from '@spotlight/api-client';
 
+import { GlassNavBubble } from '@spotlight/design-system';
+
 import type { CollapsiblePageProps } from '@/components/page-tab-pager';
 import {
   buildDevMarketAnalytics,
   buildDevMarketHeatmapSet,
+  buildDevMarketSetCards,
   buildDevMarketSetPerformance,
 } from '@/dev/dev-market-analytics';
 import type { AssistantPageExtra } from '@/features/assistant/page-context/assistant-page-context';
+import { formatSignedPct } from '@/features/market/components/set-performance-view';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
+import { sortSetCards } from '@/features/market/set-cards-model';
 import { clearMarketAnalyticsCache } from '@/features/market/use-market-analytics';
+import { clearMarketSetCardsCache } from '@/features/market/use-market-set-cards';
 import { clearMarketSetPerformanceCache } from '@/features/market/use-market-set-performance';
 import { clearMarketSetSearchCache } from '@/features/market/use-market-set-search';
 
@@ -48,6 +56,8 @@ const page: CollapsiblePageProps = {
 
 const ID = 'market-analytics-page';
 
+type ReactTestInstance = ReturnType<typeof screen.getByTestId>;
+
 const RELEASES = {
   items: [
     { id: 'rel', date: '2026-11-06', kind: 'release' as const, game: 'pokemon' as const, title: 'Delta Reign', subtitle: null, setId: 'set-1', url: null, logoUrl: null },
@@ -62,15 +72,18 @@ function renderPage(
   const getMarketHeatmapSet = jest.fn(async ({ game, setId, window }) => buildDevMarketHeatmapSet(game, setId, window));
   const getMarketSetPerformance = jest.fn(async ({ game, setId, window }) =>
     buildDevMarketSetPerformance(game ?? 'pokemon', setId, window));
+  const getMarketSetCards = jest.fn(async ({ game, setId, window }) =>
+    buildDevMarketSetCards(game ?? 'pokemon', setId, window));
   const spotlightRepository = createTestSpotlightRepository({
     getMarketAnalytics,
     getMarketHeatmapSet,
     getMarketSetPerformance,
+    getMarketSetCards,
     fetchCalendar: async () => ({ items: [] }),
     ...overrides,
   });
   renderWithProviders(<MarketAnalyticsPage assistantContextRef={assistantContextRef} page={page} />, { spotlightRepository });
-  return { getMarketAnalytics, getMarketHeatmapSet, getMarketSetPerformance };
+  return { getMarketAnalytics, getMarketHeatmapSet, getMarketSetPerformance, getMarketSetCards };
 }
 
 type JsonNode = { props?: { testID?: unknown }; children?: (JsonNode | string)[] | null };
@@ -105,6 +118,7 @@ function treePosition(testID: string) {
 beforeEach(() => {
   clearMarketAnalyticsCache();
   clearMarketSetPerformanceCache();
+  clearMarketSetCardsCache();
   clearMarketSetSearchCache();
   mockCapture.mockClear();
   mockPush.mockClear();
@@ -279,19 +293,241 @@ describe('MarketAnalyticsPage top sets', () => {
     expect(getMarketSetPerformance).toHaveBeenCalledWith({ game: 'pokemon', setId: set.setId, window: '30d' });
     expect(screen.getByTestId(`${ID}-set-typical`)).toHaveTextContent(/^Typical card [+−]?\d/);
     expect(screen.getByTestId(`${ID}-set-chart`)).toBeTruthy();
-    expect(screen.getByTestId(`${ID}-set-risers-${perf.risers[0].cardId}`)).toBeTruthy();
+    // Every card in the set replaces the risers / fallers; Gainers leads.
+    const top = sortSetCards(buildDevMarketSetCards('pokemon', set.setId, '30d')!.cards, 'gainers')[0];
+    expect(await screen.findByTestId(`${ID}-set-cards-${top.cardId}`)).toBeTruthy();
+    expect(screen.queryByTestId(`${ID}-set-risers`)).toBeNull();
     await waitFor(() => expect(assistantContextRef.current?.params).toMatchObject({ set_id: set.setId }));
 
-    fireEvent.press(screen.getByTestId(`${ID}-set-risers-${perf.risers[0].cardId}`));
+    fireEvent.press(screen.getByTestId(`${ID}-set-cards-${top.cardId}`));
     expect(mockPush).toHaveBeenLastCalledWith({
       pathname: '/cards/[cardId]',
-      params: { cardId: perf.risers[0].cardId, name: perf.risers[0].name },
+      params: { cardId: top.cardId, name: top.name },
     });
 
     fireEvent.press(screen.getByTestId(`${ID}-set-back`));
     expect(await screen.findByTestId(`${ID}-sets-rising`)).toBeTruthy();
     expect(screen.queryByTestId(`${ID}-set`)).toBeNull();
     await waitFor(() => expect(assistantContextRef.current?.params).toMatchObject({ set_id: null }));
+  });
+
+  it('scrubbing the set chart updates the headline like Collection without touching the page scroll (iOS), and snaps back on release', async () => {
+    renderPage();
+    const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+    fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+    const perf = buildDevMarketSetPerformance('pokemon', set.setId, '30d')!;
+    const money = (value: number) =>
+      `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const restingValue = money(perf.fullSetValueUsd!);
+    expect(await screen.findByTestId(`${ID}-set-value`)).toHaveTextContent(restingValue);
+    expect(screen.getByTestId(`${ID}-set-date`)).toHaveTextContent('Full-set value');
+    const restingChange = screen.getByTestId(`${ID}-set-change`).props.children as string;
+    expect(restingChange.endsWith(perf.windowLabel)).toBe(true);
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+
+    fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+    });
+    const drag = getByGestureTestId(`${ID}-set-chart-drag`);
+    const first = perf.series[0];
+    const last = perf.series[perf.series.length - 1];
+
+    // Finger at the left edge: the first point, flat against itself.
+    act(() => {
+      drag.handlers.onStart?.({ x: 0 } as never);
+    });
+    expect(screen.getByTestId(`${ID}-set-value`)).toHaveTextContent(money(first.value));
+    expect(screen.getByTestId(`${ID}-set-date`)).toHaveTextContent(
+      new Date(`${first.date}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+      }),
+    );
+    expect(screen.getByTestId(`${ID}-set-change`).props.children).toMatch(/^0.0% since /);
+    // iOS: the page's scrollEnabled never flips mid-touch (UIKit re-clamps the
+    // offset when it does — the page jumped); the chart's pan holds the page.
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+
+    // Drag to the right edge: the last point, its move from the window start.
+    act(() => {
+      drag.handlers.onUpdate?.({ x: 300 } as never);
+    });
+    expect(screen.getByTestId(`${ID}-set-value`)).toHaveTextContent(money(last.value));
+    const pct = ((last.value - first.value) / first.value) * 100;
+    expect(screen.getByTestId(`${ID}-set-change`).props.children).toBe(
+      `${formatSignedPct(pct)} since ${new Date(`${first.date}T00:00:00Z`).toLocaleDateString('en-US', {
+        month: 'short', day: 'numeric', timeZone: 'UTC',
+      })}`,
+    );
+
+    act(() => {
+      drag.handlers.onEnd?.({} as never, true);
+    });
+    expect(screen.getByTestId(`${ID}-set-value`)).toHaveTextContent(restingValue);
+    expect(screen.getByTestId(`${ID}-set-date`)).toHaveTextContent('Full-set value');
+    expect(screen.getByTestId(`${ID}-set-change`).props.children).toBe(restingChange);
+    expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+  });
+
+  it('keeps the summary rows mounted while scrubbing so the chart does not jump', async () => {
+    renderPage();
+    const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+    fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+    await screen.findByTestId(`${ID}-set-value`);
+    fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+    });
+    const summaryIds = () => screen.getByTestId(`${ID}-set-summary`)
+      .findAll((node: ReactTestInstance) => typeof node.type === 'string' && typeof node.props.testID === 'string')
+      .map((node: ReactTestInstance) => node.props.testID as string);
+    const before = summaryIds();
+    expect(before).toContain(`${ID}-set-change`);
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-drag`).handlers.onStart?.({ x: 150 } as never);
+    });
+    expect(summaryIds()).toEqual(before);
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-drag`).handlers.onEnd?.({} as never, true);
+    });
+    expect(summaryIds()).toEqual(before);
+  });
+
+  describe('on Android', () => {
+    const originalOS = Platform.OS;
+    beforeEach(() => {
+      Object.defineProperty(Platform, 'OS', { configurable: true, get: () => 'android' });
+    });
+    afterEach(() => {
+      Object.defineProperty(Platform, 'OS', { configurable: true, get: () => originalOS });
+    });
+
+    it('locks the page scroll while the set chart scrubs and unlocks on release', async () => {
+      renderPage();
+      const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+      fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+      await screen.findByTestId(`${ID}-set-value`);
+      fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+        nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+      });
+      expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+      act(() => {
+        getByGestureTestId(`${ID}-set-chart-drag`).handlers.onStart?.({ x: 150 } as never);
+      });
+      expect(screen.getByTestId(ID).props.scrollEnabled).toBe(false);
+      act(() => {
+        getByGestureTestId(`${ID}-set-chart-drag`).handlers.onEnd?.({} as never, true);
+      });
+      expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+    });
+
+    it('unlocks the page scroll when the set closes mid-scrub', async () => {
+      renderPage();
+      const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+      fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+      await screen.findByTestId(`${ID}-set-value`);
+      fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+        nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+      });
+      act(() => {
+        getByGestureTestId(`${ID}-set-chart-drag`).handlers.onStart?.({ x: 150 } as never);
+      });
+      expect(screen.getByTestId(ID).props.scrollEnabled).toBe(false);
+      fireEvent.press(screen.getByTestId(`${ID}-set-back`));
+      expect(await screen.findByTestId(`${ID}-sets-rising`)).toBeTruthy();
+      expect(screen.getByTestId(ID).props.scrollEnabled).toBe(true);
+    });
+
+    it("draws the set's back button in frost, like the header's + and bell (not the gray puck)", async () => {
+      renderPage();
+      const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+      fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+      const back = screen.UNSAFE_getAllByType(GlassNavBubble).find((node) => node.props.testID === `${ID}-set-back`);
+      expect(back?.props.material).toBe('frost');
+    });
+
+    /*
+      Edge-to-edge: the window never resizes for the IME, so the keyboard sat
+      over "Search this set". The page's viewport now ends at the keyboard's
+      top (reported height + the nav bar it excludes), and Android scrolls the
+      focused field into what is left.
+    */
+    it('ends the page viewport at the keyboard top while it is up', async () => {
+      const listeners: Record<string, ((event: unknown) => void)[]> = {};
+      const addListener = jest.spyOn(Keyboard, 'addListener').mockImplementation(((
+        event: string,
+        cb: (e: unknown) => void,
+      ) => {
+        (listeners[event] ??= []).push(cb);
+        return { remove: jest.fn() };
+      }) as never);
+      const emit = (event: string, payload: unknown) => {
+        act(() => {
+          (listeners[event] ?? []).forEach((cb) => cb(payload));
+        });
+      };
+      const marginBottom = () => StyleSheet.flatten(screen.getByTestId(ID).props.style)?.marginBottom;
+
+      try {
+        renderPage();
+        const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+        fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+        await screen.findByTestId(`${ID}-set-cards-search-input`);
+        expect(marginBottom()).toBeUndefined();
+
+        emit('keyboardDidShow', { endCoordinates: { height: 300 } });
+        // 300 reported + the 34pt bottom inset (the nav bar the report leaves out).
+        expect(marginBottom()).toBe(334);
+
+        emit('keyboardDidHide', {});
+        expect(marginBottom()).toBeUndefined();
+      } finally {
+        addListener.mockRestore();
+      }
+    });
+  });
+
+  it('leaves keyboard avoidance to UIKit on iOS (no viewport reserve)', async () => {
+    const addListener = jest.spyOn(Keyboard, 'addListener');
+    try {
+      renderPage();
+      const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+      fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+      await screen.findByTestId(`${ID}-set-cards-search-input`);
+      expect(screen.getByTestId(ID).props.automaticallyAdjustKeyboardInsets).toBe(true);
+      expect(StyleSheet.flatten(screen.getByTestId(ID).props.style)?.marginBottom).toBeUndefined();
+      expect(addListener).not.toHaveBeenCalledWith('keyboardDidShow', expect.any(Function));
+    } finally {
+      addListener.mockRestore();
+    }
+  });
+
+  it('never flips the page scroll on iOS across a hold scrub, a release, or closing the set mid-scrub', async () => {
+    renderPage();
+    const set = buildDevMarketAnalytics('pokemon', '30d').setsRising[0];
+    fireEvent.press(await screen.findByTestId(`${ID}-sets-rising-${set.setId}`));
+    await screen.findByTestId(`${ID}-set-value`);
+    fireEvent(screen.getByTestId(`${ID}-set-chart`), 'layout', {
+      nativeEvent: { layout: { width: 300, height: 180, x: 0, y: 0 } },
+    });
+    const seen: boolean[] = [];
+    const record = () => seen.push(screen.getByTestId(ID).props.scrollEnabled as boolean);
+    record();
+    // A still press: the hold pan activates after the long-press delay.
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-hold`).handlers.onStart?.({ x: 150 } as never);
+    });
+    record();
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-hold`).handlers.onEnd?.({} as never, true);
+    });
+    record();
+    act(() => {
+      getByGestureTestId(`${ID}-set-chart-drag`).handlers.onStart?.({ x: 150 } as never);
+    });
+    record();
+    fireEvent.press(screen.getByTestId(`${ID}-set-back`));
+    expect(await screen.findByTestId(`${ID}-sets-rising`)).toBeTruthy();
+    record();
+    expect(seen).toEqual([true, true, true, true, true]);
   });
 
   it('re-reads the set on a window change and tracks it', async () => {

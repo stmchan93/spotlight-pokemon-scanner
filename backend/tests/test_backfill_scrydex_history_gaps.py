@@ -166,6 +166,70 @@ class BackfillScrydexHistoryGapsTests(unittest.TestCase):
         again = self._run(max_requests=100, cycle_budget=7)
         self.assertEqual(again["requests"], 0)
 
+    def test_plan_headroom_caps_the_night(self) -> None:
+        summary = self._run(max_requests=100, headroom=3)
+        self.assertEqual(summary["requests"], 3)
+        self.assertEqual(self._run(max_requests=100, headroom=0)["requests"], 0)
+
+    def test_no_spend_in_the_cycle_start_grace_days(self) -> None:
+        # TODAY is 11/16; a cycle that began on the 15th is still in grace.
+        summary = self._run(cycle_day=15, cycle_grace_days=2)
+        self.assertTrue(summary["cycleGrace"])
+        self.assertEqual(summary["requests"], 0)
+        self.assertEqual(self.fetch_calls, [])
+
+    def test_stops_at_the_first_402_and_leaves_the_card_untried(self) -> None:
+        import urllib.error
+
+        def out_of_credits(card_id: str, *, game: str, days: int) -> dict:
+            self.fetch_calls.append((card_id, days))
+            raise urllib.error.HTTPError("https://api.scrydex.com", 402, "Payment Required", None, None)
+
+        summary = self._run(fetch=out_of_credits)
+        self.assertEqual(len(self.fetch_calls), 1)
+        self.assertEqual(summary["requests"], 0)
+        self.assertIn("402", summary["stoppedOn"])
+        # Nothing recorded, so the card is retried once credits are back.
+        self.assertEqual(backfill.tried_dates(self.connection), {})
+
+    def test_plan_headroom_counts_all_use_and_reserves_for_the_sync(self) -> None:
+        self.assertEqual(
+            backfill.plan_headroom(
+                used=20_000, today=date(2026, 11, 16), cycle_start=date(2026, 11, 7), cycle_end=date(2026, 12, 7),
+                plan_credits=50_000, reserve_per_day=1_200, safety_credits=2_000,
+            ),
+            50_000 - 20_000 - 1_200 * 21 - 2_000,
+        )
+        self.assertEqual(
+            backfill.plan_headroom(
+                used=None, today=date(2026, 11, 16), cycle_start=date(2026, 11, 7), cycle_end=date(2026, 12, 7),
+                plan_credits=50_000, reserve_per_day=1_200, safety_credits=2_000,
+            ),
+            0,
+        )
+        self.assertEqual(backfill.next_cycle_start(date(2026, 12, 7), 7), date(2027, 1, 7))
+
+    def test_plan_credits_used_reads_every_request_type(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "audit.sqlite"
+            audit = sqlite3.connect(path)
+            audit.execute("CREATE TABLE scrydex_request_audit (created_at TEXT, request_type TEXT, outcome TEXT)")
+            audit.executemany(
+                "INSERT INTO scrydex_request_audit VALUES (?, ?, ?)",
+                [
+                    ("2026-11-06T23:00:00+00:00", "catalog_sync_all", "ok"),
+                    ("2026-11-08T03:00:00+00:00", "catalog_sync_all", "ok"),
+                    ("2026-11-08T07:00:00+00:00", "price_history", "ok"),
+                    ("2026-11-08T07:01:00+00:00", "price_history", "error"),
+                ],
+            )
+            audit.commit()
+            audit.close()
+            self.assertEqual(backfill.plan_credits_used_this_cycle(path, date(2026, 11, 7)), 2)
+            self.assertIsNone(backfill.plan_credits_used_this_cycle(Path(tmp) / "missing" / "x.sqlite", date(2026, 11, 7)))
+
     def test_dry_run_makes_no_requests(self) -> None:
         summary = self._run(dry_run=True)
         self.assertEqual(self.fetch_calls, [])

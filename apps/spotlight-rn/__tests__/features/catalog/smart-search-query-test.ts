@@ -27,6 +27,8 @@ describe('classifySearchQuery', () => {
     'cheap eevee alt arts under $50 from 2023',
     'Eevee alt arts under $50',
     'Japanese Pikachu promos',
+    'Pikachus more than 10000',
+    'charizard at least $500',
     'Pikachu in the rain',
     'priciest Charizard',
     "Umbreon cards I don't own",
@@ -65,6 +67,16 @@ describe('classifySearchQuery', () => {
     expect(classifySearchQuery('zard losers last year')).toBe('plain');
     expect(classifySearchQuery('are my gainers worth selling?', { rankings: true })).toBe('question');
     expect(classifySearchQuery('rising rivals', { rankings: true })).toBe('plain');
+  });
+
+  it('submitted: every multi-word query asks the server; one word and questions keep their path', () => {
+    for (const query of ['umbreon vmax', 'charizard 199', 'evolving skies', 'charizards worth over a grand']) {
+      expect(classifySearchQuery(query, { submitted: true })).toBe('natural');
+    }
+    expect(classifySearchQuery('pikachu', { submitted: true })).toBe('plain');
+    expect(classifySearchQuery('cute', { submitted: true })).toBe('natural');
+    expect(classifySearchQuery('umbreon?', { submitted: true })).toBe('question');
+    expect(classifySearchQuery('should I grade my umbreon', { submitted: true })).toBe('question');
   });
 
   it('every placeholder example takes the smart path', () => {
@@ -110,6 +122,29 @@ describe('smart search wire', () => {
       interpretation: { filter: { text: 'Eevee' }, owned: 'any', sort: 'price_asc' },
       nextCursor: 'abc',
       rawResults: [{ id: 'c1' }],
+      relaxedMessage: null,
     });
+    const relaxed = parseSmartSearchResponse({
+      intent: 'search',
+      interpretation: { filter: { text: 'Pikachu' }, owned: 'any', sort: 'price_desc' },
+      relaxed: { dropped: ['price_min_usd'], message: 'No Pikachu over $10,000, showing the closest matches.' },
+    });
+    expect(relaxed.relaxedMessage).toBe('No Pikachu over $10,000, showing the closest matches.');
+  });
+});
+
+describe('art words', () => {
+  it('sends a one- or two-word art description to the smart search', () => {
+    expect(classifySearchQuery('cute')).toBe('natural');
+    expect(classifySearchQuery('Spooky')).toBe('natural');
+    expect(classifySearchQuery('sleeping snorlax')).toBe('natural');
+    expect(classifySearchQuery('cute eevee')).toBe('natural');
+  });
+
+  it('keeps names that merely contain an art word on the name search', () => {
+    expect(classifySearchQuery('exeggcute')).toBe('plain');
+    expect(classifySearchQuery('night march')).toBe('plain');
+    expect(classifySearchQuery('rainbow energy')).toBe('plain');
+    expect(classifySearchQuery('charizard 199')).toBe('plain');
   });
 });

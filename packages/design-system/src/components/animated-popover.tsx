@@ -1,5 +1,5 @@
-import { type PropsWithChildren, useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, type StyleProp, type ViewStyle } from 'react-native';
+import { type PropsWithChildren, useCallback, useEffect, useRef } from 'react';
+import { type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing,
   ReduceMotion,
@@ -10,6 +10,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+
+import { useSystemReduceMotion } from './use-rotating-placeholder';
 
 /*
   iOS context-menu motion (Photos filter menu): the card grows out of its
@@ -79,30 +81,6 @@ export function popoverTransformOrigin({
     ? Math.round(Math.min(Math.max(anchor.x + anchor.width / 2 - cardLeft, 0), cardWidth))
     : 0;
   return [x, opensUp ? '100%' : 0, 0];
-}
-
-function useSystemReduceMotion(): boolean {
-  const [reduceMotion, setReduceMotion] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => {
-        if (alive) {
-          setReduceMotion(value);
-        }
-      })
-      .catch(() => undefined);
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (value) => {
-      if (alive) {
-        setReduceMotion(value);
-      }
-    });
-    return () => {
-      alive = false;
-      subscription?.remove();
-    };
-  }, []);
-  return reduceMotion;
 }
 
 /**

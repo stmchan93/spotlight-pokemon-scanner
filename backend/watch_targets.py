@@ -648,6 +648,17 @@ def run_market_target_alerts(
             connection, days=14, today=moment.date()
         )
     targeted = [b for b in baselines if b.target_price_cents and int(b.target_price_cents) > 0]
+    # Ekalight Pro (paywall flag on): a free owner's first N targeted watches only.
+    import pro_entitlements  # local: keeps this module importable on its own
+
+    scope = pro_entitlements.alert_scope(connection, now=moment)
+    if scope.enabled:
+        kept = [
+            b for b in targeted
+            if scope.watch_allowed(b.owner_user_id, b.card_id, str(b.variant_key or ""))
+        ]
+        summary["proLocked"] = len(targeted) - len(kept)
+        targeted = kept
     if not targeted:
         return summary
     set_at: dict[tuple[str, str, str], Any] = {}

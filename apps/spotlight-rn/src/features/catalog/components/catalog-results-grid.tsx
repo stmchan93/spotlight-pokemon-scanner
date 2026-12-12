@@ -18,6 +18,7 @@ import {
 import { InventoryCardTile, cardGrid, colors, layout } from '@spotlight/design-system';
 
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /**
  * The two-up grid of card results, shared by every catalog search surface.
@@ -186,10 +187,12 @@ export function CatalogResultsGrid({
 }: CatalogResultsGridProps) {
   const isCardGrid = variant === 'cardGrid';
   const rows = chunkResultRows(results);
+  // The card grid's last row closes with its own 4pt band (`cardGridLastRow`).
+  const bottomPadding = usePageBottomPadding({ trailingSpace: isCardGrid ? cardGrid.gap : 0 });
   return (
     <FlatList
       {...scrollProps}
-      contentContainerStyle={isCardGrid ? styles.cardGridContent : styles.listContent}
+      contentContainerStyle={[isCardGrid ? null : styles.listContent, { paddingBottom: bottomPadding }]}
       data={rows}
       key="results"
       keyExtractor={(row) => row[0].id}
@@ -259,9 +262,6 @@ const styles = StyleSheet.create({
     backgroundColor: cardGrid.tileFill,
     overflow: 'hidden',
   },
-  cardGridContent: {
-    paddingBottom: 48,
-  },
   cardGridHeader: {
     paddingBottom: 12,
     paddingHorizontal: layout.pageGutter,
@@ -300,7 +300,6 @@ const styles = StyleSheet.create({
   },
   listContent: {
     gap: 12,
-    paddingBottom: 48,
     paddingHorizontal: 16,
     // Matches the browse grid that shares this slot — differing top padding
     // would shift the row above as you type.

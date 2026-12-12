@@ -54,9 +54,12 @@ export function SheetHeader({
       ) : null}
 
       <View style={styles.row}>
-        <View style={styles.accessorySlot}>
-          {leadingAccessory}
-        </View>
+        {/* A leading title with nothing before it starts at the edge; centred titles keep the slot to stay centred. */}
+        {leadingAccessory || align === 'center' ? (
+          <View style={styles.accessorySlot}>
+            {leadingAccessory}
+          </View>
+        ) : null}
 
         <View style={[styles.copy, align === 'center' ? styles.copyCentered : null]}>
           <Text style={[resolvedTitleStyle, align === 'center' ? styles.textCentered : null]}>{title}</Text>

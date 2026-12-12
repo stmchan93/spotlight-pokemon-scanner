@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
-import { InventoryCardTile, SpotlightThemeProvider, colors } from '@spotlight/design-system';
+import { InventoryCardTile, SpotlightThemeProvider, colors, fontFamilies, textStyles } from '@spotlight/design-system';
 
 import * as mockApiClient from '../mock-api-client';
 
@@ -224,6 +224,61 @@ describe('InventoryCardTile', () => {
     expect(screen.getByText('+2.26%')).toBeTruthy();
   });
 
+  it('priceChange: 6pt triangle + "$18.40 (12%)" in Medium 12 green500 on its own line under the price (Figma 7257:4530)', () => {
+    renderTile({ priceChange: { direction: 'up', amountLabel: '$18.40', percentLabel: '12%' } });
+
+    const line = screen.getByTestId('tile-price-change');
+    expect(within(line).getByTestId('tile-price-change-arrow-up')).toBeTruthy();
+    expect(within(line).getByTestId('tile-price-change-arrow-up').props.width).toBe(6);
+    const label = screen.getByTestId('tile-price-change-label');
+    expect(label).toHaveTextContent('$18.40 (12%)');
+    expect(label).toHaveStyle({
+      color: colors.green500,
+      fontFamily: textStyles.overlineMedium.fontFamily,
+      fontSize: 12,
+    });
+    // Its own line: outside the price row, so the owned quantity keeps the price line.
+    expect(within(screen.getByTestId('tile-price').parent!.parent!).queryByTestId('tile-price-change')).toBeNull();
+    expect(screen.getByTestId('tile-quantity')).toBeTruthy();
+  });
+
+  it('priceChange sinceLabel: uppercased SemiBold 10 after the change ("$3.99 (68%) SINCE MAR 26’")', () => {
+    renderTile({
+      priceChange: { direction: 'up', amountLabel: '$3.99', percentLabel: '68%', sinceLabel: 'since MAR 26’' },
+    });
+
+    const label = screen.getByTestId('tile-price-change-label');
+    expect(label).toHaveTextContent('$3.99 (68%) SINCE MAR 26’');
+    const since = screen.getByText(' SINCE MAR 26’');
+    expect(StyleSheet.flatten(since.props.style)).toMatchObject({
+      fontFamily: textStyles.microStrong.fontFamily,
+      fontSize: 10,
+    });
+  });
+
+  it('priceChange down is red500 with a down triangle; flat is gray with none; null hides it', () => {
+    const { rerender, props } = renderTile({ priceChange: { direction: 'down', amountLabel: '$3.10', percentLabel: '8.4%' } });
+    expect(screen.getByTestId('tile-price-change-arrow-down')).toBeTruthy();
+    expect(screen.getByTestId('tile-price-change-label')).toHaveTextContent('$3.10 (8.4%)');
+    expect(screen.getByTestId('tile-price-change-label')).toHaveStyle({ color: colors.red500 });
+
+    rerender(
+      <SpotlightThemeProvider>
+        <InventoryCardTile {...props} priceChange={{ direction: 'flat', amountLabel: '$0.00', percentLabel: '0.0%' }} />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('tile-price-change-arrow-up')).toBeNull();
+    expect(screen.queryByTestId('tile-price-change-arrow-down')).toBeNull();
+    expect(screen.getByTestId('tile-price-change-label')).toHaveStyle({ color: colors.gray600 });
+
+    rerender(
+      <SpotlightThemeProvider>
+        <InventoryCardTile {...props} priceChange={null} />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('tile-price-change')).toBeNull();
+  });
+
   it('keeps the square art frame by default (existing consumers unchanged)', () => {
     renderTile();
 
@@ -272,6 +327,104 @@ describe('InventoryCardTile', () => {
     expect(flattened.borderWidth).toBe(0);
     expect(flattened.borderRadius).toBe(0);
     expect(flattened.backgroundColor).toBe('transparent');
+  });
+});
+
+describe('InventoryCardTile text presets', () => {
+  const font = (node: { props: { style?: unknown } }) => {
+    const { fontFamily, fontSize } = StyleSheet.flatten(node.props.style as never) ?? {};
+    return { fontFamily, fontSize };
+  };
+  const role = (style: { fontFamily?: string; fontSize?: number }) => ({
+    fontFamily: style.fontFamily,
+    fontSize: style.fontSize,
+  });
+
+  it("'collection' (Collection, Search results, Watchlist grid, COLLECTORS): SemiBold 17 / Caption 13 / Caption 13 / Bold 15 price", () => {
+    renderTile({ textPreset: 'collection' });
+
+    expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.titleSmall));
+    expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.feedRowTitle));
+    expect(textStyles.titleSmall.fontSize).toBe(17);
+    expect(textStyles.titleSmall.fontFamily).toBe(fontFamilies.bodySemiBold);
+    expect(textStyles.caption.fontSize).toBe(13);
+    expect(textStyles.feedRowTitle.fontSize).toBe(15);
+    expect(textStyles.feedRowTitle.fontFamily).toBe(fontFamilies.bodyBold);
+  });
+
+  it("'home' (Overview TRENDING CARDS, Figma 7257:4530): Bold 15 / Regular 13 / Regular 12 / Bold 14 price", () => {
+    renderTile({ textPreset: 'home', quantityIcon: 'leading' });
+
+    expect(font(screen.getByText('Charizard ex'))).toEqual(role(textStyles.feedRowTitle));
+    expect(font(screen.getByText('193/162 · Perfect Order'))).toEqual(role(textStyles.caption));
+    expect(font(screen.getByTestId('tile-quality'))).toEqual(role(textStyles.overline));
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('NEAR MINT');
+    expect(font(screen.getByTestId('tile-price'))).toEqual(role(textStyles.titleXsmallBold));
+    expect(textStyles.overline.fontSize).toBe(12);
+    expect(textStyles.titleXsmallBold.fontSize).toBe(14);
+    expect(textStyles.titleXsmallBold.fontFamily).toBe(fontFamilies.bodyBold);
+    expect(screen.getByTestId('tile-quantity')).toHaveTextContent('2');
+  });
+
+  it("spaces details 4 apart and 12 above the price in the 'collection' preset", () => {
+    {
+      const { unmount } = renderTile({ textPreset: 'collection' });
+      let details = screen.getByText('Charizard ex').parent;
+      while (details && StyleSheet.flatten(details.props.style)?.gap === undefined) {
+        details = details.parent;
+      }
+      expect(StyleSheet.flatten(details?.props.style)).toMatchObject({ gap: 4 });
+      // Price row: 4 (stack gap) + 8 margin = 12 under the last detail line.
+      let priceRow = screen.getByTestId('tile-price').parent;
+      while (priceRow && StyleSheet.flatten(priceRow.props.style)?.flexDirection !== 'row') {
+        priceRow = priceRow.parent;
+      }
+      // The 8 margin sits on the price block (price + change line, gap 2).
+      expect(StyleSheet.flatten(priceRow?.props.style)).toMatchObject({ marginTop: 0 });
+      let priceBlock = priceRow?.parent;
+      while (priceBlock && StyleSheet.flatten(priceBlock.props.style)?.gap !== 2) {
+        priceBlock = priceBlock.parent;
+      }
+      expect(StyleSheet.flatten(priceBlock?.props.style)).toMatchObject({ gap: 2, marginTop: 8 });
+      unmount();
+    }
+  });
+});
+
+describe('InventoryCardTile quantityPlacement="qualityLine" (Figma 7257:4537)', () => {
+  it('writes the count out on the condition line, with no box group on the price row', () => {
+    renderTile({ quantity: 1, quantityPlacement: 'qualityLine', textPreset: 'home' });
+
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('NEAR MINT · QTY 1');
+    expect(screen.queryByTestId('tile-quantity')).toBeNull();
+  });
+
+  it('reads "PSA 10 · QTY 1" for a slab', () => {
+    renderTile({
+      conditionLabel: null,
+      gradeLabel: '10',
+      graderLabel: 'PSA',
+      kind: 'slab',
+      quantity: 1,
+      quantityPlacement: 'qualityLine',
+    });
+
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('PSA 10 · QTY 1');
+  });
+
+  it('drops the QTY when showQuantity is false, and the whole line when the quality is hidden too', () => {
+    const { rerender, props } = renderTile({ quantity: 0, quantityPlacement: 'qualityLine', showQuantity: false });
+    expect(screen.getByTestId('tile-quality')).toHaveTextContent('NEAR MINT');
+    expect(screen.queryByText(/QTY/)).toBeNull();
+
+    rerender(
+      <SpotlightThemeProvider>
+        <InventoryCardTile {...props} showQualityLine={false} />
+      </SpotlightThemeProvider>,
+    );
+    expect(screen.queryByTestId('tile-quality')).toBeNull();
   });
 });
 

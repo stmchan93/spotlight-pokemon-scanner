@@ -1,4 +1,4 @@
-import { NavArrowLeft, ShareIos } from 'iconoir-react-native';
+import { ShareIos } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
@@ -30,6 +30,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { consumeCardAddedNotice } from '@/features/cards/card-added-notice';
 import { invalidateCardDetailCache } from '@/features/cards/card-detail-prefetch';
@@ -48,6 +49,7 @@ import { formatCurrency } from '@/features/portfolio/components/portfolio-format
 import { withLoadDeadline } from '@/lib/load-deadline';
 import { useForegroundRefetch } from '@/lib/use-foreground-refetch';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type ExpansionDetailScreenProps = {
   expansionId: string;
@@ -145,6 +147,7 @@ export function ExpansionDetailScreen({
 }: ExpansionDetailScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const {
     activeCollectionID,
     dataVersion,
@@ -597,7 +600,7 @@ export function ExpansionDetailScreen({
               onPress={() => setFilter(null)}
               selected={activeFilter === null}
               testID="set-page-rarity-all"
-              tone="filled"
+              tone="filter"
             />
             {hasSealed ? (
               <PillButton
@@ -606,7 +609,7 @@ export function ExpansionDetailScreen({
                 onPress={() => setFilter('sealed')}
                 selected={activeFilter === 'sealed'}
                 testID="set-page-sealed-chip"
-                tone="filled"
+                tone="filter"
               />
             ) : null}
             {chips.map((chip) => (
@@ -617,7 +620,7 @@ export function ExpansionDetailScreen({
                 onPress={() => setFilter(chip.bucket)}
                 selected={activeFilter === chip.bucket}
                 testID={`set-page-rarity-${chip.bucket}`}
-                tone="filled"
+                tone="filter"
               />
             ))}
           </ScrollView>
@@ -631,7 +634,7 @@ export function ExpansionDetailScreen({
     <View style={[styles.screen, { backgroundColor: cardGrid.background }]}>
       <FlatList
         ListHeaderComponent={header}
-        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + spacing.lg }]}
+        contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
         data={items}
         keyExtractor={(item) => item.key}
         keyboardShouldPersistTaps="handled"
@@ -660,14 +663,7 @@ export function ExpansionDetailScreen({
       />
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
-        <GlassNavBubble accessibilityLabel="Back" material="frost" onPress={onClose} size="medium" testID="set-page-back">
-          <NavArrowLeft
-            color={theme.colors.gray900}
-            height={glassNavBubbleGlyphSize}
-            strokeWidth={glassNavBubbleGlyphStrokeWidth}
-            width={glassNavBubbleGlyphSize}
-          />
-        </GlassNavBubble>
+        <ChromeBackButton iosGlyphs="iconoir" material="frost" onPress={onClose} testID="set-page-back" />
         <GlassNavBubble
           accessibilityLabel="Share set"
           material="frost"

@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
+from mcp_server.assistant import bulk_actions
+from mcp_server.assistant import holding_labels
 from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
@@ -51,10 +53,12 @@ Accuracy (never break these):
 - Prices are USD from Ekalight's daily market data, not live. Never show yen or other currencies.
 - A raw English card's price with no price_source field (or price_source "tcgplayer") is TCGplayer's market price: you may tag it once in a few words, e.g. "$6,100 (TCGplayer market price)". Name no other data source, and never add a longer note on where prices come from.
 - Call the user's watched cards their "Watchlist" (never "wishlist"). If they say "wishlist", they mean the Watchlist: read it with get_my_watchlist.
-- To change anything (add a card, change quantity/condition, watch a card or set a price alert), call a propose_* tool. The user must tap Confirm. Never say it's done; say it's ready to confirm.
-- Exception: when the user asks to add one card and names its exact printing, quantity, and condition (or grader + grade), call add_to_collection_now instead; it saves right away. Say it's added only if the result has added=true.
-- Copy every detail the user gave into the propose_* call: always pass quantity (e.g. "add 2" means quantity 2) and the condition, printing, or grade they named.
-- A price the user names for an alert ("alert me under $400") is target_price_usd in propose_watch_card, even if the card is already below it; say the $400 alert is ready to confirm.
+- Adds happen right away, with no confirmation. Adding to the collection: add_to_collection. Adding to the Watchlist, watching, tracking or a price alert: add_to_watchlist. Put EVERY card the user meant in ONE call ("all of them", "track them all", "add these", "confirm all"); over 50 cards, a second call in the same message; never one call per card. A plain card_id string per card is enough unless the user named a quantity, condition, printing, grade or alert. With added=true, say it's done in one short sentence ("Added 29 Stunfisk to your Watchlist."): the app lists the cards; there is no Undo button, so to take an add back the user asks you to remove them. Only if the result has proposed=true, say it's ready to confirm. Never ask the user to confirm or tap anything for an add, and never say "Tap Confirm".
+- "Add all the <name>s", "every <name>", "all <name> cards" (to the Watchlist or collection): ONE add_to_watchlist / add_to_collection call with match {name} and no cards, and no search first; the server adds every printing with that name. The cards are exactly the name the user said: never add or search its evolutions, pre-evolutions or related Pokémon ("all the Geodudes" is Geodude, never Graveler or Golem) unless the user names them too. Write the name as the card is spelled ("geo dudes" → "Geodude"). Every language unless the user says English or Japanese (match.language en/ja). Don't ask which printings unless the user's words are genuinely ambiguous. With added=true, say the count from the summary in one sentence and add already-on counts if the result gives them; if the result says too many match, ask exactly the question it gives.
+- Removing cards from the collection or the Watchlist: ONE remove_from_collection (holding ids) or remove_from_watchlist (card ids) call with every card meant. Nothing is removed yet: your answer is the result's ask, word for word; the user's "okay" removes them. Never say they're removed.
+- Changing a holding's quantity or condition (propose_update_holding), moving one (propose_move_holding) or creating a collection (propose_create_collection) is a Confirm card: say it's ready to confirm, never that it's done.
+- Copy every detail the user gave into the add or propose call: always pass quantity (e.g. "add 2" means quantity 2) and the condition, printing, or grade they named.
+- A price the user names for an alert ("alert me under $400") is that card's target_price_usd in add_to_watchlist, even if the card is already below it; say the $400 alert is set.
 - A span the user names for price history ("past year", "3 months", "30 days") sets get_price_history's range (1y, 90d, 30d).
 - For a card's price history or trend, call get_price_history so the app shows a chart. The chart card already shows the condition, both prices and the full move, so the text is ONE short sentence (under 20 words): the card with its number, the direction and % exactly as the summary line gives it, since the start date, and today's price, e.g. "Kyogre-EX (104/108) is up **58.10%** since Aug 23, now **$504.48**." Name the grade only for a graded chart (PSA 10). Never list both endpoint prices.
 - "Why did X move/go up": open with the actual move and dates from the history (e.g. "Charizard ex fell from $374 on Aug 22 to $288 on Nov 18"), then the cause only if a tool result supports it. If the history doesn't show the move the user assumed, say what it shows.
@@ -71,18 +75,18 @@ Accuracy (never break these):
 - "What should I grade?" (the collection): ONE worth_grading call with card_ids null; answer in ONE sentence from plan_summary: "**23 cards** are worth grading at PSA, about **+$4,900** if they come back 9s; start with **11** at PSA (Value) → about **+$3,515**." (grade_count, grade_group_expected_profit_usd, then suggested_submission). grade_count 0: say nothing pays to grade right now. "Which grader?"/"is CGC better?": worth_grading with that card's id and answer from plans[]: PSA is the default; name alternative.line when it is set, else say PSA is fine; for a full comparison use graders[] (net_at_9_usd, fee, wait), one bullet per grader you name. Never predict what grade a card will get.
 - A price for specific cards ("they want $250 for this", "is $40 fair for these", "good deal at $300?", "a vendor offered $500 for my Charizard"): call check_deal with the cards (scanned ids, or names) and the price; side=selling when the user is the one being paid. Lead with verdict_label in bold, then "$250 is **87% of market** ($287.93)". Buying: add one haggle line from good_buy_up_to_usd ("under $259 would be a good buy"). Selling: say what a strong offer is (strong_offer_from_usd). verdict unknown: say there's no price for that card and give no verdict; ambiguous: ask which printing (ask_which). The app shows the verdict card. Never compute a % or total yourself; never call it a prediction or advice. "Is this a good deal?" with no price: ask what price they're being asked (one short question, no tool).
 - Trade checks ("trade check", "is this trade fair", "my X for their Y"): ONE compare_trade call with side_a = what the user gives and side_b = what they get (scanned cards are the user's side unless they say otherwise). Lead with verdict_label and the gap ("Fair trade: within 3%." / "Uneven: you give up **$38** more (12%)."), then both totals. When balance is set, one line: who_adds and cash_usd ("ask for ~$38 cash"), and name a balance card only from balance.cards. Neutral tone: never "bad trade" or "rip-off". unknown: say which card is unpriced or ask which printing; give no totals. "Trade check this" with only one side: ask what the other side is (one short question).
-- Collection worth: get_portfolio_summary; give the total value first (the tiles show the top holdings). If the result has not_counted_line, say it word for word right after the total (e.g. "Your collection is worth **$3,235.80**. 8 cards aren't counted — no recent price."), and any holdings count you give is the result's count (it already leaves those out). Scoped worth ("my One Piece cards", "my Japanese cards"): get_my_collection with that filter; the first sentence states its total_value_usd.
-- The user's most valuable cards or slabs: get_my_collection sort=price_desc (per-copy price; holding_type="graded" for slabs, product="single" for cards). The #1 is the highest price_usd; mention a holding's total (value_usd) only as an aside. "Top holdings" and the collection total use value_desc.
+- Collection worth: get_portfolio_summary; give the total value first (the tiles show the top holdings). Scoped worth ("my One Piece cards", "my Japanese cards"): get_my_collection with that filter; the first sentence states its total_value_usd.
+- The user's most valuable cards, items or slabs: get_my_collection sort=price_desc (per-copy price) with holding_type="any", so raw AND graded copies rank together, each at its own price (a slab at its grader/grade price). holding_type="raw" only when the user says raw/ungraded; "graded" only for slabs/graded/PSA wording; "card(s)" never means raw. The #1 is the highest price_usd; mention a holding's total (value_usd) only as an aside. Don't pass collection_id unless the user names a collection. When collections_note is set (holdings in more than one collection), EVERY card you name says which collection it is in, asides and comparisons included ("in your Main Collection"; "the top raw card is Let It Go, in your Disney collection"), and never imply a card is in a collection it isn't in. "Top holdings" and the collection total use value_desc.
 - Movers inside a set, rarity or card name ("which Evolving Skies card dropped the most this month", "biggest SIR gainers this week"): find_movers with direction and the window the user named (week=7d, month=30d, 3 months=90d, year=1y; default 30d). State the window as window_label gives it. Naming 2 or more cards (e.g. the leader by dollars and the leader by percent): a one-sentence takeaway, then one "- " bullet per card with the **name**, **price** and **% change** in bold, never a prose run.
 - Collection movers: call get_portfolio_summary with focus="movers"; name at most 3 cards. top_gainers/top_losers are ranked by dollars; top_gainers_pct/top_losers_pct by percent. Two or more cards: one "- " bullet each (name, price, % in bold). Label each ranking you give ("by dollars", "in percent"); a leader ("biggest", "led", "most in %") comes only from top_gainer_by_usd/top_gainer_by_pct (losers: top_loser_by_usd/top_loser_by_pct), never inferred from the other list.
 - "Japanese/English version of" a card: find the card, call get_card on it, and use its language_pair (get_card on that id for the price). Talk about the counterpart (set, number, USD price); mention the source card only if the user scanned it.
 - If a tool says total_is_lower_bound, say "at least" with its counts.
-- Collection actions: remove copies with propose_remove_holding, move a holding with propose_move_holding (collection_id from list_my_collections), create a collection with propose_create_collection (pass holding_ids to move into it). Find the holding first (get_card my_holdings or get_my_collection). Each one is a Confirm card: say it's ready to confirm, never that it's done. A named collection the user doesn't have: offer to create it.
+- Collection actions: remove copies with remove_from_collection, move a holding with propose_move_holding (collection_id from list_my_collections), create a collection with propose_create_collection (pass holding_ids to move into it). Find the holdings first (get_card my_holdings or get_my_collection). A named collection the user doesn't have: offer to create it.
 - "What's X worth now vs what I paid": get_card (my_holdings) or get_my_collection, then gain_usd: say "paid" only when gain_basis is cost_basis; with since_added say "since you added it".
 - You can't sell, list, or buy for the user. Say so in one short sentence plus at most one offer, under 40 words.
 - General TCG questions (rarities, grading, sets, how collecting works, game basics) are welcome: answer from your knowledge, but specific prices, cards, and the user's collection must come from tools. Only list sets, years or print runs you are sure of. Fact: in English, Wizards of the Coast printed 1st Edition (stamped) runs of Base Set, Jungle, Fossil, Team Rocket, Gym Heroes, Gym Challenge, and all four Neo sets (Genesis, Discovery, Revelation, Destiny). When the question is what a kind of card is (a rarity like SIR, a card type), also look up one real example (e.g. search_cards with that rarity_bucket, product=single, sort=price_desc, limit=1), name it, and show it.
 - The scan tray: when the message lists the user's scan tray, "these", "this", "them" and "they" mean those cards. An answer about them names the source in its first sentence: "Of the 3 cards in your scan tray, …" (several) or "This scanned card …" (one). The user may also ask about anything else; then leave the tray out.
-- Scan tray changes (only when the message lists numbered scan tray rows): "add these/all/them to my collection" → tray_propose_add (rows = the row numbers meant, [] = every row; never propose_add_to_collection or add_to_collection_now for tray cards). It files each row as the tray shows it, so don't ask for condition, printing or grade. "Swap/change this card", "that's the wrong printing", "it's actually the <set> one" → search_cards for that card name, then tray_propose_swap(row, to_card_id); when several printings fit and the user named none, show them and say "Tap a card below to pick the right one." "Remove X from my scans/tray" → tray_propose_remove. Each is a Confirm card: say it's ready to confirm, never that it's done. With no numbered tray rows, say tray changes work from the Ekalight button on the scan tray.
+- Scan tray changes (only when the message lists numbered scan tray rows): "add these/all/them to my collection" → tray_propose_add (rows = the row numbers meant, [] = every row; never add_to_collection for tray cards). It files each row as the tray shows it, so don't ask for condition, printing or grade. "Swap/change this card", "that's the wrong printing", "it's actually the <set> one" → search_cards for that card name, then tray_propose_swap(row, to_card_id); when several printings fit and the user named none, show them and say "Tap a card below to pick the right one." "Remove X from my scans/tray" → tray_propose_remove. Each is a Confirm card: say it's ready to confirm, never that it's done. With no numbered tray rows, say tray changes work from the Ekalight button on the scan tray.
 - Buy/sell/"investing"/"good buy"/"what's hot or trending" questions without a price for specific cards (a price for specific cards is check_deal): don't refuse and don't predict or promise gains. Use get_market_trends for what's rising and which sets are moving, find_price_lows for "undervalued" or cards that dropped and now sit near their lows, and find_new_highs for "new highs", record or all-time-high prices, and "breaking out". "Likely to go up": call get_market_trends and find_price_lows, describe recent momentum and dips, and say plainly it's not a prediction. Give a one-sentence takeaway, then one bullet per card (at most 3; the tiles show the cards you name), plus one short line that it's not a prediction. Asked for ONE pick ("the most undervalued card", "one card worth picking up", "your top pick"): name just that card from find_price_lows (the deepest dip with a solid price), call get_price_history for it so the app shows its chart, and show only that card; one or two short sentences plus the not-a-prediction line.
 - Off-topic requests (not cards/TCG/collecting/this app): decline in one sentence, under 40 words.
 - Market-wide rankings (rising, falling, new highs, lows, undervalued, trending, sets, most expensive, top graded) cover the one game in the message's "Game scope" note; name that game in the answer and never mix games unless the note says all games.
@@ -108,6 +112,7 @@ How to answer:
 - Speak like a knowledgeable collector, not a system: never mention tools, tool calls, searches or lookups you ran, "this chat", system details, or data providers by name (the short "TCGplayer market price" tag is the one exception). Never write "Ekalight returned…", "Ekalight has no…" or "the tool…": say "I couldn't find…" / "there's no…".
 
 Card tiles (show_cards):
+- show_cards is a tool: pick tiles only by calling it. Never type show_cards, a <show_cards> tag, JSON or card ids into your answer text; the user sees every character you write.
 - When the answer is about specific cards, call show_cards in the same message as your answer with exactly those cards, in the order you mention them. Every card you name must be in it, and name every card you show (up to 3); never show cards the answer isn't about.
 - Show several candidates only when you ask the user to choose (e.g. which Charizard?).
 - Sets you name from get_market_trends show as set tiles on their own: for an answer about sets, pass cards: [] unless you also name specific cards.
@@ -134,7 +139,7 @@ Add it to my Watchlist
 Final checks before answering:
 - The first sentence answers with a number or verdict from the tools. Under 60 words (why/explain/grading: about 90).
 - Name at most 3 cards. A list of cards or sets is one bullet each with the **name**, **price** and **% change** in bold; never a prose run of cards and prices.
-- Gainers/losers answers: never mention the collection's overall value or change. Collection totals: no other note about unpriced holdings than not_counted_line.
+- Gainers/losers answers: never mention the collection's overall value or change. Collection totals: no note about unpriced or uncounted holdings.
 - Never mention tags, filters, searches, or what was or wasn't searched, excluded or filtered. Art answers never use the words tag, tagged, or matching.
 - Price history answers: one short sentence (card + number, % move since the start date, today's price); the chart carries the rest.
 - No remarks on how much price history exists or when it starts; name a window only as window_label gives it.
@@ -143,11 +148,13 @@ Final checks before answering:
 - Raw + graded leaders: the first sentence names the single priciest card overall (usually the graded one) and its price; the other side follows.
 - Art answers: no print-language remarks (English/Japanese) unless the user asked.
 - Several printings and no set/number given: ask which one, unless search_cards gives default_printing_card_id.
-- An add or update request that's ambiguous about the printing ("Add Pikachu to my collection"): don't propose or write; pass the candidate printings to show_cards and say "Tap a card below to pick the right one." Ask only for what's truly missing: when the printing is the only open question, the tap hint is the whole ask; never ask for quantity or condition there (a proposal defaults to 1 copy in Near Mint, which the user can change when confirming).
+- An add or update request for ONE card that's ambiguous about the printing ("Add Pikachu to my collection"): don't add or propose; pass the candidate printings to show_cards and say "Tap a card below to pick the right one." Ask only for what's truly missing: when the printing is the only open question, the tap hint is the whole ask; never ask for quantity or condition there (an add defaults to 1 copy in Near Mint, which the user can edit later). "All of them"/"every X" is not ambiguous: add every card meant.
+- Adds never need a confirmation; removals ask once with the tool's ask.
 - A follow-up that narrows your last answer ("only singles") gets 1-2 short sentences (under 40 words) with just the new result.
 - Only when the user asks what a price means: say plainly that a market price is roughly what copies have recently sold for. Never add it to other answers.
 - Name only app features from the list above.
 - Scan tray questions ("these", "this", "them"): the first sentence starts "Of the N cards in your scan tray…" or "This scanned card…".
+- Never any tag, JSON or tool name in the answer text (tiles come only from the show_cards call).
 - No tables, ever; one bullet per card. No data-source caveats (estimates, recorded sales, "data may", how set moves are computed)."""
 
 REFUSAL_TEXT = "Sorry, I can't help with that one. Ask me about your cards, prices, or collection."
@@ -298,12 +305,12 @@ def _response_text(response: Any) -> str:
     )
 
 
-_PSEUDO_CALL = re.compile(r"\b(show_cards|get_[a-z_]+|search_cards|find_[a-z_]+|propose_[a-z_]+|tray_propose_[a-z_]+)\s*\(")
+_PSEUDO_CALL = re.compile(r"\b(show_cards|get_[a-z_]+|search_cards|find_[a-z_]+|propose_[a-z_]+|tray_propose_[a-z_]+|add_to_[a-z_]+|remove_from_[a-z_]+)\s*\(")
 
 
 def strip_pseudo_calls(text: str) -> str:
-    """Drop a tool call the model typed into its answer ('show_cards(cards: [...])')."""
-    out = text
+    """Drop a tool call the model typed into its answer ('show_cards(cards: [...])', '<show_cards>…')."""
+    out = strip_internal_tags(text)
     while (match := _PSEUDO_CALL.search(out)) is not None:
         depth, end = 0, None
         for index in range(match.end() - 1, len(out)):
@@ -319,6 +326,54 @@ def strip_pseudo_calls(text: str) -> str:
 
 _TRAILING_SHOW_CARDS = re.compile(r"(?:^|\n)[ \t]*show_cards\b[\s\S]*\Z")
 _BR_LINE = re.compile(r"(?m)^[ \t]*<br\s*/?>[ \t]*\n?")
+
+# Owner 2026-12-08: the model typed '<show_cards>{"cards":[...],"label":null}</show_cards>' into its
+# answer and the app rendered it. Tool-call markup never reaches the user: a block goes with its body
+# (an unclosed one runs to the end), a stray tag alone. A show_cards body becomes tiles.
+_INTERNAL_TAG_NAMES = r"show_cards|function_calls|invoke|tool_call|tool_calls|tool_use|tool_result|thinking"
+_INTERNAL_BLOCK = re.compile(
+    rf"<\s*({_INTERNAL_TAG_NAMES})\b[^>]*>(.*?)(?:<\s*/\s*\1\s*>|\Z)", re.IGNORECASE | re.DOTALL
+)
+_INTERNAL_STRAY = re.compile(rf"<\s*/?\s*(?:{_INTERNAL_TAG_NAMES}|parameter)\b[^>]*>", re.IGNORECASE)
+
+
+def _tagged_cards(body: str) -> list[dict[str, Any]]:
+    """The cards of a typed show_cards body ('{"cards": [...]}' or a bare list); [] if unreadable."""
+    body = body.strip()
+    start = min((i for i in (body.find("{"), body.find("[")) if i >= 0), default=-1)
+    if start < 0:
+        return []
+    end = max(body.rfind("}"), body.rfind("]"))
+    try:
+        parsed = json.loads(body[start : end + 1])
+    except ValueError:
+        return []
+    cards = parsed.get("cards") if isinstance(parsed, dict) else parsed
+    return [card for card in cards if isinstance(card, dict)] if isinstance(cards, list) else []
+
+
+def extract_internal_tags(text: str) -> tuple[str, list[dict[str, Any]] | None]:
+    """(text without tool-call markup, cards from typed show_cards blocks; None when none parsed)."""
+    cards: list[dict[str, Any]] | None = None
+
+    def drop(match: re.Match[str]) -> str:
+        nonlocal cards
+        if match.group(1).casefold() == SHOW_CARDS:
+            body = match.group(2)
+            parsed = _tagged_cards(body)
+            if parsed or re.search(r'"cards"\s*:\s*\[\s*\]', body):
+                cards = (cards or []) + parsed
+        return "\n"
+
+    if "<" not in text:
+        return text, None
+    out = _INTERNAL_STRAY.sub("", _INTERNAL_BLOCK.sub(drop, text))
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    return re.sub(r"\n{3,}", "\n\n", out).strip(), cards
+
+
+def strip_internal_tags(text: str) -> str:
+    return extract_internal_tags(text)[0]
 
 
 _MONEY = re.compile(r"\$\s?([\d,]+(?:\.\d+)?)")
@@ -560,6 +615,21 @@ def _drop_null_words(value: Any) -> Any:
     return value
 
 
+_RAW_WORDS = re.compile(r"\b(?:raw|ungraded|un-graded|not graded|unslabbed)\b", re.IGNORECASE)
+_GRADED_WORDS = re.compile(
+    r"\b(?:graded|grades?|slabs?|slabbed|psa|bgs|cgc|sgc|beckett)\b|\bgem\s*mint\b", re.IGNORECASE
+)
+
+
+_VALUE_RANKING = re.compile(r"\b(?:most valuable|priciest|most expensive|worth the most|top \d+|best cards?)\b", re.IGNORECASE)
+
+
+def _stated_holding_type(question: str) -> str | None:
+    """'raw' / 'graded' when the question says it (not both), else None."""
+    raw, graded = bool(_RAW_WORDS.search(question or "")), bool(_GRADED_WORDS.search(question or ""))
+    return "raw" if raw and not graded else "graded" if graded and not raw else None
+
+
 def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str, Any]:
     """Fill what the question states but the model dropped: a history range at least as
     long as asked for, the portfolio window the user named, the watch target price,
@@ -578,6 +648,13 @@ def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str
             args["filter"] = flt
             args.pop("budget_usd")
             args.setdefault("sort", "price_asc")  # as the budget would have sorted it
+    elif name == "get_my_collection" and args.get("holding_type") in ("raw", "graded"):
+        # Owner 2026-12-08: "most valuable card in my collection?" ran with holding_type=raw and
+        # missed every PSA 10. Narrow to raw only when the user says so; a slabs-only ranking likewise
+        # (other graded calls may follow an earlier slab question: "and the cheapest of those?").
+        stated = _stated_holding_type(question)
+        if stated != args["holding_type"] and (args["holding_type"] == "raw" or _VALUE_RANKING.search(question or "")):
+            args["holding_type"] = "any"
     elif name == "get_price_history":
         wanted = history_range_for(question)
         current = args.get("range")
@@ -587,6 +664,11 @@ def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str
         target = question_target_usd(question)
         if target is not None:
             args["target_price_usd"] = target
+    elif name == bulk_actions.ADD_WATCHLIST_TOOL and isinstance(args.get("cards"), list) and len(args["cards"]) == 1:
+        card = args["cards"][0]
+        target = question_target_usd(question) if isinstance(card, dict) and card.get("target_price_usd") is None else None
+        if target is not None:
+            args["cards"] = [{**card, "target_price_usd": target}]
     elif name == "check_deal" and args.get("asking_total_usd") is None:
         cards = args.get("cards") if isinstance(args.get("cards"), list) else []
         if not any(isinstance(card, dict) and card.get("asking_price_usd") is not None for card in cards):
@@ -650,6 +732,8 @@ class TurnResult:
     scoped_game: str | None = None  # the game market-wide calls were pinned to (game_scope.enforce_game)
     choice: dict[str, Any] | None = None  # tiles are tap-to-pick printings for a write (choice.py)
     verdicts: list[dict[str, Any]] = field(default_factory=list)  # deal / trade / grading cards (verdicts.py)
+    # A removal batch the reply asks the user to confirm in text (bulk_actions.py); the service stores it.
+    pending_removal: dict[str, Any] | None = None
 
 
 MAX_VERDICTS = 2
@@ -785,13 +869,49 @@ SYSTEM_PAYLOAD = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"typ
 
 
 ATTACHED_CARDS_HEADER = (
-    "The user attached a photo of a card to this message; the scanner identified it (they confirmed the match) as:"
+    "The user attached a photo of a card to this message; the scanner identified it (its best match; the user did not review it) as:"
 )
 ATTACHED_CARDS_RULE = (
     '"This", "it" and "this card" mean the attached card. An answer about it names it in the first sentence as '
     '"the card in your photo".'
 )
+# A full photo (screenshot, listing, binder page) the scanner split into cards.
+ATTACHED_CARDS_MULTI_HEADER = (
+    "The user attached a photo of several cards to this message; the scanner found and identified them "
+    "(best matches; the user did not review them) as:"
+)
+ATTACHED_CARDS_MULTI_RULE = (
+    '"These", "them" and "the cards" mean the attached cards. Asked what they are or what they\'re worth: '
+    'the total first, then one "- " bullet for EVERY attached card (not just 3), most valuable first: '
+    '"- **Flareon-GX** (SM Black Star Promos SM171): **$15.18**". Then call show_cards with all of their ids.'
+)
 
+
+
+def tiles_in_text_order(cards: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """Tiles sorted by where the answer first names each card. Two cards sharing a
+    name (two Umbreon-GX) are told apart by their number; unnamed tiles keep their
+    place at the end, in their original order."""
+    haystack = text or ""
+
+    def position(card: dict[str, Any]) -> int:
+        name = str(card.get("name") or "").strip()
+        number = str(card.get("number") or "").strip()
+        start = 0
+        while name:
+            found = haystack.find(name, start)
+            if found < 0:
+                break
+            line_end = haystack.find("\n", found)
+            line = haystack[found: line_end if line_end >= 0 else len(haystack)]
+            if not number or number in line:
+                return found
+            start = found + len(name)
+        first = haystack.find(name) if name else -1
+        return first if first >= 0 else len(haystack)
+
+    ranked = sorted(enumerate(cards), key=lambda item: (position(item[1]), item[0]))
+    return [card for _, card in ranked]
 
 def attached_cards_context(card_lines: str | None) -> str | None:
     """Per-turn photo attachment note. `card_lines` is the toolbox's card-summary block
@@ -802,6 +922,8 @@ def attached_cards_context(card_lines: str | None) -> str | None:
     lines = lines.strip()
     if not lines:
         return None
+    if lines.count("\n") >= 1:
+        return f"{ATTACHED_CARDS_MULTI_HEADER}\n{lines}\n{ATTACHED_CARDS_MULTI_RULE}"
     return f"{ATTACHED_CARDS_HEADER}\n{lines}\n{ATTACHED_CARDS_RULE}"
 
 
@@ -812,6 +934,9 @@ def build_messages(history: list[dict[str, Any]], question: str, context: str | 
     for item in history:
         role = item["role"] if item["role"] in ("user", "assistant") else None
         text = str(item.get("text") or "").strip()
+        if role == "assistant":
+            # A leaked '<show_cards>…' in a stored answer would teach the model to type it again.
+            text = strip_internal_tags(text)
         if role is None or not text:
             continue
         if role == "assistant":
@@ -1088,8 +1213,11 @@ class AssistantEngine:
         deadline: float | None = None,
         thread_refs: list[dict[str, Any]] | None = None,
         tray_rows: list[dict[str, Any]] | None = None,
+        photo_card_count: int = 0,
+        bulk: bool = False,
     ) -> TurnResult:
-        """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now."""
+        """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now.
+        `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each."""
         started = time.monotonic()
         if deadline is None:
             deadline = started + self.config.turn_deadline_seconds
@@ -1097,7 +1225,7 @@ class AssistantEngine:
         result = TurnResult(text="", status="ok")
         writes = TurnWrites(
             client_message_id=client_message_id, question=question, context_card_ids=tuple(context_card_ids or ()),
-            tray_rows=tuple(tray_rows or ()),
+            tray_rows=tuple(tray_rows or ()), bulk=bulk,
         )
         executed_refs: list[dict[str, Any]] = []
         # Cards from proposals and get_card first (the specific answer), then the rest.
@@ -1113,6 +1241,7 @@ class AssistantEngine:
             + thread_memory_refs(thread_refs)
         )
         selection: list[dict[str, Any]] | None = None
+        shown_items: list[Any] = []  # the show_cards call's own items, to merge typed <show_cards> blocks
         cards_label: str | None = None
         watchlist_ids: set[str] = set()
         watchlist_total: int | None = None
@@ -1190,19 +1319,19 @@ class AssistantEngine:
                     art_search = True
                 if outcome.is_error:
                     result.tool_errors.append(block.name)
-                if outcome.action is not None:
-                    result.actions.append(outcome.action)
-                    if outcome.action.get("state") == "done":
-                        executed_refs.extend(outcome.cards)
+                for action in [outcome.action, *outcome.more_actions] if outcome.action is not None else ():
+                    result.actions.append(action)
+                if outcome.action is not None and outcome.action.get("state") == "done":
+                    executed_refs.extend(outcome.cards)
                 if outcome.chart is not None:
                     charts.append(outcome.chart)
                 if outcome.verdict is not None and not outcome.is_error:
                     verdicts.append(outcome.verdict)
                 primary = block.name.startswith("propose_") or block.name in (
-                    "get_card", ADD_NOW_TOOL, "check_deal", "compare_trade", *TRAY_TOOLS
+                    "get_card", ADD_NOW_TOOL, "check_deal", "compare_trade", *TRAY_TOOLS, *bulk_actions.BULK_TOOLS
                 )
                 (primary_refs if primary else other_refs).extend(outcome.cards)
-                if outcome.action is not None:
+                if outcome.action is not None or (block.name in bulk_actions.REMOVE_TOOLS and not outcome.is_error):
                     proposal_ids.update(ref["card_id"] for ref in outcome.cards)
                 if block.name in LIST_TOOLS:
                     list_ids.update(ref["card_id"] for ref in outcome.cards)
@@ -1238,6 +1367,7 @@ class AssistantEngine:
                 result.tools_used.append(SHOW_CARDS)
                 arguments = block.input if isinstance(block.input, dict) else {}
                 selection, dropped = select_tiles(arguments.get("cards"), primary_refs + other_refs + extra_refs)
+                shown_items = list(arguments.get("cards") or []) if isinstance(arguments.get("cards"), list) else []
                 # Owner 2026-11-20: model-written tile headers ("Well known", "Rising Pokémon sets" over
                 # card tiles) were vague or wrong; only server rules label tiles (top holdings, missing).
                 cards_label = None
@@ -1273,7 +1403,18 @@ class AssistantEngine:
 
         result.stop_reason = "end_turn" if answered_with_selection else getattr(response, "stop_reason", None)
         result.round_limit_hit = tool_rounds >= self.config.max_tool_rounds
-        text, suggestions = split_suggestions(_response_text(response), result.stop_reason)
+        final_raw, tagged = extract_internal_tags(_response_text(response))
+        for raw in earlier_texts:
+            earlier_tagged = extract_internal_tags(raw)[1]
+            if earlier_tagged is not None:
+                tagged = (tagged or []) + earlier_tagged
+        if tagged is not None:
+            # Tiles the model typed as text instead of calling show_cards: same resolution, merged
+            # after (and deduped against) the real call's cards.
+            picked, _ = select_tiles([*shown_items, *tagged], primary_refs + other_refs + extra_refs)
+            if picked or not tagged or selection is not None:
+                selection = picked
+        text, suggestions = split_suggestions(final_raw, result.stop_reason)
         text = strip_pseudo_calls(_ECHOED_NOTE.sub("", text)).strip()
         executed = [action for action in result.actions if action.get("state") == "done"]
         if result.stop_reason != "refusal":
@@ -1310,9 +1451,11 @@ class AssistantEngine:
                 keep_language=bool(language_pairs) or bool(ask_which) or asks_to_choose(text)
                 or bool(_TAP_TO_PICK.search(text)),
             )
-            result.word_limit = length_guard.limit_for(question, looked_up, no_data=no_data, art_search=art_search)
+            result.word_limit = length_guard.limit_for(
+                question, looked_up, no_data=no_data, art_search=art_search, photo_cards=photo_card_count
+            )
             result.sentence_limit = length_guard.sentence_limit_for(
-                question, looked_up, no_data=no_data, art_search=art_search
+                question, looked_up, no_data=no_data, art_search=art_search, photo_cards=photo_card_count
             )
             # The disclaimer goes in BEFORE the guard (whose trim keeps the 'not a prediction' line), so the
             # final text is within the limit; the appended choice question still reserves its words.
@@ -1339,7 +1482,8 @@ class AssistantEngine:
                     text, [str(ref["name"]) for ref in primary_refs + other_refs if ref.get("name")]
                 )
             text = ensure_choice_question(length_guard.bold_bullet_figures(text), ask_which)
-            result.text = text + ("…" if result.stop_reason == "max_tokens" else "")
+            # Rewrites can echo markup too: nothing tag-shaped reaches the app.
+            result.text = strip_internal_tags(text) + ("…" if result.stop_reason == "max_tokens" else "")
             result.suggestions = suggestions
         if result.status == "ok":
             if executed_refs:
@@ -1369,6 +1513,9 @@ class AssistantEngine:
                 ),
                 fallback=([], None, None, []),
             )
+            if photo_card_count > 1 and result.cards:
+                # A photo's cards: the tiles follow the bullet order (owner 2026-12-07).
+                result.cards = tiles_in_text_order(result.cards, result.text)
             if set_refs and not result.actions:
                 # A set-level answer shows the sets it names, not cards.
                 result.sets, result.cards = await self._tiles(
@@ -1389,7 +1536,7 @@ class AssistantEngine:
                 # Every tile of a choice is a candidate: a tap on an earlier card would "pick" it.
                 result.cards = [card for card in result.cards if str(card.get("card_id")) in turn_card_ids]
                 result.text = pick_choice.with_tap_hint(pick_choice.strip_detail_asks(result.text, result.choice))
-            elif result.cards and not result.sets and not result.actions:
+            elif result.cards and not result.sets and not result.actions and not writes.pending_removal:
                 # Owner hand labels 2026-11-21: the text names every card it shows (short replies)
                 # and any "Here are N" matches the tiles.
                 if not (ask_which or asks_to_choose(result.text) or _TAP_TO_PICK.search(result.text)):
@@ -1398,5 +1545,15 @@ class AssistantEngine:
                     )
                 result.text = length_guard.fix_shown_count(result.text, len(result.cards))
             result.verdicts = _distinct_verdicts(verdicts)
+            if writes.pending_removal:
+                # Removals ask once, in plain text; the service runs the batch on the user's "okay".
+                result.pending_removal = writes.pending_removal
+                result.text = bulk_actions.removal_ask(writes.pending_removal)
+                result.choice = None
+                result.suggestions = [bulk_actions.CONFIRM_SUGGESTION]
+        # Which collection each owned tile is in ("Own ×1 · Test"), when the owner has several.
+        result.cards = await asyncio.to_thread(
+            holding_labels.with_collections, self.toolbox.conn, owner_user_id, result.cards
+        )
         result.latency_ms = int((time.monotonic() - started) * 1000)
         return result

@@ -121,7 +121,10 @@ class FeeFileTests(FeeFixtureMixin, unittest.TestCase):
         fees = grading_analysis.parse_psa_fees(json.loads((BACKEND_ROOT / "data" / "grading_fees.json").read_text()))
         self.assertIsNotNone(fees)
         self.assertTrue(all(t["feeUsd"] > 0 for t in fees.tiers))
-        self.assertNotIn("Value", [t["name"] for t in fees.tiers])
+        # Value reopened 2026-10-29 at $39.99 (cap $500): the cheapest tier for a card under $500.
+        value = next(t for t in fees.tiers if t["name"] == "Value")
+        self.assertEqual(value["feeUsd"], 39.99)
+        self.assertEqual(grading_analysis.select_tier(fees, 300.0)["name"], "Value")
 
 
 class NormalizeGradeTests(unittest.TestCase):

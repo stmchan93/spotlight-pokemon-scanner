@@ -1,7 +1,10 @@
-import { Platform, StyleSheet } from 'react-native';
+import { Platform, StyleSheet, Text } from 'react-native';
 import { screen } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
+import { layout } from '@spotlight/design-system';
+
+import { getAppTabBarHeight } from '@/components/tab-pager/app-tab-bar';
 import { CollectionAddFab } from '@/features/portfolio/components/collection-add-fab';
 import {
   LAST_CARD_TO_TAB_BAR_GAP,
@@ -9,6 +12,7 @@ import {
   floatingAffordanceGap,
   resolveAutomaticInsetListBottomPadding,
   resolveFloatingAffordanceBottom,
+  usePageBottomPadding,
 } from '@/lib/tab-bar-insets';
 
 import { renderWithProviders } from '../test-utils';
@@ -152,8 +156,8 @@ describe('floating affordance placement', () => {
 });
 
 describe('resolveAutomaticInsetListBottomPadding', () => {
-  // iPhone 16 Pro: home indicator 34, so the JS bar is 8 + 54 + 34 = 96.
-  const BAR = 96;
+  // iPhone 16 Pro: home indicator 34, so the light JS bar is 16 + 54 + 34 = 104.
+  const BAR = getAppTabBarHeight(34, 'light');
   const HOME_INDICATOR = 34;
 
   it('iOS: nets out the home indicator UIKit already adds, so the last card rests exactly 16 above the bar', () => {
@@ -178,5 +182,46 @@ describe('resolveAutomaticInsetListBottomPadding', () => {
         windowBottomInset: 48,
       }),
     ).toBe(16);
+  });
+});
+
+describe('usePageBottomPadding — the one bottom rule for every page', () => {
+  const realOS = Platform.OS;
+
+  afterEach(() => {
+    Object.defineProperty(Platform, 'OS', { value: realOS, configurable: true });
+  });
+
+  function Probe({ trailingSpace }: { trailingSpace?: number }) {
+    const padding = usePageBottomPadding({ trailingSpace });
+    return <Text testID="page-bottom-padding">{String(padding)}</Text>;
+  }
+
+  function rendered() {
+    return Number(screen.getByTestId('page-bottom-padding').props.children);
+  }
+
+  it('is 16 from the design-system token', () => {
+    expect(layout.pageBottomPadding).toBe(16);
+  });
+
+  it('clears the safe area (home indicator, or the whole bar on an iOS tab page), then 16', () => {
+    renderWithProviders(<Probe />);
+    expect(rendered()).toBe(TEST_SAFE_AREA_BOTTOM + 16);
+  });
+
+  it('counts space the last element already draws toward the 16', () => {
+    renderWithProviders(<Probe trailingSpace={4} />);
+    expect(rendered()).toBe(TEST_SAFE_AREA_BOTTOM + 12);
+  });
+
+  it('is the bare 16 on an Android tab page, whose container is pre-inset above the bar', () => {
+    Object.defineProperty(Platform, 'OS', { value: 'android', configurable: true });
+    renderWithProviders(
+      <TabScreenProvider>
+        <Probe />
+      </TabScreenProvider>,
+    );
+    expect(rendered()).toBe(16);
   });
 });

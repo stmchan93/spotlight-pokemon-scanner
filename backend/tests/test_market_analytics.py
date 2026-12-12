@@ -50,11 +50,11 @@ class MarketAnalyticsFixture(unittest.TestCase):
     def _card(
         self, card_id: str, *, set_id: str = "sv1", name: str | None = None, language: str = "English",
         game: str = "pokemon", supertype: str = "Pokémon", rarity: str = "Special Illustration Rare",
-        image: bool = True,
+        image: bool = True, number: str = "1/100",
     ) -> None:
         upsert_card(
             self.connection, card_id=card_id, name=name or card_id.title(), set_name=f"Set {set_id}",
-            number="1/100", rarity=rarity, variant="Raw", language=language, game=game,
+            number=number, rarity=rarity, variant="Raw", language=language, game=game,
             source_provider="scrydex", source_record_id=card_id, set_id=set_id, supertype=supertype,
             image_url=f"https://img/{card_id}.png" if image else None,
             image_small_url=f"https://img/{card_id}_s.png" if image else None,
@@ -573,6 +573,113 @@ class SetStatsV2Tests(MarketAnalyticsFixture):
         with mock.patch.object(market_analytics, "set_performances") as build:
             get("/api/v1/market/sets/summary?window=90d&ids=sv8,nope")
             build.assert_not_called()  # every id (the unknown one too) served from the cache
+
+
+class SetCardsTests(MarketAnalyticsFixture):
+    """GET /api/v1/market/sets/{setId}/cards: every single in the set, number order."""
+
+    def _set(self) -> None:
+        self.connection.execute(
+            "INSERT INTO expansions (id, game, name, logo_url, created_at, updated_at) "
+            "VALUES ('sv8', 'pokemon', 'Surging Sparks', 'https://logo/sv8.png', ?, ?)",
+            (utc_now(), utc_now()),
+        )
+        self._card("a", set_id="sv8", number="2/191")
+        self._path("a", [(40, 100.0), (30, 100.0), (0, 150.0)])  # +50% on the main lane
+        self._card("nohist", set_id="sv8", number="10/191")  # never priced: listed, all null
+        self._card("untrusted", set_id="sv8", number="100/191")  # raw above its own PSA 10
+        self._path("untrusted", [(40, 300.0), (0, 300.0)])
+        self._graded("untrusted", "10", 100.0)
+        self._card("stale", set_id="sv8", number="TG01/TG30")  # last row 20 days ago: counted at that value
+        for days_ago in range(40, 19, -1):  # 40 -> 50 ramp, no rows after 20 days ago
+            self._daily("stale", days_ago, main=40.0 + (40 - days_ago) * 0.5)
+        self._card("dflt", set_id="sv8", number="1/191")  # Scrydex default lane, USD
+        self._path("dflt", [(40, 20.0), (30, 20.0), (0, 18.0)], lane="default")
+        self._card("new", set_id="sv8", number="10a")  # listed mid-window: price, no change
+        self._path("new", [(10, 70.0), (0, 70.0)])
+        self._card("box", set_id="sv8", supertype="Sealed", number="5")  # sealed: not listed
+        self._path("box", [(40, 100.0), (0, 200.0)])
+        self._card("other", set_id="sv1", number="3")
+        self._path("other", [(40, 10.0), (0, 10.0)])
+        self.connection.commit()
+
+    def test_every_single_listed_in_number_order_with_quality_rules(self) -> None:
+        self._set()
+        payload = market_analytics.set_cards(self.connection, "sv8", "30d", today=TODAY)
+        self.assertEqual(
+            {k: payload[k] for k in ("setId", "game", "window", "asOf")},
+            {"setId": "sv8", "game": "pokemon", "window": "30d", "asOf": _d(0)},
+        )
+        rows = {row["cardId"]: row for row in payload["cards"]}
+        self.assertEqual([row["cardId"] for row in payload["cards"]], ["dflt", "a", "nohist", "new", "untrusted", "stale"])
+        self.assertEqual(
+            set(rows["a"]),
+            {"cardId", "name", "number", "imageUrl", "variant", "rarity", "priceUsd", "thenPriceUsd",
+             "changePct", "changeUsd"},
+        )
+        self.assertEqual(
+            {k: rows["a"][k] for k in ("variant", "priceUsd", "thenPriceUsd", "changePct", "changeUsd")},
+            {"variant": "Holofoil", "priceUsd": 150.0, "thenPriceUsd": 100.0, "changePct": 50.0, "changeUsd": 50.0},
+        )
+        self.assertEqual(
+            {k: rows["dflt"][k] for k in ("variant", "priceUsd", "thenPriceUsd", "changePct", "changeUsd")},
+            {"variant": None, "priceUsd": 18.0, "thenPriceUsd": 20.0, "changePct": -10.0, "changeUsd": -2.0},
+        )
+        nulls = {"priceUsd": None, "thenPriceUsd": None, "changePct": None, "changeUsd": None}
+        for card_id in ("nohist", "untrusted"):
+            self.assertEqual({k: rows[card_id][k] for k in nulls}, nulls, card_id)
+        self.assertEqual((rows["new"]["priceUsd"], rows["new"]["changePct"]), (70.0, None))
+        # Stale: the last value (20 days ago) vs 30 days ago (45.0 on the 40 -> 50 ramp).
+        self.assertEqual(
+            {k: rows["stale"][k] for k in ("priceUsd", "thenPriceUsd", "changePct")},
+            {"priceUsd": 50.0, "thenPriceUsd": 45.0, "changePct": 11.11},
+        )
+        perf = market_analytics.set_performance(self.connection, "sv8", "30d", today=TODAY)
+        self.assertEqual(perf["pricedCardCount"], 3)  # a, dflt, new: performance withholds stale
+        self.assertIsNone(market_analytics.set_cards(self.connection, "nope", "30d", today=TODAY))
+
+    def test_number_sort_key(self) -> None:
+        numbers = ["TG01", "100", "SV10", "2", "", "10", "1/191", "TG10", "TG2", None, "010a"]
+        ordered = sorted(numbers, key=market_analytics._number_sort_key)
+        self.assertEqual(ordered[:5], ["1/191", "2", "10", "010a", "100"])
+        self.assertEqual(ordered[5:9], ["SV10", "TG01", "TG2", "TG10"])
+        self.assertEqual(set(ordered[9:]), {"", None})
+
+    def test_route_errors_and_cache(self) -> None:
+        from http import HTTPStatus
+        from server import SpotlightRequestHandler
+
+        self._set()
+        service = SpotlightScanService(self.database_path, REPO_ROOT)
+        self.addCleanup(service.connection.close)
+
+        def get(path: str):
+            handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
+            handler.path = path
+            handler.service = service
+            captured: dict = {}
+
+            def write_json(status, payload) -> None:
+                captured["status"], captured["payload"] = status, payload
+
+            handler._write_json = write_json
+            handler.do_GET()
+            return captured["status"], captured["payload"]
+
+        status, body = get("/api/v1/market/sets/sv8/cards?window=90d&game=pokemon")
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual((body["window"], len(body["cards"])), ("90d", 6))
+        self.assertEqual(get("/api/v1/market/sets/sv8/cards")[1]["window"], "30d")
+        self.assertEqual(get("/api/v1/market/sets/nope/cards"), (HTTPStatus.NOT_FOUND, {"error": "not_found"}))
+        self.assertEqual(
+            get("/api/v1/market/sets/sv8/cards?game=onepiece"), (HTTPStatus.NOT_FOUND, {"error": "not_found"})
+        )
+        self.assertEqual(get("/api/v1/market/sets/sv8/cards?window=2y")[0], HTTPStatus.BAD_REQUEST)
+        self.assertEqual(get("/api/v1/market/sets/sv8/cards?game=mtg")[0], HTTPStatus.BAD_REQUEST)
+        with mock.patch.object(market_analytics, "set_cards") as build:
+            self.assertEqual(get("/api/v1/market/sets/sv8/cards?window=90d")[1], body)
+            get("/api/v1/market/sets/nope/cards")
+            build.assert_not_called()  # same price version: served from the cache (unknown set too)
 
 
 class PricePositionTests(MarketAnalyticsFixture):

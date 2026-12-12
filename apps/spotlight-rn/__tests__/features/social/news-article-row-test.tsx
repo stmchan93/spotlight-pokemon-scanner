@@ -1,7 +1,8 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 
 import type { NewsItem } from '@spotlight/api-client';
+import { colors, textStyles } from '@spotlight/design-system';
 
 import { NewsArticleRow } from '@/features/social/components/news-article-row';
 import { likePost, repostPost } from '@/features/social/social-service';
@@ -117,6 +118,60 @@ describe('NewsArticleRow', () => {
 
     expect(ensureNewsThread).not.toHaveBeenCalled();
     expect(repostPost).toHaveBeenCalledWith('post-9');
+  });
+
+  it('sets the lead in Figma 6813:14945 type: source Medium 13 gray-400, title Medium 14 gray-900', () => {
+    renderWithProviders(
+      <>
+        <NewsArticleRow item={article({ id: 'lead' })} lead testID="lead" />
+        <NewsArticleRow item={article({ id: 'rest' })} testID="rest" />
+      </>,
+    );
+
+    const style = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style);
+    expect(style('lead-source')).toMatchObject({
+      color: colors.gray400,
+      fontFamily: textStyles.captionMedium.fontFamily,
+      fontSize: 13,
+    });
+    expect(style('lead-title')).toMatchObject({
+      color: colors.gray900,
+      fontFamily: textStyles.label.fontFamily,
+      fontSize: 14,
+    });
+    // Non-lead rows keep SemiBold 13 / SemiBold 15 (Figma 6813:15058 / 15060).
+    expect(style('rest-source')).toMatchObject({ fontFamily: textStyles.labelStrong.fontFamily, fontSize: 13 });
+    expect(style('rest-title')).toMatchObject({ fontSize: 15 });
+  });
+
+  it('Home feed text rows (Figma 6977:9402): Medium 13 source, Medium 14 title, 2 lines', () => {
+    renderWithProviders(<NewsArticleRow homeFeed item={article({ id: 'h', imageUrl: null })} testID="home" />);
+
+    const node = (id: string) => screen.getByTestId(id);
+    expect(StyleSheet.flatten(node('home-source').props.style)).toMatchObject({
+      fontFamily: textStyles.captionMedium.fontFamily,
+      fontSize: 13,
+    });
+    expect(StyleSheet.flatten(node('home-title').props.style)).toMatchObject({
+      fontFamily: textStyles.label.fontFamily,
+      fontSize: 14,
+    });
+    expect(node('home-title').props.numberOfLines).toBe(2);
+  });
+
+  it('Home feed (Figma 7127:4964 / 7172:10103): text rows drop reactions; every row pads 8', () => {
+    renderWithProviders(
+      <>
+        <NewsArticleRow homeFeed item={article({ id: 't', imageUrl: null })} testID="text" />
+        <NewsArticleRow homeFeed item={article({ id: 'l' })} lead testID="lead" />
+      </>,
+    );
+
+    expect(screen.queryByTestId('text-metrics')).toBeNull();
+    expect(screen.getByTestId('lead-metrics')).toBeTruthy();
+    expect(screen.getByTestId('lead-title').props.numberOfLines).toBe(2);
+    const card = StyleSheet.flatten(screen.getByTestId('lead-card').props.style);
+    expect(card).toMatchObject({ paddingVertical: 8, gap: 8 });
   });
 
   it('shows a play badge on videos and no image frame without an image', () => {

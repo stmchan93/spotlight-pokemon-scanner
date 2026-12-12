@@ -257,7 +257,8 @@ class SameArtTests(TilesCase):
         self.assertFalse(outcome.is_error, outcome.content)
         ids = [item["card_id"] for item in outcome.content["results"]]
         self.assertEqual(sorted(ids), ["ssp-1", "ssp-3"])
-        self.assertEqual(outcome.content["same_art_printings_hidden"], 2)
+        # art_search already returns one card per artwork, so nothing is left to hide here.
+        self.assertNotIn("same_art_printings_hidden", outcome.content)
         self.assertEqual(sorted(card["card_id"] for card in outcome.cards), ["ssp-1", "ssp-3"])
 
     def test_art_search_accepts_game_and_product_scope(self) -> None:
@@ -267,7 +268,11 @@ class SameArtTests(TilesCase):
                               owner_user_id=USER_A)
         self.assertFalse(outcome.is_error, outcome.content)
         self.assertEqual(sorted(item["card_id"] for item in outcome.content["results"]), ["ssp-1", "ssp-3"])
+        # Another game is its own art scope (no One Piece art here), not an error.
         outcome = toolbox.run("search_cards", {"filter": {"scene": ["beach"], "game": "onepiece"}}, owner_user_id=USER_A)
+        self.assertFalse(outcome.is_error, outcome.content)
+        self.assertEqual(outcome.content["results"], [])
+        outcome = toolbox.run("search_cards", {"filter": {"scene": ["beach"], "product": "sealed"}}, owner_user_id=USER_A)
         self.assertTrue(outcome.is_error)
 
     def test_grading_upside_compares_at_most_three_candidates(self) -> None:

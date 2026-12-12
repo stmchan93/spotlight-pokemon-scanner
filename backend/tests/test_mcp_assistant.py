@@ -326,6 +326,27 @@ class LimitTests(AssistantCase):
         self.assertEqual(response.json(), {"error": "assistant_busy"})
         self.assertEqual(self.client.messages.calls, [])
 
+    def test_per_user_spend_cap_stops_only_that_user(self) -> None:
+        day = datetime.now(timezone.utc).date().isoformat()
+        self.conn.execute(
+            "INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, 0, 0.51)",
+            (USER_A, day),
+        )
+        self.conn.commit()
+        response = self.ask(user=USER_A)
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["error"], "daily_limit")
+        self.assertNotIn("paywall", response.json())
+        self.assertEqual(self.client.messages.calls, [])
+        # The shared budget is untouched: the founder (unlimited) still gets answers.
+        self.conn.execute(
+            "INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, 0, 0.9)",
+            (FOUNDER, day),
+        )
+        self.conn.commit()
+        self.client.queue(message([text("Hi.")]))
+        self.assertEqual(self.ask(user=FOUNDER).status_code, 200)
+
     def test_refusal_is_polite_and_not_counted(self) -> None:
         self.client.queue(message([], "refusal"))
         response = self.ask("something off-limits")
@@ -344,6 +365,62 @@ class LimitTests(AssistantCase):
         reply = self.ask().json()["message"]
         self.assertEqual(reply["status"], "ok")
         self.assertTrue(reply["text"].startswith("Your top card is"))
+
+
+class ProPaywallLimitTests(AssistantCase):
+    """Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): the chat cap while
+    the pro_paywall_enabled flag is on; OFF = the limits above, unchanged."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import pro_entitlements
+
+        self.pe = pro_entitlements
+        pro_entitlements.ensure_schema(self.conn)
+        self.conn.commit()
+
+    def test_flag_off_keeps_todays_limits_and_shape(self) -> None:
+        self.build(unlimited_all=True)
+        for _ in range(4):
+            self.assertEqual(self.ask().status_code, 200)
+        self.build()
+        response = self.ask()
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("paywall", response.json())
+
+    def test_flag_on_free_user_gets_the_cap_with_paywall_even_when_unlimited_all(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.build(unlimited_all=True)
+        for _ in range(3):
+            self.assertEqual(self.ask().status_code, 200)
+        response = self.ask()
+        self.assertEqual(response.status_code, 429)
+        body = response.json()
+        self.assertEqual((body["error"], body["paywall"]), ("daily_limit", True))
+        self.assertEqual(body["usage"]["limit"], 3)
+        self.assertEqual(len(self.client.messages.calls), 3)
+
+    def test_flag_on_pro_gets_the_fair_use_ceiling(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.pe.grant(self.conn, USER_A, days=None)
+        self.build(pro_daily_limit=5)
+        usage = self.http.get("/api/v1/assistant/usage", headers=bearer(USER_A)).json()
+        self.assertEqual(usage["limit"], 5)
+        for _ in range(5):
+            self.assertEqual(self.ask().status_code, 200)
+        response = self.ask()
+        self.assertEqual(response.status_code, 429)
+        self.assertNotIn("paywall", response.json())  # a fair-use stop, not an upsell
+
+    def test_flag_on_allowlist_and_guest(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.build()
+        usage = self.http.get("/api/v1/assistant/usage", headers=bearer(FOUNDER)).json()
+        self.assertIsNone(usage["limit"])
+        self.assertEqual(self.ask(user=GUEST, anonymous=True).status_code, 200)
+        response = self.ask(user=GUEST, anonymous=True)
+        self.assertEqual(response.status_code, 429)
+        self.assertTrue(response.json()["paywall"])
 
 
 class IdempotencyAndThreadTests(AssistantCase):
@@ -491,10 +568,13 @@ class ToolLoopTests(AssistantCase):
         self.assertEqual(call["tools"][-1]["cache_control"], {"type": "ephemeral"})
         names = [tool["name"] for tool in call["tools"]]
         self.assertEqual(len(names), 29)
-        for name in ("check_deal", "compare_trade", "list_my_collections", "propose_remove_holding",
+        for name in ("check_deal", "compare_trade", "list_my_collections", "remove_from_collection",
+                     "remove_from_watchlist", "add_to_collection", "add_to_watchlist",
                      "propose_move_holding", "propose_create_collection"):
             self.assertIn(name, names)
-        self.assertIn("add_to_collection_now", names)
+        for retired in ("add_to_collection_now", "propose_add_to_collection", "propose_watch_card",
+                        "propose_remove_holding"):
+            self.assertNotIn(retired, names)
         self.assertIn("show_cards", names)
         self.assertIn("grading_upside", names)
         self.assertIn("find_top_graded", names)
@@ -515,7 +595,7 @@ class ToolLoopTests(AssistantCase):
         self.assertIn("find_new_highs", system)
         self.assertIn("Likely to go up", system)
         self.assertIn("get_market_trends", call["system"][-1]["text"])
-        self.assertTrue({"propose_add_to_collection", "propose_update_holding", "propose_watch_card"} <= set(names))
+        self.assertTrue({"add_to_collection", "propose_update_holding", "add_to_watchlist"} <= set(names))
         strict = [tool for tool in call["tools"] if tool.get("strict")]
         # The API caps strict schemas at 24 optional params per request.
         optional = sum(len(set(t["input_schema"]["properties"]) - set(t["input_schema"]["required"])) for t in strict)
@@ -686,7 +766,8 @@ class ProposeTests(AssistantCase):
 
     def test_descriptions_steer_quantity_and_watchlist(self) -> None:
         tools = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
-        self.assertIn("Always pass quantity", tools["propose_add_to_collection"]["description"])
+        self.assertIn("quantity", tools["add_to_collection"]["description"])
+        self.assertIn("ONE call", tools["add_to_watchlist"]["description"])
         self.assertIn("NEW TOTAL", tools["propose_update_holding"]["description"])
         self.assertIn("wishlist", tools["get_my_watchlist"]["description"])
         self.assertIn("at least", tools["find_missing"]["description"])
@@ -883,7 +964,8 @@ class SuggestionTurnTests(AssistantCase):
             "don't predict or promise gains",
             "find_price_lows",
             "get_market_trends",
-            "call a propose_* tool",
+            "Adds happen right away, with no confirmation",
+            "Never ask the user to confirm or tap anything for an add",
             "never invent others",
             "<followups>",
             "under 40 characters",

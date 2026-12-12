@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle, Platform } from 'react-native';
 
 import { useSpotlightTheme } from '../theme';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
@@ -146,9 +146,15 @@ export function GlassNavBubble({
 
   // Only applied when the real material is absent — on glass, a hairline ring or
   // an opaque fill would fight the material's own edge and refraction.
+  // Android draws `elevation` as a heavy shadow that spills onto neighbours and is
+  // clipped by the header (a white seam under the bell, owner 2026-12-04): flat
+  // puck with a hairline ring there instead.
+  const flatAndroid = Platform.OS === 'android';
   const fallbackShell = onDark
     ? { borderColor: theme.colors.gray0, borderWidth: 1 }
-    : [theme.shadows.glassPill, { backgroundColor: theme.colors.glassFallback }];
+    : flatAndroid
+      ? { backgroundColor: theme.colors.glassFallback, borderColor: theme.colors.gray200, borderWidth: StyleSheet.hairlineWidth }
+      : [theme.shadows.glassPill, { backgroundColor: theme.colors.glassFallback }];
 
   return (
     <Pressable
@@ -180,7 +186,7 @@ export function GlassNavBubble({
         <View
           style={[
             styles.glass,
-            theme.shadows.glassPill,
+            flatAndroid ? null : theme.shadows.glassPill,
             {
               alignItems: 'center',
               backgroundColor: theme.colors.gray0,
@@ -203,7 +209,7 @@ export function GlassNavBubble({
           interactive
           style={[
             styles.glass,
-            hasGlass ? null : frost.shadow,
+            hasGlass || flatAndroid ? null : frost.shadow,
             { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter },
           ]}
         >
@@ -214,7 +220,13 @@ export function GlassNavBubble({
           fallbackColor={onDark ? 'transparent' : theme.colors.glassFallback}
           glassColorScheme={onDark ? 'dark' : 'auto'}
           glassEffectStyle="regular"
-          style={[styles.glass, { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter }]}
+          style={[
+            styles.glass,
+            { borderCurve: 'continuous', borderRadius: radius, height: diameter, width: diameter },
+            // Figma "Fill + Shadow" (7037:20326): a gray hairline edge. Clear glass
+            // on a white page had no edge and all but vanished (owner, 2026-12-06).
+            hasGlass && !onDark ? { borderColor: theme.colors.gray300, borderWidth: GLASS_EDGE_WIDTH } : null,
+          ]}
         >
           {children}
         </GlassSurface>
@@ -222,6 +234,9 @@ export function GlassNavBubble({
     </Pressable>
   );
 }
+
+/** The Figma edge ring: 0.5 #E8E8E8 all round + 0.75 #D0D0D0 at the sides, read as one ring. */
+const GLASS_EDGE_WIDTH = 0.75;
 
 const styles = StyleSheet.create({
   bubble: {

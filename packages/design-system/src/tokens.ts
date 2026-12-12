@@ -69,6 +69,9 @@ export const colors = {
   gray700: '#4A4A4A',
   gray800: '#2E2E2E',
   gray900: '#1A1A1A',
+  // The light tab bar's selected-tab pill (Figma 7127:4256 "Selection"):
+  // #E8E8E8 at 80%, so the glass under it still shows through.
+  tabBarSelection: 'rgba(232, 232, 232, 0.8)',
   yellow50: '#FFFBF0',
   // Color/yellow/400 from Figma — the scan-tray swipe rail's "Collection"
   // action chip fill (Figma 1768:4057).
@@ -108,6 +111,8 @@ export const colors = {
   // Blue ramp from Figma (Color/blue/100 + Color/blue/500). Used for the
   // "traded" transaction badge; 100 = pale fill, 400 = saturated text/icon.
   blue100: '#ADCFFF',
+  // Color/blue/300 — the profile header's link (Figma 7373:14032).
+  blue300: '#5BA0FA',
   blue400: '#1A6FE8',
   textPrimary: '#1A1A1A',
   textSecondary: '#4D4F57',
@@ -147,8 +152,8 @@ export const colors = {
    * Previously three hard-coded `rgba(0, 0, 0, 0.35)` literals in two files.
    */
   scannerChromeFill: 'rgba(0, 0, 0, 0.35)',
-  // Dims the viewfinder outside the reticle (Figma 5753:17030; 40% per design review 2026-10-18).
-  scannerScrim: 'rgba(0, 0, 0, 0.40)',
+  // Dims the viewfinder outside the reticle: 50% (Figma 7174:11533; was 40% from the 2026-10-18 review).
+  scannerScrim: 'rgba(0, 0, 0, 0.50)',
   scannerTextPrimary: '#FFFFFF',
   scannerTextSecondary: 'rgba(255, 255, 255, 0.72)',
   scannerTextMuted: 'rgba(255, 255, 255, 0.58)',
@@ -185,6 +190,8 @@ export const colors = {
   // Chrome drawn over video thumbnails (VideoTile): the duration badge's
   // scrim and the round play button.
   mediaScrim: 'rgba(0, 0, 0, 0.75)',
+  // The dim behind a bottom sheet.
+  sheetScrim: 'rgba(0, 0, 0, 0.4)',
   mediaPlayButton: 'rgba(255, 255, 255, 0.9)',
   // Purple mid-stop of the Search sets-list banner wash (Figma 6552:1916).
   setsBannerWash: '#875FAD',
@@ -252,9 +259,28 @@ export const borderWidths = {
   // Thick gray-100 band between Social feed blocks and between sections of
   // the pages they open (Meta, News, Set spotlight).
   sectionBand: 4,
+  // Gray-50 gap between Profile collection list rows (Figma 7259:6241).
+  listGap: 2,
   // Left emphasis rule on a list row (`CardListRow` `accent`).
   accentRule: 3,
 } as const;
+
+/**
+ * Figma "Ekalight AI" gradient (6430:11314): yellow -> orange -> pink ->
+ * magenta -> purple. The Ask Ekalight glyphs and rings, and the AI search
+ * pill's border (`SearchEntryPill variant="ai"`, Figma 6977:9951).
+ */
+export const gradients = {
+  ekalightAi: [
+    { offset: 0, color: '#FEE333' },
+    { offset: 0.25, color: '#FFB547' },
+    { offset: 0.5, color: '#FF7A8A' },
+    { offset: 0.75, color: '#E35BD8' },
+    { offset: 1, color: EKALIGHT_PURPLE },
+  ],
+} as const;
+
+export type GradientStop = { readonly offset: number; readonly color: string };
 
 /**
  * CARD-VIEW GRID (Collection, Wishlist, public profile): white tiles on a
@@ -276,11 +302,22 @@ export const cardGrid = {
    */
   ownedBadgeSize: 20,
   ownedBadgeInset: 4,
+  /**
+   * Opacity of a tile while a finger is on it. 0.92 was invisible on a white
+   * tile, so an Android tap that took a beat to open the card page looked
+   * ignored and got tapped again (session replay, 1.3.4). Matches the other
+   * card tiles (rail, top movers).
+   */
+  pressedOpacity: 0.7,
 } as const;
 
 export const layout = {
   pageGutter: 16,
   pageTopInset: 16,
+  // Gap between a scrolled-to-the-end page's last content and the bottom of
+  // the visible area (the tab bar's top on tab pages, the home indicator /
+  // safe area elsewhere). Apply via `usePageBottomPadding` in the app.
+  pageBottomPadding: 16,
   sectionGap: 16,
   sectionGapLarge: 32,
   titleBodyGap: 14,
@@ -290,11 +327,19 @@ export const layout = {
   // (Reddit-style) so the pill hugs the bottom of the screen.
   bottomNavBottomInset: 6,
   bottomNavIconSize: 52,
-  // Solid JS tab bar drawn on the Scanner (Figma 6145:5694): row height and
+  // The JS tab bar (Figma 6711:2913 light, 6813:14890 on Scan): row height and
   // the minimum bottom padding, replaced by the home-indicator inset if taller.
   tabBarRowHeight: 54,
   tabBarMinBottomPadding: 25,
-  tabBarIconSlotHeight: 28,
+  tabBarIconSlotHeight: 29,
+  // Padding above the row: 16 on the light (glass) bar, 8 on Scan's dark bar.
+  tabBarLightTopPadding: 16,
+  tabBarScanTopPadding: 8,
+  tabBarSidePadding: 25,
+  // Adjacent tab cells overlap by this much (Figma `mr-[-8px]`).
+  tabBarCellOverlap: 8,
+  // The light bar's glass capsule sits this far outside the row on every side.
+  tabBarGlassOutset: 4,
   chartCardRadius: 24,
   inventoryTileRadius: 18,
   // Card-art corner radius on grid tiles (Figma 2609:7016 / 2609:6977): raw
@@ -314,6 +359,14 @@ export const layout = {
   recentSaleHeight: 96,
   recentSaleImageWidth: 72,
   recentSaleImageHeight: 96,
+  // Ekalight Pro paywall: the gray glyph circle at the top, the small check
+  // circle on each benefit line, and the icon circle in the full feature list.
+  paywallGlyphBadgeSize: 56,
+  paywallGlyphSize: 28,
+  paywallCheckBadgeSize: 22,
+  paywallCheckIconSize: 14,
+  paywallFeatureIconBadgeSize: 36,
+  paywallFeatureIconSize: 18,
 } as const;
 
 export const shadows = {
@@ -339,6 +392,18 @@ export const shadows = {
     },
     elevation: 6,
   } satisfies ViewStyle,
+  // The tab bar's glass capsule (Figma 6711:2913 BG: drop shadow 0/8, blur 40
+  // @ 12%). Blur 40 -> shadowRadius 20, as above.
+  tabBarCapsule: {
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    shadowOffset: {
+      width: 0,
+      height: 8,
+    },
+    elevation: 6,
+  } satisfies ViewStyle,
   // Even halo (Figma 6597:3931: drop shadow 0/0, blur 8 @ 10%) — the set
   // page's progress card floating on the header wash.
   halo: {
@@ -350,6 +415,19 @@ export const shadows = {
       height: 0,
     },
     elevation: 2,
+  } satisfies ViewStyle,
+  // Tight even halo (Figma 7347:6601: drop shadow 0/0, blur 4 @ 12%) — Home →
+  // CARD SHOWS' upcoming-show card. Blur 4 -> shadowRadius 2; Android gets the
+  // lowest elevation so the card only just lifts.
+  haloTight: {
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 2,
+    shadowOffset: {
+      width: 0,
+      height: 0,
+    },
+    elevation: 1,
   } satisfies ViewStyle,
 } as const;
 
@@ -389,6 +467,14 @@ export const textStyles = {
     fontFamily: fontFamilies.bodyBold,
     fontSize: 56,
     lineHeight: 64,
+    color: colors.gray900,
+  } satisfies TextStyle,
+  // Non-library: step headings on the sign-in flow ("Welcome to Ekalight") — 28/700.
+  titleXlarge: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 28,
+    lineHeight: 34,
     color: colors.gray900,
   } satisfies TextStyle,
   // Figma "Title-large" — 23/700
@@ -489,6 +575,15 @@ export const textStyles = {
     lineHeight: 16,
     color: colors.gray600,
   } satisfies TextStyle,
+  // Raw Medium 13 at +3% tracking: section eyebrows "UPCOMING" / "PAST SHOWS" (Figma 7073:24909).
+  sectionEyebrow: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyMedium,
+    fontSize: 13,
+    lineHeight: 17,
+    letterSpacing: 0.39,
+    color: colors.gray600,
+  } satisfies TextStyle,
   // Raw Medium 10 (set page tile stepper "QTY: 1", Figma 6425:3346).
   captionTinyMedium: {
     ...numericFontVariant,
@@ -504,6 +599,15 @@ export const textStyles = {
     fontSize: 10,
     lineHeight: 13,
     color: colors.gray600,
+  } satisfies TextStyle,
+  // Raw SemiBold 9: the date after a tile's price change ("SINCE MAR 26’",
+  // Figma 7257:4530). Color applied separately.
+  microStrong: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodySemiBold,
+    // 10, one up from Figma's 9: the grid's "SINCE MAR 26’" read too small (owner, 2026-12-08).
+    fontSize: 10,
+    lineHeight: 13,
   } satisfies TextStyle,
   // Figma "Body-medium" as set on social post text — 15/500 (5768:27193).
   postBody: {
@@ -554,6 +658,14 @@ export const textStyles = {
     lineHeight: 18,
     color: colors.gray900,
   } satisfies TextStyle,
+  // Raw Bold 14 (event row title).
+  titleXsmallBold: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 14,
+    lineHeight: 18,
+    color: colors.gray900,
+  } satisfies TextStyle,
   // Raw SemiBold 13 (scanner pills, sheet actions, sold comps). Color applied separately.
   labelStrong: {
     ...numericFontVariant,
@@ -583,6 +695,13 @@ export const textStyles = {
     fontSize: 12,
     lineHeight: 16,
   } satisfies TextStyle,
+  // Raw Bold 12: the scanner's scan-mode dropdown (SINGLE / MULTI-SCAN) and its menu rows.
+  captionBold: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyBold,
+    fontSize: 12,
+    lineHeight: 16,
+  } satisfies TextStyle,
   // Light sibling of "label" — 13/300/normal, uppercase (profile bio, Figma 5938:19528)
   labelLight: {
     fontFamily: fontFamilies.bodyLight,
@@ -597,6 +716,21 @@ export const textStyles = {
     fontFamily: fontFamilies.bodyLight,
     fontSize: 13,
     lineHeight: 17,
+  } satisfies TextStyle,
+  // "Search or ask anything" (AI search field + Home search pill): a notch above the
+  // 13pt field placeholder so the main entry point reads at a glance (owner, 2026-12-07).
+  searchPlaceholder: {
+    fontFamily: fontFamilies.bodyLight,
+    fontSize: 15,
+    lineHeight: 20,
+  } satisfies TextStyle,
+  // The same entry on a solid pill: Regular for contrast (body's family, one size up).
+  searchPillLabel: {
+    ...numericFontVariant,
+    fontFamily: fontFamilies.bodyRegular,
+    fontSize: 15,
+    lineHeight: 20,
+    color: colors.textPrimary,
   } satisfies TextStyle,
   // Bold 12 inventory-tile price
   priceCaption: {
@@ -677,13 +811,13 @@ export const textStyles = {
     fontSize: 11,
     color: colors.textPrimary,
   } satisfies TextStyle,
-  // JS-drawn bottom tab label (scanner's solid tab bar, Figma 6145:5694):
-  // SemiBold 9/12, -0.1 tracking, capitals in the string. Color per state.
+  // JS-drawn bottom tab label (Figma 6711:2913): SemiBold 9/12, no tracking,
+  // capitals in the string. Color per state.
   tabLabel: {
     fontFamily: fontFamilies.bodySemiBold,
-    fontSize: 9,
-    lineHeight: 12,
-    letterSpacing: -0.1,
+    fontSize: 10,
+    lineHeight: 13,
+    letterSpacing: 0,
     textAlign: 'center',
   } satisfies TextStyle,
   // --- legacy aliases: same metrics as a library role; re-role call sites, then delete ---

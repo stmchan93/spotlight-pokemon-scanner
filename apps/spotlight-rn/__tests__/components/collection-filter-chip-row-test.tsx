@@ -171,4 +171,18 @@ describe('CollectionFilterChipRow', () => {
     // Only the ACTIVE sort carries the flipped direction.
     expect(screen.getByTestId('sort-arrow-date-desc')).toBeTruthy();
   });
+
+  it('swaps the Watched chip for WATCHLIST in the new tab layout (Figma 6977:4455)', () => {
+    const onFilterChange = jest.fn();
+    render(
+      <SpotlightThemeProvider>
+        <CollectionFilterChipRow activeFilter="all" onFilterChange={onFilterChange} watchlistChip />
+      </SpotlightThemeProvider>,
+    );
+
+    expect(screen.queryByTestId('collection-filter-chip-row-favorites')).toBeNull();
+    expect(screen.getByText('WATCHLIST')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('collection-filter-chip-row-watchlist'));
+    expect(onFilterChange).toHaveBeenCalledWith('watchlist');
+  });
 });

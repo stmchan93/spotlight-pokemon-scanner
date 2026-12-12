@@ -30,6 +30,7 @@ HOT_CARDS_KEYS = {"computedAt", "windowHours", "minDistinctUsers", "eligible", "
 HOT_CARD_KEYS = {
     "cardId", "game", "name", "number", "setName", "imageUrl", "distinctUsers",
     "baselineRatio", "priceNow", "changePercent7d", "currencyCode",
+    "priceKind", "condition", "grader", "grade",
 }
 
 
@@ -87,7 +88,7 @@ class HotCardsTests(unittest.TestCase):
         return compute_hot_cards(self.connection, now=NOW, **kwargs)
 
     def _items(self, game=None):
-        return build_hot_cards_payload(self.connection, game=game)["items"]
+        return build_hot_cards_payload(self.connection, game=game, min_items=1)["items"]
 
     # --- tests --------------------------------------------------------------
 
@@ -210,6 +211,8 @@ class HotCardsTests(unittest.TestCase):
         pika = next(i for i in self._items() if i["cardId"] == "pika")
         self.assertEqual(pika["priceNow"], 12.0)
         self.assertEqual(pika["changePercent7d"], 20.0)
+        # The price is the raw Near Mint lane, so the tile can say so.
+        self.assertEqual((pika["priceKind"], pika["condition"], pika["grader"], pika["grade"]), ("raw", "NM", None, None))
 
     def test_game_filter_and_payload_keys(self) -> None:
         self._card("pika")
@@ -219,7 +222,7 @@ class HotCardsTests(unittest.TestCase):
             self._view(user, "pika", hours_ago=1)
             self._view(user, "luffy", hours_ago=1)
         self._compute()
-        payload = build_hot_cards_payload(self.connection)
+        payload = build_hot_cards_payload(self.connection, min_items=1)
         self.assertEqual(set(payload), HOT_CARDS_KEYS)
         self.assertTrue(payload["eligible"])
         self.assertEqual(payload["windowHours"], 24)
@@ -227,11 +230,50 @@ class HotCardsTests(unittest.TestCase):
         for item in payload["items"]:
             self.assertEqual(set(item), HOT_CARD_KEYS)
             self.assertEqual(item["currencyCode"], "USD")
-        self.assertIsNone(next(i for i in payload["items"] if i["cardId"] == "pika")["priceNow"])
+        pika = next(i for i in payload["items"] if i["cardId"] == "pika")
+        self.assertIsNone(pika["priceNow"])
+        self.assertIsNone(pika["condition"])
         self.assertEqual([i["cardId"] for i in self._items("onepiece")], ["luffy"])
 
+    def _set(self, set_id: str, release_date: str, cards: list[str], *, price: float = 5.0) -> None:
+        self.connection.execute(
+            "INSERT INTO expansions (id, game, name, language, release_date, created_at, updated_at) "
+            "VALUES (?, 'pokemon', ?, 'English', ?, ?, ?)",
+            (set_id, set_id.title(), release_date, utc_now(), utc_now()),
+        )
+        for index, card_id in enumerate(cards):
+            upsert_card(
+                self.connection, card_id=card_id, name=card_id.title(), set_name=set_id.title(),
+                number=str(index + 1), rarity="Rare", variant="Raw", language="English", game="pokemon",
+                source_provider="scrydex", source_record_id=card_id, set_id=set_id,
+                image_small_url=f"https://img/{card_id}.png",
+            )
+            self.connection.execute(
+                "INSERT INTO card_price_history_daily (card_id, provider, price_date, "
+                "display_currency_code, main_raw_market_price, updated_at) VALUES (?, 'scrydex', ?, 'USD', ?, ?)",
+                (card_id, datetime.now(timezone.utc).date().isoformat(), price + index, utc_now()),
+            )
+
+    def test_a_short_hot_list_is_filled_from_the_newest_released_set(self) -> None:
+        # Prod 12/2: one hot card drew a lone tile; an unreleased set (no images, no
+        # prices) then won the client fallback. Fill server-side, released sets only.
+        self._set("future", "2099/01/29", ["f1", "f2", "f3", "f4"], price=500)
+        self._set("current", "2026/11/20", ["c1", "c2", "c3", "c4", "c5"])
+        self._background_users(5)
+        self._card("lonely")
+        for user in ("u1", "u2", "u3"):
+            self._view(user, "lonely", hours_ago=1)
+        self._compute()
+        items = build_hot_cards_payload(self.connection)["items"]
+        self.assertEqual([i["cardId"] for i in items], ["c5", "c4", "c3", "c2", "c1"])
+        self.assertTrue(all(i["priceNow"] and i["imageUrl"] for i in items))
+        self.assertTrue(all(i["condition"] == "NM" and i["priceKind"] == "raw" for i in items))
+        # No stored run at all (a fresh box) fills the same way.
+        self.connection.execute("DELETE FROM hot_cards_runs")
+        self.assertEqual(len(build_hot_cards_payload(self.connection)["items"]), 5)
+
     def test_empty_database_payload(self) -> None:
-        payload = build_hot_cards_payload(self.connection)
+        payload = build_hot_cards_payload(self.connection, min_items=1)
         self.assertEqual(set(payload), HOT_CARDS_KEYS)
         self.assertFalse(payload["eligible"])
         self.assertEqual(payload["items"], [])

@@ -19,7 +19,6 @@ import { __resetScannerTargetConfigForTests } from '@/features/scanner/use-scann
 import { getScanTrayAssistantBridge } from '@/features/scanner/scan-tray-assistant-bridge';
 
 import { createTestSpotlightRepository, renderWithProviders } from './test-utils';
-import { resetVendorSettingsCache } from '@/features/vendor/use-vendor-settings';
 
 // Tray row testIDs carry the capture id, not the position; these resolve the
 // nth row ON SCREEN (newest first) to its id-based testIDs. The tray is a
@@ -64,8 +63,8 @@ function findTrayElement(part: string, position: number, suffix = '') {
   return waitFor(() => screen.getByTestId(trayTestId(part, position, suffix)));
 }
 
-const { useKeepAwake } = jest.requireMock('expo-keep-awake') as {
-  useKeepAwake: jest.Mock;
+const { activateKeepAwakeAsync } = jest.requireMock('expo-keep-awake') as {
+  activateKeepAwakeAsync: jest.Mock;
 };
 
 const mockLoadRawScannerSmokeFixture = jest.fn(async () => ({
@@ -193,7 +192,7 @@ describe('ScannerScreen', () => {
     mockIsGuest = false;
     mockEnsureGuestSession.mockClear();
     mockEnsureGuestSession.mockImplementation(async () => mockGuestSession as any);
-    useKeepAwake.mockClear();
+    activateKeepAwakeAsync.mockClear();
     mockBack.mockReset();
     mockCanGoBack.mockReset();
     mockCanGoBack.mockReturnValue(false);
@@ -225,7 +224,7 @@ describe('ScannerScreen', () => {
   it('renders the scanner camera UI', () => {
     renderScannerScreen();
 
-    expect(useKeepAwake).toHaveBeenCalledWith('scanner-screen');
+    expect(activateKeepAwakeAsync).toHaveBeenCalledWith('scanner-screen');
 
     expect(screen.getByTestId('scanner-camera')).toBeTruthy();
     expect(screen.getByTestId('scanner-preview')).toBeTruthy();
@@ -266,6 +265,24 @@ describe('ScannerScreen', () => {
     expect(screen.queryByTestId('scanner-camera-fallback')).toBeNull();
     expect(screen.queryByTestId('scanner-permission-card')).toBeNull();
     expect(screen.queryByText('Camera access needed')).toBeNull();
+  });
+
+  it('shows the camera-denied card only after the system prompt says no, never behind it', async () => {
+    let answer: (granted: boolean) => void = () => {};
+    const visionCamera = jest.requireMock('react-native-vision-camera');
+    const spy = jest.spyOn(visionCamera, 'useCameraPermission').mockReturnValue({
+      hasPermission: false,
+      requestPermission: jest.fn(() => new Promise<boolean>((resolve) => { answer = resolve; })),
+    });
+    try {
+      renderScannerScreen();
+      // The system prompt is up: no second "turn it on in Settings" card behind it.
+      expect(screen.queryByTestId('scanner-camera-denied')).toBeNull();
+      await act(async () => answer(false));
+      expect(screen.getByTestId('scanner-camera-denied')).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('pauses the capture session while backgrounded and restores it on foreground', async () => {
@@ -393,7 +410,7 @@ describe('ScannerScreen', () => {
   it('captures a scan photo when the preview is tapped', async () => {
     renderScannerScreen();
 
-    expect(screen.getByTestId('scanner-prompt')).toHaveTextContent('Tap to scan');
+    expect(screen.getByTestId('scanner-prompt')).toHaveTextContent('TAP TO SCAN');
 
     await waitForScannerReady();
     fireEvent.press(screen.getByTestId('scanner-preview'));
@@ -455,6 +472,30 @@ describe('ScannerScreen', () => {
     // No raw sales means no headline price: render an em-dash, never "$0.00".
     expect(screen.getByTestId(trayTestId('price', 0))).toHaveTextContent('—');
     expect(screen.queryByText('$0.00')).toBeNull();
+  });
+
+  it('locks the POKÉMON EN picker while the tray is open, and unlocks it when it closes', async () => {
+    const spotlightRepository = createTestSpotlightRepository({
+      matchScannerCapture: async () => ({
+        scanID: 'scan-lock',
+        candidates: [{
+          id: 'xy-promo-poncho-pikachu', cardId: 'xy-promo-poncho-pikachu', name: 'Poncho Pikachu',
+          cardNumber: '#202/XY-P', setName: 'XY Promo', imageUrl: 'https://images.pokemontcg.io/xyp/202.png',
+          marketPrice: 10, currencyCode: 'USD',
+        }],
+      }),
+    });
+    renderScannerScreen({ spotlightRepository });
+    await waitForScannerReady();
+    fireEvent.press(screen.getByTestId('scanner-preview'));
+    await waitFor(() => expect(trayRow(0)).toBeTruthy());
+
+    const wrap = () => screen.getByTestId('scanner-target-pill-wrap', { includeHiddenElements: true });
+    expect(wrap().props.pointerEvents).toBe('auto');
+    fireEvent.press(screen.getByTestId('scanner-tray-header'));
+    await waitFor(() => expect(wrap().props.pointerEvents).toBe('none'));
+    fireEvent.press(screen.getByTestId('scanner-tray-header'));
+    await waitFor(() => expect(wrap().props.pointerEvents).toBe('auto'));
   });
 
   it('sends a normalized reticle target to scanner matching', async () => {
@@ -655,10 +696,10 @@ describe('ScannerScreen', () => {
     expect(payloads[0].cardLanguage).toBeNull();
   });
 
-  it('puts the Chat pill beside the scan-target pill in the top bar (Figma 6711:5942)', async () => {
+  it('shows only the collection selector above the frame (Figma 7189:12203)', async () => {
     renderScannerScreen();
 
-    expect(screen.getByTestId('scanner-chat-pill')).toBeTruthy();
+    expect(screen.queryByTestId('scanner-chat-pill')).toBeNull();
     expect(screen.getByTestId('scanner-target-pill')).toBeTruthy();
   });
 
@@ -1065,17 +1106,9 @@ describe('ScannerScreen', () => {
     expect(input.props.placeholderTextColor).toBe('#BEBEBE');
   });
 
-  // Vendor price tag: each row shows market → the vendor's own price, the
-  // TOTAL becomes the offer, BUY/SELL flips both, and BOUGHT records the buy at
-  // the offer (default tiers: $50+ at 70%, sell at 100%).
-  it('prices rows at the vendor buy/sell rate and records BOUGHT at the offer', async () => {
-    resetVendorSettingsCache();
-    const purchases: any[] = [];
+  // Vendor buy/sell pricing was deleted (owner, 2026-12-01).
+  it('the TOTAL menu has no MY BUY / MY SELL PRICE rows', async () => {
     const spotlightRepository = createTestSpotlightRepository({
-      recordVendorPurchase: async (input: any) => {
-        purchases.push(input);
-        return { recordedLineIndexes: input.lines.map((_: unknown, index: number) => index), alreadyRecordedLineIndexes: [] };
-      },
       matchScannerCapture: async () => ({
         scanID: 'scan-vendor',
         candidates: [{
@@ -1110,47 +1143,13 @@ describe('ScannerScreen', () => {
     expect(screen.queryByTestId(trayTestId('offer', 0))).toBeNull();
 
     fireEvent.press(screen.getByTestId('scanner-tray-discount-trigger'));
-    fireEvent.press(await screen.findByTestId('discount-menu-vendor-buy'));
-
-    await waitFor(() => {
-      expect(screen.getByTestId(trayTestId('offer', 0)).props.children).toBe('→ OFFER $42.00');
-    });
-    expect(screen.getByTestId('scanner-value-pill-text').props.children).toBe('OFFER: $42.00');
-    expect(screen.getByText('BOUGHT ALL')).toBeTruthy();
-
-    // The toggle flips every row and the total to the sell price.
-    fireEvent.press(screen.getByTestId('scanner-tray-vendor-toggle'));
-    await waitFor(() => {
-      expect(screen.getByTestId(trayTestId('offer', 0)).props.children).toBe('→ SELL $60.00');
-    });
-    expect(screen.getByTestId('scanner-value-pill-text').props.children).toBe('SELL: $60.00');
-    expect(screen.queryByTestId(trayTestId('bought', 0))).toBeNull();
-    expect(screen.getByTestId(trayTestId('add', 0))).toBeTruthy();
-
-    fireEvent.press(screen.getByTestId('scanner-tray-vendor-toggle'));
-    fireEvent.press(await findTrayElement('bought', 0));
-
-    await waitFor(() => {
-      expect(purchases).toHaveLength(1);
-    });
-    expect(purchases[0].batchId).toEqual(expect.any(String));
-    expect(purchases[0].lines).toEqual([expect.objectContaining({
-      cardId: 'sv3pt5-6',
-      condition: 'near_mint',
-      marketUsd: 60,
-      offerUsd: 42,
-      quantity: 1,
-      tier: 'over50',
-      variantName: 'Holofoil',
-    })]);
-    await waitFor(() => {
-      expect(queryTrayRow(0)).not.toBeOnTheScreen();
-    });
+    expect(await screen.findByTestId('discount-menu-custom')).toBeTruthy();
+    expect(screen.queryByTestId('discount-menu-vendor-buy')).toBeNull();
+    expect(screen.queryByTestId('discount-menu-vendor-sell')).toBeNull();
+    expect(screen.queryByText('MY BUY PRICE')).toBeNull();
+    expect(screen.queryByText('MY SELL PRICE')).toBeNull();
   });
 
-  // The tray used to write a holding with NO printing while the row named one,
-  // so a scan could never merge with the same printing added from the card
-  // page — one Maui landed as "Normal", the other blank, two rows for one card.
   it('writes the printing the row shows when a scan is added', async () => {
     const addPayloads: any[] = [];
     const spotlightRepository = createTestSpotlightRepository({
@@ -1789,6 +1788,21 @@ describe('ScannerScreen', () => {
     expect(screen.queryByTestId('scanner-zoom-control')).toBeNull();
   });
 
+  it('stacks the zoom factors 16 apart, the chip factor at Medium 12 and bare ones at 13 (Figma 6813:14928)', () => {
+    renderScannerScreen();
+
+    const dock = screen.getByTestId('scanner-zoom-control');
+    expect(StyleSheet.flatten(dock.props.style).gap).toBe(16);
+    // The column holding the dock and the layout dropdown uses the same 16.
+    expect(StyleSheet.flatten(dock.parent!.props.style).gap).toBe(16);
+
+    const labelStyle = (text: string) => StyleSheet.flatten(screen.getByText(text).props.style) as Record<string, unknown>;
+    // Opens at 1.5x: that one sits on the chip.
+    expect(labelStyle('1.5×')).toMatchObject({ fontFamily: textStyles.overlineMedium.fontFamily, fontSize: 12 });
+    expect(labelStyle('2×')).toMatchObject({ fontFamily: textStyles.captionMedium.fontFamily, fontSize: 13 });
+    expect(labelStyle('1×')).toMatchObject({ fontFamily: textStyles.captionMedium.fontFamily, fontSize: 13 });
+  });
+
   it('draws every chrome surface in the scrim when Liquid Glass is unavailable', async () => {
     /*
       All of this chrome renders through `GlassSurface`: real Liquid Glass on
@@ -1807,10 +1821,10 @@ describe('ScannerScreen', () => {
         >
       )?.backgroundColor;
 
-    // Frost chrome with no glass to tint: the top-bar pill and the selected
-    // zoom chip fall back to solid gray0; unselected factors are bare labels
-    // (Figma 4911:8850/8853), no surface at all.
-    expect(fillOf('scanner-target-pill-surface')).toBe(colors.gray0);
+    // Frost chrome with no glass to tint: the selected zoom chip falls back to
+    // solid gray0; unselected factors are bare labels (Figma 4911:8850/8853).
+    // The collection selector is plain text (Figma 7189:12203), no surface.
+    expect(screen.queryByTestId('scanner-target-pill-surface')).toBeNull();
     // The scanner opens at 1.5x, so that chip carries the surface.
     expect(fillOf('scanner-zoom-1.5x-surface')).toBe(colors.gray0);
     expect(screen.queryByTestId('scanner-zoom-2x-surface')).toBeNull();

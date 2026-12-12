@@ -283,8 +283,11 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-10-08: react-native-maps (Events map) moved staging 0.1.4 -> 0.1.5.
 // 2026-10-19: production 1.3.1 -> 1.3.2 picks up react-native-maps (store version 1.3.2).
 // 2026-11-21: @react-native-google-signin (native Google sign-in) moved staging 0.1.5 -> 0.1.6.
+// 2026-11-29: react-native-purchases (RevenueCat, Ekalight Pro) moved staging 0.1.6 -> 0.1.7.
+// 2026-11-30: production 1.3.3 -> 1.3.5 (store version 1.3.5) picks up react-native-purchases + native Google sign-in.
+// 2026-12-08: production 1.3.5 -> 1.5.0 (store version 1.5.0; iOS already shipped 1.4.0): Dec 1-8 work.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
-  production: '1.3.3',
+  production: '1.5.0',
 };
 
 function resolveSpotlightRuntimeVersionForEnv(resolvedAppEnv, baseConfig = baseExpoConfig) {
@@ -431,6 +434,10 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
         deploymentTarget: '15.5',
       },
       android: {
+        // R8 shrink + obfuscate release builds (Play flagged 1.3.4 for low
+        // obfuscation). Libraries ship their own consumer ProGuard rules.
+        enableMinifyInReleaseBuilds: true,
+        enableShrinkResourcesInReleaseBuilds: true,
         // async-storage 3.x ships its `storage-android` artifact in a bundled
         // local maven repo that Expo prebuild does not auto-register on Android
         // (iOS uses CocoaPods, so it's unaffected). Point Gradle at it via an

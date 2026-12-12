@@ -140,59 +140,35 @@ class TapOnlyChoiceTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_DEPS, "assistant deps missing")
 class NotCountedTests(unittest.TestCase):
+    """Owner 2026-12-01: chat counts stale prices like the app and never adds a 'not counted' line."""
+
     summary = {
         "value_usd": 3235.8, "holdings_count": 83, "stale_price_count": 5, "untrusted_price_count": 3,
         "excluded_holding_count": 8, "excluded_card_count": 9, "excluded_price_note": "8 holding(s) left out",
     }
 
-    def test_payload_gives_a_ready_line_and_counted_holdings(self) -> None:
+    def test_payload_drops_the_exclusion_fields_and_adds_no_line(self) -> None:
         out = with_not_counted(dict(self.summary))
-        self.assertEqual(out["not_counted_line"], "9 cards aren't counted — no recent price.")
-        self.assertEqual(out["holdings_count"], 75)
-        self.assertEqual(out["not_counted_holdings"], 8)
-        for key in ("stale_price_count", "untrusted_price_count", "excluded_price_note", "excluded_card_count"):
-            self.assertNotIn(key, out)
-        self.assertEqual(not_counted_line(1), "1 card isn't counted — no recent price.")
-        self.assertEqual(with_not_counted({"value_usd": 5.0, "holdings_count": 2}), {"value_usd": 5.0, "holdings_count": 2})
-        collection = with_not_counted({"total_value_usd": 10.0, "total_count": 4, "excluded_holding_count": 1,
-                                       "excluded_card_count": 1})
-        self.assertEqual((collection["total_count"], collection["counted_count"]), (4, 3))
+        self.assertEqual(out, {"value_usd": 3235.8, "holdings_count": 83})
+        self.assertIsNone(NotCounted.from_content(3235.8, out))
 
-    def info(self) -> NotCounted:
+    def test_answer_is_left_alone(self) -> None:
+        answer = "Your collection is worth **$3,235.80** across 83 holdings."
         info = NotCounted.from_content(3235.8, with_not_counted(dict(self.summary)))
-        assert info is not None
-        return info
+        self.assertEqual(ensure_not_counted_line(answer, [info]), answer)
 
-    def test_staging_answer_gets_the_line_and_a_true_count(self) -> None:
-        answer = (
-            "Your collection is worth **$3,235.80** across 83 holdings. Your largest holding is the Legacy Booster "
-            "Display Case at $807.94, followed by Kyogre-EX at $504.48."
-        )
-        self.assertEqual(
-            ensure_not_counted_line(answer, [self.info()]),
-            "Your collection is worth **$3,235.80** across 75 holdings. 9 cards aren't counted — no recent price. "
-            "Your largest holding is the Legacy Booster Display Case at $807.94, followed by Kyogre-EX at $504.48.",
-        )
-
-    def test_left_alone_when_said_absent_or_no_total(self) -> None:
-        said = "Your collection is worth **$3,235.80**. 9 cards aren't counted — no recent price."
-        self.assertEqual(ensure_not_counted_line(said, [self.info()]), said)
-        no_total = "Kyogre-EX is your top card at $504.48."
-        self.assertEqual(ensure_not_counted_line(no_total, [self.info()]), no_total)
-        self.assertEqual(ensure_not_counted_line("Worth $3,235.80.", [None]), "Worth $3,235.80.")
-
-    def test_prompt_says_the_line(self) -> None:
-        self.assertIn("not_counted_line", SYSTEM_PROMPT)
-        self.assertNotIn("Collection totals: no note about unpriced holdings.", SYSTEM_PROMPT)
+    def test_prompt_has_no_not_counted_line(self) -> None:
+        self.assertNotIn("not_counted_line", SYSTEM_PROMPT)
+        self.assertIn("Collection totals: no note about unpriced or uncounted holdings.", SYSTEM_PROMPT)
         self.assertIn("never ask for quantity or condition there", SYSTEM_PROMPT)
         self.assertIn("Naming 2 or more cards", SYSTEM_PROMPT)
 
 
 @unittest.skipUnless(HAVE_DEPS, "assistant deps missing")
 class NotCountedEngineTests(price_quality.PriceQualityCase):
-    _seed = price_quality.StaleAndUntrustedTests._seed  # 2 fresh copies counted; 1 stale + 1 untrusted left out
+    _seed = price_quality.StaleAndUntrustedTests._seed  # 2 fresh copies, 1 stale, 1 untrusted
 
-    def run_turn(self, answer: str) -> str:
+    def run_turn(self, answer: str) -> tuple[str, str]:
         client = FakeClient([
             message([tool_use("get_portfolio_summary", {"focus": "value"}, "p1")], "tool_use"),
             message([text(answer)]),
@@ -201,19 +177,16 @@ class NotCountedEngineTests(price_quality.PriceQualityCase):
         engine = AssistantEngine(config, AssistantToolbox(self.tools), client)
         turn = asyncio.run(engine.run_turn(owner_user_id=USER_A, history=[], question="What's my collection worth?"))
         payload = client.messages.calls[-1]["messages"][-1]["content"][0]["content"]
-        self.assertIn("2 cards aren't counted", payload)
+        return turn.text, payload
+
+    def test_no_not_counted_line_and_answer_unchanged(self) -> None:
+        # $561.96 counts the stale copy at its last price (the untrusted one stays out, as in the app).
+        answer = "Your collection is worth **$561.96** across 3 holdings."
+        said, payload = self.run_turn(answer)
+        self.assertEqual(said, answer)
+        self.assertNotIn("aren't counted", payload)
+        self.assertNotIn("not_counted", payload)
         self.assertNotIn("stale_price_count", payload)
-        return turn.text
-
-    def test_total_without_the_line_gets_it(self) -> None:
-        self.assertEqual(
-            self.run_turn("Your collection is worth **$100.00** across 3 holdings."),
-            "Your collection is worth **$100.00** across 1 holding. 2 cards aren't counted — no recent price.",
-        )
-
-    def test_line_already_said_is_kept_once(self) -> None:
-        answer = "Your collection is worth **$100.00**. 2 cards aren't counted — no recent price."
-        self.assertEqual(self.run_turn(answer), answer)
 
 
 if __name__ == "__main__":

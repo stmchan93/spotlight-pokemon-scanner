@@ -11,11 +11,11 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT / "tests"))
 
-from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, message, text  # noqa: E402
+from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, bearer, message, text  # noqa: E402
 
 if HAVE_DEPS:
     from mcp_server.assistant import shared_answers
-    from mcp_server.assistant.engine import ATTACHED_CARDS_HEADER, attached_cards_context
+    from mcp_server.assistant.engine import ATTACHED_CARDS_HEADER, ATTACHED_CARDS_MULTI_HEADER, attached_cards_context
 
 
 @unittest.skipUnless(HAVE_DEPS, "anthropic / mcp not installed")
@@ -65,7 +65,7 @@ class AttachedCardsTests(AssistantCase):
     def test_rejects_bad_attached_ids(self) -> None:
         bad = self.ask("x", context={"source": "home", "attached_card_ids": "ssp-1"})
         self.assertEqual(bad.status_code, 400)
-        too_many = self.ask("x", context={"source": "home", "attached_card_ids": [f"c{i}" for i in range(6)]})
+        too_many = self.ask("x", context={"source": "home", "attached_card_ids": [f"c{i}" for i in range(31)]})
         self.assertEqual(too_many.status_code, 400)
 
     def test_attachment_turn_never_uses_shared_answers(self) -> None:
@@ -82,6 +82,58 @@ class AttachedCardsTests(AssistantCase):
         self.assertIn("- A (card_id: a)", note)
         self.assertNotIn("scan tray", note)
 
+    def test_user_message_reports_its_photo_in_the_reply_and_in_history(self) -> None:
+        self.client.queue(message([text("That is Pikachu ex.")]), message([text("Sure.")]))
+        sent = self.ask("What is this?", context={"source": "home", "attached_card_ids": ["ssp-1", "ssp-2"]}).json()
+        self.assertEqual(sent["user_message"]["photo_card_count"], 2)
+        self.assertEqual(sent["message"]["photo_card_count"], 0)
+        self.ask("thanks", thread_id=sent["thread_id"], context={"source": "home"})
+        history = self.http.get(
+            f"/api/v1/assistant/threads/{sent['thread_id']}/messages", headers=bearer(USER_A)
+        ).json()["messages"]
+        self.assertEqual([item["photo_card_count"] for item in history], [2, 0, 0, 0])
+
+    def test_several_attached_cards_get_the_multi_card_note(self) -> None:
+        note = attached_cards_context("The user's scan tray contains:\n- A (card_id: a)\n- B (card_id: b)")
+        assert note is not None
+        self.assertTrue(note.startswith(ATTACHED_CARDS_MULTI_HEADER))
+        self.assertIn("- B (card_id: b)", note)
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+class PhotoLengthLimitTests(unittest.TestCase):
+    def test_several_photo_cards_lift_the_no_tools_cap(self):
+        from mcp_server.assistant import length_guard
+
+        question = "how much are these worth and which cards are they"
+        self.assertEqual(length_guard.limit_for(question, []), 40)
+        self.assertEqual(length_guard.sentence_limit_for(question, []), 2)
+        self.assertEqual(length_guard.limit_for(question, [], photo_cards=9), 30 + 20 * 9)
+        self.assertIsNone(length_guard.sentence_limit_for(question, [], photo_cards=9))
+        # One card keeps the ordinary caps.
+        self.assertEqual(length_guard.limit_for(question, [], photo_cards=1), 40)
+
+
+class PhotoTileOrderTests(unittest.TestCase):
+    def test_tiles_follow_the_bullet_order_and_split_same_name_by_number(self):
+        from mcp_server.assistant.engine import tiles_in_text_order
+
+        text = (
+            "These 4 cards are worth about **$100**.\n\n"
+            "- **Umbreon-GX** (SM Black Star Promos SM36): **$49.35**\n"
+            "- **Umbreon-GX** (Sun & Moon 80/149): **$23.44**\n"
+            "- **Flareon-GX** (SM Black Star Promos SM171): **$15.18**"
+        )
+        cards = [
+            {"card_id": "smp-SM171", "name": "Flareon-GX", "number": "SM171"},
+            {"card_id": "sm1-80", "name": "Umbreon-GX", "number": "80/149"},
+            {"card_id": "x", "name": "Not Named", "number": "1"},
+            {"card_id": "smp-SM36", "name": "Umbreon-GX", "number": "SM36"},
+        ]
+        self.assertEqual(
+            [card["card_id"] for card in tiles_in_text_order(cards, text)],
+            ["smp-SM36", "sm1-80", "smp-SM171", "x"],
+        )

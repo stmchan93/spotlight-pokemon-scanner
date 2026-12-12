@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ChatBubbleEmpty,
+  Crown,
   Download,
   EditPencil,
   GraphUp,
@@ -14,7 +15,7 @@ import {
 } from 'iconoir-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   Avatar,
@@ -31,6 +32,7 @@ import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { exportCollectionCsv } from '@/features/portfolio/export-collection';
 import { getProfileInitials } from '@/features/profile/screens/public-profile-screen';
 import { openStoreReviewPage } from '@/features/review-prompt/review-prompt';
+import { paywallHref, useProEntitlement } from '@/features/monetization/use-pro-entitlement';
 import { ExportScopeSheet } from '@/features/settings/components/export-scope-sheet';
 import { useUnreadMessageCount } from '@/features/social/use-unread-message-count';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -38,6 +40,7 @@ import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 import type { Collection } from '@spotlight/api-client';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type SettingsItem = {
   key: string;
@@ -67,12 +70,15 @@ const EXPORT_SHEET_DISMISS_MS = 400;
  */
 export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const auth = useAuth();
   const { gate, isGuest, openLogin } = useGuestGate();
   const unreadMessageCount = useUnreadMessageCount();
   const { spotlightRepository } = useAppServices();
+  // Ekalight Pro row: only while the server's paywall flag is on (payments on hold 2026-12-01).
+  const pro = useProEntitlement();
+  const showProRow = pro.paywallEnabled;
   const [exportBusy, setExportBusy] = useState(false);
   // Non-null while the "All / one collection" sheet is up.
   const [exportChoices, setExportChoices] = useState<Collection[] | null>(null);
@@ -163,6 +169,16 @@ export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
 
   const sections: SettingsItem[][] = [
     [
+      ...(showProRow
+        ? [
+            {
+              key: 'ekalight-pro',
+              label: pro.isPro ? 'Ekalight Pro · Active' : 'Ekalight Pro',
+              icon: Crown,
+              onPress: tracked('ekalight_pro', () => router.push(paywallHref('settings'))),
+            },
+          ]
+        : []),
       {
         key: 'edit-profile',
         label: 'Edit profile',
@@ -243,7 +259,7 @@ export function SettingsScreen({ testID = 'settings' }: { testID?: string }) {
     >
       <ScrollView
         contentContainerStyle={{
-          paddingBottom: insets.bottom + spacing.lg,
+          paddingBottom: bottomPadding,
           paddingHorizontal: theme.layout.pageGutter,
         }}
         showsVerticalScrollIndicator={false}

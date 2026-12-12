@@ -153,9 +153,9 @@ describe('GradingCardScreen', () => {
     // PSA wins outright: no hint, no fallback note.
     expect(screen.queryByTestId('grading-plan-card-alternative')).toBeNull();
     expect(screen.queryByTestId('grading-plan-card-fallback')).toBeNull();
-    // Compare graders starts collapsed, naming the selected grader; opening it logs once.
+    // Compare graders starts collapsed (just the title and chevron); opening it logs once.
     expect(screen.queryByTestId('grading-plan-card-graders-header')).toBeNull();
-    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/Compare graders · PSA/);
+    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/^Compare graders$/);
     expect(capturePostHogEvent).not.toHaveBeenCalledWith('grading_compare_opened', expect.anything());
     openCompare();
     expect(capturePostHogEvent).toHaveBeenCalledWith('grading_compare_opened', { source: 'card' });
@@ -185,9 +185,9 @@ describe('GradingCardScreen', () => {
     expect(mathTitleText()).toBe('At least a CGC 9');
     expect(screen.getByTestId('grading-plan-card-math-fee')).toHaveTextContent('Grading fee (Standard)−$55');
     expect(screen.getByTestId('grading-plan-card-math-total')).toHaveTextContent('You make+$120');
-    // Collapsing keeps the pick in view on the header.
+    // Collapsed, the header is just the title.
     openCompare();
-    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/Compare graders · CGC/);
+    expect(screen.getByTestId('grading-plan-card-graders-toggle')).toHaveTextContent(/^Compare graders$/);
     openCompare();
     fireEvent.press(screen.getByTestId('grading-plan-card-grader-PSA'));
     expect(mathTitleText()).toBe('At least a PSA 9');
@@ -437,9 +437,9 @@ describe('GradingPlanScreen', () => {
     expect(await screen.findByTestId('grading-plan-chip')).toBeTruthy();
     expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 4');
     expect(screen.getByTestId('grading-plan-chip-sell_raw')).toHaveTextContent('SELL RAW 2');
-    // Only Grade and Sell raw get chips.
+    // Grade, Sell raw and Not worth it get chips; Hold does not.
     expect(screen.queryByTestId('grading-plan-chip-hold')).toBeNull();
-    expect(screen.queryByTestId('grading-plan-chip-skip')).toBeNull();
+    expect(screen.getByTestId('grading-plan-chip-skip')).toHaveTextContent('NOT WORTH IT 2');
     expect(screen.getByTestId('grading-plan-chip-grade').props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.queryByTestId('grading-plan-start-with')).toBeNull();
     expect(screen.queryByTestId('grading-plan-review')).toBeNull();
@@ -550,10 +550,11 @@ describe('GradingPlanScreen', () => {
       }),
     });
     renderPlan(repository);
-    expect(await screen.findByText('Nothing worth grading right now. We checked 87 cards.')).toBeTruthy();
+    expect(await screen.findByText('Nothing worth grading right now')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-checked-count')).toHaveTextContent('87 cards checked');
     expect(screen.getByTestId('grading-plan-chip-grade')).toHaveTextContent('GRADE 0');
-    expect(screen.getByTestId('grading-plan-group-empty')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
+    // No GRADE rows: it opens on the first tab that has cards.
+    expect(screen.getByTestId('grading-plan-chip-sell_raw').props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
   });
 

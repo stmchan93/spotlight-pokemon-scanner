@@ -5,7 +5,7 @@ import { Text } from './scaled-text';
 import { useSpotlightTheme } from '../theme';
 import { borderWidths, radii, spacing } from '../tokens';
 
-export type PillButtonTone = 'default' | 'filter' | 'filled' | 'secondary' | 'soft' | 'option';
+export type PillButtonTone = 'default' | 'filter' | 'filled' | 'secondary' | 'soft' | 'option' | 'brand';
 
 type PillButtonProps = {
   label: string;
@@ -41,14 +41,18 @@ type PillButtonProps = {
    * list (Figma 5085:10859/10861): gray-50 when unselected, purple-500 with a
    * white label when selected. Sized for a dense horizontal rail, not a
    * standalone control.
+   * 'brand' is the small purple-500 tag chip with a white 11/600 `chipLabel`
+   * (a show post's SELLING / BUYING type). Always filled, so it ignores
+   * `selected`; pressable only when `onPress` is set.
    */
   tone?: PillButtonTone;
   /**
    * Label role for the 'filter' / 'filled' chips. 'label' (default) is Label 14;
    * 'caption' is Caption 13 Regular — the Figma "Secondary" filter chip
-   * (5938:16830) on Collection / Wishlist / Insights.
+   * (5938:16830) on Collection / Wishlist / Insights. 'overline' is Regular
+   * 12, the Search filter sheet's chips (Figma 6808:13145).
    */
-  labelRole?: 'label' | 'caption';
+  labelRole?: 'label' | 'caption' | 'overline';
   /**
    * Renders the label in capitals (Figma filter chips read ALL / LIKES / A-Z).
    * Applied to the string, not via `textTransform`: iOS measures the line box
@@ -58,8 +62,15 @@ type PillButtonProps = {
   /**
    * 'filter' / 'filled' / 'secondary' chips only. 'md' (default) pads 16 a
    * side; 'sm' pads 12, the filter sheet's option chips (Figma 6808:13342).
+   * 'xs' = 'sm' with 7 vertical padding and no 32 min height (~29pt; Search
+   * filter sheet, Figma 6808:13145).
    */
-  size?: 'md' | 'sm';
+  size?: 'md' | 'sm' | 'xs';
+  /**
+   * 'filter' chips only: the inactive stroke. 'subtle' (default) is gray-200;
+   * 'strong' is gray-900, a black outline on white (the Watchlist chip row).
+   */
+  outline?: 'subtle' | 'strong';
 };
 
 export function PillButton({
@@ -69,6 +80,7 @@ export function PillButton({
   leading,
   minWidth,
   onPress,
+  outline = 'subtle',
   selected = false,
   size = 'md',
   style,
@@ -91,18 +103,29 @@ export function PillButton({
       ? styles.softContainer
       : tone === 'option'
         ? styles.optionContainer
-        : styles.container;
-  const sizeStyle = isFilterChip && size === 'sm'
-    ? (tone === 'filter' ? styles.filterSmall : styles.borderlessSmall)
+        : tone === 'brand'
+          ? styles.brandContainer
+          : styles.container;
+  const sizeStyle = isFilterChip && size !== 'md'
+    ? [
+        tone === 'filter' ? styles.filterSmall : styles.borderlessSmall,
+        size === 'xs' ? (tone === 'filter' ? styles.filterXs : styles.borderlessXs) : null,
+      ]
     : null;
 
   // Figma: chips are Label 14, the compact option chip Caption-medium 13,
   // everything else Body-medium 14.
   const labelStyle = isFilterChip
-    ? (labelRole === 'caption' ? theme.typography.caption : theme.typography.label)
+    ? (labelRole === 'caption'
+        ? theme.typography.caption
+        : labelRole === 'overline'
+          ? theme.typography.overline
+          : theme.typography.label)
     : tone === 'option'
       ? theme.typography.captionMedium
-      : theme.typography.bodyMedium;
+      : tone === 'brand'
+        ? theme.typography.chipLabel
+        : theme.typography.bodyMedium;
 
   const backgroundColor = tone === 'filter'
     ? (selected ? theme.colors.gray900 : theme.colors.gray0)
@@ -114,10 +137,12 @@ export function PillButton({
       ? theme.colors.gray50
       : tone === 'option'
         ? (selected ? theme.colors.purple500 : theme.colors.gray50)
-        : (selected ? theme.colors.brand : theme.colors.field);
+        : tone === 'brand'
+          ? theme.colors.purple500
+          : (selected ? theme.colors.brand : theme.colors.field);
 
   const borderColor = tone === 'filter'
-    ? (selected ? theme.colors.gray900 : theme.colors.gray200)
+    ? (selected || outline === 'strong' ? theme.colors.gray900 : theme.colors.gray200)
     : tone === 'filled'
       ? (selected ? theme.colors.gray900 : theme.colors.gray100)
     : tone === 'secondary'
@@ -126,7 +151,9 @@ export function PillButton({
       ? 'transparent'
       : tone === 'option'
         ? (selected ? theme.colors.purple500 : theme.colors.gray50)
-        : (selected ? theme.colors.brand : theme.colors.outlineSubtle);
+        : tone === 'brand'
+          ? theme.colors.purple500
+          : (selected ? theme.colors.brand : theme.colors.outlineSubtle);
 
   const labelColor = isFilterChip
     ? (selected ? theme.colors.gray0 : theme.colors.gray900)
@@ -134,13 +161,16 @@ export function PillButton({
       ? theme.colors.gray900
       : tone === 'option'
         ? (selected ? theme.colors.gray0 : theme.colors.gray900)
-        : theme.colors.textPrimary;
+        : tone === 'brand'
+          ? theme.colors.gray0
+          : theme.colors.textPrimary;
 
   return (
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      disabled={tone === 'brand' && !onPress ? true : undefined}
       onPress={onPress}
       testID={testID}
       style={({ pressed }) => [
@@ -171,6 +201,9 @@ export function PillButton({
     </Pressable>
   );
 }
+
+// Off the spacing scale: Figma's xs chip pads 7 (12/16 Regular label → ~30pt).
+const CHIP_XS_PADDING_VERTICAL = 7;
 
 const styles = StyleSheet.create({
   container: {
@@ -209,6 +242,15 @@ const styles = StyleSheet.create({
   filterSmall: {
     paddingHorizontal: spacing.xs - borderWidths.containerRule,
   },
+  // Figma 6808:13145: 12/7 padding, height from the label alone.
+  borderlessXs: {
+    minHeight: 0,
+    paddingVertical: CHIP_XS_PADDING_VERTICAL,
+  },
+  filterXs: {
+    minHeight: 0,
+    paddingVertical: CHIP_XS_PADDING_VERTICAL - borderWidths.containerRule,
+  },
   label: {
     textAlign: 'center',
   },
@@ -243,5 +285,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xxs,
     paddingVertical: spacing.xxxs,
+  },
+  // Small purple tag chip: 6/2 padding, capsule radius, sized to its label.
+  brandContainer: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderCurve: 'continuous',
+    borderRadius: radii.pill,
+    borderWidth: 0,
+    flexDirection: 'row',
+    gap: spacing.xxxs,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
 });

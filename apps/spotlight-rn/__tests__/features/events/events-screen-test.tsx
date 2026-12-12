@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fireEvent, screen, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, within } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import type { SpotlightEventsFeed } from '@spotlight/api-client';
-import { resetSavedEventsForTests } from '@/features/events/saved-events-store';
+import { resetSavedEventsForTests, toggleSavedEvent } from '@/features/events/saved-events-store';
 import {
   EventsScreen,
 } from '@/features/events/screens/events-screen';
@@ -140,6 +141,11 @@ describe('EventsScreen', () => {
       .getAllByTestId(/^events-filter-[a-z]+$/)
       .map((node) => node.props.testID);
     expect(chips).toEqual(['events-filter-location', 'events-filter-date', 'events-filter-saved', 'events-filter-past']);
+    // 12 above and below the chip row.
+    const rowStyle = StyleSheet.flatten(screen.getByTestId('events-filters').props.contentContainerStyle);
+    expect(rowStyle.paddingVertical).toBe(12);
+    expect(rowStyle.paddingTop).toBeUndefined();
+    expect(rowStyle.paddingBottom).toBeUndefined();
     expect(screen.queryByTestId('events-tabs')).toBeNull();
     expect(screen.queryByTestId('events-tickets-empty')).toBeNull();
   });
@@ -196,29 +202,46 @@ describe('EventsScreen', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'pomona-2026-12' } });
   });
 
-  it('SAVED starts empty and fills when a card heart is tapped', async () => {
+  it('SAVED starts empty and fills when a show is bookmarked', async () => {
     renderEvents();
     await screen.findByTestId('event-card-hawaii-2026-10');
+    // The legacy list row (Figma 6813:14257) draws no bookmark; the SHOW cards and detail page do.
+    expect(screen.queryByTestId('event-card-pomona-2026-12-save')).toBeNull();
 
     fireEvent.press(screen.getByTestId('events-filter-saved'));
     expect(screen.getByTestId('events-saved-empty')).toBeTruthy();
     expect(cardIds()).toEqual([]);
 
-    fireEvent.press(screen.getByTestId('events-filter-saved'));
-    const heart = screen.getByTestId('event-card-pomona-2026-12-save');
-    expect(heart.props.accessibilityState).toMatchObject({ selected: false });
-    fireEvent.press(heart);
-    expect(screen.getByTestId('event-card-pomona-2026-12-save').props.accessibilityState).toMatchObject({
-      selected: true,
-    });
-
-    fireEvent.press(screen.getByTestId('events-filter-saved'));
+    act(() => toggleSavedEvent('anonymous', 'pomona-2026-12'));
     expect(screen.queryByTestId('events-saved-empty')).toBeNull();
     expect(cardIds()).toEqual(['event-card-pomona-2026-12']);
     expect(AsyncStorage.setItem).toHaveBeenCalledWith(
       '@spotlight/events/saved/anonymous',
       JSON.stringify(['pomona-2026-12']),
     );
+  });
+
+  it('chips are the shared white gray-200 filter chips; SAVED has no arrow', async () => {
+    renderEvents();
+    await screen.findByTestId('event-card-hawaii-2026-10');
+    const off = StyleSheet.flatten(screen.getByTestId('events-filter-saved').props.style);
+    expect(off).toMatchObject({ backgroundColor: '#FFFFFF', borderColor: '#E8E8E8', borderRadius: 8 });
+    fireEvent.press(screen.getByTestId('events-filter-saved'));
+    const on = StyleSheet.flatten(screen.getByTestId('events-filter-saved').props.style);
+    expect(on).toMatchObject({ backgroundColor: '#1A1A1A' });
+    expect(screen.getByText('SAVED')).toBeTruthy();
+  });
+
+  it('rows follow Figma 6813:14257: 16/12 padding, 12 to a 117x123 flyer, Bold 14 title, Regular 12 meta, Medium 11 tags', async () => {
+    renderEvents();
+    const card = await screen.findByTestId('event-card-hawaii-2026-10');
+    expect(StyleSheet.flatten(card.props.style)).toMatchObject({ gap: 12, paddingHorizontal: 16, paddingVertical: 12 });
+    const title = StyleSheet.flatten(within(card).getByText(upcomingFeatured.shortTitle.toUpperCase()).props.style);
+    expect(title).toMatchObject({ fontFamily: 'SpotlightBodyBold', fontSize: 14, color: '#1A1A1A' });
+    const city = StyleSheet.flatten(within(card).getByText(upcomingFeatured.city.toUpperCase()).props.style);
+    expect(city).toMatchObject({ fontFamily: 'SpotlightBodyRegular', fontSize: 12, color: '#4A4A4A' });
+    const tag = StyleSheet.flatten(within(card).getByText('TIX ON SALE').props.style);
+    expect(tag).toMatchObject({ fontFamily: 'SpotlightBodyMedium', fontSize: 11, color: '#1A1A1A' });
   });
 
   it('shows the error card when the read fails', async () => {

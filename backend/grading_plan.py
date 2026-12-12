@@ -416,8 +416,8 @@ def rules_one_liner(row_eval: dict[str, Any]) -> str:
         return f"Only a {g} 10 pays ({_signed_usd(profits['10'])}){tail}."
     top_grade = best["outcomes"][0]["grade"]
     if profits[top_grade] > 0:
-        return f"Even a {g} {top_grade} adds only {_usd(profits[top_grade])} after fees."
-    return "No grade beats selling raw after fees."
+        return f"A {g} {top_grade} adds just {_usd(profits[top_grade])} after fees."
+    return "Grading costs more than it adds."
 
 
 def build_card_plan(
@@ -818,19 +818,21 @@ def collection_summary(
     }
 
 
-def collection_headline(checked: int, groups: dict[str, list[Any]], summary: dict[str, Any], prefer: str) -> str:
+def collection_headline(
+    checked: int, groups: dict[str, list[Any]], summary: dict[str, Any], prefer: str, no_data_count: int = 0
+) -> str:
     """The whole GRADE group: "23 cards worth grading at PSA · about +$4,900" (best mode names
     no grader; psa mode names PSA only when every GRADE row is at PSA)."""
     if checked == 0:
-        return "No priced raw cards to check yet"
+        return "No graded prices for your cards yet" if no_data_count > 0 else "No raw cards to check yet"
     count = summary["gradeCount"]
     if count:
         noun = "card" if count == 1 else "cards"
         at = f" at {summary['grader']}" if prefer == "psa" and summary["grader"] == "PSA" else ""
         return f"{count} {noun} worth grading{at} · about {_signed_usd(summary['expectedProfitUsd'])}"
     if groups["hold"]:
-        return f"Nothing to send right now · {len(groups['hold'])} to hold while prices settle"
-    return f"None of your {checked} cards gain from grading at today's prices"
+        return f"Nothing to send yet · {len(groups['hold'])} to hold"
+    return "Nothing worth grading right now"
 
 
 def collection_fingerprint(singles: list[tuple[str, str | None]]) -> str:
@@ -844,8 +846,11 @@ def build_collection_plan(
     *,
     as_of: str,
     prefer: str = DEFAULT_PREFER,
+    no_data_count: int = 0,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """(payload with rules lines, the top rows for the AI) from per-card evaluations.
+
+    ``no_data_count``: owned raw singles left out because no grader prices them yet.
 
     ``entries``: (card dict, variant, evaluate_card result (same ``prefer``), grader_prices).
     psa mode: the suggested ("start with") package is PSA-only."""
@@ -874,7 +879,8 @@ def build_collection_plan(
         "currencyCode": "USD",
         "prefer": prefer,
         "checkedCount": len(entries),
-        "headline": collection_headline(len(entries), sorted_groups, summary, prefer),
+        "noGradingDataCount": max(0, int(no_data_count)),
+        "headline": collection_headline(len(entries), sorted_groups, summary, prefer, no_data_count),
         "summary": summary,
         "groups": sorted_groups,
         "suggestedSubmission": suggestion,

@@ -54,7 +54,7 @@ describe('ProfileHeader', () => {
       there is no negative-margin pull-up — that double-compensated and dragged
       the avatar into the toolbar.
 
-      258 is a FLOOR now, not a fixed height. It used to be fixed, with the
+      236 is a FLOOR now, not a fixed height (Figma 7373:15018: sheet at y279). It used to be fixed, with the
       content absolutely filling it, which meant a profile with no bio still
       reserved the bio's lines and left a band of bare cover above the tab bar.
       The content sizes the block now; this keeps a sparse profile from
@@ -66,25 +66,26 @@ describe('ProfileHeader', () => {
     const photoBlock = StyleSheet.flatten(screen.getByTestId('profile-header').props.style);
     expect(photoBlock.marginTop).toBeUndefined();
     expect(photoBlock.height).toBeUndefined();
-    expect(photoBlock.minHeight).toBe(258 + (PROFILE_SHEET_OVERLAP - 16) + 59);
+    expect(photoBlock.minHeight).toBe(236 + (PROFILE_SHEET_OVERLAP - 16) + 59);
     withPhoto.unmount();
 
+    // No cover: plain white, sized by its content alone — the floor would only
+    // add dead white above the tabs (Figma 7373:15353).
     renderHeader(<ProfileHeader displayName="Ash" initials="AK" />);
     const block = StyleSheet.flatten(screen.getByTestId('profile-header').props.style);
     expect(block.marginTop).toBeUndefined();
     expect(block.height).toBeUndefined();
-    expect(block.minHeight).toBe(258 + (PROFILE_SHEET_OVERLAP - 16) + 59);
+    expect(block.minHeight).toBeUndefined();
   });
 
-  it('holds the tab bar 24pt off the stats row when there is no bio', () => {
+  it('holds the tab bar 16pt off the last header row when there is no action row', () => {
     /*
-      The ask, in the owner's friend's words (2026-09-11): with no bio the
-      Collection/Activity bar should "hug the top" with 24pt between it and the
-      Fame/Followers/Following row, instead of an awkward gap.
+      Figma 7104:36196 puts the bio's last line at y280 and the sheet at y296:
+      16pt (owner 2026-12-06, overriding the 24pt ask from 2026-09-11).
 
-      The padding is 24 PLUS the sheet overlap, because the tab bar's rounded
+      The padding is 16 PLUS the sheet overlap, because the tab bar's rounded
       white band is drawn OVER the block's last PROFILE_SHEET_OVERLAP pt — pad
-      only 24 and the sheet eats it and the stats row sits flush against the
+      only 16 and the sheet eats it and the stats row sits flush against the
       labels.
     */
     renderHeader(<ProfileHeader displayName="Ash" initials="AK" />);
@@ -92,7 +93,7 @@ describe('ProfileHeader', () => {
     const content = StyleSheet.flatten(
       screen.getByTestId('profile-header-content').props.style,
     ) as { paddingBottom?: number };
-    expect(content.paddingBottom).toBe(PROFILE_SHEET_OVERLAP + 24);
+    expect(content.paddingBottom).toBe(PROFILE_SHEET_OVERLAP + 16);
   });
 
   it('tucks the cover under the sheet deep enough for its 20pt continuous corners', () => {
@@ -104,8 +105,8 @@ describe('ProfileHeader', () => {
       top (shared with Events) stays where the design puts it.
     */
     expect(PROFILE_SHEET_OVERLAP).toBeGreaterThanOrEqual(Math.ceil(20 * 1.528));
-    // Figma 6502:7657: the sheet's top edge sits at y=301 on a 59pt inset.
-    expect(profileHeaderSheetTop(59)).toBe(301);
+    // Figma 7373:15018: the sheet's top edge sits at y=279 on a 59pt inset.
+    expect(profileHeaderSheetTop(59)).toBe(279);
   });
 
   it('lets the action row own the bottom gap when there is one', () => {
@@ -141,9 +142,9 @@ describe('ProfileHeader', () => {
     expect(screen.queryByTestId('profile-header-edit')).toBeNull();
     expect(screen.queryByLabelText('Edit profile')).toBeNull();
     // The identity it used to sit next to is untouched.
-    // Handle leads (Figma 5938:21730); the person's name sits under it.
+    // Handle leads; Figma 7373:15018 draws no name line under it.
     expect(screen.getByTestId('profile-header-name').props.children).toBe('ash');
-    expect(screen.getByText('ASH KETCHUM')).toBeTruthy();
+    expect(screen.queryByText('ASH KETCHUM')).toBeNull();
   });
 
   it('renders the Verified badge when isVerified is set', () => {
@@ -211,12 +212,58 @@ describe('ProfileHeader', () => {
     expect(screen.getByText('AK')).toBeTruthy();
   });
 
-  it('falls back to the gray-500 backdrop under the scrim', () => {
-    renderHeader(<ProfileHeader displayName="Ash Ketchum" initials="AK" />);
+  it('draws a plain white header with dark type when there is no cover (Figma 7373:15353)', () => {
+    renderHeader(
+      <ProfileHeader bio="Gotta collect them all." displayName="Ash" handle="ash" initials="AK" isVerified />,
+    );
 
     expect(screen.getByTestId('profile-header-cover-placeholder')).toBeTruthy();
     const block = StyleSheet.flatten(screen.getByTestId('profile-header').props.style);
-    expect(block.backgroundColor).toBe(colors.gray500);
+    expect(block.backgroundColor).toBe(colors.gray0);
+    expect(screen.queryByTestId('profile-header-scrim')).toBeNull();
+    expect(StyleSheet.flatten(screen.getByTestId('profile-header-name').props.style).color).toBe(colors.gray900);
+    expect(StyleSheet.flatten(screen.getByTestId('profile-header-bio').props.style).color).toBe(colors.gray700);
+    expect(screen.getByTestId('profile-header-verified').props.width).toBe(16);
+  });
+
+  it('draws white type over the scrim when there is a cover (Figma 7373:15018)', async () => {
+    renderHeader(
+      <ProfileHeader
+        bio="Gotta collect them all."
+        coverUrl="https://cdn.test/c.jpg"
+        displayName="Ash"
+        handle="ash"
+        initials="AK"
+        isVerified
+      />,
+    );
+
+    expect(screen.getByTestId('profile-header-scrim')).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByTestId('profile-header-name').props.style).color).toBe(colors.gray0);
+    expect(StyleSheet.flatten(screen.getByTestId('profile-header-bio').props.style).color).toBe(colors.gray300);
+    expect(screen.getByTestId('profile-header-verified').props.width).toBe(20);
+    await flushMotionProbe();
+  });
+
+  it('stacks each count over its label beside the avatar, and the link + bio under the avatar row', () => {
+    renderHeader(
+      <ProfileHeader
+        bio="Gotta collect them all."
+        displayName="Ash"
+        followerCount={2}
+        handle="ash"
+        initials="AK"
+        socialLink="wabi.ly/ncK123jk"
+      />,
+    );
+
+    expect(screen.getByTestId('profile-header-followers')).toHaveTextContent('2FOLLOWERS');
+    expect(screen.getByTestId('profile-header-stats')).toBeTruthy();
+    const about = screen.getByTestId('profile-header-about');
+    expect(about).toContainElement(screen.getByTestId('profile-header-social-link'));
+    expect(about).toContainElement(screen.getByTestId('profile-header-bio'));
+    // The link is Color/blue/300.
+    expect(colors.blue300).toBe('#5BA0FA');
   });
 
   it('renders the uploaded cover banner instead of the placeholder', async () => {
@@ -281,8 +328,8 @@ describe('ProfileHeader', () => {
       fireEvent(screen.getByTestId('profile-header-cover'), 'error');
     });
 
-    // A failed cover must not pulse forever — the band settles to the same dark
-    // backdrop a cover-less profile shows.
+    // A failed cover must not pulse forever — the band settles to the dark
+    // backdrop under the scrim.
     expect(screen.queryByTestId('profile-header-cover-skeleton')).toBeNull();
     const block = screen.getByTestId('profile-header');
     expect(StyleSheet.flatten(block.props.style).backgroundColor).toBe(colors.gray500);
@@ -413,5 +460,30 @@ describe('ProfileHeader', () => {
       expect(onSocialLinkPress).not.toHaveBeenCalled();
       await flushMotionProbe();
     });
+  });
+
+  it('draws the avatar edit badge only when asked', async () => {
+    const onAvatarPress = jest.fn();
+    const { rerender } = renderHeader(
+      <ProfileHeader displayName="Ash" initials="A" onAvatarPress={onAvatarPress} />,
+    );
+    expect(screen.queryByTestId('profile-header-avatar-edit-badge')).toBeNull();
+
+    rerender(
+      <SafeAreaProvider
+        initialMetrics={{
+          frame: { x: 0, y: 0, width: 393, height: 852 },
+          insets: { top: 59, left: 0, right: 0, bottom: 34 },
+        }}
+      >
+        <SpotlightThemeProvider>
+          <ProfileHeader displayName="Ash" initials="A" onAvatarPress={onAvatarPress} showAvatarEditBadge />
+        </SpotlightThemeProvider>
+      </SafeAreaProvider>,
+    );
+    expect(screen.getByTestId('profile-header-avatar-edit-badge')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('profile-header-avatar-button'));
+    expect(onAvatarPress).toHaveBeenCalledTimes(1);
+    await flushMotionProbe();
   });
 });

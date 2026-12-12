@@ -21,6 +21,13 @@ jest.mock('react-native-worklets', () => require('react-native-worklets/lib/modu
 // Reanimated ships an official jest mock that no-ops the worklet runtime so
 // components render synchronously in tests.
 jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
+// The mock lacks `useFrameCallback` ("ADD ME IF NEEDED"); add an inert one to
+// the mock MODULE, since expo-router's testing-library re-mocks reanimated
+// with that same module object.
+{
+  const reanimatedMock = require('react-native-reanimated/mock');
+  reanimatedMock.useFrameCallback ??= () => ({ callbackId: -1, isActive: false, setActive: () => undefined });
+}
 
 // FlashList v2 refuses to load off the New Architecture, which jest isn't.
 // Its own setup file stubs the synchronous native measurements (400x900
@@ -295,7 +302,12 @@ jest.mock('expo-image', () => {
 
 const mockUseKeepAwake = jest.fn();
 
+const mockActivateKeepAwakeAsync = jest.fn(async (_tag?: string) => {});
+const mockDeactivateKeepAwake = jest.fn(async (_tag?: string) => {});
+
 jest.mock('expo-keep-awake', () => ({
+  activateKeepAwakeAsync: mockActivateKeepAwakeAsync,
+  deactivateKeepAwake: mockDeactivateKeepAwake,
   useKeepAwake: mockUseKeepAwake,
 }));
 
@@ -630,4 +642,16 @@ jest.mock('@/features/scanner/tray-sqlite-module', () => ({
 }));
 beforeEach(() => {
   require('./test-support/fake-expo-sqlite').__resetFakeSQLite();
+});
+
+// The smart search remembers recent answers per query; every test starts empty.
+beforeEach(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy: most suites never load search
+  require('@/features/catalog/hooks/use-smart-catalog-search').resetSmartResultCacheForTests();
+});
+
+// A card-page open claims its card until the page appears; with a mocked
+// router no page ever does, so every test starts unclaimed.
+beforeEach(() => {
+  require('@/features/cards/card-detail-open-guard').resetCardDetailOpenGuard();
 });

@@ -16,6 +16,8 @@ import {
   type MarketIndex,
   type MarketPoint,
   type MarketSetMove,
+  type MarketSetCard,
+  type MarketSetCards,
   type MarketSetPerformance,
   type MarketSetStats,
   type MarketSetSearchHit,
@@ -383,6 +385,33 @@ export function parseMarketSetPerformancePayload(
       .filter((point): point is MarketPoint => point.date !== '' && point.value != null),
     risers: cardMoves(raw.risers, fallbackGame),
     fallers: cardMoves(raw.fallers, fallbackGame),
+  };
+}
+
+/** GET /api/v1/market/sets/{setId}/cards → rows with a card id; nulls kept for unpriced cards. */
+export function parseMarketSetCardsPayload(
+  value: unknown,
+  query: { setId: string; window: MarketWindow; game?: CardGame | null },
+): MarketSetCards {
+  const raw = asRecord(value);
+  const fallbackGame = game(raw.game, query.game ?? DEFAULT_CARD_GAME);
+  return {
+    setId: str(raw.setId) ?? query.setId,
+    game: fallbackGame,
+    window: parseMarketWindow(raw.window, query.window),
+    asOf: str(raw.asOf),
+    cards: compact(asArray(raw.cards).map((item): MarketSetCard | null => {
+      const tile = cardTile(item, fallbackGame);
+      if (!tile) {
+        return null;
+      }
+      const priceUsd = numOrNull(item.priceUsd);
+      const thenPriceUsd = numOrNull(item.thenPriceUsd);
+      const changePct = numOrNull(item.changePct);
+      const changeUsd = numOrNull(item.changeUsd)
+        ?? (priceUsd != null && thenPriceUsd != null ? priceUsd - thenPriceUsd : null);
+      return { ...tile, rarity: str(item.rarity), priceUsd, thenPriceUsd, changePct, changeUsd };
+    })),
   };
 }
 

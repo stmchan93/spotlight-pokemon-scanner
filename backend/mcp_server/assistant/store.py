@@ -10,12 +10,15 @@ import base64
 import json
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
+import client_day
+import grading_daily_caps
 import user_ai_settings
 
 from mcp_server.assistant.shared_answers import SCHEMA_SQL as SHARED_ANSWERS_SCHEMA_SQL
+from mcp_server.assistant.bulk_actions import PENDING_SCHEMA_SQL as PENDING_REMOVALS_SCHEMA_SQL
 
 # Mirrors backend/schema.sql (the main server creates them from there).
 SCHEMA_SQL = """
@@ -40,6 +43,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_assistant_messages_client
 CREATE TABLE IF NOT EXISTS assistant_usage (
     owner_user_id TEXT NOT NULL, day TEXT NOT NULL, questions INTEGER NOT NULL DEFAULT 0,
     cost_usd REAL NOT NULL DEFAULT 0, PRIMARY KEY (owner_user_id, day)
+);
+-- Server-wide spend per UTC day (the global spend cap). assistant_usage rows are keyed by
+-- each user's LOCAL day since 2026-12-01, so they can't be summed into a UTC budget.
+CREATE TABLE IF NOT EXISTS assistant_spend_daily (
+    day TEXT PRIMARY KEY, cost_usd REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS user_ai_settings (
     owner_user_id TEXT PRIMARY KEY, allow_mcp_edits INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
@@ -102,6 +110,10 @@ def ensure_schema(connection: sqlite3.Connection) -> None:
     user_ai_settings.ensure_schema(connection)
     connection.executescript(FEEDBACK_SCHEMA_SQL)
     connection.executescript(SHARED_ANSWERS_SCHEMA_SQL)
+    # Card grading checks the chat marks as done for the day (grading_daily_caps.py).
+    grading_daily_caps.ensure_schema(connection)
+    # Removal batches waiting for the user's "okay" (bulk_actions.py).
+    connection.executescript(PENDING_REMOVALS_SCHEMA_SQL)
     for table, column, sql_type in COLUMN_PATCHES:
         columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})").fetchall()}
         if column not in columns:
@@ -119,13 +131,21 @@ def now_iso() -> str:
 
 
 def utc_day(moment: datetime | None = None) -> str:
-    return (moment or datetime.now(timezone.utc)).date().isoformat()
+    """The server-wide spend cap's day."""
+    return client_day.utc_day(moment)
 
 
 def next_utc_midnight(moment: datetime | None = None) -> str:
-    moment = moment or datetime.now(timezone.utc)
-    tomorrow = moment.date() + timedelta(days=1)
-    return f"{tomorrow.isoformat()}T00:00:00Z"
+    return client_day.next_local_midnight(None, moment)
+
+
+def user_day(time_zone: str | None, moment: datetime | None = None) -> str:
+    """A user's cap day: midnight in their own zone (client_day.py; None/invalid = UTC)."""
+    return client_day.local_day(time_zone, moment)
+
+
+def user_resets_at(time_zone: str | None, moment: datetime | None = None) -> str:
+    return client_day.next_local_midnight(time_zone, moment)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -216,6 +236,9 @@ def message_payload(row: sqlite3.Row, feedback: dict[str, Any] | None = None) ->
         view_all = json.loads(raw_view_all) if raw_view_all else None
     except (TypeError, ValueError):
         view_all = None
+    # A chat photo's cards ride as context_cards.attached; the image itself is never stored.
+    raw_context = row["context_cards_json"] if role == "user" and "context_cards_json" in keys else None
+    attached = _json_dict(raw_context).get("attached")
     return {
         "id": row["id"],
         "thread_id": row["thread_id"],
@@ -238,6 +261,8 @@ def message_payload(row: sqlite3.Row, feedback: dict[str, Any] | None = None) ->
         "created_at": row["created_at"],
         "status": row["status"],
         "feedback": feedback if role == "assistant" else None,
+        # Cards found in the photo sent with this question (0 = no photo); history draws a placeholder.
+        "photo_card_count": len(attached) if isinstance(attached, list) else 0,
     }
 
 
@@ -259,8 +284,12 @@ class AssistantStore:
         return (int(row["questions"]), float(row["cost_usd"])) if row else (0, 0.0)
 
     def spend_today(self, day: str) -> float:
-        row = self.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM assistant_usage WHERE day = ?", (day,)).fetchone()
-        return float(row[0] or 0.0)
+        """Server-wide spend on UTC ``day``: the UTC ledger, or the per-user rows keyed by
+        that date when larger (rows written before the ledger existed; afterwards a close,
+        conservative bound)."""
+        ledger = self.conn.execute("SELECT cost_usd FROM assistant_spend_daily WHERE day = ?", (day,)).fetchone()
+        rows = self.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM assistant_usage WHERE day = ?", (day,)).fetchone()
+        return max(float(ledger[0] or 0.0) if ledger else 0.0, float(rows[0] or 0.0))
 
     def _add_usage(self, owner_user_id: str, day: str, *, questions: int, cost: float) -> None:
         self.conn.execute(
@@ -272,6 +301,14 @@ class AssistantStore:
             """,
             (owner_user_id, day, questions, cost),
         )
+        if cost > 0:
+            self.conn.execute(
+                """
+                INSERT INTO assistant_spend_daily (day, cost_usd) VALUES (?, ?)
+                ON CONFLICT(day) DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd
+                """,
+                (utc_day(), cost),
+            )
 
     def record_failed_cost(self, owner_user_id: str, day: str, cost: float) -> None:
         """A failed turn still spent tokens: count them toward the spend cap only."""

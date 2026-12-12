@@ -21,6 +21,31 @@ export function assistantCardMeta(card: AssistantCardRef): string {
   return [card.setName, card.number].filter(Boolean).join(' · ') + slab;
 }
 
+const MAX_COLLECTION_NAMES = 2;
+
+/** "Main Collection" reads as "Main" on a tile; a bare "Collection" stays as is. */
+function shortCollectionName(name: string): string {
+  return name.replace(/\s+collection$/i, '').trim() || name;
+}
+
+/**
+ * "Own ×1", or with the holding collections (sent only when the user has 2+):
+ * "Own ×1 · Test", "Own ×2 · Main, Test", "Own ×4 · Main, Test +1". Null when not owned.
+ */
+export function assistantOwnedLabel(card: AssistantCardRef): string | null {
+  const owned = card.quantityOwned ?? 0;
+  if (owned <= 0) {
+    return null;
+  }
+  const names = (card.collections ?? []).map((collection) => shortCollectionName(collection.name));
+  if (names.length === 0) {
+    return `Own ×${owned}`;
+  }
+  const extra = names.length - MAX_COLLECTION_NAMES;
+  const shown = names.slice(0, MAX_COLLECTION_NAMES).join(', ');
+  return `Own ×${owned} · ${shown}${extra > 0 ? ` +${extra}` : ''}`;
+}
+
 type AssistantCardTileProps = {
   card: AssistantCardRef;
   onPress: (cardId: string) => void;
@@ -33,7 +58,7 @@ type AssistantCardTileProps = {
 
 export function AssistantCardTile({ card, onPress, onLongPress, pickHint, testID }: AssistantCardTileProps) {
   const theme = useSpotlightTheme();
-  const owned = card.quantityOwned ?? 0;
+  const ownedLabel = assistantOwnedLabel(card);
   return (
     <Pressable
       accessibilityLabel={`${card.name}, ${assistantCardMeta(card)}`}
@@ -89,9 +114,13 @@ export function AssistantCardTile({ card, onPress, onLongPress, pickHint, testID
         <Text style={theme.typography.labelStrong} testID={testID ? `${testID}-price` : undefined}>
           {card.priceUsd != null ? formatCurrency(card.priceUsd, 'USD') : 'No price'}
         </Text>
-        {owned > 0 ? (
-          <Text style={[theme.typography.cardMeta, { color: theme.colors.purple500 }]}>
-            {`Own ×${owned}`}
+        {ownedLabel ? (
+          <Text
+            numberOfLines={1}
+            style={[theme.typography.cardMeta, { color: theme.colors.purple500 }]}
+            testID={testID ? `${testID}-owned` : undefined}
+          >
+            {ownedLabel}
           </Text>
         ) : null}
       </View>

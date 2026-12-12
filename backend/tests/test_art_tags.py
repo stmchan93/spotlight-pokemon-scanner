@@ -391,9 +391,13 @@ class ArtSearchTests(_DbCase):
         self.tag("eevee-rain", {"eevee-rain": "self"}, [
             ("weather_time", "rain", None, 0.9),
             ("pokemon", "133", "main", 0.9),
-        ])
+            ("objects", "plants", None, 0.8),
+            ("objects", "umbrella", None, 0.5),  # low confidence: must not match
+        ], alt_text="Eevee holds a green leaf over its head in the rain.")
 
     def ids(self, card_filter, **kwargs):
+        # Filter semantics per printing; artwork dedupe has its own tests.
+        kwargs.setdefault("dedupe_art", False)
         return search_card_ids(self.conn, card_filter, **kwargs)["card_ids"]
 
     def test_facet_filters_and_low_confidence(self) -> None:
@@ -430,6 +434,61 @@ class ArtSearchTests(_DbCase):
         ranked = self.ids({"text": "sleeping"}, sort="relevance")
         self.assertEqual(ranked[0], "snorlax-bed")  # 0.95 beats 0.8
 
+    def test_objects_facet(self) -> None:
+        self.assertEqual(self.ids({"objects": ["plants"]}), ["eevee-rain"])
+        self.assertEqual(self.ids({"objects": ["umbrella"]}), [])
+        self.assertEqual(self.ids({"objects": ["plants"], "pokemon": ["Pikachu"]}), [])
+        with self.assertRaises(ArtFilterError) as ctx:
+            search_card_ids(self.conn, {"objects": ["spaceship"]})
+        self.assertIn("food", str(ctx.exception))
+        facets = list_facets(self.conn)["facets"]["objects"]
+        self.assertEqual(facets, [{"value": "plants", "count": 1}])
+
+    def test_generation(self) -> None:
+        self.assertEqual(sorted(self.ids({"generation": ["Kanto"]})), ["eevee-rain", "pika-beach", "pika-beach-jp", "snorlax-bed"])
+        # Eevee (133) is only a background Pokémon on the Pikachu art: main role only.
+        self.card("lucario", "Lucario", dex=[448])
+        self.tag("lucario", {"lucario": "self"}, [("pokemon", "448", "main", 0.9), ("pokemon", "25", "background", 0.9)])
+        self.assertEqual(self.ids({"generation": [4]}), ["lucario"])
+        self.assertEqual(self.ids({"generation": ["gen 4"], "art_text": "nothing here"}), [])
+        with self.assertRaises(ArtFilterError):
+            search_card_ids(self.conn, {"generation": [12]})
+
+    def _art_text_cases(self) -> None:
+        self.assertEqual(self.ids({"art_text": "green leaf"}), ["eevee-rain"])
+        self.assertEqual(self.ids({"art_text": "the leaf with a"}), ["eevee-rain"])  # stopwords dropped
+        self.assertEqual(self.ids({"art_text": "green banana"}), [])  # every word must appear
+        self.assertEqual(sorted(self.ids({"art_text": "sunny"})), ["pika-beach", "pika-beach-jp"])
+        # ANDs with structured filters.
+        self.assertEqual(self.ids({"art_text": "sunny", "language": "Japanese"}), ["pika-beach-jp"])
+        self.assertEqual(self.ids({"art_text": "sunny", "price_min_usd": 10}), ["pika-beach"])
+        self.assertEqual(self.ids({"art_text": "sunny", "price_max_usd": 10}), [])
+        self.assertEqual(self.ids({"art_text": "leaf", "pokemon": ["Eevee"], "weather_time": ["rain"]}), ["eevee-rain"])
+        self.assertEqual(self.ids({"art_text": "leaf", "pokemon": ["Snorlax"]}), [])
+        # FTS syntax in user text is inert.
+        self.assertEqual(self.ids({"art_text": 'leaf" OR "beach*'}), [])
+        page = search_card_ids(self.conn, {"art_text": "sunny"}, limit=1, dedupe_art=False)
+        self.assertEqual(page["total_estimate"], 2)
+        rest = search_card_ids(self.conn, {"art_text": "sunny"}, limit=1, cursor=page["next_cursor"], dedupe_art=False)
+        self.assertEqual(len(rest["card_ids"]), 1)
+        # Default: one card per artwork (the EN/JP pair is one art group).
+        self.assertEqual(search_card_ids(self.conn, {"art_text": "sunny"})["card_ids"], ["pika-beach"])
+
+    def test_art_text_without_index_uses_like(self) -> None:
+        self.assertFalse(art_search._has_table(self.conn, art_search.ART_TEXT_INDEX_TABLE))
+        self._art_text_cases()
+
+    def test_art_text_with_offline_index(self) -> None:
+        self.assertEqual(art_search.build_art_text_index(self.conn), 3)
+        self._art_text_cases()
+        # Porter stemming + confident tag values are indexed too (alt_text empty on Snorlax).
+        self.assertEqual(sorted(self.ids({"art_text": "beaches"})), ["pika-beach", "pika-beach-jp"])
+        self.assertEqual(self.ids({"art_text": "bedroom"}), ["snorlax-bed"])
+        self.assertEqual(self.ids({"art_text": "umbrella"}), [])  # 0.5 tag stays out
+        # Rebuild is idempotent.
+        self.assertEqual(art_search.build_art_text_index(self.conn), 3)
+        self.assertEqual(self.ids({"art_text": "green leaf"}), ["eevee-rain"])
+
     def test_owned_modes(self) -> None:
         owned = {"snorlax-bed"}
         self.assertEqual(self.ids({"activity": ["sleeping"]}, owned_card_ids=owned, owned_mode="owned"), ["snorlax-bed"])
@@ -447,10 +506,10 @@ class ArtSearchTests(_DbCase):
         self.assertEqual(self.ids({}, sort="newest")[0], "pika-beach")
 
     def test_cursor_pagination(self) -> None:
-        first = search_card_ids(self.conn, {}, sort="newest", limit=3)
+        first = search_card_ids(self.conn, {}, sort="newest", limit=3, dedupe_art=False)
         self.assertEqual(first["total_estimate"], 4)
         self.assertEqual(len(first["card_ids"]), 3)
-        second = search_card_ids(self.conn, {}, sort="newest", limit=3, cursor=first["next_cursor"])
+        second = search_card_ids(self.conn, {}, sort="newest", limit=3, cursor=first["next_cursor"], dedupe_art=False)
         self.assertEqual(len(second["card_ids"]), 1)
         self.assertIsNone(second["next_cursor"])
         self.assertFalse(set(first["card_ids"]) & set(second["card_ids"]))
@@ -458,7 +517,10 @@ class ArtSearchTests(_DbCase):
             search_card_ids(self.conn, {"scene": ["beach"]}, sort="newest", cursor=first["next_cursor"])
         with self.assertRaises(ArtFilterError):
             search_card_ids(self.conn, {}, cursor="garbage!!")
-        self.assertEqual(len(search_card_ids(self.conn, {}, limit=500)["card_ids"]), 4)
+        self.assertEqual(len(search_card_ids(self.conn, {}, limit=500, dedupe_art=False)["card_ids"]), 4)
+        # A cursor is tied to the dedupe mode too.
+        with self.assertRaises(ArtFilterError):
+            search_card_ids(self.conn, {}, sort="newest", cursor=first["next_cursor"])
 
     def test_list_facets(self) -> None:
         payload = list_facets(self.conn)
@@ -475,6 +537,465 @@ class ArtSearchTests(_DbCase):
     def test_get_card_art_from_any_member(self) -> None:
         self.assertEqual(get_card_art(self.conn, "pika-beach-jp")["art_group_id"], "pika-beach")
         self.assertEqual(get_card_art(self.conn, "pika-beach-jp")["alt_text"], "Pikachu dozes on a sunny beach.")
+
+
+class _DescribeCase(_DbCase):
+    """Fixture for the p2-describe tests: tagged groups + helpers."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.card("hoopa", "Hoopa", dex=[720])
+        self.card("rayquaza", "Rayquaza", dex=[384])
+        self.card("raichu-tt", "Raichu & Alolan Raichu-GX", dex=[26])
+        self.card("raichu", "Raichu", dex=[26])
+        self.card("minior", "Minior", dex=[774])
+        self.card("untagged", "Pikachu", dex=[25])
+        self.tag("hoopa", {"hoopa": "self"}, [("pokemon", "720", "main", 0.9), ("pokemon", "384", "background", 0.8)],
+                 alt_text="Hoopa floats above a city while Rayquaza flies behind it.")
+        self.tag("raichu-tt", {"raichu-tt": "self"}, [("pokemon", "26", "main", 0.9)],
+                 alt_text="Two Raichu surf a wave together.")
+        self.tag("minior", {"minior": "self"}, [("pokemon", "774", "main", 0.9)],
+                 alt_text="Colorful Minior cores fall through space, one shiny meteor glinting.")
+        self.index = art_search.build_pokemon_name_index(self.conn)
+
+    @staticmethod
+    def subject(name, role="main", shiny="false", form=None, kind="pokemon", pose="standing", doing=""):
+        return {"name": name, "kind": kind, "role": role, "shiny": shiny, "form": form, "pose": pose,
+                "holding_doing": doing}
+
+    def describe(self, group_id, subjects, *, flag=False, description="A picture."):
+        record, rows = tag_card_art.normalize_description(
+            {"subjects": subjects, "same_species_multiple_forms": flag, "description": description},
+            name_index=self.index,
+        )
+        tag_card_art.write_descriptions(
+            self.conn, [{"art_group_id": group_id, "record": record, "subjects": rows}], model="claude-sonnet-5-5"
+        )
+        return record, rows
+
+    def ids(self, card_filter, **kwargs):
+        # Filter semantics per printing; artwork dedupe has its own tests.
+        kwargs.setdefault("dedupe_art", False)
+        return search_card_ids(self.conn, card_filter, **kwargs)["card_ids"]
+
+
+
+class DescribePassTests(_DescribeCase):
+    """p2-describe: subjects + description pass, its storage and its filters."""
+
+    def test_schema_is_strict_and_uses_only_supported_keywords(self) -> None:
+        schema = tag_card_art.describe_output_schema()
+
+        def walk(node):
+            if isinstance(node, dict):
+                if node.get("type") == "object":
+                    self.assertIs(node["additionalProperties"], False)
+                    self.assertEqual(set(node["required"]), set(node["properties"]))
+                for banned in ("minLength", "maxLength", "minimum", "maximum", "maxItems"):
+                    self.assertNotIn(banned, node)
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+
+        walk(schema)
+        item = schema["properties"]["subjects"]["items"]["properties"]
+        self.assertEqual(item["shiny"]["enum"], ["true", "false", "unknown"])
+        self.assertEqual(item["role"]["enum"], list(art_search.POKEMON_ROLES))
+        self.assertIn({"type": "null"}, item["form"]["anyOf"])
+        # p1 schema and prompt are unchanged by the new pass.
+        self.assertEqual(tag_card_art.prompt_parts("p1")[0], tag_card_art.SYSTEM_PROMPT)
+        self.assertEqual(tag_card_art.prompt_parts("p1")[1], tag_card_art.output_schema())
+
+    def test_normalize_derives_flags(self) -> None:
+        record, rows = tag_card_art.normalize_description({
+            "subjects": [
+                self.subject("Hoopa", shiny="false"),
+                self.subject("Rayquaza", role="background", shiny="true", form="none"),
+                self.subject("trainer", kind="person", role="cameo", shiny="true"),
+                {"name": "  ", "kind": "pokemon"},
+                "garbage",
+            ],
+            "same_species_multiple_forms": "yes",  # not a bool: ignored
+            "description": "  Hoopa   floats over a city. ",
+        }, name_index=self.index)
+        self.assertEqual([r["name"] for r in rows], ["Hoopa", "Rayquaza", "trainer"])
+        self.assertEqual([r["dex"] for r in rows], [720, 384, None])
+        self.assertIsNone(rows[1]["form"])
+        self.assertEqual(rows[2]["shiny"], "unknown")  # people are never shiny
+        self.assertEqual(record, {"description": "Hoopa floats over a city.", "same_species_multiple_forms": False,
+                                  "multiple_forms": False, "shiny_in_art": True})
+        # A shiny MAIN subject alone is not shiny_in_art (rarity_bucket shiny covers it).
+        record, _ = tag_card_art.normalize_description(
+            {"subjects": [self.subject("Raichu", shiny="true")], "same_species_multiple_forms": False, "description": ""},
+            name_index=self.index)
+        self.assertFalse(record["shiny_in_art"])
+        self.assertIsNone(record["description"])
+        # Same species, different form or known shininess -> multiple_forms even if the model said false.
+        for second in (self.subject("Raichu", role="secondary", form="Alolan"),
+                       self.subject("Raichu", role="secondary", shiny="true")):
+            record, _ = tag_card_art.normalize_description(
+                {"subjects": [self.subject("Raichu"), second], "same_species_multiple_forms": False, "description": "x"},
+                name_index=self.index)
+            self.assertTrue(record["multiple_forms"])
+            self.assertFalse(record["same_species_multiple_forms"])
+        record, _ = tag_card_art.normalize_description(
+            {"subjects": [self.subject("Raichu"), self.subject("Raichu", shiny="unknown")],
+             "same_species_multiple_forms": False, "description": "x"}, name_index=self.index)
+        self.assertFalse(record["multiple_forms"])
+        record, rows = tag_card_art.normalize_description(
+            {"subjects": [self.subject("Minior")] * 30, "same_species_multiple_forms": True, "description": "x"},
+            name_index=self.index)
+        self.assertEqual(len(rows), tag_card_art.MAX_SUBJECTS)
+        self.assertTrue(record["multiple_forms"])
+
+    def test_write_keeps_p1_tags_and_is_idempotent(self) -> None:
+        before = self.conn.execute("SELECT * FROM card_art_tags ORDER BY 1, 2, 3").fetchall()
+        group_before = self.conn.execute("SELECT tags_json, alt_text, prompt_version FROM card_art_groups WHERE art_group_id = 'hoopa'").fetchone()
+        for _ in range(2):
+            self.describe("hoopa", [self.subject("Hoopa"), self.subject("Rayquaza", role="background", shiny="true")])
+        self.describe("untagged", [self.subject("Pikachu")])  # no p1 row: skipped
+        self.assertEqual(self.conn.execute("SELECT * FROM card_art_tags ORDER BY 1, 2, 3").fetchall(), before)
+        self.assertEqual(self.conn.execute("SELECT tags_json, alt_text, prompt_version FROM card_art_groups WHERE art_group_id = 'hoopa'").fetchone(), group_before)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM card_art_subjects").fetchone()[0], 2)
+        row = self.conn.execute("SELECT prompt_version, shiny_in_art, multiple_forms FROM card_art_descriptions").fetchall()
+        self.assertEqual([tuple(r) for r in row], [("p2-describe", 1, 0)])
+        art = get_card_art(self.conn, "hoopa")
+        self.assertTrue(art["shiny_in_art"])
+        self.assertEqual([s["name"] for s in art["subjects"]], ["Hoopa", "Rayquaza"])
+        self.assertNotIn("description", get_card_art(self.conn, "minior"))
+
+    def test_select_describe_groups(self) -> None:
+        picked = tag_card_art.select_describe_groups(self.conn)
+        self.assertEqual([c.group.art_group_id for c in picked], ["hoopa", "minior", "raichu-tt"])  # untagged never
+        self.describe("hoopa", [self.subject("Hoopa")])
+        self.assertEqual([c.group.art_group_id for c in tag_card_art.select_describe_groups(self.conn)], ["minior", "raichu-tt"])
+        self.assertEqual(len(tag_card_art.select_describe_groups(self.conn, prompt_version="p3")), 3)
+        self.assertEqual([c.group.art_group_id for c in tag_card_art.select_describe_groups(self.conn, card_ids={"raichu-tt", "nope"})], ["raichu-tt"])
+        self.assertEqual(len(tag_card_art.select_describe_groups(self.conn, limit=1)), 1)
+
+    def test_flag_filters(self) -> None:
+        # Nothing described yet: per-group fallback to the p1 alt_text word.
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["minior"])
+        self.assertEqual(self.ids({"multiple_forms": True}), [])
+        self.describe("hoopa", [self.subject("Hoopa"), self.subject("Rayquaza", role="background", shiny="true")],
+                      description="Hoopa floats over a city while a black Rayquaza coils behind.")
+        self.describe("raichu-tt", [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")])
+        self.describe("minior", [self.subject("Minior", shiny="unknown")])  # described: the flag wins over alt_text
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["hoopa"])
+        self.assertEqual(self.ids({"multiple_forms": True}), ["raichu-tt"])
+        self.assertEqual(self.ids({"multiple_forms": "true", "pokemon": ["Raichu"]}), ["raichu-tt"])
+        self.assertEqual(self.ids({"multiple_forms": True, "shiny_in_art": True}), [])
+        self.assertEqual(sorted(self.ids({"shiny_in_art": False})), ["hoopa", "minior", "raichu-tt"])
+        with self.assertRaises(ArtFilterError):
+            search_card_ids(self.conn, {"shiny_in_art": "maybe"})
+
+    def test_flag_filters_without_tables_fall_back(self) -> None:
+        self.conn.executescript("DROP TABLE card_art_subjects; DROP TABLE card_art_descriptions;")
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["minior"])
+        self.assertEqual(self.ids({"multiple_forms": True}), [])
+        self.assertIsNone(get_card_art(self.conn, "hoopa").get("description"))
+        self.assertEqual(art_search.build_art_text_index(self.conn), 3)  # details column left empty
+        self.assertEqual(self.ids({"art_text": "wave"}), ["raichu-tt"])
+
+    def _group(self, group_id, alt_text="A picture.", members=None):
+        self.card(group_id, group_id.title(), dex=[25])
+        for member in members or ():
+            self.card(member, group_id.title(), dex=[25], language="Japanese")
+        self.tag(group_id, {group_id: "self", **{m: "language_link" for m in members or ()}},
+                 [("pokemon", "25", "main", 0.9)], alt_text=alt_text)
+
+    def test_confirmed_flag_matches_rank_above_fallback(self) -> None:
+        # "zz-" ids sort after the fallback ids, so id order would put them last.
+        self._group("aa-fallback", alt_text="A shiny Pikachu waves.")  # undescribed: fallback only
+        self._group("zz-confirmed")
+        self.describe("zz-confirmed", [self.subject("Pikachu"), self.subject("Raichu", role="background", shiny="true")],
+                      description="Pikachu waves; a shiny Raichu peeks in.")
+        self.describe("minior", [self.subject("Minior", shiny="unknown")])  # described, no flag: alt_text ignored
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["zz-confirmed", "aa-fallback"])
+        # The fallback disappears once its group is described.
+        self.describe("aa-fallback", [self.subject("Pikachu")])
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["zz-confirmed"])
+
+    def test_shiny_relevance_hidden_background_first(self) -> None:
+        cue = "Pikachu waves; a shiny Raichu peeks in."
+        self._group("aa-shiny-main")  # shiny main: a shiny card (or a tinted picture), never a hidden shiny
+        self.describe("aa-shiny-main", [self.subject("Pikachu", shiny="true"),
+                                        self.subject("Raichu", role="secondary", shiny="true")], description=cue)
+        self._group("bb-secondary")
+        self.describe("bb-secondary", [self.subject("Pikachu"), self.subject("Raichu", role="secondary", shiny="true")],
+                      description=cue)
+        self._group("cc-background")
+        self.describe("cc-background", [self.subject("Pikachu"), self.subject("Raichu", role="background", shiny="true")],
+                      description=cue)
+        # minior: undescribed alt_text fallback, always last.
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["cc-background", "bb-secondary", "minior"])
+
+    def test_multiple_forms_relevance_and_one_printing_per_artwork_first(self) -> None:
+        self._group("aa-derived", members=["aa-derived-jp"])  # derived from subjects only
+        self.describe("aa-derived", [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")])
+        self._group("bb-both", members=["bb-both-jp"])  # model flag + derived
+        self.describe("bb-both", [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")], flag=True)
+        self._group("cc-both")
+        self.describe("cc-both", [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")], flag=True)
+        self.price("cc-both", main=50.0)
+        self.price("bb-both", main=5.0)
+        # Equal relevance: one printing per artwork first (pricier artwork
+        # first), then the extra printings.
+        self.assertEqual(self.ids({"multiple_forms": True}), ["cc-both", "bb-both", "bb-both-jp", "aa-derived", "aa-derived-jp"])
+        page = search_card_ids(self.conn, {"multiple_forms": True}, limit=2, dedupe_art=False)
+        self.assertEqual(page["card_ids"], ["cc-both", "bb-both"])
+        rest = search_card_ids(self.conn, {"multiple_forms": True}, limit=5, cursor=page["next_cursor"],
+                               dedupe_art=False)["card_ids"]
+        self.assertEqual(rest, ["bb-both-jp", "aa-derived", "aa-derived-jp"])
+
+    def test_art_text_description_words_weigh_less_than_alt_text(self) -> None:
+        self._group("zz-alt", alt_text="Pikachu naps in tall grass on a quiet hill near an old white lighthouse by the sea.")
+        self._group("aa-details", alt_text="Pikachu naps.")
+        self.describe("aa-details", [self.subject("Pikachu")], description="A lighthouse.")
+        art_search.build_art_text_index(self.conn)
+        self.assertEqual(self.ids({"art_text": "lighthouse"}), ["zz-alt", "aa-details"])
+
+    def test_repeat_printings_follow_other_artworks_of_equal_score(self) -> None:
+        self._group("aa-art", members=["aa-art-jp"])
+        self._group("bb-art")
+        for group in ("aa-art", "bb-art"):
+            self.describe(group, [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")], flag=True)
+        self.price("aa-art", main=9.0)
+        self.price("bb-art", main=1.0)
+        self.assertEqual(self.ids({"multiple_forms": True}), ["aa-art", "bb-art", "aa-art-jp"])
+
+    def test_text_index_includes_description_and_subjects(self) -> None:
+        self.describe("hoopa", [self.subject("Hoopa", pose="both hands raised toward the viewer"),
+                                self.subject("Rayquaza", role="background", shiny="true", doing="coiling in the clouds")],
+                      description="Hoopa grins over a city skyline at dusk.")
+        self.describe("raichu-tt", [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")],
+                      flag=True, description="Two Raichu ride one surfboard.")
+        art_search.build_art_text_index(self.conn)
+        self.assertEqual(self.ids({"art_text": "shiny rayquaza"}), ["hoopa"])
+        self.assertEqual(self.ids({"art_text": "hands raised"}), ["hoopa"])
+        self.assertEqual(self.ids({"art_text": "skyline"}), ["hoopa"])
+        self.assertEqual(self.ids({"art_text": "alolan"}), ["raichu-tt"])
+        self.assertEqual(self.ids({"art_text": "different forms"}), ["raichu-tt"])
+        self.assertEqual(self.ids({"art_text": "wave"}), ["raichu-tt"])  # p1 alt_text still indexed
+
+    def test_dry_run_submit_collect_p2(self) -> None:
+        out = Path(self.tempdir.name) / "out"
+        with mock.patch.object(tag_card_art, "fetch_image", side_effect=lambda url, **_: _png_bytes()), \
+                mock.patch.object(tag_card_art, "urlopen", side_effect=AssertionError("network")), \
+                mock.patch.object(tag_card_art, "_api", side_effect=AssertionError("network")):
+            self.assertEqual(tag_card_art.main(["--database", str(self.db_path), "--dry-run", "--prompt", "p2-describe", "--out", str(out)]), 0)
+        requests = [json.loads(line) for line in next(out.glob("dry-run-*.requests.jsonl")).read_text().splitlines()]
+        manifest = json.loads(next(out.glob("dry-run-*.manifest.json")).read_text())
+        self.assertEqual(manifest["prompt_version"], "p2-describe")
+        self.assertEqual(len(requests), 3)
+        params = requests[0]["params"]
+        self.assertEqual(params["system"][0]["text"], tag_card_art.DESCRIBE_SYSTEM_PROMPT)
+        self.assertEqual(params["output_config"]["format"]["schema"], tag_card_art.describe_output_schema())
+        self.assertTrue(params["messages"][0]["content"][1]["text"].endswith("Describe this artwork."))
+
+        calls = []
+        payload = {"subjects": [self.subject("Hoopa"), self.subject("Rayquaza", role="background", shiny="true")],
+                   "same_species_multiple_forms": False, "description": "Hoopa over a city with a black Rayquaza."}
+
+        def fake_api(method, url, body=None, **_):
+            calls.append(method)
+            if method == "POST":
+                return json.dumps({"id": "msgbatch_p2", "processing_status": "in_progress"}).encode()
+            if url.endswith("/msgbatch_p2"):
+                return json.dumps({"id": "msgbatch_p2", "processing_status": "ended", "results_url": "https://r/x"}).encode()
+            line = {"custom_id": "hoopa", "result": {"type": "succeeded", "message": {"stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": json.dumps(payload)}]}}}
+            return (json.dumps(line) + "\n").encode()
+
+        ids_file = Path(self.tempdir.name) / "ids.txt"
+        ids_file.write_text("hoopa\n")
+        # A p1 manifest for the same group must not count as "in flight" for p2.
+        (out / "msgbatch_old.manifest.json").write_text(json.dumps({"prompt_version": "p1", "groups": {"hoopa": {}}}))
+        tags_before = self.conn.execute("SELECT * FROM card_art_tags ORDER BY 1, 2, 3").fetchall()
+        with mock.patch.object(tag_card_art, "_api", side_effect=fake_api), \
+                mock.patch.object(tag_card_art, "fetch_image", side_effect=lambda url, **_: _png_bytes()):
+            self.assertEqual(tag_card_art.main(["--database", str(self.db_path), "--submit", "--prompt", "p2-describe",
+                                                "--card-ids-file", str(ids_file), "--out", str(out)]), 0)
+            # Re-submit skips the group already in the p2 batch.
+            self.assertEqual(tag_card_art.main(["--database", str(self.db_path), "--submit", "--prompt", "p2-describe",
+                                                "--card-ids-file", str(ids_file), "--out", str(out)]), 0)
+            self.assertEqual(tag_card_art.main(["--database", str(self.db_path), "--collect", "msgbatch_p2", "--out", str(out)]), 0)
+        self.assertEqual(calls, ["POST", "GET", "GET"])
+        self.conn.close()
+        self.conn = connect(self.db_path)
+        self.assertEqual(self.conn.execute("SELECT * FROM card_art_tags ORDER BY 1, 2, 3").fetchall(), tags_before)
+        self.assertEqual(self.ids({"shiny_in_art": True}), ["hoopa", "minior"])  # minior: undescribed fallback
+        self.assertEqual(self.ids({"art_text": "shiny rayquaza"}), ["hoopa"])  # collect rebuilt the index
+
+    def test_estimate_uses_p2_prompt_and_output(self) -> None:
+        est = tag_card_art.estimate_cost(100, model="claude-sonnet-5-5", prompt_version="p2-describe")
+        text_per = (len(tag_card_art.DESCRIBE_SYSTEM_PROMPT) / 4 + len(json.dumps(tag_card_art.describe_output_schema())) / 4 + 20)
+        image_per = 550 * 768 / 750
+        self.assertEqual(est["input_tokens"], int(100 * (image_per + text_per)))
+        self.assertEqual(est["output_tokens"], 100 * tag_card_art.EST_OUTPUT_TOKENS_BY_PROMPT["p2-describe"])
+        self.assertEqual(est["prompt_version"], "p2-describe")
+        self.assertGreater(tag_card_art.EST_OUTPUT_TOKENS_BY_PROMPT["p2-describe"], tag_card_art.EST_OUTPUT_TOKENS)
+
+    def test_schema_sql_matches_module_ddl(self) -> None:
+        cols = lambda table: [r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")]  # noqa: E731
+        from_schema = {t: cols(t) for t in ("card_art_descriptions", "card_art_subjects")}
+        self.conn.executescript("DROP TABLE card_art_subjects; DROP TABLE card_art_descriptions;")
+        tag_card_art.ensure_describe_tables(self.conn)
+        self.assertEqual({t: cols(t) for t in from_schema}, from_schema)
+
+
+class ExperimentFlagTests(_DescribeCase):
+    """--max-edge / --effort / --tiles / --redescribe and the colorcheck prompt."""
+
+    def test_defaults_unchanged(self) -> None:
+        candidate = tag_card_art.select_describe_groups(self.conn)[0]
+        request = tag_card_art.build_request(candidate, b"x", model="claude-sonnet-5-5", prompt_version="p2-describe")
+        content = request["params"]["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["image", "text"])
+        self.assertEqual(request["params"]["output_config"]["effort"], "low")
+        self.assertNotIn("zoomed", content[-1]["text"])
+
+    def test_prepare_image_max_edge_and_tiles(self) -> None:
+        from PIL import Image
+
+        raw = _png_bytes(size=(733, 1024))
+        _, size, _ = tag_card_art.prepare_image(raw)
+        self.assertEqual(size, (550, 768))
+        _, size, _ = tag_card_art.prepare_image(raw, max_edge=1092)
+        self.assertEqual(size, (733, 1024))  # never upscaled
+        jpeg, size, palette, tiles = tag_card_art.prepare_image(raw, max_edge=768, tiles=True)
+        self.assertEqual(size, (550, 768))
+        self.assertEqual(len(tiles), 4)
+        for tile in tiles:  # 366x512 quadrant, enlarged (zoom) to the long edge
+            self.assertEqual(max(Image.open(io.BytesIO(tile)).size), 768)
+
+    def test_build_request_effort_and_tiles(self) -> None:
+        candidate = tag_card_art.select_describe_groups(self.conn)[0]
+        request = tag_card_art.build_request(candidate, b"x", model="claude-sonnet-5-5", prompt_version="p2-describe",
+                                             effort="high", tiles=[b"1", b"2", b"3", b"4"])
+        content = request["params"]["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["image"] * 5 + ["text"])
+        self.assertTrue(content[-1]["text"].endswith(tag_card_art.TILE_INSTRUCTION))
+        self.assertEqual(request["params"]["output_config"]["effort"], "high")
+
+    def test_colorcheck_prompt_and_schema(self) -> None:
+        system, schema, _ = tag_card_art.prompt_parts("p2-describe-colorcheck")
+        props = list(schema["properties"]["subjects"]["items"]["properties"])
+        self.assertLess(props.index("observed_colors"), props.index("shiny"))
+        self.assertEqual(props[:3], ["name", "kind", "role"])
+        self.assertEqual(set(schema["properties"]["subjects"]["items"]["required"]), set(props))
+        self.assertIn("normal_colors", system)
+        self.assertNotIn("compare its colors", system)
+        self.assertEqual(tag_card_art.prompt_parts("p2-describe")[1], tag_card_art.describe_output_schema())
+        # Extra color fields are ignored by normalization.
+        subject = {**self.subject("Rayquaza", role="background", shiny="true"),
+                   "normal_colors": "green", "shiny_colors": "black", "observed_colors": "black"}
+        record, rows = tag_card_art.normalize_description(
+            {"subjects": [self.subject("Hoopa"), subject], "same_species_multiple_forms": False, "description": "x"},
+            name_index=self.index)
+        self.assertTrue(record["shiny_in_art"])
+        self.assertNotIn("observed_colors", rows[1])
+
+    def test_redescribe_and_estimate(self) -> None:
+        self.describe("hoopa", [self.subject("Hoopa")])
+        self.assertEqual(len(tag_card_art.select_describe_groups(self.conn)), 2)
+        self.assertEqual(len(tag_card_art.select_describe_groups(self.conn, redescribe=True)), 3)
+        self.assertEqual(len(tag_card_art.select_describe_groups(self.conn, prompt_version="p2-describe-colorcheck")), 3)
+        base = tag_card_art.estimate_cost(10, model="claude-sonnet-5-5", prompt_version="p2-describe")
+        tiles = tag_card_art.estimate_cost(10, model="claude-sonnet-5-5", prompt_version="p2-describe", tiles=True)
+        big = tag_card_art.estimate_cost(10, model="claude-sonnet-5-5", prompt_version="p2-describe", max_edge=1092)
+        high = tag_card_art.estimate_cost(10, model="claude-sonnet-5-5", prompt_version="p2-describe", effort="high")
+        image = 550 * 768 / 750 * 10
+        self.assertAlmostEqual(tiles["input_tokens"] - base["input_tokens"], 4 * image, delta=2)
+        self.assertAlmostEqual(big["input_tokens"] - base["input_tokens"], (733 * 1024 - 550 * 768) / 750 * 10, delta=2)
+        self.assertEqual(high["output_tokens"], base["output_tokens"] * 4)
+
+    def test_cli_flags_reach_requests_manifest_and_collect(self) -> None:
+        self.describe("hoopa", [self.subject("Hoopa")])
+        out = Path(self.tempdir.name) / "exp"
+        payload = {"subjects": [self.subject("Hoopa"), {**self.subject("Rayquaza", role="background", shiny="true"),
+                   "normal_colors": "g", "shiny_colors": "b", "observed_colors": "b"}],
+                   "same_species_multiple_forms": False, "description": "Hoopa."}
+
+        def fake_api(method, url, body=None, **_):
+            if method == "POST":
+                return json.dumps({"id": "msgbatch_cc", "processing_status": "in_progress"}).encode()
+            if url.endswith("/msgbatch_cc"):
+                return json.dumps({"id": "msgbatch_cc", "processing_status": "ended", "results_url": "https://r/x"}).encode()
+            line = {"custom_id": "hoopa", "result": {"type": "succeeded", "message": {"stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": json.dumps(payload)}]}}}
+            return (json.dumps(line) + "\n").encode()
+
+        ids_file = Path(self.tempdir.name) / "ids.txt"
+        ids_file.write_text("hoopa\n")
+        with mock.patch.object(tag_card_art, "_api", side_effect=fake_api), \
+                mock.patch.object(tag_card_art, "fetch_image", side_effect=lambda url, **_: _png_bytes()):
+            self.assertEqual(tag_card_art.main(["--database", str(self.db_path), "--submit", "--prompt", "p2-describe-colorcheck",
+                                                "--effort", "high", "--max-edge", "1092", "--tiles", "--card-ids-file", str(ids_file),
+                                                "--out", str(out)]), 0)
+            request = json.loads((out / "msgbatch_cc.requests.jsonl").read_text().splitlines()[0])
+            manifest = json.loads((out / "msgbatch_cc.manifest.json").read_text())
+            self.assertEqual((manifest["prompt_version"], manifest["effort"], manifest["max_edge"], manifest["tiles"]),
+                             ("p2-describe-colorcheck", "high", 1092, True))
+            self.assertEqual(manifest["groups"]["hoopa"]["image_size"], [782, 1092])
+            self.assertEqual(sum(1 for b in request["params"]["messages"][0]["content"] if b["type"] == "image"), 5)
+            self.assertEqual(request["params"]["output_config"]["effort"], "high")
+            self.assertEqual(tag_card_art.main(["--database", str(self.db_path), "--collect", "msgbatch_cc", "--out", str(out)]), 0)
+        self.conn.close()
+        self.conn = connect(self.db_path)
+        row = self.conn.execute("SELECT prompt_version, shiny_in_art FROM card_art_descriptions WHERE art_group_id = 'hoopa'").fetchone()
+        self.assertEqual(tuple(row), ("p2-describe-colorcheck", 1))
+        with self.assertRaises(SystemExit):
+            tag_card_art.main(["--database", str(self.db_path), "--estimate", "--effort", "extreme"])
+
+
+class ScoreExperimentsTests(_DescribeCase):
+    def test_usage_cost_and_scoring(self) -> None:
+        import score_p2_experiments as score
+
+        usage = {"input_tokens": 1_000_000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1_000_000,
+                 "output_tokens": 100_000}
+        # (1M x $2 + 1M x $0.2 + 0.1M x $10) / 2
+        self.assertAlmostEqual(score.usage_cost(usage, "claude-sonnet-5-5"), 1.6)
+
+        root = Path(self.tempdir.name) / "experiments"
+        exp = root / "X"
+        exp.mkdir(parents=True)
+        labels = Path(self.tempdir.name) / "labels.json"
+        labels.write_text(json.dumps([
+            {"group": "hoopa", "why": "shiny_in_background:positive"},
+            {"group": "minior", "why": "shiny_in_background:negative"},
+            {"group": "raichu-tt", "why": "multiple_forms_in_art:positive"},
+            {"theme": "multiple_forms_in_art", "kind": "positive", "loose": False, "picked": ["raichu-tt"]},
+        ]))
+        groups = {g: {"art_group_id": g} for g in ("hoopa", "minior", "raichu-tt")}
+        (exp / "msgbatch_x.manifest.json").write_text(json.dumps({"groups": groups}))
+        outputs = {
+            "hoopa": [self.subject("Hoopa"), self.subject("Rayquaza", role="background", shiny="true")],
+            "minior": [self.subject("Minior"), self.subject("Minior", role="secondary", shiny="true")],
+            "raichu-tt": [self.subject("Raichu"), self.subject("Raichu", role="secondary", form="Alolan")],
+        }
+        small = {"input_tokens": 100, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 10}
+        lines = [{"custom_id": g, "result": {"type": "succeeded", "message": {"stop_reason": "end_turn", "usage": small,
+                  "content": [{"type": "text", "text": json.dumps({"subjects": s, "same_species_multiple_forms": False,
+                                                                  "description": g})}]}}} for g, s in outputs.items()]
+        (exp / "results.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
+        (exp / "batch.json").write_text(json.dumps({"created_at": "2026-12-01T00:00:00Z", "ended_at": "2026-12-01T00:02:00Z"}))
+        (exp / "experiment.json").write_text(json.dumps({"name": "X", "batch_id": "msgbatch_x", "model": "claude-haiku-5-5",
+                                                         "prompt": "p2-describe", "max_edge": 768, "effort": "low", "tiles": False}))
+        with mock.patch.object(score, "fetch_if_needed", side_effect=AssertionError("network")):
+            result = score.score_experiment(exp, self.conn, score.load_labels(labels))
+        self.assertEqual(result["shiny"]["tp"], ["hoopa"])
+        self.assertEqual(result["shiny"]["fp"], ["minior"])
+        self.assertEqual(result["shiny"]["total_flagged"], 2)
+        self.assertEqual(result["multi"]["strict_recall"], "1/1")
+        self.assertEqual(result["multi"]["fp"], ["minior"])  # shiny + normal of one species counts as forms
+        self.assertEqual(result["wall_seconds"], 120)
+        self.assertEqual(result["cost"]["avg_output_tokens"], 10)
+        self.assertEqual(result["examples"], {})
+        self.assertIn("| X |", score.markdown([result]))
 
 
 class ArtSearchServiceTests(unittest.TestCase):
@@ -530,6 +1051,14 @@ class ArtSearchServiceTests(unittest.TestCase):
         self.assertEqual(mapped, {
             "text": "pikachu", "scene": ["beach", "forest", "cave"], "weather_time": ["rain"],
             "pokemon_role": "main", "price_max_usd": "10",
+        })
+        mapped = _art_filter_from_query({
+            "pose": ["hands_raised"], "game": ["onepiece"], "character": ["Luffy,Zoro"],
+            "characterRole": ["main"], "objects": ["food"], "artText": ["straw hat"],
+        })
+        self.assertEqual(mapped, {
+            "pose": ["hands_raised"], "game": "onepiece", "character": ["Luffy", "Zoro"],
+            "character_role": "main", "objects": ["food"], "art_text": "straw hat",
         })
 
 

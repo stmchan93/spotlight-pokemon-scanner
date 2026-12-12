@@ -1,7 +1,7 @@
 import { BlurView } from 'expo-blur';
+import * as Device from 'expo-device';
 import * as FileSystem from 'expo-file-system/legacy';
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { useKeepAwake } from 'expo-keep-awake';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { memo, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -61,9 +61,6 @@ import {
   type ScannerCapturePayload,
   type ScannerMatchResult,
   type SlabContext,
-  type VendorPriceMode,
-  type VendorPurchaseLineInput,
-  type VendorSettings,
 } from '@spotlight/api-client';
 import {
   Button,
@@ -167,6 +164,7 @@ import {
   setRecentCapturesOwner,
   sweepOrphanScans,
 } from '@/features/scanner/recent-captures-persistence';
+import { resolveRestoredTrayRowCap, splitRestoredTrayAtCap, TRAY_ROW_CAP_ENABLED } from '@/features/scanner/tray-row-cap';
 import {
   getCardPriceTrendsCached,
   getRawPricingMatrixCached,
@@ -181,13 +179,14 @@ import { prefetchImageUrls } from '@/lib/card-images';
 import { useAuth } from '@/providers/auth-provider';
 import { maybeRequestReviewForScan, noteScanTrouble, recordGoodScan } from '@/features/review-prompt/review-prompt';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { noteRunAction, noteRunTrayRowCount } from '@/lib/observability/run-marker-runtime';
+import { useSafeKeepAwake } from '@/lib/use-safe-keep-awake';
 import { resolveRuntimeBoolean, resolveStagingSmokeModeEnabled } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
 import { AddAllMenu, type AddAllMenuAction } from '@/features/scanner/components/add-all-menu';
 import { ScanBulkConfirmSheet } from '@/features/scanner/components/scan-bulk-confirm-sheet';
 import { ScanTargetPill } from '@/features/scanner/components/scan-target-pill';
-import { AssistantChatPill } from '@/features/assistant/components/assistant-chat-pill';
 import { ScanningForSheet } from '@/features/scanner/components/scanning-for-sheet';
 import {
   scanCardLanguageForLane,
@@ -200,14 +199,6 @@ import { BinderPageReview } from './binder-page-review';
 import { BinderLayoutMenu, type BinderLayoutMenuSelection } from '@/features/scanner/components/binder-layout-menu';
 import { AnchoredOptionMenu } from '@/features/scanner/components/printing-menu';
 import { CustomDiscountSheet } from '@/features/scanner/components/custom-discount-sheet';
-import {
-  buildVendorPurchaseLine,
-  captureVendorQuote,
-  newVendorBatchId,
-  useTrayVendorTotals,
-} from '@/features/scanner/scan-vendor-offer';
-import { useVendorSettings } from '@/features/vendor/use-vendor-settings';
-import { vendorModeSummary } from '@/features/vendor/vendor-pricing';
 import { ChangeCardPicker } from './change-card-picker';
 import { RecentCaptureSwipeRow } from './recent-capture-swipe-row';
 import { ScanTrayList, type ScanTrayListItem } from './scan-tray-list';
@@ -264,6 +255,7 @@ import type {
 
 // ~2px of blur (Figma 5938:14965); expo-blur intensity is not in px, this reads closest.
 const SCANNER_BOTTOM_BLUR_INTENSITY = 10;
+const SCAN_TARGET_FRAME_GAP = 12;
 
 // Phase 2 raw collector-number OCR (SECONDARY verification only). Default OFF.
 // Enable per-build for on-device latency measurement. Requires the custom dev
@@ -448,7 +440,7 @@ type ScannerScreenProps = {
 };
 
 function ScannerKeepAwake() {
-  useKeepAwake('scanner-screen');
+  useSafeKeepAwake('scanner-screen');
   return null;
 }
 
@@ -564,14 +556,9 @@ type CaptureTrayRowProps = {
   /** Row dropdowns: 'grader' (RAW/PSA/…) or 'detail' (condition, or grade). */
   onOpenGradingMenu: (captureId: string, kind: ScanRowGradingMenuKind, anchor: CaptureRowMenuAnchor) => void;
   onShowPrice: (captureId: string) => void;
-  /** Vendor buy mode: the row's action is BOUGHT (records the buy at the offer). */
-  onBought: (captureId: string) => void;
   selection: ScanPriceSheetSelection | null;
   /** The active candidate's printings; empty until the matrix lands (or none exist). */
   variants: readonly RawPricingMatrixVariant[];
-  /** Vendor price tag on: the row shows market → offer at these rates. */
-  vendorMode: VendorPriceMode | null;
-  vendorSettings: VendorSettings;
 };
 
 // Stable empty list: a fresh [] per render would break CaptureTrayRow's memo
@@ -682,10 +669,7 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
   onOpenChangeCardPicker,
   onOpenGradingMenu,
   onShowPrice,
-  onBought,
   selection,
-  vendorMode,
-  vendorSettings,
 }: CaptureTrayRowProps) {
   const theme = useSpotlightTheme();
   const candidate = activeCandidateForCapture(capture);
@@ -693,11 +677,6 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
   // Shared with the tray header TOTAL (`trayPriceSummary`) so the rows and the
   // number a dealer prices a stack off can never drift apart.
   const { amount: displayMarketPrice, currencyCode } = resolveCaptureTrayPrice(capture, selection);
-  // Same market as the cell above it, times the vendor's rate (USD only).
-  const vendorOffer = vendorMode
-    ? captureVendorQuote(capture, selection, vendorSettings, vendorMode).offer
-    : null;
-  const isBuyMode = vendorMode === 'buy';
   const grading = effectiveScanRowGrading(capture, selection);
   // The printing the price assumes (picked on the PDP / binder, or the matched
   // art version); empty = none chosen.
@@ -709,11 +688,6 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
       .join(' · ')
     : '';
   const thumbUri = scannerCaptureThumbUri(capture, candidate, rowPrintingLabel);
-  // When the shown RAW price is a graded slab comp (card has no raw price), tag
-  // it so "$24,824" reads as "$24,824  PSA 10", not the ungraded value.
-  const gradedReferenceLabel = candidate?.priceIsGradedReference && !grading.grader
-    ? candidate.gradedReferenceLabel
-    : null;
   const graderLabel = grading.grader ?? 'RAW';
   const detailLabel = grading.grader
     ? grading.grade ?? 'GRADE'
@@ -742,6 +716,7 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
             {thumbUri ? (
               <CachedImage
                 cachePolicy={imageCachePolicy.thumbnail}
+                fallbackUri={capture.normalizedImageUri}
                 // Keep the scan's own normalized crop on screen while the
                 // matched card's art downloads (slow networks showed a blank
                 // thumb during the swap), with a soft crossfade when it lands.
@@ -890,64 +865,22 @@ const CaptureTrayRow = memo(function CaptureTrayRow({
                     ? formatCurrency(displayMarketPrice, currencyCode)
                     : '—'}
                 </Text>
-                {gradedReferenceLabel ? (
-                  <Text
-                    numberOfLines={1}
-                    style={styles.captureGradedRefChip}
-                    testID={`scanner-tray-graded-ref-${capture.id}`}
-                  >
-                    {gradedReferenceLabel}
-                  </Text>
-                ) : null}
               </View>
-              {vendorMode ? (
-                <Text
-                  numberOfLines={1}
-                  style={styles.captureOfferValue}
-                  testID={`scanner-tray-offer-${capture.id}`}
-                >
-                  {vendorOffer
-                    ? `→ ${vendorMode === 'sell' ? 'SELL' : 'OFFER'} ${formatCurrency(vendorOffer.offerUsd, 'USD')}`
-                    : `→ ${vendorMode === 'sell' ? 'SELL' : 'OFFER'} —`}
-                </Text>
-              ) : null}
             </ArenaPressable>
-            {isBuyMode ? (
-              // Buy mode: the seller took the offer. Records the buy at the
-              // offer price (into the collection + the Bought log).
-              <ArenaPressable
-                accessibilityLabel={vendorOffer
-                  ? `Bought ${candidate.name} for ${formatCurrency(vendorOffer.offerUsd, 'USD')}`
-                  : `Bought ${candidate.name}`}
-                accessibilityRole="button"
-                disabled={capture.isLoadingCandidates || capture.isAddingToInventory || !vendorOffer}
-                hitSlop={6}
-                onPress={() => onBought(capture.id)}
-                style={({ pressed }) => [
-                  styles.captureAddPill,
-                  !vendorOffer ? styles.captureAddPillDisabled : null,
-                  pressed ? styles.captureAddPillPressed : null,
-                ]}
-                testID={`scanner-tray-bought-${capture.id}`}
-              >
-                <Text style={styles.captureAddPillLabel}>BOUGHT</Text>
-              </ArenaPressable>
-            ) : (
-              <ArenaPressable
-                accessibilityLabel={`Add ${candidate.name} to collection`}
-                accessibilityRole="button"
-                disabled={capture.isLoadingCandidates || capture.isAddingToInventory}
-                hitSlop={6}
-                onPress={() => onAddToCollection(capture.id, 'pill')}
-                style={({ pressed }) => [
-                  styles.captureAddPill,
-                  pressed ? styles.captureAddPillPressed : null,
-                ]}
-                testID={`scanner-tray-add-${capture.id}`}
-              >
-                <Text style={styles.captureAddPillLabel}>ADD</Text>
-              </ArenaPressable>
-            )}
+            <ArenaPressable
+              accessibilityLabel={`Add ${candidate.name} to collection`}
+              accessibilityRole="button"
+              disabled={capture.isLoadingCandidates || capture.isAddingToInventory}
+              hitSlop={6}
+              onPress={() => onAddToCollection(capture.id, 'pill')}
+              style={({ pressed }) => [
+                styles.captureAddPill,
+                pressed ? styles.captureAddPillPressed : null,
+              ]}
+              testID={`scanner-tray-add-${capture.id}`}
+            >
+              <Text style={styles.captureAddPillLabel}>ADD</Text>
+            </ArenaPressable>
           </View>
         ) : null}
       </View>
@@ -1330,14 +1263,6 @@ export function ScannerScreen({
   const [discountMenuOpen, setDiscountMenuOpen] = useState(false);
   const [customDiscountOpen, setCustomDiscountOpen] = useState(false);
   const [discountMenuAnchor, setDiscountMenuAnchor] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  // Vendor price tag: each row shows market → the vendor's buy (or sell) price
-  // from their saved rates, and the TOTAL becomes the offer. Display + Bought
-  // only. Unlike the discount it survives CLEAR ALL: it is how this vendor
-  // works, not one customer's deal.
-  const [vendorMode, setVendorMode] = useState<VendorPriceMode | null>(null);
-  const { settings: vendorSettings } = useVendorSettings();
-  const [vendorBoughtAllOpen, setVendorBoughtAllOpen] = useState(false);
-  const [vendorBoughtBusy, setVendorBoughtBusy] = useState(false);
   const totalPillRef = useRef<View>(null);
   // The tray row dropdown that is open: which row, which of its two menus.
   const [gradingMenu, setGradingMenu] = useState<{
@@ -1361,9 +1286,6 @@ export function ScannerScreen({
       // that covers every deal the presets do not, so it earns the spot next
       // to the one everyone starts from.
       { key: 'custom', label: 'CUSTOM…' },
-      // The vendor's saved rates (Account → Vendor pricing).
-      { key: 'vendor-buy', label: 'MY BUY PRICE' },
-      { key: 'vendor-sell', label: 'MY SELL PRICE' },
       ...[10, 15, 20, 25, 30, 35].map((percent) => ({
         key: String(percent),
         label: `${100 - percent}% OF MARKET`,
@@ -1386,6 +1308,10 @@ export function ScannerScreen({
   const [activeChangeCaptureId, setActiveChangeCaptureId] = useState<string | null>(null);
   const hasFocusedScannerRef = useRef(false);
   const hasPromptedForPermissionRef = useRef(false);
+  // Set only once the system prompt comes back "no". Android has no "not asked
+  // yet" state, so `!hasPermission` alone put the denied card up behind the
+  // system prompt itself.
+  const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const cameraRef = useRef<RawScannerCameraHandle | null>(null);
   const trayListRef = useRef<FlashListRef<ScanTrayListItem>>(null);
   const reticleSnapshotRef = useRef({ height: 0, previewHeight: 0, previewWidth: 0, width: 0, x: 0, y: 0 });
@@ -1435,21 +1361,50 @@ export function ScannerScreen({
         }
         hasHydratedTrayRef.current = true;
         if (loaded.length > 0) {
-          trayStore.setItems((current) => (current.length > 0 ? current : loaded));
+          // Low-memory Android keeps only the newest rows of a restored tray
+          // (see tray-row-cap.ts); iOS and larger phones restore everything.
+          // The dropped rows leave the DB on the next persist and their files
+          // with the orphan sweep below.
+          const { kept, dropped } = splitRestoredTrayAtCap(
+            loaded,
+            TRAY_ROW_CAP_ENABLED ? resolveRestoredTrayRowCap(Platform.OS, Device.totalMemory) : null,
+          );
+          if (dropped.length > 0) {
+            capturePostHogEvent('scan_tray_rows_pruned', {
+              count: dropped.length,
+              loaded_count: loaded.length,
+              reason: 'low_memory_cap',
+              tray_row_count: kept.length,
+            });
+          }
+          const keptIds = new Set(kept.map((capture) => capture.id));
+          const keptSelections = dropped.length > 0
+            ? new Map([...loadedSelections].filter(([id]) => keptIds.has(id)))
+            : loadedSelections;
+          trayStore.setItems((current) => (current.length > 0 ? current : kept));
           // The printing/condition choices ride with the rows they belong to —
           // a corrected printing must survive backing out / a crash exactly like
           // the scan itself does.
-          if (loadedSelections.size > 0) {
-            trayStore.setPriceSelections((current) => (current.size > 0 ? current : new Map(loadedSelections)));
+          if (keptSelections.size > 0) {
+            trayStore.setPriceSelections((current) => (current.size > 0 ? current : new Map(keptSelections)));
           }
-          const missing = await findCapturesWithMissingImages(loaded);
+          const missing = await findCapturesWithMissingImages(kept);
           if (cancelled) {
             return;
           }
           if (missing.size > 0) {
             trayStore.removeCaptures(missing);
+            // A row whose `scans/` image is gone (OS cache purge, a crash
+            // mid-copy) is dropped rather than shown blank.
+            capturePostHogEvent('scan_tray_rows_pruned', {
+              count: missing.size,
+              loaded_count: loaded.length,
+              reason: 'missing_image',
+              tray_row_count: trayStore.getState().ids.length,
+            });
           }
         }
+        noteRunTrayRowCount(trayStore.getState().ids.length);
         void sweepOrphanScans(new Set(trayStore.getState().ids));
       } catch {
         // Persistence errors are reported inside the module via PostHog.
@@ -1531,7 +1486,7 @@ export function ScannerScreen({
     (`useTabBarBottomInset`).
   */
   const windowBottomInset = initialWindowMetrics?.insets.bottom ?? insets.bottom;
-  const tabBarHeight = reserveTabBarSpace ? getAppTabBarHeight(windowBottomInset) : 0;
+  const tabBarHeight = reserveTabBarSpace ? getAppTabBarHeight(windowBottomInset, 'scan') : 0;
   const scannerContainerHeight = windowHeight - tabBarHeight;
   const trayBottomInset = reserveTabBarSpace ? spacing.lg : windowBottomInset + 14;
   const collapsedTrayReservedHeight = getRawScannerCollapsedTrayReservedHeight({
@@ -1796,8 +1751,10 @@ export function ScannerScreen({
       // choice. Without this, a user who denies is indistinguishable from one
       // who opened the scanner and didn't press the shutter.
       capturePostHogEvent('scan_camera_permission_result', { granted: granted === true });
+      setCameraPermissionDenied(granted !== true);
     }).catch(() => {
       capturePostHogEvent('scan_camera_permission_result', { granted: false, errored: true });
+      setCameraPermissionDenied(true);
     });
   }, [hasPermission, isDevPreview, requestPermission]);
 
@@ -1958,7 +1915,6 @@ export function ScannerScreen({
   // change re-resolves only the rows it touched; the screen re-renders only
   // when the summary itself changes.
   const trayPriceSummary = useTrayPriceSummary(trayStore);
-  const vendorTotals = useTrayVendorTotals(trayStore, vendorSettings, vendorMode);
 
   // The two removal paths above run BEFORE trackRowResolved is defined, and both
   // must keep stable dep lists (the memoized swipe rows depend on it). A ref lets
@@ -2223,7 +2179,8 @@ export function ScannerScreen({
     recordGoodScan();
     // Counted first, so the 3rd good scan can itself be the ask.
     maybeRequestReviewForScan();
-    capturePostHogEvent('scan_match_succeeded', buildScanMatchSuccessProperties({
+    capturePostHogEvent('scan_match_succeeded', {
+      ...buildScanMatchSuccessProperties({
       game,
       candidateCount: matchResult.candidates.length,
       captureMs,
@@ -2236,7 +2193,9 @@ export function ScannerScreen({
       roundTripMs: matchResult.roundTripMs,
       slabAnalysisMs,
       serverProcessingMs: matchResult.serverProcessingMs,
-    }));
+      }),
+      tray_row_count: recentCapturesRef.current.length,
+    });
   }, [persistLiveTray, updateRecentCapture]);
 
   /**
@@ -3084,9 +3043,7 @@ export function ScannerScreen({
       // vision-camera exposes only a boolean — re-request once and bail if the
       // user still denies (no `canAskAgain` to branch on).
       const granted = await requestPermission();
-      if (!granted) {
-        return;
-      }
+      setCameraPermissionDenied(!granted);
       return;
     }
 
@@ -3156,10 +3113,13 @@ export function ScannerScreen({
       const captureMs = Date.now() - captureStartedAt;
       captureMsForAnalytics = captureMs;
 
+      const trayRowCount = recentCapturesRef.current.length;
       capturePostHogEvent('scan_capture_started', {
         game: scanLane.game,
         mode: isSlab ? 'slabs' : 'raw',
+        tray_row_count: trayRowCount,
       });
+      noteRunAction('scan_capture', { trayRowCount });
 
       updateRecentCapture(captureId, (capture) => {
         return {
@@ -3541,6 +3501,7 @@ export function ScannerScreen({
     capturePostHogEvent('scan_capture_started', {
       game: scanLane.game,
       mode: 'raw',
+      tray_row_count: recentCapturesRef.current.length,
     });
     const scanStartedAt = Date.now();
     setIsCapturing(true);
@@ -3803,10 +3764,14 @@ export function ScannerScreen({
           rawVariantLabelFor(capture, activeCandidate),
         ),
       );
+      const trayRowCount = recentCapturesRef.current.length;
       capturePostHogEvent('scan_inventory_add_succeeded', {
         mode: capture.mode,
         grader: target.mode === 'slabs' ? target.slabContext?.grader ?? null : null,
+        tray_row_count: trayRowCount,
       });
+      // The Android replays restarted ~4-6s after this; the run marker keeps it.
+      noteRunAction('scan_add', { trayRowCount });
       didSucceed = true;
       // Surface the new card at the top of the Collection instantly. Reuse the
       // REAL entry id from the create response so the background refetch
@@ -3920,101 +3885,6 @@ export function ScannerScreen({
     }
   }, [showScanNotice]);
 
-  // Vendor Bought: the seller took the offer. One request records the rows
-  // through the backend's buy path at the offer price (collection + Bought
-  // log); the bought rows then leave the tray like an ADD. `batchId` makes a
-  // retried request a no-op for rows already recorded.
-  const vendorSettingsRef = useRef(vendorSettings);
-  vendorSettingsRef.current = vendorSettings;
-  const recordVendorBought = useCallback(async (
-    targets: readonly RecentCapture[],
-  ): Promise<number> => {
-    const selections = priceSelectionRef.current;
-    const rows: { capture: RecentCapture; line: VendorPurchaseLineInput }[] = [];
-    targets.forEach((capture) => {
-      const line = buildVendorPurchaseLine(
-        capture,
-        selections.get(capture.id),
-        vendorSettingsRef.current,
-        rawVariantLabelFor(capture, activeCandidateForCapture(capture)),
-      );
-      if (line) {
-        rows.push({ capture, line });
-      }
-    });
-    if (rows.length === 0) {
-      return 0;
-    }
-    rows.forEach(({ capture }) => {
-      updateRecentCapture(capture.id, (entry) => ({ ...entry, isAddingToInventory: true }));
-    });
-    try {
-      const result = await spotlightRepository.recordVendorPurchase({
-        batchId: newVendorBatchId(),
-        lines: rows.map(({ line }) => line),
-      });
-      const done = new Set([...result.recordedLineIndexes, ...result.alreadyRecordedLineIndexes]);
-      // Counts only: analytics never carries prices.
-      capturePostHogEvent('scan_vendor_bought', { cards: done.size, source: rows.length > 1 ? 'all' : 'row' });
-      rows.forEach(({ capture }, index) => {
-        if (done.has(index)) {
-          trackRowResolvedRef.current(capture, 'added');
-          removeCaptureAfterAdd(capture.id);
-        } else {
-          updateRecentCapture(capture.id, (entry) => ({ ...entry, isAddingToInventory: false }));
-        }
-      });
-      refreshData();
-      return done.size;
-    } catch (error) {
-      rows.forEach(({ capture }) => {
-        updateRecentCapture(capture.id, (entry) => ({ ...entry, isAddingToInventory: false }));
-      });
-      logScannerDiagnostic(`[SCANNER] vendor bought failed: ${scannerErrorMessage(error)}`, error);
-      throw error;
-    }
-  }, [rawVariantLabelFor, refreshData, removeCaptureAfterAdd, spotlightRepository, updateRecentCapture]);
-
-  const handleRowBought = useCallback((captureId: string) => {
-    if (isGuestRef.current) {
-      openLoginRef.current();
-      return;
-    }
-    const capture = recentCapturesRef.current.find((entry) => entry.id === captureId);
-    if (!capture || capture.isAddingToInventory) {
-      return;
-    }
-    const name = activeCandidateForCapture(capture)?.name ?? 'card';
-    void recordVendorBought([capture])
-      .then((count) => {
-        if (count === 0) {
-          showScanNotice(`No price for ${name} — can't record it.`);
-        }
-      })
-      .catch(() => showScanNotice(`Couldn't record ${name} as bought. Try again.`));
-  }, [recordVendorBought, showScanNotice]);
-
-  const handleOpenVendorBoughtAll = useCallback(() => {
-    setVendorBoughtAllOpen(true);
-  }, []);
-
-  const handleVendorBoughtAllConfirm = useCallback(() => {
-    const targets = recentCapturesRef.current.filter(
-      (capture) => !capture.isLoadingCandidates && !capture.recentlyAdded && !capture.isAddingToInventory,
-    );
-    setVendorBoughtBusy(true);
-    void recordVendorBought(targets)
-      .then((count) => {
-        setVendorBoughtAllOpen(false);
-        if (count > 0) {
-          showScanNotice(`Recorded ${count} card${count === 1 ? '' : 's'} as bought.`);
-        }
-      })
-      .catch(() => showScanNotice("Couldn't record the purchase. Try again."))
-      .finally(() => setVendorBoughtBusy(false));
-  }, [recordVendorBought, showScanNotice]);
-
-
   // Bulk "Add to Collection": one inventory entry PER resolved scan (two scans of
   // the same card = two owned copies, mirroring the single-row Collection add),
   // reusing the same args/optimistic helpers. Clear the tray immediately, then
@@ -4117,7 +3987,9 @@ export function ScannerScreen({
         attempted: rows.length,
         succeeded,
         failed: rows.length - succeeded,
+        tray_row_count: recentCapturesRef.current.length,
       });
+      noteRunAction('scan_add_all', { trayRowCount: recentCapturesRef.current.length });
       refreshData();
     })();
   }, [
@@ -4761,7 +4633,7 @@ export function ScannerScreen({
     ? 'Allow camera access to scan'
     : isCapturing
       ? 'Capturing scan...'
-      : (isBinderPageMode && binderPageLayout.hint) || 'Tap to scan';
+      : (isBinderPageMode && binderPageLayout.hint) || 'TAP TO SCAN';
 
   // Stable per-row callbacks so `CaptureTrayRow`'s memo can actually bail out.
   const handleShowRowPrice = useCallback((captureId: string) => {
@@ -4833,16 +4705,10 @@ export function ScannerScreen({
       onOpenChangeCardPicker={gatedOpenChangeCardPicker}
       onOpenGradingMenu={gatedOpenGradingMenu}
       onShowPrice={gatedShowRowPrice}
-      onBought={handleRowBought}
       trayStore={trayStore}
       variantsByCardId={variantsByCardId}
-      vendorMode={vendorMode}
-      vendorSettings={vendorSettings}
     />
   ), [
-    handleRowBought,
-    vendorMode,
-    vendorSettings,
     gatedOpenChangeCardPicker,
     gatedOpenGradingMenu,
     handleRowAddToCollection,
@@ -5005,7 +4871,7 @@ export function ScannerScreen({
           the only route back was the OS settings app — which nothing told the
           user about. This is the way out.
         */}
-        {!hasCameraPermission ? (
+        {!hasCameraPermission && cameraPermissionDenied ? (
           // Centred in the empty reticle: flowing from the top of the surface
           // put the card under the header row, which covered OPEN SETTINGS.
           <View
@@ -5089,49 +4955,33 @@ export function ScannerScreen({
             <Rect fill="url(#scannerTopFade)" height="100%" width="100%" x="0" y="0" />
           </Svg>
         </View>
-        {/* Only as tall as the collapsed tray (Figma 5753:18593): the fade stops
-            at the handle, so the mode/zoom pills sit on the live viewfinder. */}
-        <View pointerEvents="none" style={[styles.cameraBottomFade, { height: footerReservedHeight }]}>
-          {/*
-            Figma 5938:14965 "Bottom gradient": a 2px backdrop blur under white
-            0% -> 20% (top -> bottom), behind the zoom controls and the tray.
-            The blur is iOS-only: Android's blur view can't sample the camera
-            surface and would paint it black. While the frame shows, the
-            capture surface's around-the-frame blur already covers this band,
-            so it is drawn here only with the tray expanded (no double blur).
-          */}
-          {Platform.OS === 'ios' && isTrayExpanded ? (
-            <BlurView intensity={SCANNER_BOTTOM_BLUR_INTENSITY} pointerEvents="none" style={StyleSheet.absoluteFill} tint="default" />
-          ) : null}
-          <Svg height="100%" style={StyleSheet.absoluteFill} width="100%">
-            <Defs>
-              <SvgLinearGradient id="scannerBottomFade" x1="0" x2="0" y1="0" y2="1">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity="0.2" />
-              </SvgLinearGradient>
-            </Defs>
-            <Rect fill="url(#scannerBottomFade)" height="100%" width="100%" x="0" y="0" />
-          </Svg>
-        </View>
         <View
           style={[
             styles.topChromeRow,
             {
+              // Figma 7189:12203: the selector's baseline row sits 12 above the frame.
+              height: Math.max(0, captureSurfaceLayout.reticle.y - SCAN_TARGET_FRAME_GAP - captureSurfaceLayout.backButtonTop),
               left: captureSurfaceLayout.reticle.x,
               top: captureSurfaceLayout.backButtonTop,
               width: captureSurfaceLayout.reticle.width,
             },
           ]}
         >
-          {/* Figma 6711:5942: Chat pill at the frame's left edge, the
-              content-sized scan-target pill at its right edge. */}
-          <AssistantChatPill testID="scanner-chat-pill" />
-          <View style={styles.topChromeTrailing}>
+          {/* Figma 7189:12203: only the collection selector, centered above the frame.
+              Locked (dimmed, no taps) while the tray is open: switching what you
+              scan for mid-review is confusing (owner, 2026-12-08). */}
+          <View
+            accessibilityState={{ disabled: isTrayExpanded }}
+            pointerEvents={isTrayExpanded ? 'none' : 'auto'}
+            style={isTrayExpanded ? styles.scanTargetLocked : null}
+            testID="scanner-target-pill-wrap"
+          >
             <ScanTargetPill
               flag={scanTargetFlag(scanLane)}
               label={scanTargetPillLabel(scanLane)}
               onPress={gate(() => setIsScanTargetSheetOpen(true))}
               testID="scanner-target-pill"
+              variant="plain"
             />
           </View>
         </View>
@@ -5208,7 +5058,7 @@ export function ScannerScreen({
                         style={styles.zoomPillSurface}
                         testID={`scanner-zoom-${factor}x-surface`}
                       >
-                        <Text style={styles.zoomPillLabel}>
+                        <Text style={[styles.zoomPillLabel, styles.zoomPillLabelSelected]}>
                           {`${factor}×`}
                         </Text>
                       </GlassSurface>
@@ -5242,7 +5092,7 @@ export function ScannerScreen({
               <Text style={styles.binderModeLabel}>
                 {(isBinderPageMode ? binderPageLayout.label : 'Single').toUpperCase()}
               </Text>
-              <IconChevronDown color={colors.gray0} size={12} strokeWidth={2} />
+              <ScanModeChevron />
             </Pressable>
           </View>
         )}
@@ -5357,44 +5207,23 @@ export function ScannerScreen({
                 {trayCount > 0 ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={vendorMode === 'buy' ? 'Record all scans as bought' : 'Add all scans'}
+                    accessibilityLabel="Add all scans"
                     hitSlop={8}
-                    onPress={vendorMode === 'buy' ? gate(handleOpenVendorBoughtAll) : gate(handleOpenAddAllMenu)}
+                    onPress={gate(handleOpenAddAllMenu)}
                     ref={addAllTriggerRef}
                     testID="scanner-tray-add-all"
                   >
                     {/* Plain white text, no chip (Figma 6161:7001). */}
-                    <Text style={styles.trayAddAllLabel}>{vendorMode === 'buy' ? 'BOUGHT ALL' : 'ADD ALL'}</Text>
+                    <Text style={styles.trayAddAllLabel}>ADD ALL</Text>
                   </Pressable>
                 ) : null}
               </View>
               <View style={styles.trayInfoRightGroup}>
               {/* Same solid chip as SCAN (Figma 6150:6732). */}
               <View style={styles.trayInfoPill} testID="scanner-value-pill-surface">
-                {vendorMode ? (
-                  // The Buy/Sell toggle: one tap flips every row and the total.
-                  <Pressable
-                    accessibilityLabel={vendorMode === 'buy'
-                      ? 'Showing your buy price. Switch to sell price'
-                      : 'Showing your sell price. Switch to buy price'}
-                    accessibilityRole="button"
-                    hitSlop={8}
-                    onPress={() => {
-                      const next: VendorPriceMode = vendorMode === 'buy' ? 'sell' : 'buy';
-                      capturePostHogEvent('scan_vendor_mode_set', { mode: next, source: 'toggle' });
-                      setVendorMode(next);
-                    }}
-                    style={styles.trayVendorToggle}
-                    testID="scanner-tray-vendor-toggle"
-                  >
-                    <Text style={styles.trayDiscountTag}>{vendorMode === 'buy' ? 'BUY' : 'SELL'}</Text>
-                  </Pressable>
-                ) : null}
                 <Pressable
                   accessibilityHint="Prices this deal at a share of market"
-                  accessibilityLabel={vendorMode
-                    ? `${vendorMode === 'buy' ? 'Offer' : 'Sell price'} ${formatCurrency(vendorTotals.offerTotal, 'USD')} of market ${formatCurrency(vendorTotals.marketTotal, 'USD')}. Change pricing`
-                    : discountPercent > 0
+                  accessibilityLabel={discountPercent > 0
                     ? `Total ${formatTrayTotal(discountedTraySummary)}, ${100 - discountPercent} percent of market. Change discount`
                     : `Total ${formatTrayTotal(trayPriceSummary)}. Apply a discount`}
                   accessibilityRole="button"
@@ -5405,11 +5234,9 @@ export function ScannerScreen({
                   testID="scanner-tray-discount-trigger"
                 >
                   <Text style={styles.trayInfoPillLabel} testID="scanner-value-pill-text">
-                    {vendorMode
-                      ? `${vendorMode === 'buy' ? 'OFFER' : 'SELL'}: ${formatCurrency(vendorTotals.offerTotal, 'USD')}`
-                      : `TOTAL: ${formatTrayTotal(discountedTraySummary)}`}
+                    {`TOTAL: ${formatTrayTotal(discountedTraySummary)}`}
                   </Text>
-                  {!vendorMode && discountPercent > 0 ? (
+                  {discountPercent > 0 ? (
                     <Text style={styles.trayDiscountTag} testID="scanner-tray-discount-tag">
                       {`${100 - discountPercent}%`}
                     </Text>
@@ -5558,18 +5385,9 @@ export function ScannerScreen({
         onSelect={(option) => {
           setDiscountMenuOpen(false);
           if (option.key === 'custom') {
-            setVendorMode(null);
             setCustomDiscountOpen(true);
             return;
           }
-          if (option.key === 'vendor-buy' || option.key === 'vendor-sell') {
-            const mode: VendorPriceMode = option.key === 'vendor-buy' ? 'buy' : 'sell';
-            capturePostHogEvent('scan_vendor_mode_set', { mode, source: 'menu' });
-            setDiscountPercent(0);
-            setVendorMode(mode);
-            return;
-          }
-          setVendorMode(null);
           // `percentOfMarket`, not the stored discount, so the property reads the
           // way the control is labelled ("80% of market").
           capturePostHogEvent('scan_deal_discount_set', {
@@ -5579,11 +5397,9 @@ export function ScannerScreen({
           setDiscountPercent(Number(option.key));
         }}
         options={discountOptions}
-        selectedKey={vendorMode
-          ? `vendor-${vendorMode}`
-          : discountOptions.some((option) => option.key === String(discountPercent))
-            ? String(discountPercent)
-            : 'custom'}
+        selectedKey={discountOptions.some((option) => option.key === String(discountPercent))
+          ? String(discountPercent)
+          : 'custom'}
         testID="discount-menu"
         visible={discountMenuOpen}
       />
@@ -5622,20 +5438,6 @@ export function ScannerScreen({
         onClose={() => setAddAllMenuOpen(false)}
         onSelect={handleAddAllSelect}
         visible={addAllMenuOpen}
-      />
-
-      <ScanBulkConfirmSheet
-        busy={vendorBoughtBusy}
-        confirmLabel="Bought"
-        confirmVariant="dark"
-        description={vendorTotals.pricedCount > 0
-          ? `Pay ${formatCurrency(vendorTotals.offerTotal, 'USD')} for ${vendorTotals.pricedCount} card${vendorTotals.pricedCount === 1 ? '' : 's'} (market ${formatCurrency(vendorTotals.marketTotal, 'USD')}, ${vendorModeSummary(vendorSettings, 'buy')}). They go into your collection at that cost.`
-          : 'No priced cards to record.'}
-        onCancel={() => setVendorBoughtAllOpen(false)}
-        onConfirm={handleVendorBoughtAllConfirm}
-        testID="scanner-vendor-bought-all-sheet"
-        title={`Record ${vendorTotals.pricedCount} as bought?`}
-        visible={vendorBoughtAllOpen}
       />
 
       <ScanBulkConfirmSheet
@@ -5678,6 +5480,8 @@ export function ScannerScreen({
             activeCandidateIndex={changeCapture.activeCandidateIndex}
             capturedImageUri={changeCapture.normalizedImageUri ?? changeCapture.uri}
             totalCount={changeCapture.totalCandidateCount}
+            // The pager's tab bar is drawn over the sheet's bottom strip.
+            bottomInset={reserveTabBarSpace ? tabBarHeight : undefined}
             isLoadingMore={changeCapture.isLoadingMoreCandidates}
             onLoadMoreCandidates={() => loadMoreCandidates(changeCapture.id)}
             mode={changeCapture.mode === 'slabs' ? 'slabs' : 'raw'}
@@ -5742,7 +5546,22 @@ export function ScannerScreen({
   );
 }
 
+// SF chevron.down at Figma's 11×7 box (7174:11599), the exported glyph path.
+function ScanModeChevron() {
+  return (
+    <Svg height={7} testID="scanner-binder-mode-chevron" viewBox="0 0 11 7" width={11}>
+      <Path
+        d="M5.50227 7C5.71128 7 5.90665 6.90935 6.06113 6.72302L10.7955 1.35971C10.9318 1.20863 11 1.0223 11 0.795683C11 0.347482 10.682 0 10.2867 0C10.0867 0 9.90046 0.0856111 9.76415 0.241726L5.50227 5.0813L1.2404 0.241726C1.09955 0.0856111 0.917803 0 0.717885 0C0.313507 0 0 0.347482 0 0.795683C0 1.01727 0.0726973 1.20863 0.209005 1.35971L4.94341 6.72302C5.10244 6.90935 5.28872 7 5.50227 7Z"
+        fill={colors.gray0}
+      />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
+  scanTargetLocked: {
+    opacity: 0.4,
+  },
   scanNotice: {
     left: spacing.sm,
     position: 'absolute',
@@ -5756,21 +5575,14 @@ const styles = StyleSheet.create({
     right: 0,
     top: 0,
   },
-  cameraBottomFade: {
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-    right: 0,
-  },
   captureFlash: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#FFFFFF',
   },
   topChromeRow: {
-    alignItems: 'center',
+    alignItems: 'flex-end',
     flexDirection: 'row',
-    gap: 12,
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     position: 'absolute',
     zIndex: 5,
   },
@@ -5782,13 +5594,10 @@ const styles = StyleSheet.create({
   },
   controlsColumn: {
     alignItems: 'flex-end',
-    gap: 11,
+    // Figma 6813:14928 "Zoom Controls": 16 between zoom factors and the dropdown.
+    gap: spacing.sm,
     position: 'absolute',
     zIndex: 4,
-  },
-  topChromeTrailing: {
-    alignItems: 'flex-end',
-    flexShrink: 1,
   },
   // POC chrome (dev builds only) — the UX pass owns the real treatment.
   binderPageHeader: {
@@ -5858,8 +5667,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xxxs,
   },
   binderModeLabel: {
-    // Figma Regular 12, white over the camera; shadowed like the bare zoom labels.
-    ...textStyles.captionRegular,
+    // Bold 12 (owner call over Figma's Regular), white over the camera; shadowed like the bare zoom labels.
+    ...textStyles.captionBold,
     color: colors.gray0,
     textShadowColor: 'rgba(0, 0, 0, 0.45)',
     textShadowOffset: { width: 0, height: 1 },
@@ -5867,7 +5676,7 @@ const styles = StyleSheet.create({
   },
   zoomDock: {
     alignItems: 'flex-end',
-    gap: 11,
+    gap: spacing.sm,
   },
   zoomPill: {
     alignItems: 'center',
@@ -5907,6 +5716,12 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     // Dark on the white chip.
     color: colors.gray900,
+  },
+  // Figma 6813:14936: the factor on the chip is Medium 12; bare ones stay 13.
+  zoomPillLabelSelected: {
+    fontFamily: textStyles.overlineMedium.fontFamily,
+    fontSize: textStyles.overlineMedium.fontSize,
+    lineHeight: textStyles.overlineMedium.lineHeight,
   },
   // Unselected factor: white over the camera, shadowed so it survives a
   // bright wall behind it.
@@ -6079,16 +5894,6 @@ const styles = StyleSheet.create({
   captureChangeChipPressed: {
     opacity: 0.78,
   },
-  captureGradedRefChip: {
-    ...textStyles.chipLabel,
-    backgroundColor: colors.scannerConditionPill,
-    borderCurve: 'continuous',
-    borderRadius: 4,
-    color: colors.scannerTextPrimary,
-    overflow: 'hidden',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-  },
   captureSubtitleSkeleton: {
     // The design-system default (light `field`) glares on the black tray.
     backgroundColor: colors.scannerSurfaceStrong,
@@ -6124,15 +5929,6 @@ const styles = StyleSheet.create({
     // Press-down feedback (scale 1 → 0.94), matching the other tray controls.
     opacity: 0.78,
     transform: [{ scale: 0.94 }],
-  },
-  captureAddPillDisabled: {
-    opacity: 0.4,
-  },
-  captureOfferValue: {
-    // The vendor's price under the market price: same purple as the deal tag.
-    ...textStyles.captionStrong,
-    color: colors.purple300,
-    textAlign: 'right',
   },
   captureAddPillLabel: {
     // SemiBold 13 at line-height 1.4.
@@ -6178,9 +5974,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 4,
-  },
-  trayVendorToggle: {
-    marginRight: 4,
   },
   trayDiscountTag: {
     ...textStyles.captionStrong,
@@ -6319,10 +6112,13 @@ const styles = StyleSheet.create({
     height: 4,
     width: 36,
   },
+  // Handle → info row 10 (Figma 7174:11533): 6 here + the row's 4. The 2 moved
+  // from the top, so the header keeps rawScannerTrayHeaderHeight and nothing
+  // the frame layout reserves changes.
   trayHandleWrap: {
     alignItems: 'center',
-    paddingBottom: 4,
-    paddingTop: 2,
+    paddingBottom: 6,
+    paddingTop: 0,
   },
   trayViewport: {
     overflow: 'hidden',

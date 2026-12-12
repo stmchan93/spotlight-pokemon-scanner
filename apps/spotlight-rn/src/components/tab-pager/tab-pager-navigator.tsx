@@ -33,10 +33,13 @@ import Reanimated, {
   Easing,
   cancelAnimation,
   runOnJS,
+  runOnUI,
   useAnimatedStyle,
+  useFrameCallback,
   useSharedValue,
   withSpring,
   withTiming,
+  type FrameInfo,
 } from 'react-native-reanimated';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -46,6 +49,8 @@ import {
   AppTabBar,
   getAppTabBarHeight,
   useTabBarBottomInset,
+  type TabBarTapRoute,
+  type TabBarTapSlide,
 } from '@/components/tab-pager/app-tab-bar';
 import { publishTabPagerPosition, unpublishTabPagerPosition } from '@/components/tab-pager/tab-pager-motion';
 import {
@@ -53,9 +58,9 @@ import {
   type TabPagerPageApi,
 } from '@/components/tab-pager/tab-pager-page-context';
 import { TabsPageContext } from '@/contexts/tabs-page-context';
+import { tabSwitchHaptic } from '@/lib/haptics';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
-import { TabBarBackdrop } from '@/components/tab-pager/tab-bar-backdrop';
 import { TabScreenProvider } from '@/lib/tab-bar-insets';
 import {
   SCAN_PAGE_INDEX,
@@ -63,10 +68,9 @@ import {
   TAB_PAGER_ORDER,
   clampWithRubberBand,
   guestBlockedPages,
+  guestLaunchBlockedPages,
   isPageLive,
-  landingEdgeForDirection,
   pageIndexForState,
-  requestTabLanding,
   resolveOuterSwipe,
   resolveSettlePage,
   swipeDirectionFromDx,
@@ -78,12 +82,13 @@ import { useAuth } from '@/providers/auth-provider';
 
 /*
   ─────────────────────────────────────────────────────────────────────────────
-  THE TAB PAGER — one horizontal strip of the five tab pages, dragged 1:1
+  THE TAB PAGER — one horizontal strip of the tab pages, dragged 1:1
   ─────────────────────────────────────────────────────────────────────────────
   Routing: see `src/app/(tabs)/_layout.tsx`. The route picks the page; a settled
   swipe dispatches JUMP_TO. `position` (in pages) is the one animated value: the
   strip's translate, the bar's light->dark blend and its sliding selection pill
-  all read it on the UI thread.
+  all read it on the UI thread — except during a bar TAP, when the pill and the
+  blend run their own slide (`tapRoute` / `tapProgress`) from tab to tab.
 
   THE GESTURE is a gesture-handler Pan with MANUAL activation. Its worklet makes
   one decision per touch, at 12pt of horizontal travel (or fails at 12pt
@@ -110,8 +115,9 @@ import { useAuth } from '@/providers/auth-provider';
    - Watchlist + Deal Radar swipe-to-delete rows (`Swipeable`, -15pt): the row
      is wrapped in a `next`-only guard — leftward drags are the row's, rightward
      still page back to the previous tab; an OPEN rail guards both ways.
-   - Portfolio chart scrub: its own RNGH Pan activates at 6pt (and the hold at
-     250ms), before this one decides, and RNGH cancels us — composition, no flag.
+   - Value charts (Home/Profile collection, Watchlist, PDP — `PriceScrubChart`)
+     carry the guard composed `Simultaneous` with their scrub: the scrub's 6pt
+     drag was only 2pt ahead of our 8pt, so a brisk drag could page instead.
    - Scanner: the tray carries the guard composed `Simultaneous` with its own
      pan (row swipes, vertical pan, binder review), and `useTabPagerLock` stands
      the strip down while the tray is expanded, binder review or any sheet/menu
@@ -141,8 +147,28 @@ export const PAGER_FAIL_Y = 10;
 const HORIZONTAL_BIAS = 1;
 /** A guard stamp this close to our own touch-down belongs to the same touch. */
 const GUARD_WINDOW_MS = 50;
-/** Bar-tap slide. */
-const TAP_SLIDE_MS = 280;
+/** Bar-tap slide of the strip. */
+const TAP_SLIDE_MS = 260;
+/**
+ * Bar-tap slide of the selection pill, on its own clock, started from the tap
+ * itself (not from the route change, which waits on the JS render). CSS
+ * `ease`: it visibly leaves on the first frame and settles gently — the old
+ * 340ms ease-in-out barely moved for its first ~80ms, which read as lag.
+ */
+const TAP_PILL_SLIDE_MS = 280;
+/**
+ * Once its slide is done the pill holds the tapped tab until the strip is at
+ * rest there, then hands back to the strip. Past this the strip is not coming
+ * (the jump was refused or redirected) and the pill follows the strip anyway.
+ */
+const TAP_PILL_HANDBACK_GRACE_MS = 1000;
+/**
+ * The most one frame may advance the pill's slide. A tap's first frames stall
+ * the UI thread (the destination page unfreezes / mounts); a wall-clock timing
+ * skipped that whole stretch and the pill seemed to jump. Clamped, a stall
+ * only pauses the slide.
+ */
+const TAP_PILL_MAX_FRAME_MS = 1000 / 30;
 /** Release spring: near-critically damped, clamped so the strip never overshoots a page. */
 const SETTLE_SPRING = { damping: 30, mass: 1, overshootClamping: true, stiffness: 260 } as const;
 type TabPagerEventMap = {
@@ -287,7 +313,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const bottomInset = useTabBarBottomInset();
-  const barHeight = getAppTabBarHeight(bottomInset);
+  // Every page the pager insets wears the light bar (Scan reserves its own).
+  const barHeight = getAppTabBarHeight(bottomInset, 'light');
   const { isGuest } = useAuth();
   const parentFocused = useParentFocused();
   const keyboardUp = useKeyboardVisible();
@@ -296,12 +323,6 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   const [barHiddenKeys, setBarHiddenKeys] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
   const setPageBarHidden = useCallback((page: number, key: string, hidden: boolean) => {
     setBarHiddenKeys((current) => togglePageKey(current, page, key, hidden));
-  }, []);
-  // Pages can also stand the blur/fade under the bar down while their own
-  // footer sits above the bar (edit-mode action bars).
-  const [backdropHiddenKeys, setBackdropHiddenKeys] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
-  const setPageBackdropHidden = useCallback((page: number, key: string, hidden: boolean) => {
-    setBackdropHiddenKeys((current) => togglePageKey(current, page, key, hidden));
   }, []);
   const coveredEpoch = useCoveredEpoch(parentFocused);
 
@@ -316,6 +337,74 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     publishTabPagerPosition(position);
     return () => unpublishTabPagerPosition(position);
   }, [position]);
+  // The bar's tap slide (see `AppTabBar`'s `tapSlide`): null = follow the strip.
+  const tapRoute = useSharedValue<TabBarTapRoute | null>(null);
+  const tapProgress = useSharedValue(0);
+  const tapSlide = useMemo<TabBarTapSlide>(() => ({ progress: tapProgress, route: tapRoute }), [tapProgress, tapRoute]);
+  const tapElapsed = useSharedValue(0);
+  // Local copies: imported values aren't captured by worklets (see the gesture).
+  const pillDuration = TAP_PILL_SLIDE_MS;
+  const pillMaxFrame = TAP_PILL_MAX_FRAME_MS;
+  const pillHandbackGrace = TAP_PILL_HANDBACK_GRACE_MS;
+  const pillEasing = useMemo(() => Easing.bezierFn(0.25, 0.1, 0.25, 1), []);
+  // Each tap's slide is numbered so a late stop from the previous one (it
+  // crosses threads) can't halt the next.
+  const tapSerial = useSharedValue(0);
+  const tapSerialRef = useRef(0);
+  const stopPillFramesRef = useRef<() => void>(() => undefined);
+  const stopPillFrames = useCallback((serial: number) => {
+    if (serial === tapSerialRef.current) {
+      stopPillFramesRef.current();
+    }
+  }, []);
+  // Memoized: useFrameCallback re-registers whenever the callback changes.
+  const advancePill = useCallback((frame: FrameInfo) => {
+    'worklet';
+    const tap = tapRoute.value;
+    if (tap === null) {
+      runOnJS(stopPillFrames)(tapSerial.value);
+      return;
+    }
+    tapElapsed.value += Math.min(frame.timeSincePreviousFrame ?? 0, pillMaxFrame);
+    const t = Math.min(tapElapsed.value / pillDuration, 1);
+    tapProgress.value = pillEasing(t);
+    // Hand the pill back once the strip is at rest under it (the pill starts
+    // at the tap, the strip only after the route has rendered).
+    if (t >= 1 && (Math.abs(position.value - tap.to) < 0.001 || tapElapsed.value >= pillDuration + pillHandbackGrace)) {
+      tapRoute.value = null;
+    }
+  }, [
+    pillDuration,
+    pillEasing,
+    pillHandbackGrace,
+    pillMaxFrame,
+    position,
+    stopPillFrames,
+    tapElapsed,
+    tapProgress,
+    tapRoute,
+    tapSerial,
+  ]);
+  const pillFrames = useFrameCallback(advancePill, false);
+  const pillFramesRef = useRef(pillFrames);
+  pillFramesRef.current = pillFrames;
+  stopPillFramesRef.current = () => pillFrames.setActive(false);
+  /** Slide the pill (and the bar's Scan blend) to `to`, from wherever it is now — mid-slide if tapped again. */
+  const startPillSlide = useCallback((to: number) => {
+    tapSerialRef.current += 1;
+    runOnUI((target: number, serial: number) => {
+      'worklet';
+      const tap = tapRoute.value;
+      const from = tap ? tap.from + (tap.to - tap.from) * tapProgress.value : position.value;
+      tapRoute.value = { from, to: target };
+      tapElapsed.value = 0;
+      tapProgress.value = 0;
+      tapSerial.value = serial;
+    })(to, tapSerialRef.current);
+    pillFramesRef.current.setActive(true);
+  }, [position, tapElapsed, tapProgress, tapRoute, tapSerial]);
+  /** The page a bar tap already started the pill toward, so the route change doesn't restart it. */
+  const pillStartedForRef = useRef<number | null>(null);
   const widthSV = useSharedValue(width);
   useEffect(() => {
     widthSV.value = width;
@@ -378,10 +467,9 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
         next[page] = keys.size > 0;
         lockedPages.value = next;
       },
-      setBackdropHidden: (key: string, hidden: boolean) => setPageBackdropHidden(page, key, hidden),
       setBarHidden: (key: string, hidden: boolean) => setPageBarHidden(page, key, hidden),
     })),
-    [guardedAt, guardedStep, innerPositions, lockedPages, setPageBackdropHidden, setPageBarHidden],
+    [guardedAt, guardedStep, innerPositions, lockedPages, setPageBarHidden],
   );
 
   // ── Guests on a signed-in-only tab ─────────────────────────────────────────
@@ -389,20 +477,28 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // them to Scan; anything after launch also opens sign-in. Scan first, so
   // closing sign-in lands on the scanner instead of re-opening it in a loop.
   const guestLaunchHandledRef = useRef(false);
+  // Until a guest first reaches Scan, pages open to guests but not launched
+  // onto (new layout's Home) still move them there. A ref, not `isLaunch`:
+  // this effect can re-run before the first jump lands.
+  const guestLandingPendingRef = useRef(true);
   useEffect(() => {
     if (focusedPage < 0) {
       return;
     }
     const isLaunch = !guestLaunchHandledRef.current;
     guestLaunchHandledRef.current = true;
-    if (!isGuest || !guestBlockedPages(true)[focusedPage]) {
+    const blocked = guestLandingPendingRef.current ? guestLaunchBlockedPages(true) : guestBlockedPages(true);
+    if (isGuest && !blocked[focusedPage]) {
+      guestLandingPendingRef.current = false;
+    }
+    if (!isGuest || !blocked[focusedPage]) {
       return;
     }
     // At launch the navigator can drop a jump dispatched before it is ready,
     // so retry briefly until the strip is actually on Scan.
     const jumpToScan = () => {
       const current = latest.current;
-      if (!guestBlockedPages(true)[current.focusedPage]) {
+      if (!blocked[current.focusedPage]) {
         return true;
       }
       const scanRoute = current.state.routes.find((candidate) => candidate.name === 'scan');
@@ -436,10 +532,20 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // on every app open (owner, 2026-11-16). A time window was not enough: auth
   // can hold the redirect back for seconds on a device.
   const userMovedStripRef = useRef(false);
+  /** The page the route was on before this change: where a tap's strip slide starts. */
+  const previousFocusedRef = useRef(focusedPage);
+  const routeHandledRef = useRef(false);
   useEffect(() => {
     if (focusedPage < 0) {
       return;
     }
+    const fromPage = previousFocusedRef.current;
+    // Only a route CHANGE moves the strip (and the first run, to place it).
+    if (fromPage === focusedPage && routeHandledRef.current) {
+      return;
+    }
+    routeHandledRef.current = true;
+    previousFocusedRef.current = focusedPage;
     mountPage(focusedPage);
     if (settledBySwipeRef.current === focusedPage) {
       settledBySwipeRef.current = null;
@@ -448,11 +554,33 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     }
     settledBySwipeRef.current = null;
     if (!userMovedStripRef.current) {
+      runOnUI(() => {
+        'worklet';
+        tapRoute.value = null;
+      })();
       position.value = focusedPage;
       setSettledPage(focusedPage);
       return;
     }
     // A tap, a deep link, router.navigate, a guest redirect, Android back…
+    // The pill slides on its own (see `TAP_PILL_MAX_FRAME_MS`). A bar tap
+    // already started it at touch-down (`handleSelectPage`).
+    const pillStarted = pillStartedForRef.current === focusedPage;
+    pillStartedForRef.current = null;
+    if (!pillStarted) {
+      startPillSlide(focusedPage);
+    }
+    // A slide that would carry the strip across Scan (Home/Search <->
+    // Watchlist/Social) JUMPS instead, like Instagram's far tabs: the black
+    // camera page swept under the translucent bar and flashed it dark, and
+    // building the pages on the way cost the slide its frames. The pill still
+    // slides; every other tap slides the strip too.
+    if (fromPage >= 0 && Math.min(fromPage, focusedPage) < SCAN_PAGE_INDEX && Math.max(fromPage, focusedPage) > SCAN_PAGE_INDEX) {
+      cancelAnimation(position);
+      position.value = focusedPage;
+      setSettledPage(focusedPage);
+      return;
+    }
     position.value = withTiming(
       focusedPage,
       { duration: TAP_SLIDE_MS, easing: Easing.out(Easing.cubic) },
@@ -462,7 +590,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
         }
       },
     );
-  }, [focusedPage, mountPage, position]);
+  }, [focusedPage, mountPage, position, startPillSlide, tapRoute]);
 
   // Pages render through this stable callback so a navigator re-render (every
   // swipe start and settle) does not re-render all five screens: React
@@ -489,6 +617,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
       return;
     }
     settledBySwipeRef.current = page;
+    // The swipe's one tick, at commit (a tap ticks in `handleSelectPage` instead).
+    tabSwitchHaptic();
     current.navigation.dispatch({ ...TabActions.jumpTo(name), target: current.state.key });
     capturePostHogEvent(AnalyticsEvent.tabSwipeNavigated, {
       direction: page > fromPage ? 'next' : 'previous',
@@ -497,13 +627,13 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     });
   }, []);
 
-  /** A neighbour starts sliding in: mount it and ask it for its near inner page. */
-  const handleReveal = useCallback((page: number, step: number) => {
+  /**
+   * A neighbour starts sliding in: mount it. Its inner pager stays where it
+   * was — a tab swipe never also pages the destination's inner pager (it used
+   * to land on the near edge: Search -> Home opened MASTER SET; owner 12/1).
+   */
+  const handleReveal = useCallback((page: number) => {
     mountPage(page);
-    const tab = TAB_PAGER_ORDER[page];
-    if (tab) {
-      requestTabLanding(tab, landingEdgeForDirection(step > 0 ? 'next' : 'previous'));
-    }
   }, [mountPage]);
 
   const handleSelectPage = useCallback((page: number) => {
@@ -518,11 +648,18 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     if (!route) {
       return;
     }
+    // One tick per tap: a switch, or a reselect (which scrolls the page to top).
+    tabSwitchHaptic();
     const event = current.navigation.emit({ canPreventDefault: true, target: route.key, type: 'tabPress' });
     if (page !== current.focusedPage && !event.defaultPrevented) {
+      // Selection first, on the UI thread: the pill and tab colours move on
+      // the next frame, while JS renders the route change (and mounts the
+      // page on a first visit) — the strip follows once that lands.
+      pillStartedForRef.current = page;
+      startPillSlide(page);
       current.navigation.dispatch({ ...TabActions.jumpTo(route.name, route.params), target: current.state.key });
     }
-  }, [openLogin]);
+  }, [openLogin, startPillSlide]);
 
   // ── The gesture ────────────────────────────────────────────────────────────
   // Imported constants are NOT captured by the worklets plugin; a worklet that
@@ -539,6 +676,8 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // Guests don't swipe at all: they tap Scan or Events (owner, 2026-11-20).
   const gestureEnabled = !isGuest && focusedPage >= 0;
   const pan = useMemo(() => Gesture.Pan()
+    // Lets the perf harness drive a swipe (__tests__/perf).
+    .withTestId('tab-pager-pan')
     .manualActivation(true)
     .enabled(gestureEnabled)
     .failOffsetY([-PAGER_FAIL_Y, PAGER_FAIL_Y])
@@ -599,13 +738,15 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
         return;
       }
       if (decision.target !== null) {
-        runOnJS(handleReveal)(decision.target, direction === 'next' ? 1 : -1);
+        runOnJS(handleReveal)(decision.target);
       }
       stateManager.activate();
     })
     .onStart((event) => {
       'worklet';
       cancelAnimation(position);
+      // A swipe takes the pill back from a tap slide: it tracks the finger.
+      tapRoute.value = null;
       startPosition.value = position.value;
       activationTx.value = event.translationX;
     })
@@ -652,6 +793,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
     startPosition,
     startX,
     startY,
+    tapRoute,
     widthSV,
   ]);
 
@@ -678,9 +820,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
               <TabPagerPage
                 active={isPageLive({ focusedPage, page, parentFocused, settledPage })}
                 api={pageApis[page]!}
-                backdropHidden={(backdropHiddenKeys.get(page)?.size ?? 0) > 0}
                 barHeight={barHidden ? 0 : barHeight}
-                coveredEpoch={coveredEpoch}
                 focused={focusedPage === page}
                 insets={insets}
                 key={TAB_PAGER_ORDER[page]}
@@ -712,6 +852,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
           glassEpoch={coveredEpoch}
           onSelectPage={handleSelectPage}
           position={position}
+          tapSlide={tapSlide}
         />
       )}
     </View>
@@ -722,11 +863,7 @@ type TabPagerPageProps = {
   /** Focused route AND the strip at rest on it AND not covered by a pushed screen. */
   active: boolean;
   api: TabPagerPageApi;
-  /** The page asked for no blur/fade under the bar (its own footer is up). */
-  backdropHidden: boolean;
   barHeight: number;
-  /** See `useCoveredEpoch`: re-keys the backdrop's effect views. */
-  coveredEpoch: number;
   focused: boolean;
   insets: ReturnType<typeof useSafeAreaInsets>;
   /** Two or more pages from where the strip rests: can't be revealed by a drag. */
@@ -746,9 +883,7 @@ type TabPagerPageProps = {
 const TabPagerPage = memo(function TabPagerPage({
   active,
   api,
-  backdropHidden,
   barHeight,
-  coveredEpoch,
   focused,
   frozen,
   insets,
@@ -813,16 +948,8 @@ const TabPagerPage = memo(function TabPagerPage({
         <TabsPageContext.Provider value={tabsPageValue}>
           {/* Off-screen pages stop re-rendering until they could be seen again. */}
           {/* No `autoFocus` inside tab pages: unfreezing rebuilds native views and re-fires it (keyboard over Scan, 2026-11-16). */}
-          {/* Content and backdrop share one box, so the backdrop's `bottom: 0`
-              is the bar's top on Android (page pre-inset) and the screen's
-              bottom on iOS (full-bleed) without re-deriving either. */}
           <View style={styles.pageContent}>
             <Freeze freeze={frozen}>{content}</Freeze>
-            {/* Every non-Scan page gets the SAME treatment under the bar, so
-                the bar reads identically on all of them. Scan is the camera. */}
-            {!isScan && content && !backdropHidden ? (
-              <TabBarBackdrop barHeight={barHeight} epoch={coveredEpoch} />
-            ) : null}
           </View>
         </TabsPageContext.Provider>
       </TabPagerPageContext.Provider>

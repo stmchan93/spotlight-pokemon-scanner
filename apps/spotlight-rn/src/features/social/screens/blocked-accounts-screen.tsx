@@ -20,6 +20,7 @@ import {
   unblockUser,
   type BlockedProfile,
 } from '@/features/social/social-service';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Has the list loaded yet, and did it come back empty? */
 type ListStatus = 'loading' | 'ready' | 'empty';
@@ -69,6 +70,7 @@ export function BlockedAccountsScreen({
 }: BlockedAccountsScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
 
   const [profiles, setProfiles] = useState<BlockedProfile[]>([]);
   const [status, setStatus] = useState<ListStatus>('loading');
@@ -185,7 +187,7 @@ export function BlockedAccountsScreen({
       <FlatList
         contentContainerStyle={{
           paddingHorizontal: theme.layout.pageGutter,
-          paddingBottom: insets.bottom + 24,
+          paddingBottom: bottomPadding,
         }}
         data={status === 'ready' ? profiles : []}
         keyExtractor={(item) => item.userID}

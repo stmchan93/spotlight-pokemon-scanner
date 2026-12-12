@@ -1,9 +1,14 @@
-import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Search } from 'iconoir-react-native';
+import { useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { Text } from './scaled-text';
 import { GlassSurface, isLiquidGlassAvailable } from './glass-surface';
+import { SlidingText } from './sliding-text';
+import { useRotatingPlaceholder } from './use-rotating-placeholder';
 import { useSpotlightTheme } from '../theme';
+import { gradients } from '../tokens';
 
 type SearchEntryPillProps = {
   /** Placeholder-style copy, e.g. "Search Cards". */
@@ -12,20 +17,32 @@ type SearchEntryPillProps = {
   /** Defaults to `label`. */
   accessibilityLabel?: string;
   /**
+   * Example queries that take turns with `label` every few seconds (the AI
+   * search pill). Static `label` under Reduce Motion. Pair with a fixed
+   * `accessibilityLabel` so VoiceOver doesn't read the rotation.
+   */
+  hints?: readonly string[];
+  /**
    * Optional badge at the leading edge (the app mark in the feed top bar). It
    * is an in-flow row item, so badge and label read as ONE left-aligned group
    * — Figma "Home" 3523:15499 starts the mark 8pt in from the pill's left edge
    * and the label 4pt after it, rather than centring the copy in the full pill.
    */
   leading?: ReactNode;
+  /** Optional item pinned to the trailing edge (the AI flare on Home, Figma 7118:45358). */
+  trailing?: ReactNode;
   /**
    * `solid` — the original `gray50` fill with the 1pt `searchBorder` stroke.
    * `glass` — the same Liquid Glass shell as the `GlassNavBubble`s beside it
    * (Figma 4134:49518): real glass on iOS 26; elsewhere the `glassFallback`
    * fill with the `glassPill` lift and NO stroke — the material's edge (or the
    * fallback's shadow) is what defines the shape, so a border would double it.
+   * `ai` — the new Home search (Figma 6977:9951): white fill, a 1pt Ekalight
+   * AI gradient border (`gradients.ekalightAi`), a 20pt search glyph and the
+   * Light 13 `placeholder` label in `gray500`, 10pt insets with 8 between.
+   * `leading` replaces the glyph when given.
    */
-  variant?: 'solid' | 'glass';
+  variant?: 'solid' | 'glass' | 'ai';
   /**
    * Glass variant only: what the pill floats over. `onLight` (default) keeps
    * the auto scheme with a dark label; `onDark` pins the dark material with a
@@ -66,7 +83,8 @@ const PILL_HEIGHT = 44;
  * shadow could never be. It is the token the design system already keeps for
  * exactly this (`SearchField`'s `compact` variant uses it at the same width).
  *
- * The label is `body` (Figma Body, 14 Regular) in `gray600` for the same
+ * The label is `searchPillLabel` (15 Regular; Figma Body 14, one size up for the
+ * main search entry, owner 2026-12-07) in `gray600` for the same
  * reason: the frame specifies 14pt Regular `#717171`. The `label`/`gray500` it
  * drifted to measured 2.44:1, under WCAG AA. The design was already right.
  */
@@ -74,7 +92,9 @@ export function SearchEntryPill({
   label,
   onPress,
   accessibilityLabel,
+  hints,
   leading,
+  trailing,
   variant = 'solid',
   surface = 'onLight',
   style,
@@ -82,10 +102,17 @@ export function SearchEntryPill({
 }: SearchEntryPillProps) {
   const theme = useSpotlightTheme();
   const glass = variant === 'glass';
+  const ai = variant === 'ai';
   const onDark = glass && surface === 'onDark';
   const hasGlass = glass && isLiquidGlassAvailable();
+  // The gradient ring is an SVG stroke, so it needs the pill's measured width.
+  const [width, setWidth] = useState(0);
+  const shownLabel = useRotatingPlaceholder(label, hints, true) ?? label;
+  const onLayout = ai ? (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width) : undefined;
 
-  const shell = glass
+  const shell = ai
+    ? { backgroundColor: theme.colors.gray0 }
+    : glass
     ? hasGlass
       ? null
       : onDark
@@ -101,9 +128,11 @@ export function SearchEntryPill({
     <Pressable
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="button"
+      onLayout={onLayout}
       onPress={onPress}
       style={({ pressed }) => [
         styles.pill,
+        ai ? styles.aiPill : null,
         { borderCurve: 'continuous', borderRadius: theme.radii.pill },
         shell,
         { opacity: pressed ? 0.84 : 1 },
@@ -120,22 +149,78 @@ export function SearchEntryPill({
           style={[styles.glass, { borderCurve: 'continuous', borderRadius: theme.radii.pill }]}
         />
       ) : null}
+      {ai && width > 0 ? <GradientRing height={PILL_HEIGHT} testID={testID ? `${testID}-ai-ring` : undefined} width={width} /> : null}
+      {ai && !leading ? (
+        <View style={styles.leading}>
+          <Search color={theme.colors.gray500} height={AI_GLYPH_SIZE} strokeWidth={AI_GLYPH_STROKE} width={AI_GLYPH_SIZE} />
+        </View>
+      ) : null}
       {leading ? <View style={styles.leading}>{leading}</View> : null}
-      <Text
-        numberOfLines={1}
-        style={[
-          theme.typography.body,
-          styles.label,
-          { color: onDark ? theme.colors.gray200 : theme.colors.gray600 },
-        ]}
-      >
-        {label}
-      </Text>
+      {hints && hints.length > 0 ? (
+        // Rotating hints slide down into place instead of swapping (owner, 12/6).
+        <SlidingText
+          style={[styles.label, styles.labelFill]}
+          testID={testID ? `${testID}-label` : undefined}
+          text={shownLabel}
+          textStyle={[
+            ai ? theme.typography.searchPlaceholder : theme.typography.searchPillLabel,
+            { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },
+          ]}
+        />
+      ) : (
+        <Text
+          numberOfLines={1}
+          style={[
+            ai ? theme.typography.searchPlaceholder : theme.typography.searchPillLabel,
+            styles.label,
+            trailing ? styles.labelFill : null,
+            { color: ai ? theme.colors.gray500 : onDark ? theme.colors.gray200 : theme.colors.gray600 },
+          ]}
+        >
+          {shownLabel}
+        </Text>
+      )}
+      {trailing ? <View style={styles.leading}>{trailing}</View> : null}
     </Pressable>
   );
 }
 
+// Figma 6977:9953: a 20pt glyph stroked 1.875 on its 20 grid = 2.25 on iconoir's 24.
+const AI_GLYPH_SIZE = 20;
+const AI_GLYPH_STROKE = 2.25;
+const AI_RING_STROKE = 1;
+
+/** The 1pt Ekalight AI gradient border, left (yellow) to right (purple). */
+function GradientRing({ height, testID, width }: { height: number; testID?: string; width: number }) {
+  return (
+    <Svg height={height} pointerEvents="none" style={StyleSheet.absoluteFill} testID={testID} width={width}>
+      <Defs>
+        <LinearGradient id="searchEntryPillAiRing" x1="0" x2="1" y1="0" y2="0.18">
+          {gradients.ekalightAi.map((stop) => (
+            <Stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />
+          ))}
+        </LinearGradient>
+      </Defs>
+      <Rect
+        fill="none"
+        height={height - AI_RING_STROKE}
+        rx={(height - AI_RING_STROKE) / 2}
+        stroke="url(#searchEntryPillAiRing)"
+        strokeWidth={AI_RING_STROKE}
+        width={width - AI_RING_STROKE}
+        x={AI_RING_STROKE / 2}
+        y={AI_RING_STROKE / 2}
+      />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
+  aiPill: {
+    gap: 8,
+    overflow: 'hidden',
+    paddingHorizontal: 10,
+  },
   glass: {
     bottom: 0,
     left: 0,
@@ -147,6 +232,10 @@ const styles = StyleSheet.create({
   // narrow; `numberOfLines={1}` then truncates the copy.
   label: {
     flexShrink: 1,
+  },
+  // With a trailing item the label takes the slack so the item sits on the edge.
+  labelFill: {
+    flex: 1,
   },
   leading: {
     justifyContent: 'center',

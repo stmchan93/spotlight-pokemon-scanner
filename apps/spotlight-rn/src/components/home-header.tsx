@@ -1,4 +1,4 @@
-import { Bell, Plus, Settings } from 'iconoir-react-native';
+import { Bell, Menu, Plus } from 'iconoir-react-native';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,8 +22,8 @@ import { AssistantChatPill } from '@/features/assistant/components/assistant-cha
  * - `social` (Figma 6769:7389): a "+" bubble top-left (it replaces the Chat
  *   pill on Social), the Ekalight wordmark centred, and the bell bubble, with
  *   its badge, top-right.
- * - `profile` (Home, Figma 6731:9875): the Chat pill top-left and a Settings
- *   gear bubble top-right (Figma draws a "…"; owner: make it the gear).
+ * - `profile` (Home, Figma 6731:9875): the Chat pill top-left and a hamburger
+ *   (menu) bubble top-right that opens Settings.
  *
  * A DISCRIMINATED UNION so the two legal shapes are the only shapes; each unread count
  * travels with the bubble it badges. The badges stay INSIDE this file: they hang
@@ -41,6 +41,14 @@ export type HomeHeaderTrailing =
   | {
       kind: 'profile';
       onOpenSettings: () => void;
+      /**
+       * New tab layout (Figma 6977:2159): the menu bubble moves LEFT (no Chat
+       * pill) and this bell, badged, takes the right.
+       */
+      notifications?: {
+        onOpen: () => void;
+        unreadCount: number;
+      };
     };
 
 type HomeHeaderProps = {
@@ -125,8 +133,17 @@ type HomeHeaderProps = {
    * the real inset. Defaults to the safe-area inset for that case.
    */
   topInset?: number;
-  /** Social's "+" + bell, or Home's Settings gear. See `HomeHeaderTrailing`. */
+  /** Social's "+" + bell, or Home's menu bubble (opens Settings). See `HomeHeaderTrailing`. */
   trailing: HomeHeaderTrailing;
+  /**
+   * Full-width row under the controls (the LIVE show pill), hung `belowRowGap`
+   * under the bubbles. The bubbles never move; the caller reserves its height.
+   */
+  belowRow?: ReactNode;
+  /** Gap between the bubbles and `belowRow`. */
+  belowRowGap?: number;
+  /** Small control just left of the trailing bubble (the red LIVE chip). */
+  trailingAccessory?: ReactNode;
   testID?: string;
 };
 
@@ -182,7 +199,7 @@ export const HOME_HEADER_ROW_HEIGHT = BAR_PADDING_TOP + CONTROL_ROW_HEIGHT;
 export const HEADER_BACKDROP_FADE_DISTANCE = 56;
 /**
  * The shared top bar: "+" top-left, wordmark centred, bell top-right on Social
- * (Figma 6769:7389), and Chat pill + Settings gear on Home; see
+ * (Figma 6769:7389), and Chat pill + menu bubble (opens Settings) on Home; see
  * `HomeHeaderTrailing`.
  *
  * THE ONE TOP BAR. Home (the feed) and Collection both draw this. The feed
@@ -220,6 +237,9 @@ export function HomeHeader({
   scrollY,
   topInset,
   trailing,
+  belowRow,
+  belowRowGap = 0,
+  trailingAccessory,
   testID = 'portfolio-header',
 }: HomeHeaderProps) {
   const theme = useSpotlightTheme();
@@ -282,17 +302,21 @@ export function HomeHeader({
 
   // Social: "+" leads, the bell trails (Figma 6769:7389). A badge is a
   // SIBLING of its bubble, not a child: the bubble's glass clips its children.
+  const bell =
+    trailing.kind === 'social'
+      ? { onOpen: trailing.onOpenNotifications, unreadCount: trailing.unreadCount }
+      : trailing.notifications ?? null;
   const trailingControl =
-    trailing.kind === 'social' ? (
+    bell ? (
       <BadgedBubble
         accessibilityLabel={
-          trailing.unreadCount > 0
-            ? `Notifications, ${trailing.unreadCount} unread`
+          bell.unreadCount > 0
+            ? `Notifications, ${bell.unreadCount} unread`
             : 'Notifications'
         }
         badgeColor={theme.colors.dangerStrong}
-        count={trailing.unreadCount}
-        onPress={trailing.onOpenNotifications}
+        count={bell.unreadCount}
+        onPress={bell.onOpen}
         testID={`${testID}-notifications`}
       >
         <Bell
@@ -302,6 +326,25 @@ export function HomeHeader({
           width={BUTTON_ICON_SIZE}
         />
       </BadgedBubble>
+    ) : null;
+
+  const settingsBubble =
+    trailing.kind === 'profile' ? (
+      <GlassNavBubble
+        accessibilityLabel="Settings"
+        material="frost"
+        onPress={trailing.onOpenSettings}
+        size="medium"
+        surface="onLight"
+        testID={`${testID}-settings`}
+      >
+        <Menu
+          color={glyphColor}
+          height={BUTTON_ICON_SIZE}
+          strokeWidth={glassNavBubbleGlyphStrokeWidth}
+          width={BUTTON_ICON_SIZE}
+        />
+      </GlassNavBubble>
     ) : null;
 
   return (
@@ -331,7 +374,7 @@ export function HomeHeader({
         style={[
           styles.row,
           {
-            paddingBottom: BAR_PADDING_BOTTOM,
+            paddingBottom: belowRow ? belowRowGap : BAR_PADDING_BOTTOM,
             paddingHorizontal: theme.layout.pageGutter,
             paddingTop: BAR_PADDING_TOP,
           },
@@ -359,29 +402,25 @@ export function HomeHeader({
               width={BUTTON_ICON_SIZE}
             />
           </GlassNavBubble>
+        ) : trailing.notifications ? (
+          settingsBubble
         ) : (
           <AssistantChatPill testID={`${testID}-chat`} />
         )}
-        {trailing.kind === 'social' ? (
-          trailingControl
-        ) : (
-          <GlassNavBubble
-            accessibilityLabel="Settings"
-            material="frost"
-            onPress={trailing.onOpenSettings}
-            size="medium"
-            surface="onLight"
-            testID={`${testID}-settings`}
-          >
-            <Settings
-              color={glyphColor}
-              height={BUTTON_ICON_SIZE}
-              strokeWidth={glassNavBubbleGlyphStrokeWidth}
-              width={BUTTON_ICON_SIZE}
-            />
-          </GlassNavBubble>
-        )}
+        <View style={styles.trailingGroup} testID={`${testID}-trailing`}>
+          {trailingAccessory}
+          {trailingControl ?? settingsBubble}
+        </View>
       </View>
+      {belowRow ? (
+        <View
+          pointerEvents="box-none"
+          style={{ paddingBottom: BAR_PADDING_BOTTOM, paddingHorizontal: theme.layout.pageGutter }}
+          testID={`${testID}-below-row`}
+        >
+          {belowRow}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -400,6 +439,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  trailingGroup: {
+    alignItems: 'center',
+    flexDirection: 'row',
     gap: 8,
   },
   // Centred on the whole bar, not between the two bubbles.

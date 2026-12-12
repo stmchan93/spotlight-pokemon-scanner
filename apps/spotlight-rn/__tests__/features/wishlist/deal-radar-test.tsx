@@ -218,11 +218,14 @@ describe('Watchlist deal radar', () => {
       view.rerender(<WishlistScreen />);
       page.alerts = [buildDealAlert()];
       page.unseenCount = 1;
+      // Past the refocus freshness window (a revisit inside it reads nothing).
+      const later = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
       mockIsFocused = true;
       view.rerender(<WishlistScreen />);
 
       expect(await screen.findByTestId('wishlist-deal-row-deal-1')).toBeTruthy();
       expect(mocks.listDealAlerts).toHaveBeenCalledTimes(2);
+      later.mockRestore();
     });
 
     it('re-reads deals when the app returns to the foreground on this tab', async () => {
@@ -749,13 +752,13 @@ describe('Watchlist deal radar', () => {
   });
 
   describe('target price', () => {
-    it('sets a target from a long-press on the row, and shows it once saved', async () => {
+    it('sets a target from the row\'s target action, and shows it once saved', async () => {
       const { mocks, repository } = buildRepository({});
       renderScreen(repository);
 
       const row = await screen.findByTestId('wishlist-row-charizard');
       await act(async () => {
-        fireEvent(row, 'longPress');
+        fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'editTarget' } });
       });
 
       const input = await screen.findByTestId('wishlist-target-input');
@@ -784,7 +787,7 @@ describe('Watchlist deal radar', () => {
 
       const row = await screen.findByTestId('wishlist-row-charizard');
       await act(async () => {
-        fireEvent(row, 'longPress');
+        fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'editTarget' } });
       });
       const clearButton = await screen.findByTestId('wishlist-target-clear');
       await act(async () => {
@@ -805,7 +808,7 @@ describe('Watchlist deal radar', () => {
 
       const row = await screen.findByTestId('wishlist-row-charizard');
       await act(async () => {
-        fireEvent(row, 'longPress');
+        fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'editTarget' } });
       });
       fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '40');
       await act(async () => {
@@ -854,6 +857,7 @@ describe('Watchlist deal radar', () => {
       await act(async () => {
         fireEvent(row, 'longPress');
       });
+      expect(screen.queryByTestId('watchlist-row-menu')).not.toBeOnTheScreen();
       expect(screen.queryByTestId('wishlist-target-sheet')).not.toBeOnTheScreen();
       expect(mocks.setCardFavoriteTarget).not.toHaveBeenCalled();
     });
@@ -864,7 +868,7 @@ describe('Watchlist deal radar', () => {
 
       const row = await screen.findByTestId('wishlist-row-charizard');
       await act(async () => {
-        fireEvent(row, 'longPress');
+        fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'editTarget' } });
       });
       fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), 'soon');
       await act(async () => {

@@ -14,6 +14,9 @@ const QUESTION_STARTS = new Set([
 const STRONG_CUES = [
   /\$\s?\d/,
   /\b(?:under|over|below|above)\s+\$?\d/,
+  // "pikachus more than 10000" (owner, 2026-12-07): matched "more" in Morelull instead.
+  /\b(?:more|less|greater|cheaper|pricier)\s+than\s+\$?\d/,
+  /\b(?:at\s+least|at\s+most|up\s+to)\s+\$?\d/,
   /\b(?:cheap|cheapest|cheaper|priciest|expensive)\b/,
 ];
 
@@ -44,10 +47,46 @@ const CUES = [
 const RANKING_WEAK_CUE = /\b(?:rising|falling)\b/;
 
 /**
+ * Words that describe a card's ART, from the server's art vocabulary (backend/art_search.py:
+ * mood, activity, weather_time, scene, art_style, themes). One or two words with one of
+ * these ("cute", "sleeping snorlax") go to the smart search's art filter instead of a name
+ * match ("cute" alone matched only Exeggcute). Left out on purpose: words that are also
+ * card names or rarities ("night" Night March, "rainbow" Rainbow Energy / rainbow rare,
+ * "storm").
+ */
+const ART_WORDS = new Set([
+  // mood
+  'cute', 'cozy', 'funny', 'dramatic', 'fierce', 'peaceful', 'spooky', 'melancholy', 'festive', 'majestic',
+  'cheerful', 'adventurous', 'sad', 'happy', 'scary', 'creepy',
+  // activity
+  'sleeping', 'asleep', 'sleepy', 'eating', 'cooking', 'playing', 'swimming', 'flying', 'running', 'battling',
+  'reading', 'celebrating', 'resting', 'hugging', 'hiding',
+  // weather / time
+  'rain', 'rainy', 'snow', 'snowy', 'foggy', 'sunset', 'sunrise',
+  // scene
+  'beach', 'underwater', 'ocean', 'forest', 'jungle', 'meadow', 'garden', 'flowers', 'mountain', 'cave',
+  'desert', 'volcano', 'clouds', 'space', 'city', 'village', 'bedroom', 'kitchen', 'cafe', 'library', 'festival',
+  // style
+  'watercolor', 'pixel', 'painterly', 'sketch', 'papercraft', 'clay',
+  // themes
+  'halloween', 'christmas',
+]);
+
+function hasArtWord(words: string[]): boolean {
+  return words.some((word) => ART_WORDS.has(word.replace(/[^a-z]/g, '')));
+}
+
+/**
  * `rankings`: the Market tab also sends % change rankings to the smart search
  * (the Search tab does not show them).
+ * `submitted`: the query was submitted, not typed, so every multi-word query goes
+ * to the smart search and the server decides (its `plain` intent = name search).
+ * The word lists below only guess for as-you-type surfaces.
  */
-export function classifySearchQuery(text: string, options: { rankings?: boolean } = {}): SearchQueryKind {
+export function classifySearchQuery(
+  text: string,
+  options: { rankings?: boolean; submitted?: boolean } = {},
+): SearchQueryKind {
   const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (normalized.length < 2) {
     return 'plain';
@@ -65,7 +104,14 @@ export function classifySearchQuery(text: string, options: { rankings?: boolean 
   if (normalized.endsWith('?') || (words.length >= 2 && QUESTION_STARTS.has(words[0]))) {
     return 'question';
   }
+  if (options.submitted && words.length >= 2) {
+    return 'natural';
+  }
   if (words.length >= 2 && STRONG_CUES.some((cue) => cue.test(normalized))) {
+    return 'natural';
+  }
+  // "cute", "sleeping snorlax": an art description, not a card name.
+  if (words.length <= 2 && hasArtWord(words)) {
     return 'natural';
   }
   if (words.length >= 3 && CUES.some((cue) => cue.test(normalized))) {

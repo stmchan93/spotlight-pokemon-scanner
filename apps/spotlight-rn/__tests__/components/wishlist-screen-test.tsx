@@ -9,6 +9,8 @@ import {
   WISHLIST_HEADER_BAR_HEIGHT,
   WISHLIST_TITLE_HIDE_DISTANCE,
 } from '@/features/wishlist/components/wishlist-header';
+import { colors } from '@spotlight/design-system';
+
 import { WishlistScreen } from '@/features/wishlist/screens/wishlist-screen';
 import type { WatchlistStore } from '@/features/wishlist/watchlist-store';
 import { useAppServices } from '@/providers/app-providers';
@@ -206,11 +208,30 @@ describe('WishlistScreen', () => {
     mockIsFocused = false;
     view.rerender(<WishlistScreen />);
     favorites.push(buildFavoriteEntry({ cardId: 'watched-elsewhere', name: 'Watched' }));
+    // Past the refocus freshness window (a revisit inside it keeps the rows).
+    const later = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     mockIsFocused = true;
     view.rerender(<WishlistScreen />);
 
     await waitFor(() => expect(screen.getByTestId('wishlist-row-watched-elsewhere')).toBeTruthy());
+    later.mockRestore();
     mockIsFocused = true;
+  });
+
+  it('does not re-read on a quick revisit inside the freshness window', async () => {
+    const getCardFavorites = jest.fn(async () => [buildFavoriteEntry({ cardId: 'first', name: 'First' })]);
+    const view = renderWishlistScreen(createTestSpotlightRepository({ getCardFavorites }));
+    await waitFor(() => expect(screen.getByTestId('wishlist-row-first')).toBeTruthy());
+
+    mockIsFocused = false;
+    view.rerender(<WishlistScreen />);
+    mockIsFocused = true;
+    view.rerender(<WishlistScreen />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(getCardFavorites).toHaveBeenCalledTimes(1);
   });
 
   it('shows an error with Retry instead of spinning when the load times out', async () => {
@@ -282,10 +303,13 @@ describe('WishlistScreen', () => {
     // Coming back to the tab re-reads; that read fails.
     mockIsFocused = false;
     view.rerender(<WishlistScreen />);
+    // Past the refocus freshness window (a revisit inside it keeps the rows).
+    const later = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
     mockIsFocused = true;
     view.rerender(<WishlistScreen />);
 
     expect(await screen.findByTestId('wishlist-error')).toBeTruthy();
+    later.mockRestore();
     expect(screen.getByTestId('wishlist-row-kept')).toBeTruthy();
 
     await act(async () => {
@@ -318,7 +342,17 @@ describe('WishlistScreen', () => {
     });
     expect(screen.getByTestId('wishlist-row-sir-card')).toBeTruthy();
     expect(screen.queryByTestId('wishlist-row-plain-card')).toBeNull();
+    // The applied filter shows as a removable chip; its × clears back to All.
+    fireEvent.press(screen.getByTestId('wishlist-applied-filters-sir'));
+    await waitFor(() => {
+      expect(screen.getByTestId('wishlist-row-plain-card')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('wishlist-applied-filters')).toBeNull();
 
+    fireEvent.press(screen.getByTestId('wishlist-filter-sir'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('wishlist-row-plain-card')).not.toBeOnTheScreen();
+    });
     // Back to All restores every entry.
     fireEvent.press(screen.getByTestId('wishlist-filter-all'));
     await waitFor(() => {
@@ -353,6 +387,26 @@ describe('WishlistScreen', () => {
         .map((node) => node.props.testID);
       expect(ids).toEqual(['wishlist-row-dear', 'wishlist-row-mid', 'wishlist-row-cheap']);
     });
+  });
+
+  it('draws the filter chips exactly like the Collection chips (tone filter: white on gray200, selected solid black)', async () => {
+    const repository = createTestSpotlightRepository({
+      getCardFavorites: async () => [buildFavoriteEntry({ cardId: 'one', name: 'Pikachu' })],
+    });
+
+    renderWishlistScreen(repository);
+    await screen.findByTestId('wishlist-row-one');
+
+    const styleOf = (testID: string) => {
+      const style = screen.getByTestId(testID).props.style;
+      return StyleSheet.flatten(typeof style === 'function' ? style({ pressed: false }) : style);
+    };
+    const unselected = styleOf('wishlist-filter-az');
+    expect(unselected.backgroundColor).toBe(colors.gray0);
+    expect(unselected.borderColor).toBe(colors.gray200);
+    expect(unselected.borderWidth).toBe(1);
+    const selected = styleOf('wishlist-filter-all');
+    expect(selected.backgroundColor).toBe(colors.gray900);
   });
 
   it('sorts A-Z case-insensitively, matching the Collection collation', async () => {
@@ -498,7 +552,7 @@ describe('WishlistScreen', () => {
     );
   });
 
-  it('removes a wishlist item via swipe-to-delete on the row', async () => {
+  it('removes a wishlist item from the row\'s long-press menu', async () => {
     const setCardFavorite = jest.fn().mockResolvedValue(undefined);
     const favorites = [
       buildFavoriteEntry({ cardId: 'charizard', name: 'Charizard' }),
@@ -511,13 +565,17 @@ describe('WishlistScreen', () => {
 
     renderWishlistScreen(repository);
 
-    // Swipe-left Remove (Robinhood-style row), driven through its accessibility action.
-    const swipeRow = await screen.findByTestId('watchlist-swipe-charizard');
     await act(async () => {
-      fireEvent(swipeRow, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
+      fireEvent(await screen.findByTestId('wishlist-row-charizard'), 'longPress');
+    });
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('watchlist-row-menu-remove'));
     });
 
     expect(setCardFavorite).toHaveBeenCalledWith('charizard', false, { variant: null });
+    // Optimistic: the row is gone before the write settles.
+    expect(screen.queryByTestId('wishlist-row-charizard')).toBeNull();
+    expect(screen.getByTestId('wishlist-row-gengar')).toBeOnTheScreen();
   });
 
   describe('watches per printing', () => {
@@ -537,7 +595,7 @@ describe('WishlistScreen', () => {
       expect(screen.queryByText(/NEAR MINT/)).toBeNull();
     });
 
-    it('swipe-removes only that printing, leaving the other row', async () => {
+    it('removes only that printing, leaving the other row', async () => {
       const setCardFavorite = jest.fn().mockResolvedValue({ cardId: 'charizard', isFavorite: false });
       const repository = createTestSpotlightRepository({
         getCardFavorites: async () => twoPrintings(),
@@ -546,10 +604,10 @@ describe('WishlistScreen', () => {
 
       renderWishlistScreen(repository);
 
-      // Swipe-left Remove (Robinhood-style row), driven through its accessibility action.
-    const swipeRow = await screen.findByTestId('watchlist-swipe-charizard:Reverse Holofoil');
-    await act(async () => {
-      fireEvent(swipeRow, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
+      // VoiceOver's Remove action (the menu's Remove without the long-press).
+      const row = await screen.findByTestId('wishlist-row-charizard:Reverse Holofoil');
+      await act(async () => {
+        fireEvent(row, 'accessibilityAction', { nativeEvent: { actionName: 'remove' } });
       });
 
       expect(setCardFavorite).toHaveBeenCalledTimes(1);
@@ -587,7 +645,9 @@ describe('WishlistScreen', () => {
 
       renderWishlistScreen(repository);
 
-      fireEvent(await screen.findByTestId('wishlist-row-charizard:Reverse Holofoil'), 'longPress');
+      fireEvent(await screen.findByTestId('wishlist-row-charizard:Reverse Holofoil'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'editTarget' },
+      });
       fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '90');
       await act(async () => {
         fireEvent.press(screen.getByTestId('wishlist-target-save'));

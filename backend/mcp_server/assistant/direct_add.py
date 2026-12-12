@@ -49,6 +49,10 @@ class TurnWrites:
     context_card_ids: tuple[str, ...] = ()
     # The scan tray's rows (context.tray_rows): what the tray tools act on, by row number.
     tray_rows: tuple[dict[str, Any], ...] = ()
+    # The app renders batch results (bulk_actions.BULK_CAPABILITY): adds write in the turn, removals wait for "okay".
+    bulk: bool = False
+    # The removal batch this turn asks the user to confirm (bulk_actions.merge_pending).
+    pending_removal: dict[str, Any] | None = None
 
     def plan_round(self, tool_names: list[str]) -> None:
         # Several adds in one round = a batch ("add the cards in my tray").

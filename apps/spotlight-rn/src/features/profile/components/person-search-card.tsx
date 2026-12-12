@@ -13,6 +13,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { PageSwipeGuard } from '@/components/page-tab-pager';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { formatOptionalCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import type { TopHoldingsState } from '@/features/profile/hooks/use-profiles-top-holdings';
@@ -94,7 +95,9 @@ export const PersonSearchCard = memo(function PersonSearchCard({
                 <Text
                   key={label}
                   numberOfLines={1}
-                  style={[theme.typography.overline, { color: theme.colors.gray600 }]}
+                  // Figma 6813:13905: Regular 11 gray-600.
+                  style={[theme.typography.cardMeta, { color: theme.colors.gray600 }]}
+                  testID={`${testID}-stat-${label.split(' ').pop()?.toLowerCase()}`}
                 >
                   {label}
                 </Text>
@@ -103,7 +106,8 @@ export const PersonSearchCard = memo(function PersonSearchCard({
           </View>
         </View>
         {bio ? (
-          <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]} testID={`${testID}-bio`}>
+          // Figma 6813:13905: Medium 14 gray-700.
+          <Text style={[theme.typography.bodyMedium, { color: theme.colors.gray700 }]} testID={`${testID}-bio`}>
             {bio}
           </Text>
         ) : null}
@@ -115,44 +119,46 @@ export const PersonSearchCard = memo(function PersonSearchCard({
           <SkeletonBlock height={SKELETON_TILE_HEIGHT} radius={radii.sm} width={HOLDING_TILE_WIDTH} />
         </View>
       ) : entries.length > 0 ? (
-        <ScrollView
-          contentContainerStyle={styles.railContent}
-          horizontal
-          keyboardShouldPersistTaps="handled"
-          showsHorizontalScrollIndicator={false}
-          style={styles.rail}
-          testID={`${testID}-holdings`}
-        >
-          {entries.map((entry) => {
-            const kind = entry.kind === 'graded' ? 'slab' : 'raw';
-            return (
-              <View key={entry.id} style={[styles.tile, { backgroundColor: theme.colors.gray50 }]}>
-                <InventoryCardTile
-                  artAspect="grid"
-                  bordered={false}
-                  cardNumber={entry.cardNumber ?? null}
-                  conditionLabel={kind === 'raw' ? entry.conditionLabel ?? null : null}
-                  gradeLabel={kind === 'slab' ? entry.slabContext?.grade ?? null : null}
-                  graderLabel={kind === 'slab' ? entry.slabContext?.grader ?? null : null}
-                  imageUrl={getCardImageUrl(entry, 'small')}
-                  isFavorite={false}
-                  kind={kind}
-                  marketPrice={entry.marketPrice}
-                  name={entry.name}
-                  onPress={() => onPressHolding(profile, entry)}
-                  priceLabel={formatOptionalCurrency(entry.marketPrice, 'USD')}
-                  quantity={entry.quantity}
-                  quantityIcon="leading"
-                  setName={entry.setName ?? ''}
-                  showFavorite={false}
-                  testID={`${testID}-holding-${entry.id}`}
-                  textPreset="collection"
-                  variantName={null}
-                />
-              </View>
-            );
-          })}
-        </ScrollView>
+        // Guarded: a sideways drag scrolls the holdings, never pages the tabs.
+        <PageSwipeGuard style={styles.rail} testID={`${testID}-holdings-guard`}>
+          <ScrollView
+            contentContainerStyle={styles.railContent}
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            testID={`${testID}-holdings`}
+          >
+            {entries.map((entry) => {
+              const kind = entry.kind === 'graded' ? 'slab' : 'raw';
+              return (
+                <View key={entry.id} style={[styles.tile, { backgroundColor: theme.colors.gray50 }]}>
+                  <InventoryCardTile
+                    artAspect="grid"
+                    bordered={false}
+                    cardNumber={entry.cardNumber ?? null}
+                    conditionLabel={kind === 'raw' ? entry.conditionLabel ?? null : null}
+                    gradeLabel={kind === 'slab' ? entry.slabContext?.grade ?? null : null}
+                    graderLabel={kind === 'slab' ? entry.slabContext?.grader ?? null : null}
+                    imageUrl={getCardImageUrl(entry, 'small')}
+                    isFavorite={false}
+                    kind={kind}
+                    marketPrice={entry.marketPrice}
+                    name={entry.name}
+                    onPress={() => onPressHolding(profile, entry)}
+                    priceLabel={formatOptionalCurrency(entry.marketPrice, 'USD')}
+                    quantity={entry.quantity}
+                    quantityIcon="leading"
+                    setName={entry.setName ?? ''}
+                    showFavorite={false}
+                    testID={`${testID}-holding-${entry.id}`}
+                    textPreset="collection"
+                    variantName={null}
+                  />
+                </View>
+              );
+            })}
+          </ScrollView>
+        </PageSwipeGuard>
       ) : null}
     </View>
   );

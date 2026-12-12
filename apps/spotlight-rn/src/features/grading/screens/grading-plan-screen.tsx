@@ -3,8 +3,10 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import {
   GRADING_ACTIONS,
+  spotlightDailyLimitKind,
   type CollectionGradingPlan,
   type CollectionGradingPlanJob,
+  type CollectionGradingPlanLocked,
   type CollectionGradingPlanRow,
   type GradingAction,
   type GradingPrefer,
@@ -15,6 +17,7 @@ import {
   StateCard,
   Text,
   borderWidths,
+  radii,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
@@ -28,7 +31,9 @@ import {
   planCounts,
   planGradeCount,
   keepMoneyTogether,
+  planCheckedLine,
   planHeadline,
+  COLLECTION_PLAN_LIMIT_COPY,
   signedUsd,
   usd,
 } from '@/features/grading/grading-format';
@@ -39,6 +44,7 @@ import {
   rememberedGradingPlanJob,
 } from '@/features/grading/grading-plan-jobs';
 import { DEFAULT_GRADING_PREFER, setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import type { GradingPlanSource } from '@/features/grading/screens/grading-card-screen';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -59,7 +65,10 @@ type State =
   /** A background job: the partial plan grows as chunks finish. */
   /** `queuePosition` set = waiting for the server's one grading runner. */
   | { kind: 'running'; checked: number; total: number; plan: CollectionGradingPlan | null; queuePosition: number | null }
-  | { kind: 'ready'; plan: CollectionGradingPlan };
+  /** Today's plan run is used up and there's no plan from earlier today to show. */
+  | { kind: 'limit' }
+  /** `limited`: a plan from earlier today, shown because today's run is used up. */
+  | { kind: 'ready'; plan: CollectionGradingPlan; limited?: boolean };
 
 const PLAN_CARD_CAP = 1000;
 export const JOB_POLL_MS = 2000;
@@ -89,8 +98,8 @@ export function progressLine(rawCardCount: number | null | undefined): string {
     : `Checking your cards · ${GRADER_COUNT} graders…`;
 }
 
-/** Only Grade and Sell raw get a chip (owner, 2026-11-29); Hold and Skip stay off this screen. */
-const PLAN_CHIP_ACTIONS = GRADING_ACTIONS.filter((action) => action === 'grade' || action === 'sell_raw');
+/** Grade, Sell raw and Not worth it get a chip (owner, 2026-12-04: a cheap-only collection showed two zeros). Hold stays off. */
+const PLAN_CHIP_ACTIONS = GRADING_ACTIONS.filter((action) => action !== 'hold');
 
 /**
  * The loading lines, in order; the last one stays. Leaving is safe: the server
@@ -146,7 +155,16 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
     };
   }
   if (row.action === 'skip') {
-    return null;
+    if (row.rawPriceUsd == null) {
+      return null;
+    }
+    const ten = row.netAt10Usd;
+    return {
+      value: usd(row.rawPriceUsd),
+      kind: 'raw',
+      caption: ten != null ? `${row.grader ? `${row.grader} ` : ''}10 nets ${signedUsd(ten)}` : null,
+      ten: null,
+    };
   }
   const grade = row.breakEvenGrade === '9' || row.breakEvenGrade === '10'
     ? row.breakEvenGrade
@@ -163,6 +181,35 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
       ? { text: `${signedUsd(row.netAt10Usd)} at a 10`, positive: row.netAt10Usd >= 0 }
       : null,
   };
+}
+
+/** Ekalight Pro: "Unlock 9 more cards · about +$1,240" under the free GRADE rows. */
+export function unlockRowLabel(locked: CollectionGradingPlanLocked): string {
+  const cards = `Unlock ${locked.count.toLocaleString('en-US')} more card${locked.count === 1 ? '' : 's'}`;
+  return locked.expectedProfitUsd != null && locked.expectedProfitUsd > 0
+    ? `${cards} · about ${signedUsd(locked.expectedProfitUsd)}`
+    : cards;
+}
+
+function UnlockRow({ locked, onPress }: { locked: CollectionGradingPlanLocked; onPress: () => void }) {
+  const theme = useSpotlightTheme();
+  return (
+    <Pressable
+      accessibilityHint="Opens Ekalight Pro"
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.unlock,
+        { backgroundColor: theme.colors.purple50, opacity: pressed ? 0.7 : 1 },
+      ]}
+      testID="grading-plan-unlock"
+    >
+      <Text style={[theme.typography.label, styles.unlockText, { color: theme.colors.brandStrong }]}>
+        {unlockRowLabel(locked)}
+      </Text>
+      <Text style={[theme.typography.captionMedium, { color: theme.colors.brandStrong }]}>Pro ›</Text>
+    </Pressable>
+  );
 }
 
 function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () => void }) {
@@ -237,12 +284,25 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every open starts on PSA; Best Value Grader is a per-visit choice.
   const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
+  const { isPro, limits: proLimits, noteWouldHit, openGate, paywallEnabled, requirePro } = useProGate();
   useEffect(() => {
     setPlanGradingPrefer(prefer);
   }, [prefer]);
 
+  // The server answered Best Value Grader as PSA (Pro gate): back to PSA + the paywall.
+  const openGateRef = useRef(openGate);
+  openGateRef.current = openGate;
   const load = useCallback(() => {
     const request = ++requestRef.current;
+    const preferWasLocked = (locked: boolean | undefined) => {
+      if (!locked || prefer !== 'best') {
+        return false;
+      }
+      requestRef.current += 1;
+      setPrefer('psa');
+      openGateRef.current('best_value_grader');
+      return true;
+    };
     const live = () => request === requestRef.current;
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
@@ -250,13 +310,13 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     const wait = (ms: number) => new Promise<void>((resolve) => {
       pollTimerRef.current = setTimeout(resolve, ms);
     });
-    const showPlan = (plan: CollectionGradingPlan) => {
+    const showPlan = (plan: CollectionGradingPlan, limited = false) => {
       capturePostHogEvent(AnalyticsEvent.gradingPlanGenerated, {
         checked_count: plan.checkedCount,
         grade_count: planGradeCount(plan),
         prefer,
       });
-      setState({ kind: 'ready', plan });
+      setState(limited ? { kind: 'ready', plan, limited } : { kind: 'ready', plan });
     };
     // Older backend without the job routes: the one-shot read; only its 404 hides the feature.
     const legacy = async () => {
@@ -267,6 +327,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       if (!plan) {
         markUnsupported();
         setState({ kind: 'unavailable' });
+        return;
+      }
+      if (preferWasLocked(plan.preferLocked)) {
         return;
       }
       showPlan(plan);
@@ -289,13 +352,16 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           await legacy();
           return;
         }
+        if (preferWasLocked(job.preferLocked || job.plan?.preferLocked)) {
+          return;
+        }
       }
       let failures = 0;
       for (;;) {
         if (job.status === 'done') {
           forgetGradingPlanJob(sessionOwnerKey, prefer);
           if (job.plan) {
-            showPlan(job.plan);
+            showPlan(job.plan, job.dailyLimit != null);
           } else {
             setState({ kind: 'unavailable' });
           }
@@ -331,6 +397,10 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           job = next;
           failures = 0;
         } catch (error) {
+          // The daily cap won't clear by retrying.
+          if (spotlightDailyLimitKind(error)) {
+            throw error;
+          }
           failures += 1;
           if (failures >= JOB_POLL_MAX_FAILURES) {
             throw error;
@@ -340,9 +410,9 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     };
 
     setState({ kind: 'loading' });
-    run().catch(() => {
+    run().catch((error: unknown) => {
       if (live()) {
-        setState({ kind: 'error' });
+        setState(spotlightDailyLimitKind(error) === 'collection_plan_daily_limit' ? { kind: 'limit' } : { kind: 'error' });
       }
     });
   }, [markUnsupported, prefer, sessionOwnerKey, spotlightRepository]);
@@ -376,15 +446,64 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       accessibilityLabel: `${GRADING_GROUP_TITLES[action]}, ${counts[action]} card${counts[action] === 1 ? '' : 's'}`,
     }));
   }, [plan]);
+  // No GRADE rows: open on the first tab that has cards, once per finished plan.
+  const autoFilterRef = useRef(false);
+  useEffect(() => {
+    if (!plan || state.kind !== 'ready' || autoFilterRef.current) {
+      return;
+    }
+    autoFilterRef.current = true;
+    if (plan.groups.grade.length > 0) {
+      return;
+    }
+    const next = PLAN_CHIP_ACTIONS.find((action) => plan.groups[action].length > 0);
+    if (next) {
+      setFilter(next);
+    }
+  }, [plan, state.kind]);
   const rows = plan ? plan.groups[filter] : [];
+
+  // Paywall off: a finished plan with more GRADE rows than the free tier shows
+  // (once per open), and each tap on one of those rows.
+  const freeGradeRows = proLimits?.gradingPlanFreeRows ?? null;
+  const finishedGradeRows = state.kind === 'ready' ? state.plan.groups.grade.length : null;
+  const planShownReportedRef = useRef(false);
+  useEffect(() => {
+    if (planShownReportedRef.current || freeGradeRows == null || finishedGradeRows == null || finishedGradeRows <= freeGradeRows) {
+      return;
+    }
+    planShownReportedRef.current = true;
+    noteWouldHit('grading_plan', { trigger: 'plan_shown', grade_rows: finishedGradeRows, hidden_rows: finishedGradeRows - freeGradeRows });
+  }, [finishedGradeRows, freeGradeRows, noteWouldHit]);
+  const openRow = useCallback((row: CollectionGradingPlanRow, index: number) => {
+    if (filter === 'grade' && freeGradeRows != null && index >= freeGradeRows) {
+      noteWouldHit('grading_plan', { trigger: 'row_opened', row_index: index });
+    }
+    onOpenCard(row);
+  }, [filter, freeGradeRows, noteWouldHit, onOpenCard]);
 
   const changePrefer = useCallback((next: GradingPrefer) => {
     if (next === prefer) {
       return;
     }
+    // Best Value Grader is Pro (inert while the paywall flag is off).
+    if (next === 'best' && requirePro('best_value_grader')) {
+      return;
+    }
     capturePostHogEvent(AnalyticsEvent.gradingGraderPrefChanged, { prefer: next });
     setPrefer(next);
-  }, [prefer]);
+  }, [prefer, requirePro]);
+
+  // Bought Pro on the paywall: rebuild without the free cut.
+  const wasProRef = useRef(isPro);
+  useEffect(() => {
+    if (isPro && !wasProRef.current) {
+      load();
+    }
+    wasProRef.current = isPro;
+  }, [isPro, load]);
+  // No Pro UI unless the server's paywall flag is on.
+  const locked = plan?.locked && !isPro && paywallEnabled ? plan.locked : null;
 
   return (
     <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title="Plan my grading">
@@ -412,6 +531,14 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           ) : null}
         </View>
       ) : null}
+      {state.kind === 'limit' ? (
+        <StateCard
+          message={COLLECTION_PLAN_LIMIT_COPY}
+          testID="grading-plan-limit"
+          title="That's all for today"
+          variant="muted"
+        />
+      ) : null}
       {state.kind === 'error' ? (
         <StateCard
           actionLabel="Try again"
@@ -432,9 +559,25 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       {plan ? (
         <>
           <View style={styles.headline} testID="grading-plan-ready">
+            {state.kind === 'ready' && state.limited ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-limit-notice">
+                {COLLECTION_PLAN_LIMIT_COPY}
+              </Text>
+            ) : null}
+            {/* One run a day across modes: switching mode shows the day's plan from the other mode. */}
+            {state.kind === 'ready' && state.limited && plan.prefer && plan.prefer !== prefer ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-limit-mode">
+                {`Showing today's ${PREFER_ITEMS.find((item) => item.value === plan.prefer)?.label ?? 'earlier'} plan.`}
+              </Text>
+            ) : null}
             <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
               {keepMoneyTogether(planHeadline(plan))}
             </Text>
+            {planCheckedLine(plan) ? (
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-checked-count">
+                {planCheckedLine(plan)}
+              </Text>
+            ) : null}
             {/* Bleeds to the screen edges so the rail scrolls like the Collection's. */}
             <FilterChipRow
               activeKey={filter}
@@ -447,12 +590,17 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           </View>
           <View style={styles.group} testID={`grading-plan-group-${filter}`}>
             {rows.length > 0 ? (
-              rows.map((row) => <PlanRow key={`${row.cardId}|${row.variant ?? ''}`} onPress={() => onOpenCard(row)} row={row} />)
+              rows.map((row, index) => (
+                <PlanRow key={`${row.cardId}|${row.variant ?? ''}`} onPress={() => openRow(row, index)} row={row} />
+              ))
             ) : (
               <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-group-empty">
                 No cards in this group.
               </Text>
             )}
+            {filter === 'grade' && locked ? (
+              <UnlockRow locked={locked} onPress={() => openGate('grading_plan')} />
+            ) : null}
           </View>
         </>
       ) : null}
@@ -484,5 +632,17 @@ const styles = StyleSheet.create({
   rowRight: {
     alignItems: 'flex-end',
     gap: spacing.xxxs,
+  },
+  unlock: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    gap: spacing.xs,
+    marginTop: spacing.sm,
+    padding: spacing.sm,
+  },
+  unlockText: {
+    flex: 1,
   },
 });

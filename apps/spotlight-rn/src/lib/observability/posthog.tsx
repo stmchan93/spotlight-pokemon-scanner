@@ -9,9 +9,12 @@ import { resolveRuntimeBoolean, resolveRuntimeValue } from '@/lib/runtime-config
 
 import {
   getObservabilityAppContext,
+  getObservabilityOSName,
+  getObservabilityUpdateContext,
   getObservabilityUserTraits,
   getPostHogCustomAppProperties,
 } from './context';
+import { CATALOG_CARD_ID_EVENTS } from './analytics-events';
 import { scrubObservabilityValue } from './privacy';
 
 /**
@@ -56,13 +59,22 @@ const posthogAppContext = getObservabilityAppContext();
 const shouldEnablePostHog = process.env.NODE_ENV !== 'test' && posthogEnabled && Boolean(posthogApiKey);
 
 let posthogClient: PostHog | null | undefined;
+// Facts about THIS process learned after launch (e.g. how the previous run
+// ended). Kept here so a sign-out reset re-registers them with the rest.
+let runProperties: PostHogEventProperties = {};
 
+// Registered as super properties, so they ride on EVERY event — autocaptured
+// `$exception`s included, which never pass through capturePostHogEvent.
 function buildBaseProperties() {
   return {
+    // Read lazily (expo-updates / OS name) so importing this module stays free of native loads.
+    $os: getObservabilityOSName(),
     app_env: posthogAppContext.appEnv,
     app_version: posthogAppContext.appVersion,
     build_number: posthogAppContext.buildNumber,
     platform: posthogAppContext.platform,
+    ...getObservabilityUpdateContext(),
+    ...runProperties,
   } satisfies PostHogEventProperties;
 }
 
@@ -72,6 +84,16 @@ function scrubPostHogProperties(properties?: PostHogEventProperties) {
   }
 
   return scrubObservabilityValue(properties) as PostHogEventProperties;
+}
+
+/** Scrub, then restore a catalog `card_id` on the events allowed to carry one. */
+function scrubPostHogEventProperties(event: string, properties?: PostHogEventProperties) {
+  const scrubbed = scrubPostHogProperties(properties);
+  const cardId = properties?.card_id;
+  if (scrubbed && CATALOG_CARD_ID_EVENTS.has(event) && typeof cardId === 'string') {
+    return { ...scrubbed, card_id: cardId };
+  }
+  return scrubbed;
 }
 
 // The SDK's lifecycle capture is one flag: opting in for "Application Opened"
@@ -95,7 +117,7 @@ function scrubPostHogEvent(event: CaptureEvent | null) {
   // stored literal "[redacted]" as every user's email.
   return {
     ...event,
-    properties: scrubPostHogProperties(event.properties),
+    properties: scrubPostHogEventProperties(event.event, event.properties),
   };
 }
 
@@ -182,7 +204,31 @@ export function capturePostHogEvent(event: string, properties?: PostHogEventProp
     return;
   }
 
-  client.capture(event, buildTrackedPostHogProperties(properties));
+  client.capture(event, {
+    ...buildBaseProperties(),
+    ...scrubPostHogEventProperties(event, properties),
+  });
+}
+
+/** Add process-wide properties to every later event of this run. */
+export function registerPostHogRunProperties(properties: PostHogEventProperties) {
+  runProperties = { ...runProperties, ...properties };
+  const client = getPostHogClient();
+  if (!client) {
+    return;
+  }
+
+  void client.register(properties);
+}
+
+/** Set properties on the identified PostHog person (e.g. `is_pro`), for segmenting any dashboard. */
+export function setPostHogPersonProperties(properties: Record<string, string | number | boolean | null>) {
+  const client = getPostHogClient();
+  if (!client) {
+    return;
+  }
+
+  client.setPersonProperties(properties);
 }
 
 /**

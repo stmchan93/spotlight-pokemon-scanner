@@ -6,7 +6,6 @@ import { Text, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
 
-// Same height as the configurator's option chips, so it sits on their line.
 const PILL_HEIGHT = 32;
 const SPARKLE_SIZE = 16;
 const RING_STROKE = 1.5;
@@ -16,7 +15,7 @@ type WorthGradingButtonProps = {
   testID?: string;
 };
 
-/** "✦ Worth grading?": the PDP's AI entry point, a purple-ringed pill. */
+/** "✦ Grade": the PDP's AI grading entry point, a purple-ringed pill beside the card name. */
 export function WorthGradingButton({ onPress, testID = 'worth-grading-button' }: WorthGradingButtonProps) {
   const theme = useSpotlightTheme();
   const [width, setWidth] = useState(0);
@@ -25,7 +24,7 @@ export function WorthGradingButton({ onPress, testID = 'worth-grading-button' }:
   return (
     <Pressable
       accessibilityHint="Opens an Ekalight analysis of whether grading this card pays off."
-      accessibilityLabel="Worth grading?"
+      accessibilityLabel="Grade"
       accessibilityRole="button"
       hitSlop={6}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
@@ -67,7 +66,7 @@ export function WorthGradingButton({ onPress, testID = 'worth-grading-button' }:
       <View style={styles.content}>
         <EkalightAiSparkle size={SPARKLE_SIZE} />
         <Text numberOfLines={1} style={[theme.typography.bodyMedium, { color: theme.colors.brandStrong }]}>
-          Worth grading?
+          Grade
         </Text>
       </View>
     </Pressable>

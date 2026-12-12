@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, View, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ShareIos } from 'iconoir-react-native';
 
 import type { NewsItem, SetSpotlight, SetSpotlightCard } from '@spotlight/api-client';
@@ -38,6 +38,7 @@ import { MetaPageHeader, MetaSection } from '@/features/meta-feed/screens/compon
 import { useSetSpotlightPageData } from '@/features/meta-feed/screens/components/meta-page-data';
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { formatCompactCurrency, formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type TopTab = 'price' | 'movers' | 'psa10';
 
@@ -78,7 +79,7 @@ export type SetSpotlightScreenProps = {
  */
 export function SetSpotlightScreen({ onBack, onOpenCard, setId }: SetSpotlightScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const [refreshing, setRefreshing] = useState(false);
   const { data: spotlight, loading, refresh, status } = useSetSpotlightPageData({ setId: setId ?? null });
 
@@ -107,7 +108,14 @@ export function SetSpotlightScreen({ onBack, onOpenCard, setId }: SetSpotlightSc
         onBack={onBack}
         rightAccessory={
           spotlight ? (
-            <GlassNavBubble accessibilityLabel="Share set" onPress={handleShare} size="medium" testID="set-spotlight-share">
+            <GlassNavBubble
+              accessibilityLabel="Share set"
+              // Same white frosted puck as the back button beside it on Android.
+              material={Platform.OS === 'android' ? 'frost' : undefined}
+              onPress={handleShare}
+              size="medium"
+              testID="set-spotlight-share"
+            >
               <ShareIos
                 color={theme.colors.gray900}
                 height={glassNavBubbleGlyphSize}
@@ -120,7 +128,7 @@ export function SetSpotlightScreen({ onBack, onOpenCard, setId }: SetSpotlightSc
         testID="set-spotlight-header"
       />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + spacing.lg }}
+        contentContainerStyle={{ paddingBottom: bottomPadding }}
         refreshControl={<RefreshControl onRefresh={handleRefresh} refreshing={refreshing} />}
         testID="set-spotlight-scroll"
       >

@@ -45,9 +45,9 @@ Defined in `src/tokens.ts`:
 - `radii` — always paired with `borderCurve: 'continuous'` (iOS smooth corners ≈ Figma 60% smoothing; not valid on Image styles — clip via the wrapper View)
   - `radii.sheet` (20) — **rule: every bottom/sliding sheet uses `radii.sheet` on its top corners and square (0) bottom corners** (`border-radius: 20px 20px 0 0`, Figma 5753:18889), with `overflow: 'hidden'`. `SheetSurface` applies it; hand-built sheets set `borderTopLeftRadius`/`borderTopRightRadius: radii.sheet`. Centered dialogs and popover menus are not sheets.
   - `radii.xs` (4) — Figma radius-4, the set page tile's QTY stepper bar
-- `cardGrid` — the card-view grid (gray-50 page, white tiles, 4pt gap/radius, 136pt `artHeight` art slot); `cardGrid.ownedBadge*` size and colour the set page's owned marker (a ✓ for one copy, "×N" for more, top-right of the art); unowned cards are full colour
+- `cardGrid` — the card-view grid (gray-50 page, white tiles, 4pt gap/radius, 136pt `artHeight` art slot); `cardGrid.ownedBadge*` size and colour the set page's owned marker (a ✓ for one copy, "×N" for more, top-right of the art); unowned cards are full colour; `cardGrid.pressedOpacity` (0.7) is a card tile's pressed state
 - `textStyles.captionTinyMedium` — raw Medium 10 (set page stepper "QTY: 1"), flagged non-library like `captionTiny`
-- `layout` — includes `rowThumbnailWidth`/`rowThumbnailHeight` (58x80, the `CardListRow` raw art slot; radius `inventoryArtRadiusRaw`) and `swipeActionWidth` (88, the action behind a swipe-left row); `tabBarRowHeight` / `tabBarMinBottomPadding` / `tabBarIconSlotHeight` (54 / 25 / 28, the Scanner's solid JS tab bar)
+- `layout` — includes `pageBottomPadding` (16, the gap below every scrollable page's last content at full scroll — apply it with the app's `usePageBottomPadding()`, which adds the tab-bar / safe-area inset); `rowThumbnailWidth`/`rowThumbnailHeight` (58x80, the `CardListRow` raw art slot; radius `inventoryArtRadiusRaw`) and `swipeActionWidth` (88, the action behind a swipe-left row); `tabBarRowHeight` / `tabBarMinBottomPadding` / `tabBarIconSlotHeight` (54 / 25 / 28) plus `tabBarLightTopPadding` / `tabBarScanTopPadding` (16 / 8), `tabBarSidePadding` (25), `tabBarCellOverlap` (8) and `tabBarGlassOutset` (4) — the JS tab bar (Figma 6711:2913 light, 6813:14890 Scan); `colors.tabBarSelection` (#E8E8E8 @ 80%, Figma 7127:4256) is its light selection pill and `shadows.tabBarCapsule` (0/8, blur 40 @ 12%) its glass lift
 - `shadows`
 - `textStyles`
 - `borderWidths` — `rule` (0.5pt hairline); `ruleSnapped` is the same line snapped to whole physical pixels, for stacked list dividers (a raw 0.5pt line renders 1px or 2px depending on its y-offset, so lists zebra)
@@ -82,17 +82,20 @@ designer; keep using them where the frame does):
 - `headline` — SemiBold 16, post author, Events section title
 - `bodyStrong` — SemiBold 15, mover-tile price
 - `titleXsmall` — SemiBold 14, toolbar titles ("WISHLIST"), list/tile trend lines, `EditDoneButton`
+- `titleXsmallBold` — Bold 14, event row title
 - `labelStrong` — SemiBold 13, reaction counts, NEW POST / POST, `TrendPill` md
 - `feedRowTitle` — Bold 15, list prices (`CardListRow`, `InventoryCardTile`), event card titles
 - `detailTitleBold` — Bold 19, event detail title
+- `sectionEyebrow` — Medium 13 at +0.39 (3%) tracking, gray-600; show section eyebrows ("UPCOMING", "PAST SHOWS", `SectionEyebrowHeader`)
 - `captionStrong` — 12/600, section links on the feed blocks ("See the meta ›"), the tile day-change pill
 - `micro` — SemiBold 11 tracked (scanner chrome only)
 - `cardMeta` / `cardMetaStrong` — 11/400 and 11/600, a news row's "Source · 2h"
 - `chipLabel` — 11/600, `DeltaPill`, `RankBadge`, `OwnedTag`, `TrendPill` sm, outlined tag chips
 - `tag` — 10/700, `LaneTag` and the video duration badge
 - `countBadge` — SemiBold 10, `CountBadge`
+- `microStrong` — SemiBold 9, the date after `InventoryCardTile`'s price change ("SINCE MAR 26’", Figma 7257:4530)
 - `navLabel` / `navLabelSelected` — 11, native tabs own the real bar
-- `tabLabel` — SemiBold 9/12, -0.1 tracking; the Scanner's JS tab bar (Figma 6145:5694)
+- `tabLabel` — SemiBold 9/12, no tracking; the JS tab bar (Figma 6711:2913)
 
 Legacy aliases (`title`, `titleCompact`, `control`, `bodySmall`, `captionRegular`,
 `displayLarge`, `sectionTitleBold`, `feed*`) resolve to the library role with the
@@ -147,12 +150,15 @@ Current API concepts:
   - `body` — Regular 14
   - `label` — Figma Label, Medium 14 (chip-style actions)
   - `caption` — Figma Caption, Regular 13
+  - `overline` — Medium 12 (`overlineMedium`), the 32pt show buttons VIEW SHOW / SHOW MORE (Figma 7073:25079)
 - optional `leadingAccessory`
 - optional `trailingAccessory`
 - `uppercase` — sets the label in capitals. Figma's full-width form CTAs ("Continue", "Sign Up")
   are mixed case; its compact actions (ADD, POST, FOLLOW, CANCEL / SAVE, UNBLOCK) are uppercase.
   Off by default; opt in per call site.
-- `disabled` — filled variants (`primary` / `dark` / `accent` / `destructive`) collapse to the disabled token: a flat `gray400` (#BEBEBE) fill, white label, **no border** (Figma 3147:10840). Light/bordered variants keep a subtle premixed-alpha fade. (Borders are drawn transparent rather than as a translucent same-color ring, which used to composite into a dark outline.)
+- `disabled` — filled variants (`primary` / `dark` / `accent` / `destructive`) collapse to the disabled look: a flat `gray200` (#E8E8E8) fill, `gray500` (#A0A0A0) label, **no border** (as drawn in the 6986:16373 redesign; owner 2026-12-06, replacing the old gray400 / white look). Use this for every disabled CTA instead of a local style. Light/bordered variants keep a subtle premixed-alpha fade. (Borders are drawn transparent rather than as a translucent same-color ring, which used to composite into a dark outline.)
+- `disabledAppearance` — `flat` (default, the gray/200 + gray/500 look above) or `faded`: a filled variant keeps its own
+  fill and label at 45% opacity. Use `faded` only for a CTA that is "coming soon" rather than unmet (paywall preview).
 
 PDP usage: `<Button variant="outline" shape="rounded" labelStyleVariant="label" … />` and
 `<Button variant="accent" shape="rounded" labelStyleVariant="label" … />`.
@@ -174,6 +180,7 @@ Current API concepts:
   - `brand`
   - `ghost`
   - `outlined` (white fill, `gray300` hairline border)
+  - `hairline` (no fill, `gray200` border — Search's filter square beside the field, Figma 6876:2868)
   - `filled` (borderless `gray100` — the Collection / Insights / Wishlist toolbar buttons, Figma 5722:21021)
   - `dark` (solid `gray900`; caller draws a white glyph — Search's filter button with filters on, Figma 6813:15715)
 - `shape`: `circle` (default) or `rounded` (rounded square at `radii.sm`)
@@ -198,6 +205,50 @@ Current API concepts:
   (`searchFieldCollectionHeight`), grows to `searchFieldMultilineMaxLines` (5)
   lines, and bottom-aligns `trailing` with the last line. This is the Ask
   Ekalight chat composer, so chat input matches every search bar.
+- `variant="ai"`: Search's field (Figma 7021:18626). 44pt
+  (`searchFieldAiHeight`) glass pill, 1pt Ekalight AI `GradientRing`, 20pt
+  glyph, 10 insets, 8 gaps, Label 14 text. Overrides `size` / `surface`; the
+  screen passes the flare (and a clear button) as `trailing`.
+- `placeholderHints`: example queries that take turns with `placeholder`
+  (every `ROTATING_PLACEHOLDER_INTERVAL_MS`, 3.5s) while the field is empty and
+  unfocused. Reduce Motion keeps the static placeholder. Give the input a fixed
+  `accessibilityLabel`. Search passes "Search or ask anything…" plus
+  "Try “…”" hints (owner 2026-12-06).
+
+### useRotatingPlaceholder / useSystemReduceMotion
+
+File: `src/components/use-rotating-placeholder.ts`
+
+`useRotatingPlaceholder(placeholder, hints, active)` returns the placeholder,
+then each hint in turn, while `active` and Reduce Motion is off. It backs
+`SearchField placeholderHints` and `SearchEntryPill hints`.
+`useSystemReduceMotion()` tracks the OS setting (also used by `AnimatedPopover`).
+
+### SlidingText
+
+File: `src/components/sliding-text.tsx`
+
+One line that, when `text` changes, slides the old line down and out while the
+new one slides down into place (320ms ease-out; instant under Reduce Motion).
+`style` lays out the clipping box, `textStyle` is the typography. Draws the
+rotating hints of `SearchEntryPill hints` and `SearchField placeholderHints`
+(the field keeps its native placeholder, transparent, for screen readers).
+
+### GradientRing
+
+File: `src/components/gradient-ring.tsx`
+
+The 1pt `gradients.ekalightAi` pill border, absolutely filling a parent that
+measures itself (`height`, `width`). Used by `SearchField variant="ai"`.
+
+### SearchSuggestionRow
+
+File: `src/components/search-suggestion-row.tsx`
+
+Search's compact typing row (Figma 6986:16991): a 32pt `leading` slot
+(`CardThumbnail size="xs"` or a 32pt `Avatar`), Label 14 `title`, Regular 12
+gray-500 `subtitle`, 20pt chevron. No fill or padding; the list owns the 20
+gap. `CardThumbnail size="xs"` is 32×45 with `radii.xs`.
 
 ### SearchEntryPill
 
@@ -214,7 +265,15 @@ Current API concepts:
 - `variant`: `solid` (default) — `gray50` fill with a 1pt `searchBorder`
   stroke; `glass` — the `GlassNavBubble` Liquid Glass shell (Figma 4134:49518),
   `glassFallback` fill + `glassPill` lift and no stroke where real glass is
-  unavailable. The profile (You) top bar uses `glass`
+  unavailable. The profile (You) top bar uses `glass`; `ai` — the new Home
+  search (Figma 6977:9951): white fill, 1pt `gradients.ekalightAi` border (an
+  SVG ring sized from layout), 20pt search glyph, `searchPlaceholder` (Light 15)
+  label in `gray500`, 10pt insets with 8 between glyph and label
+- `trailing`: optional node pinned to the trailing edge (the label flexes to
+  push it there) — Home passes the 20pt `EkalightAiFlare` (Figma 7118:45358)
+- `hints`: example queries that take turns with `label` every 3.5s (static
+  under Reduce Motion). Pass a fixed `accessibilityLabel` with it. Home uses
+  "Search or ask anything…" + "Try “…”" hints, label "Search or ask anything"
 - label role: `typography.body` (Figma Body, Regular 14) in `gray600`, left-aligned
 - `leading?: ReactNode` — optional badge at the leading edge (the app mark in the
   feed top bar). In flow, not absolute: badge and label are ONE group starting
@@ -252,6 +311,9 @@ Current API concepts:
   - `underline` — no fill or box, just a bottom rule. For surfaces where the
     input IS the content rather than one row of a form (the New Collection name
     field, Figma 3357:9430)
+- `floatingLabel` — an in-box eyebrow (Overline, gray/500) shown above the
+  value only once the field has text; empty fields show just the placeholder
+  (Figma 7096:34040 "NAME")
 
 ### ScreenHeader
 
@@ -293,6 +355,24 @@ Current API concepts:
 - with a `testID`, the parts carry `${testID}-title-row`, `${testID}-title`, `${testID}-count`
 
 Casing rule for every primitive with an `uppercase` option (`Button`, `PillButton`, `PageTabs`, `SectionHeader`, `Badge`, `ScreenHeader` eyebrow, `TextField` label, the collection meta lines in `CardListRow` / `InventoryCardTile`): the capitals are applied to the **string** (`label.toUpperCase()`), never via `textTransform: 'uppercase'`. iOS measures a `Text` from the untransformed string, so a one-line, row-flexed or content-sized label renders the wider capitals into a box sized for the source and clips or ellipsizes. Screens should follow the same rule.
+
+### SectionEyebrowHeader
+
+File: `src/components/section-eyebrow-header.tsx`
+
+The quiet section label over show lists (Figma 7073:24909): title in `sectionEyebrow` (Medium 13, +0.39 tracking, gray-600) and an optional action (`actionLabel` + `onActionPress`, e.g. VIEW ALL) in `overlineMedium` gray-600, bottom-aligned. Both strings are uppercased in JS. With a `testID`, the action is `${testID}-action`. Use `SectionHeader` for Title-size headings; this is the eyebrow variant.
+
+### SectionBand
+
+File: `src/components/section-band.tsx`
+
+Full-bleed `borderWidths.sectionBand` (4pt) gray-50 strip between page sections (Figma 7073:25126). Place it outside the page gutter; callers own the spacing around it (`style`).
+
+### CenteredToolbar
+
+File: `src/components/centered-toolbar.tsx`
+
+Pushed-page toolbar (Figma 7073:25636 All Shows, 7037:20029 Trending): `leading` and `trailing` 44pt slots at the gutters (usually the app's `ChromeBackButton` and a `GlassNavBubble` filter) and a centred title (`bodyStrong`, SemiBold 15, gray-900) over an optional `subtitle` (`overline`, Regular 12, gray-500) such as "6 RESULTS", 2pt apart. Slots are fixed width so the title stays centred with either side empty. The caller handles the safe-area top inset. Parts: `${testID}-title`, `${testID}-subtitle`.
 
 ### SheetHeader
 
@@ -375,6 +455,23 @@ Current API concepts:
   (defaults to the brand lilac). The scanner "Scanning for" sheet passes
   `colors.purple500` to match the Figma radio.
 
+### Switch
+
+File: `src/components/switch.tsx`
+
+Use for a compact on/off setting row (the card page's ADD TO sheet "WATCH THIS
+CARD", Figma 7108:40233 / 7174:10568). 48×24 track with a 21pt knob at a 1.5pt
+inset: gray/900 when on, gray/500 at 50% when off, white knob; the knob slides
+on change.
+
+Current API concepts:
+
+- `value` + `onValueChange(next)` — controlled
+- optional `disabled` (dims to 40%, ignores taps)
+- `accessibilityRole="switch"` with `checked` state; pass `accessibilityLabel`
+- Native RN `Switch` is still used by older settings screens (51×31 on iOS,
+  no 48×24 size); migrate them only alongside a design pass.
+
 ### Toast
 
 File: `src/components/toast.tsx`
@@ -410,6 +507,9 @@ Current API concepts:
 - message
 - optional loading indicator
 - optional action button
+- optional secondary text action under the button (`secondaryActionLabel` +
+  `onSecondaryActionPress`), for a lower-emphasis way out such as Search's
+  "Show name matches instead"
 - optional centered layout
 
 ### EmptyStatePrompt
@@ -552,6 +652,17 @@ Current API concepts:
 - optional `trendChangeAmount` — a signed money change shown on the trend
   line instead of the percent (`"+$1.90"`, `"−$140.50"`), in `currencyCode`;
   same colors, zero and penny rules
+- optional `variant="collectionList"` — the Profile collection list row
+  (Figma 7259:6242): 16 × 8 padding, rows 2pt apart on gray-50
+  (`borderWidths.listGap`); 58×80 image slot holding the 50:80 card 4pt in
+  (slabs keep `SlabFrame`); the quality line reads `gradeLabel` AS PASSED plus
+  `" · QTY n"` when `showQuantity` (`overline` Regular 12 gray-600, no box
+  icon; `-quality`); the 80pt right column is price, then an 8pt
+  `TrendTriangle` + the UNSIGNED amount (Label 14) and the uppercase
+  `trendSuffix` (Medium 12, `-trend-suffix`, e.g. "SINCE MAR 26’"),
+  green500/red500, gray at 0. The change/suffix are a step above Figma's
+  13/10 on the owner's call (2026-12-08). Sparkline props are ignored.
+  Default variant is unchanged for every other caller
 - optional `sparkBaseline` — a reference price drawn dashed across the
   sparkline (the Watchlist's price-when-watched); `testID` suffix
   `-sparkline-baseline`
@@ -627,10 +738,35 @@ Current API concepts:
   `showQualityLine={false}` hides just the condition/grade TEXT while keeping
   the slab-case thumbnail frame (Wishlist, where copy-specific condition isn't
   shown)
-- `priceLabel` (14 Bold)
+- `priceLabel` (Bold 15)
+- optional `textPreset` (`'default'` | `'collection'` | `'home'`):
+  - `'collection'` — Collection, Search results, inventory browser, Watchlist
+    grid and COLLECTORS holdings: name `titleSmall` (SemiBold 17), number · set
+    and condition/grade lines `caption` (13, grade in capitals), price
+    `feedRowTitle` (Bold 15). Owner kept these sizes over Figma 6876:5039's
+    smaller copy (2026-11-29).
+  - `'home'` — Home → OVERVIEW TRENDING CARDS (Figma 7251:4329): collection
+    spacing with name `feedRowTitle` (Bold 15), number · set `caption` (13),
+    condition/grade `overline` (Regular 12, capitals), price `titleXsmallBold`
+    (Bold 14)
+  - `'default'` — headline 16 / Label 14 (design catalog)
+  - testIDs: `-quality` (condition/grade line), `-price`
 - `quantity` + `showQuantity` — count + `BoxIso` at the price row's right edge;
   `quantityIcon="leading"` puts the box before the count, as Search's grids
-  draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459)
+  draw it (Figma 6813:13630); default `trailing` (Collection, Figma 2489:6459).
+  `quantityPlacement="qualityLine"` writes it out on the condition/grade line
+  instead — "PSA 10 · QTY 1" / "NEAR MINT · QTY 1" (Figma 7257:4537; Home
+  TRENDING CARDS and the Collection grid); with no quality text the line is
+  just "QTY 1"
+- optional `priceChange` (`{ direction: 'up' | 'down' | 'flat', amountLabel,
+  percentLabel?, sinceLabel? }`) — a move on its own full-width line 2pt under
+  the price (Figma 7257:4530): 6pt `TrendTriangle` + `"$18.40 (12%)"` in
+  `overlineMedium` (Medium 12), then `sinceLabel` uppercased in `microStrong`
+  (SemiBold 9) — "$3.99 (68%) SINCE MAR 26’" — green500 up / red500 down,
+  gray600 with no triangle when flat. Caller formats the labels; null hides it.
+  Home TRENDING CARDS and /trending (`trendingPriceChange`) and the Collection
+  grid (since added) use it. testIDs: `-price-change`, `-price-change-label`,
+  `-price-change-arrow-up|down`
 - optional `dayChangeAmount` + `formatDayChange` — the day-over-day DOLLAR move
   as a tinted pill beside the price (Figma 1263:3132 / 1263:3381): an arrow plus
   the ABSOLUTE amount on the `deltaUp*` / `deltaDown*` ramp. Opt-in, so a screen
@@ -702,7 +838,7 @@ Current API concepts:
 - optional `target` — a target price drawn as a solid `targetLine` (the Ekalight purple, `EKALIGHT_PURPLE`)
   1pt rule, also kept in frame; independent of `baseline` (`-target` testID)
 - optional `referenceLine` — generic horizontal reference,
-  `{ value: number; dashed?: boolean; color?: string; marker?: boolean; label?: string }`. Always included in the
+  `{ value: number; dashed?: boolean; color?: string; marker?: boolean; label?: string; onPressLabel?: () => void }`. Always included in the
   vertical range, so the line is in frame even when the series never reaches
   it (a series sitting exactly on it centres the line). 1pt; `dashed` draws a
   `3 2` dash; `color` defaults to the `targetLine` token — pass a token color.
@@ -712,7 +848,12 @@ Current API concepts:
   color with white `captionStrong` text, vertically centred on the line and
   clamped inside the chart so it never clips, right-aligned at the chart edge
   (it covers the line's end; decorative, hidden from accessibility —
-  `-reference-label` / `-reference-label-text` testIDs). Without a label,
+  `-reference-label` / `-reference-label-text` testIDs). `onPressLabel` makes
+  the tag tappable (the Watchlist row's "$40" tag opens the target sheet): it
+  becomes a `Pressable` with `SPARKLINE_REFERENCE_LABEL_HIT_SLOP` (12pt above,
+  below and left, 4pt right so it doesn't reach into a neighbouring column),
+  dims to 0.7 while pressed, and stays hidden from accessibility — the host row
+  must expose the same action as an `accessibilityAction`. Without a label,
   `marker?: boolean` draws a small filled dot instead (`-reference-marker`)
 - optional `trendPct` — percent change across the series; `>= 0` tints
   `green400`, `< 0` tints `red400` (defaults to green when omitted)
@@ -1151,9 +1292,12 @@ Current label role:
   - `filled` — the same chip without a border: `gray100` when inactive (Collection / Insights / Wishlist, Figma 5722:21551)
   - `soft` — borderless gray-50 chip at radius 8 used inside `EmptyStatePrompt` ("Scan to add"); a suggestion, not a toggle, so it ignores `selected`
   - `option` — compact 24pt printing/variant chip at radius 8 (8/4 padding) for the scanner change-card rail: gray-50 when unselected, purple500 with a white label when selected
+  - `brand` — small purple500 tag chip with a `gray0` `typography.chipLabel` (11/600) label, 6/2 padding, capsule radius (`radii.pill`), sized to its content. Always filled (ignores `selected`); pressable only when `onPress` is set. Pair with `uppercase`. Used for a show post's type (SELLING / BUYING / LOOKING FOR) on post cards
 - `leading?: ReactNode` — optional icon before the label (e.g. the Insights Likes heart / Price arrows); caller owns the icon color so it can follow `selected`
 - `trailing?: ReactNode` — optional icon after the label (the Collection PRICE / DATE sort-direction arrows, Figma 6502:7752); same color contract as `leading`
-- `size` (`filter` / `filled` / `secondary` only): `md` (default, 16 a side) or `sm` (12 a side — the Search filter sheet's option chips, Figma 6808:13342)
+- `size` (`filter` / `filled` / `secondary` only): `md` (default, 16 a side) or `sm` (12 a side — the Search filter sheet's option chips, Figma 6808:13342); `xs` is `sm` with 7 vertical padding and no 32 min height (Search filter sheet, Figma 6808:13145)
+- `labelRole="overline"`: Regular 12 (`typography.overline`) chip label, paired with `size="xs"` in the Search filter sheet
+- `outline` (`filter` only): `subtle` (default, `gray200` inactive stroke) or `strong` (`gray900` 1pt inactive stroke — white chip with a black outline; the Watchlist chip row)
 
 ### CountBadge
 
@@ -1163,6 +1307,18 @@ A 16pt purple500 count (`typography.countBadge`, SemiBold 10, white) pinned to a
 control's corner — Search's filter button shows how many filters are on (Figma
 6813:15745). Renders nothing at 0; the caller positions it.
 
+### AppliedFilterChips
+
+File: `src/components/applied-filter-chips.tsx`
+
+The removable applied-filter row under a search + filter row (Figma 6813:15734;
+chips 6813:15735 / 6813:15738 / 6935:1887). One white pill per filter: `gray200`
+1pt border, pill radius, 10/6 padding, `typography.overline` `gray900` label and
+a 16pt `gray400` `Xmark` 8 to its right; chips 8 apart in a horizontal scroller.
+Tapping a chip calls `onRemove(chip.id)`. Renders nothing when `chips` is empty.
+`inset` pads the scroll content (pass `layout.pageGutter` when the row bleeds
+edge to edge). Used by Search results and the Watchlist.
+
 ### SegmentedControl
 
 File: `src/components/segmented-control.tsx`
@@ -1171,7 +1327,7 @@ Use for mutually exclusive short option groups.
 
 Current label role:
 
-- `typography.bodyMedium` (`sm` / `md` / `lg`); `typography.captionMedium` for `size="scanner"`
+- `typography.bodyMedium` (`sm` / `md` / `lg`); `typography.captionMedium` for `size="scanner"`; `tone="muted"` is 13pt — `typography.labelStrong` (SemiBold) selected, `typography.caption` (Regular) unselected (Figma 6876:4274)
 - tones: `default` (brand pill), `inverted` (gray100 track, white selected segment, radius 12/10), `muted` (the same at radius 8/6 — Search filter CONDITION, Figma 6797:11920)
 - sizes: `sm` (4 track padding, 8/6 segment padding) / `md` / `lg` / `scanner`
 
@@ -1188,6 +1344,8 @@ Current API concepts:
 - `align="gutter"`: left-aligned with a 16 inset, 16 between tabs and 12 per tab (Figma Social 6322:8030)
 - `align="gutter-center"`: `gutter` spacing with the row centred (Events)
 - `align="gutter-flush"`: `gutter` with the tab boxes touching — 24 word to word (Figma Social 6769:6887)
+- `align="text"`: bare words 16 apart on the 16 gutter, no tab padding; with `indicator="none"` no underline box is drawn (Search rail, Figma 7021:18626)
+- `labelSize="label"`: SemiBold 14 (`titleXsmall`) gray-900 active, Medium 14 (`label`) gray-500 inactive (Search rail)
 - active tab: `bodyMedium` / `textPrimary` with a 2px `textPrimary` underline hugging the label
 - inactive tab: `body` / `textSecondary`, no underline
 - a full-bleed `gray200` rail runs edge to edge under all tabs; the active underline shares its

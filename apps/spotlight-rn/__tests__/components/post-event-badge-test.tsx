@@ -1,4 +1,7 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { fireEvent, screen, within } from '@testing-library/react-native';
+
+import { colors } from '@spotlight/design-system';
 
 import { formatPostEventBadge } from '@/features/social/components/post-event-badge';
 import { PostCard } from '@/features/social/components/post-card';
@@ -67,24 +70,27 @@ describe('PostCard show badge', () => {
     expect(fetchSpotlightEvents).toHaveBeenCalledTimes(1);
   });
 
-  it('adds the table on a booth post and opens the show with the vendor selected', async () => {
+  it('never shows a table: a booth-tagged post shows the show title only and opens the show', async () => {
     renderWithProviders(
       <PostCard post={{ ...base, eventId: 'hawaii-2026-10', boothVendorId: 'main-street-cards' }} />,
     );
 
-    expect(await screen.findByText('📍 Spotlight Hawaii · Table C14')).toBeTruthy();
+    expect(await screen.findByText('📍 Spotlight Hawaii')).toBeTruthy();
+    expect(screen.queryByText(/Table/)).toBeNull();
+    expect(screen.queryByText(/Main Street Cards/)).toBeNull();
     fireEvent.press(screen.getByTestId('post-card-event-badge'));
-    expect(mockPush).toHaveBeenCalledWith('/events/hawaii-2026-10?vendor=main-street-cards');
+    expect(mockPush).toHaveBeenCalledWith('/events/hawaii-2026-10');
   });
 
-  it("names the vendor instead of the show on the show's own feed", async () => {
+  it("draws no badge on the show's own feed, even on a booth post", () => {
     renderWithProviders(
       <PostCard
-        eventBadgeMode="booth"
         post={{ ...base, eventId: 'hawaii-2026-10', boothVendorId: 'main-street-cards' }}
+        showEventBadge={false}
       />,
     );
-    expect(await screen.findByText('📍 Main Street Cards · Table C14')).toBeTruthy();
+    expect(screen.queryByTestId('post-card-event-badge')).toBeNull();
+    expect(screen.queryByText(/Table/)).toBeNull();
   });
 
   it('reads the events list once for a whole feed of tagged posts', async () => {
@@ -103,8 +109,34 @@ describe('PostCard show badge', () => {
 });
 
 describe('formatPostEventBadge', () => {
-  it('falls back to a generic label until the show is known', () => {
-    expect(formatPostEventBadge('show', { showTitle: null, vendorName: null, table: null })).toBe('📍 Card show');
-    expect(formatPostEventBadge('booth', { showTitle: 'X', vendorName: null, table: null })).toBeNull();
+  it('is the show title only, with a generic label until the show is known', () => {
+    expect(formatPostEventBadge('Spotlight Ontario')).toBe('📍 Spotlight Ontario');
+    expect(formatPostEventBadge(null)).toBe('📍 Card show');
+  });
+});
+
+describe('PostCard intent chip', () => {
+  const tagged = { ...base, eventId: 'hawaii-2026-10', boothVendorId: 'main-street-cards', intent: 'selling' as const };
+
+  it('is a small purple500 chip with gray0 caps, in the header under the date', () => {
+    renderWithProviders(<PostCard post={tagged} showEventBadge={false} />);
+    const chip = screen.getByTestId('post-card-intent');
+    expect(StyleSheet.flatten(chip.props.style)).toEqual(expect.objectContaining({ backgroundColor: colors.purple500 }));
+    const label = within(chip).getByText('SELLING');
+    expect(StyleSheet.flatten(label.props.style)).toEqual(expect.objectContaining({ color: colors.gray0, fontSize: 11 }));
+    expect(screen.queryByTestId('post-card-intent-row')).toBeNull();
+    expect(screen.queryByTestId('post-card-find-on-map')).toBeNull();
+  });
+
+  it('still filters on tap', () => {
+    const onPressIntent = jest.fn();
+    renderWithProviders(<PostCard onPressIntent={onPressIntent} post={tagged} />);
+    fireEvent.press(screen.getByTestId('post-card-intent'));
+    expect(onPressIntent).toHaveBeenCalledWith('selling');
+  });
+
+  it('is not shown on an untagged post', () => {
+    renderWithProviders(<PostCard post={{ ...base, intent: 'selling' }} />);
+    expect(screen.queryByTestId('post-card-intent')).toBeNull();
   });
 });

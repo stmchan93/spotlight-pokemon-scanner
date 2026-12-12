@@ -6,50 +6,30 @@ import { Text, useSpotlightTheme } from '@spotlight/design-system';
 
 import { usePostEventLabel } from '@/features/events/hooks/use-post-event-label';
 
-export type PostEventBadgeMode = 'show' | 'booth';
-
 type PostEventBadgeProps = {
   eventId: string;
-  boothVendorId: string | null;
-  /**
-   * `show`: "📍 Spotlight Ontario · Table C1" (every feed).
-   * `booth`: "📍 Vendor · Table C1" on the show's own feed, where the show is
-   * implied; renders nothing for attendee posts there.
-   */
-  mode?: PostEventBadgeMode;
   testID?: string;
 };
 
-export function formatPostEventBadge(
-  mode: PostEventBadgeMode,
-  label: { showTitle: string | null; vendorName: string | null; table: string | null },
-): string | null {
-  if (mode === 'booth') {
-    const parts = [label.vendorName, label.table].filter(Boolean);
-    return parts.length > 0 ? `📍 ${parts.join(' · ')}` : null;
-  }
-  return `📍 ${[label.showTitle ?? 'Card show', label.table].filter(Boolean).join(' · ')}`;
+/** "📍 Spotlight Ontario" — the show title only, never a table. */
+export function formatPostEventBadge(showTitle: string | null): string {
+  return `📍 ${showTitle ?? 'Card show'}`;
 }
 
-/** A post's show tag; taps through to the show (booth posts: with the vendor selected). */
-export function PostEventBadge({ eventId, boothVendorId, mode = 'show', testID = 'post-event-badge' }: PostEventBadgeProps) {
+/** A post's show tag; taps through to the show. */
+export function PostEventBadge({ eventId, testID = 'post-event-badge' }: PostEventBadgeProps) {
   const theme = useSpotlightTheme();
   const router = useRouter();
-  const label = usePostEventLabel(eventId, boothVendorId);
-  const text = mode === 'booth' && !boothVendorId ? null : formatPostEventBadge(mode, label);
+  const { showTitle } = usePostEventLabel(eventId);
 
   const open = useCallback(() => {
-    const path = `/events/${encodeURIComponent(eventId)}`;
-    router.push((boothVendorId ? `${path}?vendor=${encodeURIComponent(boothVendorId)}` : path) as never);
-  }, [boothVendorId, eventId, router]);
+    router.push(`/events/${encodeURIComponent(eventId)}` as never);
+  }, [eventId, router]);
 
-  if (!text) {
-    return null;
-  }
   return (
     <Pressable accessibilityRole="link" hitSlop={6} onPress={open} testID={testID}>
       <Text numberOfLines={1} style={[theme.typography.captionMedium, { color: theme.colors.gray700 }]}>
-        {text}
+        {formatPostEventBadge(showTitle)}
       </Text>
     </Pressable>
   );

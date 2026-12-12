@@ -25,6 +25,22 @@ import { SLAB_FRAME_ASPECT, SlabFrame } from './slab-frame';
 
 export type InventoryCardTileKind = 'raw' | 'slab';
 
+export type InventoryCardTilePriceChange = {
+  direction: 'up' | 'down' | 'flat';
+  /** Unsigned money change, e.g. "$18.40". */
+  amountLabel: string;
+  /** Unsigned percent, e.g. "12%"; rendered in parentheses after the amount. */
+  percentLabel?: string | null;
+  /**
+   * Caption after the change, uppercased in SemiBold 9 and the change's color:
+   * "since MAR 26’" → "$3.99 (68%) SINCE MAR 26’" (Figma 7257:4530).
+   */
+  sinceLabel?: string | null;
+};
+
+// 6pt triangle beside the price change (Figma 7259:5252).
+const PRICE_CHANGE_TRIANGLE_SIZE = 6;
+
 export type InventoryCardTileProps = {
   imageUrl: string | null;
   name: string;
@@ -109,6 +125,14 @@ export type InventoryCardTileProps = {
   dayChangeAmount?: number | null;
   /** Formats the absolute day move (e.g. `2.84` -> `$2.84`). */
   formatDayChange?: (value: number) => string;
+  /**
+   * A window price change on its own line 2pt under the price (Figma
+   * 7257:4530): 6pt triangle + `$18.40 (12%)` in Medium 12, then the optional
+   * `sinceLabel` in SemiBold 9 caps — green500 up / red500 down (gray, no
+   * triangle, when flat). The caller formats the labels; null hides the line.
+   * Its own full-width line so it never competes with the owned quantity.
+   */
+  priceChange?: InventoryCardTilePriceChange | null;
   isFavorite: boolean;
   /**
    * When true (default) the favorite star badge renders in the tile's
@@ -124,6 +148,13 @@ export type InventoryCardTileProps = {
   showQuantity?: boolean;
   /** `leading`: box icon before the count, as Search's grids draw it (Figma 6813:13630). */
   quantityIcon?: 'trailing' | 'leading';
+  /**
+   * Where the owned count renders. `priceRow` (default): count + box icon at
+   * the price row's right edge. `qualityLine`: written out at the end of the
+   * condition/grade line — "PSA 10 · QTY 1" (Figma 7257:4537); with no quality
+   * text the line reads "QTY 1". Either way `showQuantity` gates it.
+   */
+  quantityPlacement?: 'priceRow' | 'qualityLine';
   selected?: boolean;
   /**
    * When true, a selection check-circle renders in the tile's top-right corner
@@ -158,10 +189,12 @@ export type InventoryCardTileProps = {
   /**
    * Copy roles. `collection` is the Figma Collection card (5938:17307): name
    * Title-small 17, set / variant lines Caption 13, and the condition or grade
-   * line in capitals ("NEAR MINT", "PSA 10"). Default keeps headline 16 / Label 14
-   * for the catalog results grid.
+   * line in capitals ("NEAR MINT", "PSA 10"). `home` is Home → OVERVIEW's
+   * TRENDING CARDS tile (Figma 7251:4329): collection spacing, name Bold 15,
+   * number · set Regular 13, condition/grade Regular 12, price Bold 14.
+   * Default keeps headline 16 / Label 14 for the catalog results grid.
    */
-  textPreset?: 'default' | 'collection';
+  textPreset?: 'default' | 'collection' | 'home';
   testID?: string;
 };
 
@@ -229,10 +262,12 @@ export function InventoryCardTile({
   trendSuffix,
   dayChangeAmount,
   formatDayChange,
+  priceChange = null,
   isFavorite,
   showFavorite = true,
   showQuantity = true,
   quantityIcon = 'trailing',
+  quantityPlacement = 'priceRow',
   selected = false,
   selectable = false,
   bordered = true,
@@ -245,9 +280,12 @@ export function InventoryCardTile({
   testID,
 }: InventoryCardTileProps) {
   const theme = useSpotlightTheme();
-  const collectionCopy = textPreset === 'collection';
-  const nameVariant = collectionCopy ? 'titleSmall' : 'headline';
+  const homeCopy = textPreset === 'home';
+  const collectionCopy = textPreset === 'collection' || homeCopy;
+  const nameVariant = homeCopy ? 'feedRowTitle' : collectionCopy ? 'titleSmall' : 'headline';
   const metaVariant = collectionCopy ? 'caption' : 'label';
+  const qualityVariant = homeCopy ? 'overline' : metaVariant;
+  const priceVariant = homeCopy ? 'titleXsmallBold' : 'feedRowTitle';
 
   // Art radius is per-kind (Figma 2609:7016 / 2609:6977): raw scans get a
   // subtle rounding, slab photos stay square (the PSA case in the photo has
@@ -272,7 +310,15 @@ export function InventoryCardTile({
   };
 
   const setLine = buildSetLine(setName, cardNumber);
-  const qualityLine = buildQualityLine(kind, conditionLabel, graderLabel, gradeLabel);
+  const quantityInQualityLine = showQuantity && quantityPlacement === 'qualityLine';
+  const qualityText = showQualityLine
+    ? buildQualityLine(kind, conditionLabel, graderLabel, gradeLabel).toUpperCase()
+    : '';
+  // Caps on the string, not `textTransform`: a one-line Text is measured from
+  // the source on iOS and ellipsizes the caps.
+  const qualityLine = [qualityText, quantityInQualityLine ? `QTY ${quantity}` : '']
+    .filter(Boolean)
+    .join(' · ');
   // Trend under the price: arrow + signed percent (green/red), gray 0.00% with
   // no arrow at exactly 0, hidden when null/non-finite. Penny guard: sub-$1
   // cards render no percent at all — a −50% on $0.04 misleads.
@@ -313,6 +359,15 @@ export function InventoryCardTile({
     : formatDayChange
       ? formatDayChange(Math.abs(dayChange))
       : `$${Math.abs(dayChange).toFixed(2)}`;
+  const priceChangeColor = priceChange?.direction === 'up'
+    ? theme.colors.green500
+    : priceChange?.direction === 'down'
+      ? theme.colors.red500
+      : theme.colors.gray600;
+  const priceChangeLabel = priceChange
+    ? `${priceChange.amountLabel}${priceChange.percentLabel ? ` (${priceChange.percentLabel})` : ''}`
+    : '';
+  const priceChangeSince = (priceChange?.sinceLabel ?? '').trim().toUpperCase();
   // Slabs render their art inside the slab-case frame — keyed by THIS entry's
   // own grader (unknown graders get the neutral label).
   const brandedGrader = kind === 'slab' ? (graderLabel ?? '').trim() || null : null;
@@ -332,12 +387,12 @@ export function InventoryCardTile({
           borderWidth: bordered ? 1 : 0,
           borderCurve: 'continuous',
           borderRadius: bordered ? theme.radii.md : 0,
-          opacity: pressed ? 0.92 : 1,
+          opacity: pressed ? cardGrid.pressedOpacity : 1,
         },
       ]}
       testID={testID}
     >
-      <View style={styles.cardContent}>
+      <View style={[styles.cardContent, homeCopy ? styles.cardContentHome : null]}>
         <View
           style={[
             styles.imageFrame,
@@ -449,69 +504,99 @@ export function InventoryCardTile({
               </AppText>
             ) : null}
 
-            {showQualityLine && qualityLine ? (
+            {qualityLine ? (
               <AppText
                 color="gray600"
                 numberOfLines={1}
-                variant={metaVariant}
+                testID={testID ? `${testID}-quality` : undefined}
+                variant={qualityVariant}
               >
-                {/* Condition/grade labels are always caps ("NEAR MINT", "PSA 10").
-                    On the string, not `textTransform`: a one-line Text is
-                    measured from the source on iOS and ellipsizes the caps. */}
-                {qualityLine.toUpperCase()}
+                {/* Condition/grade labels are always caps ("NEAR MINT", "PSA 10"). */}
+                {qualityLine}
               </AppText>
             ) : null}
           </View>
 
-          <View style={[styles.priceRow, collectionCopy ? styles.priceRowCollection : null]}>
-            <View style={styles.priceStack}>
-              <AppText
-                color="textPrimary"
-                numberOfLines={1}
-                style={styles.price}
-                variant="feedRowTitle"
-              >
-                {priceLabel ?? '—'}
-              </AppText>
-              {showDayChange ? (
-                <View
-                  style={[
-                    styles.dayChangePill,
-                    {
-                      backgroundColor: dayChangeUp
-                        ? theme.colors.deltaUpSurface
-                        : theme.colors.deltaDownSurface,
-                    },
-                  ]}
-                  testID={testID ? `${testID}-day-change` : undefined}
+          {/* Price, then its change line 2pt under it (Figma 7259:5258). */}
+          <View style={[styles.priceBlock, collectionCopy ? styles.priceBlockCollection : null]}>
+            <View style={[styles.priceRow, collectionCopy ? styles.priceRowCollection : null]}>
+              <View style={styles.priceStack}>
+                <AppText
+                  color="textPrimary"
+                  numberOfLines={1}
+                  style={styles.price}
+                  testID={testID ? `${testID}-price` : undefined}
+                  variant={priceVariant}
                 >
-                  <AppText
-                    numberOfLines={1}
+                  {priceLabel ?? '—'}
+                </AppText>
+                {showDayChange ? (
+                  <View
                     style={[
-                      styles.dayChangeText,
+                      styles.dayChangePill,
                       {
-                        color: dayChangeUp
-                          ? theme.colors.deltaUpText
-                          : theme.colors.deltaDownText,
+                        backgroundColor: dayChangeUp
+                          ? theme.colors.deltaUpSurface
+                          : theme.colors.deltaDownSurface,
                       },
                     ]}
+                    testID={testID ? `${testID}-day-change` : undefined}
                   >
-                    {`${dayChangeUp ? '\u2191' : '\u2193'} ${dayChangeLabel}`}
+                    <AppText
+                      numberOfLines={1}
+                      style={[
+                        styles.dayChangeText,
+                        {
+                          color: dayChangeUp
+                            ? theme.colors.deltaUpText
+                            : theme.colors.deltaDownText,
+                        },
+                      ]}
+                    >
+                      {`${dayChangeUp ? '\u2191' : '\u2193'} ${dayChangeLabel}`}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+              {/* Quantity sits at the price row's right edge (Figma 2489:6459):
+                  count + box icon, replacing the old top-left overlay chip. */}
+              {showQuantity && !quantityInQualityLine ? (
+                <View
+                  style={[styles.quantityGroup, quantityIcon === 'leading' ? styles.quantityGroupLeading : null]}
+                  testID={testID ? `${testID}-quantity` : undefined}
+                >
+                  <AppText color="gray700" variant="label">
+                    {String(quantity)}
                   </AppText>
+                  <BoxIso color={theme.colors.gray700} height={16} width={16} />
                 </View>
               ) : null}
             </View>
-            {/* Quantity sits at the price row's right edge (Figma 2489:6459):
-                count + box icon, replacing the old top-left overlay chip. */}
-            {showQuantity ? (
+
+            {priceChange && priceChangeLabel ? (
               <View
-                style={[styles.quantityGroup, quantityIcon === 'leading' ? styles.quantityGroupLeading : null]}
-                testID={testID ? `${testID}-quantity` : undefined}
+                style={styles.priceChangeLine}
+                testID={testID ? `${testID}-price-change` : undefined}
               >
-                <AppText color="gray700" variant="label">
-                  {String(quantity)}
+                {priceChange.direction !== 'flat' ? (
+                  <TrendTriangle
+                    color={priceChangeColor}
+                    direction={priceChange.direction}
+                    size={PRICE_CHANGE_TRIANGLE_SIZE}
+                    testID={testID ? `${testID}-price-change-arrow-${priceChange.direction}` : undefined}
+                  />
+                ) : null}
+                <AppText
+                  numberOfLines={1}
+                  style={[styles.priceChangeText, { color: priceChangeColor }]}
+                  testID={testID ? `${testID}-price-change-label` : undefined}
+                  variant="overlineMedium"
+                >
+                  {priceChangeLabel}
+                  {priceChangeSince ? (
+                    <Text style={styles.priceChangeSince}>{` ${priceChangeSince}`}</Text>
+                  ) : null}
                 </AppText>
-                <BoxIso color={theme.colors.gray700} height={16} width={16} />
               </View>
             ) : null}
           </View>
@@ -663,6 +748,10 @@ const styles = StyleSheet.create({
     // children — the star/selection badges — pin to the tile's TRUE corners.
     padding: 16,
   },
+  // Home TRENDING CARDS tile: 16 × 12 (Figma 7257:4530).
+  cardContentHome: {
+    paddingVertical: spacing.xs,
+  },
   copyStack: {
     alignItems: 'flex-start',
     alignSelf: 'stretch',
@@ -732,6 +821,13 @@ const styles = StyleSheet.create({
     gap: spacing.xxxs,
   },
   priceRowCollection: {
+    marginTop: 0,
+  },
+  priceBlock: {
+    alignSelf: 'stretch',
+    gap: 2,
+  },
+  priceBlockCollection: {
     marginTop: spacing.xxs,
   },
   pressable: {
@@ -777,6 +873,21 @@ const styles = StyleSheet.create({
     fontFamily: textStyles.overlineMedium.fontFamily,
     fontSize: textStyles.overlineMedium.fontSize,
     textTransform: 'uppercase',
+  },
+  // Matches CardListRow's listTrendLine (triangle + label, gap 2).
+  priceChangeLine: {
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    gap: 2,
+  },
+  priceChangeText: {
+    flexShrink: 1,
+  },
+  // Font + size only, so it sits on the change's line in its color.
+  priceChangeSince: {
+    fontFamily: textStyles.microStrong.fontFamily,
+    fontSize: textStyles.microStrong.fontSize,
   },
   trendGroup: {
     alignItems: 'center',

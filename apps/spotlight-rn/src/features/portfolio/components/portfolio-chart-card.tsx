@@ -11,6 +11,7 @@ import {
   Animated,
   Easing,
   LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -19,6 +20,7 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS, useSharedValue } from 'react-native-reanimated';
 
+import { usePagerTouchGuardGesture } from '@/components/tab-pager/tab-pager-page-context';
 import { useTabsPage } from '@/contexts/tabs-page-context';
 import { PriceScrubChart, type PriceChartPoint } from '@/features/cards/components/price-scrub-chart';
 import { nearestIndexByX } from '@/features/cards/components/price-scrub-chart-geometry';
@@ -63,6 +65,19 @@ const rangeItems = [
   { label: '1Y', value: '1Y', nominalDays: 365 },
   { label: 'ALL', value: 'ALL', nominalDays: null },
 ] as const;
+
+/** The pills' ranges with a spelled-out label, for range pickers that are not pills. */
+export const PORTFOLIO_RANGE_OPTIONS: readonly { value: PortfolioHistoryRange; longLabel: string }[] = [
+  { value: '1W', longLabel: '7 days' },
+  { value: '1M', longLabel: '1 month' },
+  { value: '3M', longLabel: '3 months' },
+  { value: '1Y', longLabel: '1 year' },
+  { value: 'ALL', longLabel: 'All time' },
+];
+
+export function portfolioRangeLongLabel(range: PortfolioHistoryRange): string {
+  return PORTFOLIO_RANGE_OPTIONS.find((item) => item.value === range)?.longLabel ?? range;
+}
 
 const DAY_MS = 86400000;
 
@@ -497,7 +512,14 @@ type PortfolioChartCardProps = {
    * the responder mid-scrub.
    */
   onScrubLockChange?: (locked: boolean) => void;
+  /** Drop the range pills (Home → OVERVIEW picks its range from the balance caption). */
+  hideRangeControls?: boolean;
+  /** Plot height; Profile's default is 200, Home's card is Figma's 134. */
+  chartHeight?: number;
 };
+
+// Taller than Figma 6502:7716's 134 so the value chart leads Profile (owner, 12/1); 16 under the range pills.
+const DEFAULT_CHART_HEIGHT = 200;
 
 function ChartSkeleton() {
   const theme = useSpotlightTheme();
@@ -564,14 +586,14 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
   onRangeChange,
   onActivePointChange,
   onScrubLockChange,
+  hideRangeControls = false,
+  chartHeight = DEFAULT_CHART_HEIGHT,
 }: PortfolioChartCardProps) {
   const theme = useSpotlightTheme();
   const [chartWidth, setChartWidth] = useState(0);
   const [tooltipWidth, setTooltipWidth] = useState(0);
   const [tooltipHeight, setTooltipHeight] = useState(0);
   const [activePointIndex, setActivePointIndex] = useState<number | null>(null);
-  // Figma 6502:7716: the plot is 134 tall, 16 under the range pills.
-  const chartHeight = 134;
   // The chart graphic runs full-bleed to the screen edges horizontally (Figma
   // 1252-1763), so no horizontal inset; keep a small vertical inset so the line
   // peak and the resting end dot don't clip at the top/bottom.
@@ -847,7 +869,8 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
     }
     const hadIndex = lastIndexRef.current != null;
     lastIndexRef.current = index;
-    if (hadIndex) {
+    // Android has no light tick: selection feedback is a full buzz per point.
+    if (hadIndex && Platform.OS !== 'android') {
       void Haptics.selectionAsync().catch(() => {});
     }
     setActivePointIndex(index);
@@ -899,6 +922,8 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
   }, [chartScrubLockRef, endScrubLock]);
 
   const lastWorkletIndex = useSharedValue(-1);
+  // Same pager guard as PriceScrubChart: a touch on the chart never pages the tabs.
+  const pagerGuard = usePagerTouchGuardGesture('both', 'portfolio-chart-pager-guard');
   const scrubGesture = useMemo(() => {
     // onEnd only fires for a gesture that activated, so the Race loser never ends the scrub.
     const configure = (pan: ReturnType<typeof Gesture.Pan>) =>
@@ -929,8 +954,9 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
     const hold = configure(
       Gesture.Pan().withTestId('portfolio-chart-hold').activateAfterLongPress(SCRUB_LONG_PRESS_MS),
     );
-    return Gesture.Race(drag, hold);
-  }, [beginScrub, endScrubLock, lastWorkletIndex, scrubTo, xs]);
+    const scrub = Gesture.Race(drag, hold);
+    return pagerGuard ? Gesture.Simultaneous(scrub, pagerGuard) : scrub;
+  }, [beginScrub, endScrubLock, lastWorkletIndex, pagerGuard, scrubTo, xs]);
 
   // Keep the latest parent callbacks in refs so the unmount cleanup can notify
   // the parent without re-subscribing on every prop change.
@@ -957,48 +983,50 @@ export const PortfolioChartCard = memo(function PortfolioChartCard({
 
   return (
     <View style={styles.container}>
-      <View
-        // While scrubbing, the date-range selector is hidden and replaced by
-        // the on-chart date/value tooltip. Keep it mounted (opacity 0) so the
-        // chart below doesn't shift when the user lifts off.
-        pointerEvents={isScrubbing ? 'none' : 'auto'}
-        style={[styles.rangeRow, isScrubbing ? styles.rangeRowHidden : null]}
-      >
-        {rangeItems.map((item) => {
-          const isSelected = item.value === selectedRange;
-          return (
-            <Pressable
-              accessibilityRole="button"
-              key={item.value}
-              onPress={() => onRangeChange(item.value as PortfolioHistoryRange)}
-              style={({ pressed }) => [
-                isSelected ? styles.rangePillSelected : styles.rangePill,
-                isSelected ? { backgroundColor: theme.colors.gray100 } : null,
-                pressed ? { opacity: 0.88 } : null,
-              ]}
-              testID={`range-${item.value}`}
-            >
-              <Text
-                style={[
-                  styles.rangePillLabel,
-                  { color: isSelected ? theme.colors.gray900 : theme.colors.gray700 },
+      {hideRangeControls ? null : (
+        <View
+          // While scrubbing, the date-range selector is hidden and replaced by
+          // the on-chart date/value tooltip. Keep it mounted (opacity 0) so the
+          // chart below doesn't shift when the user lifts off.
+          pointerEvents={isScrubbing ? 'none' : 'auto'}
+          style={[styles.rangeRow, isScrubbing ? styles.rangeRowHidden : null]}
+        >
+          {rangeItems.map((item) => {
+            const isSelected = item.value === selectedRange;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                key={item.value}
+                onPress={() => onRangeChange(item.value as PortfolioHistoryRange)}
+                style={({ pressed }) => [
+                  isSelected ? styles.rangePillSelected : styles.rangePill,
+                  isSelected ? { backgroundColor: theme.colors.gray100 } : null,
+                  pressed ? { opacity: 0.88 } : null,
                 ]}
+                testID={`range-${item.value}`}
               >
-                {item.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-        {holdsPrevious ? (
-          <ActivityIndicator
-            accessibilityLabel="Loading range"
-            color={theme.colors.gray500}
-            size="small"
-            style={styles.rangeLoadingIndicator}
-            testID="portfolio-range-loading"
-          />
-        ) : null}
-      </View>
+                <Text
+                  style={[
+                    styles.rangePillLabel,
+                    { color: isSelected ? theme.colors.gray900 : theme.colors.gray700 },
+                  ]}
+                >
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {holdsPrevious ? (
+            <ActivityIndicator
+              accessibilityLabel="Loading range"
+              color={theme.colors.gray500}
+              size="small"
+              style={styles.rangeLoadingIndicator}
+              testID="portfolio-range-loading"
+            />
+          ) : null}
+        </View>
+      )}
       <Animated.View
         accessibilityState={{ busy: holdsPrevious }}
         onLayout={onChartLayout}

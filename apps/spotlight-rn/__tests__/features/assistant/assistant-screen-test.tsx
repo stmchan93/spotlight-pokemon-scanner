@@ -17,7 +17,7 @@ import {
   assistantGreeting,
   assistantRemainingCaption,
 } from '@/features/assistant/assistant-prompts';
-import { AssistantScreen } from '@/features/assistant/screens/assistant-screen';
+import { AssistantScreen, assistantLimitCopy, resetTimeLabel } from '@/features/assistant/screens/assistant-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
@@ -375,19 +375,41 @@ describe('AssistantScreen', () => {
     expect(mockCapture).toHaveBeenCalledWith('assistant_limit_hit', { is_guest: false });
   });
 
-  it('a guest who hits the limit gets the sign-in prompt', async () => {
+  it('a guest opening chat gets the sign-in prompt (chat is sign-in only), not an error', async () => {
     mockIsGuest = true;
+    const sendAssistantMessage = jest.fn();
+    renderScreen({ sendAssistantMessage });
+    expect(await screen.findByText('Sign in to ask Ekalight')).toBeTruthy();
+    expect(screen.getByText('Sign in to ask Ekalight about your cards.')).toBeTruthy();
+    expect(screen.queryByTestId('assistant-input')).not.toBeOnTheScreen();
+    fireEvent.press(screen.getByTestId('assistant-sign-in'));
+    expect(mockOpenLogin).toHaveBeenCalled();
+    expect(sendAssistantMessage).not.toHaveBeenCalled();
+  });
+
+  it('a signed-in user past the daily cap gets "try again", not the paywall', async () => {
     const sendAssistantMessage = jest.fn(async () => {
-      throw new AssistantRequestError('daily_limit', 'daily_limit', 429, { ...mockAssistantUsage(1, 1), isGuest: true });
+      throw new AssistantRequestError('daily_limit', 'daily_limit', 429, mockAssistantUsage(10, 10));
     });
     renderScreen({ sendAssistantMessage });
     await ask('one more?');
-    fireEvent.press(await screen.findByTestId('assistant-sign-in'));
-    expect(mockOpenLogin).toHaveBeenCalled();
-    expect(mockCapture).toHaveBeenCalledWith('assistant_limit_hit', { is_guest: true });
+    const limit = await screen.findByTestId('assistant-limit');
+    expect(limit).toHaveTextContent(/You've used today's 10 questions\. Try again (at .+|tomorrow)\./);
+    expect(screen.queryByTestId('assistant-limit-pro')).toBeNull();
+    expect(assistantLimitCopy(10, null)).toBe("You've used today's 10 questions. Try again tomorrow.");
   });
 
-  it('a guest tapping Confirm is sent to sign in instead of writing', async () => {
+  it('the cap resets at the user\'s local midnight, so the copy says "Try again tomorrow."', () => {
+    // The server's resets_at is the next midnight in the zone the app sent (X-Client-Timezone).
+    const localMidnight = new Date(2026, 11, 2, 0, 0, 0).toISOString();
+    expect(assistantLimitCopy(10, localMidnight)).toBe("You've used today's 10 questions. Try again tomorrow.");
+    expect(assistantLimitCopy(1, localMidnight)).toBe("You've used today's 1 question. Try again tomorrow.");
+    expect(resetTimeLabel(localMidnight)).toBe('tomorrow');
+    // An older server still resetting at UTC midnight keeps the clock time.
+    expect(resetTimeLabel(new Date(2026, 11, 1, 16, 0, 0).toISOString())).toMatch(/^at 4:00\sPM$/);
+  });
+
+  it('a guest tapping Confirm on a saved chat is sent to sign in instead of writing', async () => {
     mockIsGuest = true;
     const action: AssistantProposedAction = {
       id: 'act_g',
@@ -397,8 +419,14 @@ describe('AssistantScreen', () => {
       params: { cardId: 'xyp-111', quantity: 1, condition: 'NM', variantName: null, grader: null, grade: null, collectionId: null },
     };
     const createInventoryEntry = jest.fn();
-    renderScreen({ sendAssistantMessage: jest.fn(async () => reply(action)), createInventoryEntry });
-    await ask('add it');
+    const saved = reply(action);
+    renderScreen(
+      {
+        getAssistantThreadMessages: jest.fn(async () => [saved.userMessage, saved.message]),
+        createInventoryEntry,
+      },
+      { initialThreadId: 'thr_1' },
+    );
     fireEvent.press(await screen.findByTestId('assistant-action-act_g-confirm'));
     expect(mockOpenLogin).toHaveBeenCalled();
     expect(createInventoryEntry).not.toHaveBeenCalled();
@@ -448,7 +476,7 @@ describe('AssistantScreen', () => {
     expect(await screen.findByTestId('assistant-threads-empty')).toBeTruthy();
   });
 
-  it.each(['home', 'scanner'] as const)('a %s chat without cards offers exactly the 3 market prompts, full width, one per row', async (source) => {
+  it.each(['home', 'scanner'] as const)('a %s chat without cards offers exactly the 4 market prompts, full width, one per row', async (source) => {
     const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(null));
     renderScreen({ sendAssistantMessage }, { source });
     const chips = await screen.findByTestId('assistant-suggestions');
@@ -456,14 +484,15 @@ describe('AssistantScreen', () => {
     expect(StyleSheet.flatten(chips.props.style).flexDirection).not.toBe('row');
     expect(ASSISTANT_MARKET_PROMPTS).toEqual([
       "What's my collection worth?",
+      'Is my collection worth grading?',
       'Which of my cards went up this week?',
       "What's trending in the market right now?",
     ]);
     ASSISTANT_MARKET_PROMPTS.forEach((prompt, index) => {
       expect(screen.getByTestId(`assistant-suggestion-${index}`)).toHaveTextContent(prompt);
     });
-    expect(screen.queryByTestId('assistant-suggestion-3')).not.toBeOnTheScreen();
-    fireEvent.press(screen.getByTestId('assistant-suggestion-1'));
+    expect(screen.queryByTestId('assistant-suggestion-4')).not.toBeOnTheScreen();
+    fireEvent.press(screen.getByTestId('assistant-suggestion-2'));
     await waitFor(() => expect(sendAssistantMessage).toHaveBeenCalledTimes(1));
     expect(sendAssistantMessage.mock.calls[0][0].text).toBe('Which of my cards went up this week?');
   });
@@ -523,51 +552,81 @@ describe('AssistantScreen', () => {
       undo: { deckEntryId: 'entry-new', quantityAdded: 2, expiresAt: '2999-01-01T00:00:00Z' },
     };
 
-    it('renders "Added ✓" with Undo and no Confirm, and never writes from the app', async () => {
+    it('shows no result card or Undo (the reply says it), and never writes from the app', async () => {
       const createInventoryEntry = jest.fn();
-      const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(executed));
+      const sendAssistantMessage = jest.fn(async (_payload: AssistantSendPayload) => reply(executed, { text: 'Added 2 Celebi to your collection.' }));
       renderScreen({ sendAssistantMessage, createInventoryEntry });
       await ask('Add two near mint Celebi XY Promos 111');
 
-      expect(await screen.findByTestId('assistant-action-act_direct-done')).toBeTruthy();
-      expect(screen.getByText('Added Celebi (XY Promos 111) · NM · ×2')).toBeTruthy();
-      expect(screen.getByTestId('assistant-action-act_direct-undo')).toBeTruthy();
+      expect(await screen.findByText('Added 2 Celebi to your collection.')).toBeTruthy();
+      expect(screen.queryByTestId('assistant-action-act_direct')).not.toBeOnTheScreen();
+      expect(screen.queryByTestId('assistant-action-act_direct-undo')).not.toBeOnTheScreen();
       expect(screen.queryByTestId('assistant-action-act_direct-confirm')).not.toBeOnTheScreen();
       expect(createInventoryEntry).not.toHaveBeenCalled();
       expect(mockCapture).toHaveBeenCalledWith('assistant_action_confirmed', { type: 'add_to_collection', direct: true });
     });
+  });
 
-    it('Undo calls the undo endpoint once and shows the undone state', async () => {
-      const undoAssistantAction = jest.fn(async () => ({ ...executed, state: 'undone' as const }));
-      renderScreen({ sendAssistantMessage: jest.fn(async () => reply(executed)), undoAssistantAction });
-      await ask('Add two near mint Celebi XY Promos 111');
+  describe('bulk writes (server-executed batches)', () => {
+    const stunfisk = [
+      { ...mockAssistantCards.celebi, cardId: 'stun-1', name: 'Stunfisk' },
+      { ...mockAssistantCards.celebi, cardId: 'stun-2', name: 'Stunfisk' },
+      { ...mockAssistantCards.celebi, cardId: 'stun-3', name: 'Stunfisk' },
+    ];
+    const batch: AssistantProposedAction = {
+      id: 'act_batch',
+      type: 'add_batch',
+      summary: 'Added 3 Stunfisk to your Watchlist',
+      state: 'done',
+      params: { target: 'watchlist', cardIds: stunfisk.map((card) => card.cardId), count: 3 },
+      undo: { deckEntryId: null, quantityAdded: 3, expiresAt: '2999-01-01T00:00:00Z' },
+    };
 
-      fireEvent.press(await screen.findByTestId('assistant-action-act_direct-undo'));
-      expect(await screen.findByTestId('assistant-action-act_direct-undone')).toBeTruthy();
-      expect(undoAssistantAction).toHaveBeenCalledTimes(1);
-      expect(undoAssistantAction).toHaveBeenCalledWith('act_direct');
-      expect(screen.queryByTestId('assistant-action-act_direct-undo')).not.toBeOnTheScreen();
-      expect(mockCapture).toHaveBeenCalledWith('assistant_action_undone', { type: 'add_to_collection' });
-    });
-
-    it('a refused undo keeps the add and explains why', async () => {
-      const undoAssistantAction = jest.fn(async () => {
-        throw new AssistantRequestError('undo_expired', 'undo_expired', 409);
+    it('a batch add lists the found cards with no result card, Undo or Confirm', async () => {
+      const setCardFavorite = jest.fn();
+      renderScreen({
+        sendAssistantMessage: jest.fn(async () => reply(batch, { text: 'Added 3 Stunfisk to your Watchlist.', cards: stunfisk })),
+        setCardFavorite,
       });
-      renderScreen({ sendAssistantMessage: jest.fn(async () => reply(executed)), undoAssistantAction });
-      await ask('Add two near mint Celebi XY Promos 111');
+      await ask('Find me all stunfisk and track them');
 
-      fireEvent.press(await screen.findByTestId('assistant-action-act_direct-undo'));
-      expect(await screen.findByText('Undo is only available for 24 hours.')).toBeTruthy();
-      expect(screen.getByTestId('assistant-action-act_direct-done')).toBeTruthy();
+      expect(await screen.findByText('Added 3 Stunfisk to your Watchlist.')).toBeTruthy();
+      for (const card of stunfisk) {
+        expect(screen.getByTestId(`assistant-card-${card.cardId}`)).toBeTruthy();
+      }
+      expect(screen.queryByTestId('assistant-action-act_batch')).not.toBeOnTheScreen();
+      expect(screen.queryByTestId('assistant-action-act_batch-undo')).not.toBeOnTheScreen();
+      expect(screen.queryByText('Confirm')).not.toBeOnTheScreen();
+      expect(setCardFavorite).not.toHaveBeenCalled();
+      expect(mockCapture).toHaveBeenCalledWith('assistant_action_confirmed', { type: 'add_batch', direct: true });
     });
 
-    it('hides Undo once the window has passed', async () => {
-      const expired = { ...executed, undo: { ...executed.undo!, expiresAt: '2020-01-01T00:00:00Z' } };
-      renderScreen({ sendAssistantMessage: jest.fn(async () => reply(expired)) });
-      await ask('Add two near mint Celebi XY Promos 111');
-      expect(await screen.findByTestId('assistant-action-act_direct-done')).toBeTruthy();
-      expect(screen.queryByTestId('assistant-action-act_direct-undo')).not.toBeOnTheScreen();
+    it('a bulk removal asks once in text, and the okay reply is just the text', async () => {
+      const ask12 = 'Are you sure you want to remove these 12 cards from your Collection? Type okay to continue.';
+      const removed: AssistantProposedAction = {
+        id: 'act_removed',
+        type: 'remove_batch',
+        summary: 'Removed 12 cards from your Collection',
+        state: 'done',
+        params: { target: 'collection', cardIds: ['xyp-111'], count: 12 },
+      };
+      const sendAssistantMessage = jest.fn()
+        .mockImplementationOnce(async () => reply(null, { text: ask12, suggestions: ['Okay'] }))
+        .mockImplementationOnce(async () => ({
+          ...reply(removed, { id: 'a2', text: 'Removed 12 cards from your Collection.', cards: [] }),
+          userMessage: { id: 'u2', threadId: 'thr_1', role: 'user' as const, text: 'okay', cards: [], actions: [],
+                         createdAt: '2026-11-17T10:01:00Z', status: 'ok' as const },
+        }));
+      renderScreen({ sendAssistantMessage });
+      await ask('remove all my Stunfisk');
+      expect(await screen.findByText(ask12)).toBeTruthy();
+      expect(screen.queryByText('Confirm')).not.toBeOnTheScreen();
+      expect(screen.queryByText('Remove')).not.toBeOnTheScreen();
+
+      await ask('okay');
+      expect(await screen.findByText('Removed 12 cards from your Collection.')).toBeTruthy();
+      expect(screen.queryByTestId('assistant-action-act_removed')).not.toBeOnTheScreen();
+      expect(sendAssistantMessage.mock.calls[1][0].text).toBe('okay');
     });
   });
 

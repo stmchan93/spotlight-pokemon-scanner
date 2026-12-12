@@ -102,7 +102,7 @@ DEFAULT_CHANGE_WINDOW = "30d"
 MAX_RANKING_COUNT = 100
 CARD_TRENDS_TABLE = "market_card_trends"  # market_analytics.CARD_TRENDS_TABLE (test-pinned)
 ART_RANKING_MAX_IDS = 2000
-# Sealed hits appended to a text search when product is "any".
+# Sealed hits appended to a text search that may return sealed (explicit "any", or sealed words in text).
 SEALED_TEXT_POOL_SIZE = 50
 # find_top_graded: graded cells newer than this are "current"; else the snapshot
 # blobs are read (staging writes no graded cells by design).
@@ -199,7 +199,9 @@ MOVER_SCOPE_KEYS = ("set", "rarity_bucket", "text", "artist")
 MAX_TREND_CARDS = 5
 MAX_TREND_SETS = 3
 # CardFilter keys that scope a query but are not art_search filter keys.
-ART_SCOPE_KEYS = frozenset({"game", "product"})
+# search_cards' internal marker: no product given, so the search is singles only.
+SINGLES_DEFAULT_KEY = "_singles_default"
+ART_SCOPE_KEYS = frozenset({"product", SINGLES_DEFAULT_KEY})
 # Tool condition code -> card_price_history_cell condition code.
 HISTORY_CONDITIONS = {"NM": "NM", "LP": "LP", "MP": "MP", "HP": "HP", "DMG": "DM"}
 DECK_CONDITION_CODES = {
@@ -277,8 +279,10 @@ GAME_FILTER_NOTE = (
 )
 PRODUCT_FILTER_NOTE = (
     "filter.product: 'single' whenever the user says card/cards (e.g. 'most expensive cards'): sealed is "
-    "then removed before ranking. 'sealed' for booster boxes, ETBs, bundles, tins. 'any' (default) only "
-    "for other wording (products, browsing, 'items')."
+    "then removed before ranking. 'sealed' for booster boxes, ETBs, bundles, tins. 'any' = both, only "
+    "when the user wants cards and sealed together (products, browsing, 'items'). Without product, "
+    "search_cards returns singles unless filter.text names sealed product (box, booster, bundle, tin, ETB, "
+    "collection, case, pack, sealed); other tools default to both."
 )
 PRICE_RANK_NOTE = (
     "Price sorts (priciest/cheapest lists) leave out Japanese cards unless filter.language is Japanese, "
@@ -392,23 +396,26 @@ def _quality_excluded(item: dict[str, Any]) -> bool:
 
 
 def _quality_exclusion_counts(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Holdings left out of value totals because their price is stale or untrusted
-    (counted separately from unpriced_count)."""
+    """Items left out of value totals because their price is withheld (counted separately
+    from unpriced_count). Holdings never carry price_stale (they count at their last price)."""
     stale = sum(1 for item in items if item.get("price_stale"))
     untrusted = sum(1 for item in items if item.get("price_untrusted"))
     if not stale and not untrusted:
         return {}
     excluded = [item for item in items if _quality_excluded(item)]
+    reasons = []
+    if stale:
+        reasons.append(f"price_stale = no price observation in {PRICE_STALE_DAYS} days")
+    if untrusted:
+        reasons.append("price_untrusted = raw price above the card's own PSA 10")
     return {
-        "stale_price_count": stale,
-        "untrusted_price_count": untrusted,
-        # Holdings (rows) and cards (copies, as the app's "N cards not counted" line counts them).
+        **({"stale_price_count": stale} if stale else {}),
+        **({"untrusted_price_count": untrusted} if untrusted else {}),
+        # Holdings (rows) and cards (copies).
         "excluded_holding_count": len(excluded),
         "excluded_card_count": sum(max(int(item.get("quantity") or 1), 1) for item in excluded),
         "excluded_price_note": (
-            f"{stale + untrusted} holding(s) left out of the value: price_stale = no price observation in "
-            f"{PRICE_STALE_DAYS} days; price_untrusted = raw price above the card's own PSA 10. Don't quote a "
-            "price for them."
+            f"{len(excluded)} item(s) left out of the value: {'; '.join(reasons)}. Don't quote a price for them."
         ),
     }
 
@@ -477,6 +484,101 @@ def same_card_keys(card: dict[str, Any], art_group: str | None = None) -> set[tu
     return keys
 
 
+# Words that ask for sealed product (tools/search_eval.py SEALED_WORDS is the checker's copy).
+_SEALED_WORDS = re.compile(
+    r"\b(?:box|boxes|boosters?|bundles?|tins?|etbs?|elite|collections?|cases?|packs?|blisters?|displays?|sealed)\b",
+    re.IGNORECASE,
+)
+
+
+def mentions_sealed(text: Any) -> bool:
+    return bool(_SEALED_WORDS.search(str(text or "")))
+
+
+# Product-type words in a sealed search's text ("Evolving Skies Booster Box"): they rank
+# (names holding the type first), the other words must match a product's name or set.
+_SEALED_TYPE_SINGULAR = {
+    "boxes": "box", "boosters": "booster", "bundles": "bundle", "tins": "tin", "etbs": "etb",
+    "collections": "collection", "cases": "case", "packs": "pack", "blisters": "blister", "displays": "display",
+}
+_SEALED_TYPE_WORDS = frozenset(
+    {"box", "booster", "bundle", "tin", "etb", "elite", "collection", "case", "pack", "blister", "display", "sealed"}
+)
+
+
+def _fold_words(text: Any) -> list[str]:
+    folded = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().casefold()
+    return re.findall(r"[a-z0-9]+", re.sub(r"['’]", "", folded))
+
+
+def sealed_text_parts(text: Any) -> tuple[list[str], list[str]]:
+    """("evolving skies booster box") -> (["evolving", "skies"], ["booster", "box"]):
+    words a product must hold in its name or set, and the type words that rank it.
+    "etb" reads "elite trainer box"; "trainer" is a type word only after "elite"."""
+    words = [_SEALED_TYPE_SINGULAR.get(word, word) for word in _fold_words(text)]
+    required: list[str] = []
+    types: list[str] = []
+    for index, word in enumerate(words):
+        if word == "etb":
+            types.extend(["elite", "trainer", "box"])
+        elif word in _SEALED_TYPE_WORDS or (word == "trainer" and index and words[index - 1] == "elite"):
+            if word != "sealed":
+                types.append(word)
+        else:
+            required.append(word)
+    return required, types
+
+
+def sealed_type_rank(name: Any, types: list[str]) -> tuple[int, int]:
+    """(0, 0) = the name holds the type words in order and ends with them
+    ("Evolving Skies Booster Box" for booster box; its "... Booster Box Case" is (0, 1))."""
+    if not types:
+        return 0, 0
+    words = [_SEALED_TYPE_SINGULAR.get(word, word) for word in _fold_words(name)]
+    size = len(types)
+    spans = [start for start in range(len(words) - size + 1) if words[start:start + size] == types]
+    if not spans:
+        return 1, 1
+    return 0, 0 if spans[-1] + size == len(words) else 1
+
+
+def name_words_match(text: Any, card: dict[str, Any]) -> bool:
+    """Every word of `text` starts a word of the card's name or number ("Lugia V" ->
+    "Lugia V", not "Lugia ex" or "Vanillish"); words under 3 letters must be whole
+    ("v" is not "VSTAR"). Text with no ASCII words matches everything."""
+    tokens = _fold_words(text)
+    if not tokens:
+        return True
+    words = set(_fold_words(f"{card.get('name') or ''} {card.get('number') or ''}"))
+    return all(
+        token in words or (len(token) >= 3 and any(word.startswith(token) for word in words))
+        for token in tokens
+    )
+
+
+def _prefer_name_matches(text: Any, cards: list[Any]) -> list[Any]:
+    """The cards whose name holds every text word, when any does; else all of them
+    (typo and alias hits have no word match and stay)."""
+    if not text:
+        return cards
+    matched = [card for card in cards if name_words_match(text, dict(card))]
+    return matched or cards
+
+
+# Alt-art buckets widened for Sword & Shield names (search_rules.SWSH_ALT_ART): their
+# alt arts share Rare Ultra / Rare Rainbow with full arts, so the pool is ranked.
+_ALT_ART_RANK_BUCKETS = frozenset({"sir", "illustration", "ultra"})
+
+
+def _effective_product(card_filter: dict[str, Any]) -> str | None:
+    """filter.product, else "single" when search_cards defaulted to singles, else None (both)."""
+    return card_filter.get("product") or ("single" if card_filter.get(SINGLES_DEFAULT_KEY) else None)
+
+
+def _has_price_intent(card_filter: dict[str, Any], order: str) -> bool:
+    return order in PRICE_SORTS or "price_min_usd" in card_filter or "price_max_usd" in card_filter
+
+
 class CollectionTools:
     def __init__(self, service: Any, *, app_url_scheme: str = "spotlight") -> None:
         self.service = service
@@ -492,8 +594,8 @@ class CollectionTools:
     # ------------------------------------------------------------------
 
     def _art_call(self, fn_name: str, *args: Any, **kwargs: Any) -> Any:
-        # game/product are scope checks done by the callers (art tags are Pokémon
-        # singles only); art_search rejects them as unknown filter keys.
+        # product is a scope check done by the callers (art tags cover singles
+        # only); game passes through as art_search's game scope.
         args = tuple(
             {key: value for key, value in arg.items() if key not in ART_SCOPE_KEYS} if isinstance(arg, dict) else arg
             for arg in args
@@ -502,6 +604,11 @@ class CollectionTools:
             return getattr(art_search, fn_name)(*args, **kwargs)
         except art_search.ArtFilterError as error:
             raise ToolInputError(str(error)) from None
+        except sqlite3.OperationalError as error:
+            # A DB the art tagger never ran on: callers fall back as for a bad filter.
+            if "no such table" not in str(error):
+                raise
+            raise ToolInputError("Art search is not available on this server yet.") from None
 
     def app_url(self, card_id: str) -> str:
         # RN route: app/(stack)/cards/[cardId].tsx — groups are not in the URL.
@@ -515,6 +622,7 @@ class CollectionTools:
         tcgplayer_id: str | None = None,
         quality: dict[str, Any] | None = None,
         graded: bool = False,
+        count_stale: bool = False,
     ) -> dict[str, Any]:
         # Full internal shape; policy.ResponsePolicy decides what leaves the server.
         price, source = usd_price(pricing)
@@ -527,6 +635,10 @@ class CollectionTools:
             if quality is None:
                 quality = self._price_quality([card["id"]]).get(card["id"], {})
             flags = self._price_quality_flags(pricing or {}, price, source, quality, graded=graded)
+            if count_stale and flags.get("price_stale"):
+                # Holdings count a stale price at its last known value, like the app's
+                # collection total (price_quality.apply_price_quality, owner 2026-11-23).
+                flags = {}
             if flags:
                 price, source = None, None
         game = card.get("game") or GAME
@@ -717,7 +829,7 @@ class CollectionTools:
         game = card_filter.get("game")
         if game and (card.get("game") or GAME) != game:
             return False
-        product = card_filter.get("product")
+        product = _effective_product(card_filter)
         if product and is_sealed_card(card) != (product == "sealed"):
             return False
         return True
@@ -786,10 +898,13 @@ class CollectionTools:
         return True
 
     @staticmethod
-    def _is_structured(card_filter: dict[str, Any], order: str = "relevance") -> bool:
-        """No text: answer straight from SQL. Text needs relevance search."""
+    def _is_structured(card_filter: dict[str, Any], order: str = "relevance", *, text_price: bool = False) -> bool:
+        """No text: answer straight from SQL. Text needs relevance search, except
+        with a price bound or price sort: the relevance pool (200 by text score)
+        never reached "Pikachu over $1,000" among thousands of Pikachu, so a name
+        plus a price is answered from SQL by name match (owner, 2026-12-07)."""
         if card_filter.get("text"):
-            return False
+            return text_price and _has_price_intent(card_filter, order)
         return order in PRICE_SORTS or any(
             card_filter.get(field) is not None
             for field in ("artist", "set", "rarity_bucket", "game", "product", "price_min_usd", "price_max_usd")
@@ -804,14 +919,14 @@ class CollectionTools:
         return [str(row[0]) for row in rows if row[0] is not None and rarity_bucket(row[0], game) in buckets]
 
     def _structured_rows(
-        self, card_filter: dict[str, Any], *, order: str, price_ranked: bool = False
+        self, card_filter: dict[str, Any], *, order: str, price_ranked: bool = False, text_price: bool = False
     ) -> tuple[list[Any], bool] | None:
         """Every catalog row matching the non-text filters (+ a loose price window),
         straight from SQL, or None when the filter needs relevance search (text).
         Relevance search caps its pool by text score and breaks ties pricier-first,
         so filtering price/artist after it lost every cheap match of a prolific
         artist; this applies them before any cap."""
-        if not self._is_structured(card_filter, order):
+        if not self._is_structured(card_filter, order, text_price=text_price):
             return None
         # Japanese rows only count a TCGplayer (main lane) price: Scrydex raw-JP
         # numbers are yen anchors, sometimes stamped USD.
@@ -823,14 +938,31 @@ class CollectionTools:
         # Unary + keeps game/language off idx_cards_game (it selects the whole table).
         where = ["+c.game = ?"]
         params: list[Any] = [game]
-        product = card_filter.get("product")
+        text = str(card_filter.get("text") or "").strip()
+        product = _effective_product(card_filter)
+        if product == "sealed":
+            # Sealed: the set or character words in the name or the set name; the type ranks.
+            required, types = sealed_text_parts(text)
+            for token in required or types:
+                where.append("(c.name LIKE ? COLLATE NOCASE OR c.set_name LIKE ? COLLATE NOCASE)")
+                params.extend([f"%{token}%", f"%{token}%"])
+        else:
+            for token in tokenize(text):
+                where.append("c.name LIKE ? COLLATE NOCASE")
+                params.append(f"%{token}%")
         if product == "sealed":
             where.append("c.supertype = ?")
             params.append(SEALED_SUPERTYPE)
         elif product == "single":
             where.append("COALESCE(c.supertype, '') != ?")
             params.append(SEALED_SUPERTYPE)
-        if price_ranked and not self._price_ranked_japanese_ok(card_filter):
+        if (
+            price_ranked
+            and not self._price_ranked_japanese_ok(card_filter)
+            and not (card_filter.get("text") and order == "price_desc")
+        ):
+            # Broad price lists stay English. With a name, Japanese rows stay: `approx`
+            # counts only their TCGplayer price and ranked_ok checks the served one.
             where.append("COALESCE(c.language, '') != 'Japanese' COLLATE NOCASE")
         buckets = card_filter.get("rarity_bucket")
         if buckets:
@@ -884,7 +1016,7 @@ class CollectionTools:
         direction = "ASC" if order == "price_asc" else "DESC"
         rows = self.conn.execute(
             f"""
-            SELECT c.id, c.game, c.rarity, c.set_release_date, c.artist, c.set_name AS setName,
+            SELECT c.id, c.name, c.number, c.game, c.rarity, c.set_release_date, c.artist, c.set_name AS setName,
                    c.set_id AS setID, c.set_ptcgo_code AS setPtcgoCode, c.language, c.supertype,
                    {approx} AS approx
             FROM cards c LEFT JOIN card_price_snapshots s ON s.card_id = c.id
@@ -906,13 +1038,14 @@ class CollectionTools:
         owned_mode: str = "any",
         keep_owned: bool = False,
         price_ranked: bool = False,
+        text_price: bool = False,
     ) -> tuple[list[dict[str, Any]], bool, int | None]:
         """Catalog candidates passing the non-price filters, plus (capped, exact
         total). `exact_total` is the full match count when it is known exactly
         (structured filter, no price filter), else None. Structured pools apply
         `owned_mode` before the cap; `keep_owned` adds every owned match on top
         of the capped not-owned side (find_missing counts owned exactly)."""
-        structured = self._structured_rows(card_filter, order=order, price_ranked=price_ranked)
+        structured = self._structured_rows(card_filter, order=order, price_ranked=price_ranked, text_price=text_price)
         if structured is not None:
             return self._structured_pool(
                 card_filter, structured, size=size, order=order,
@@ -937,6 +1070,9 @@ class CollectionTools:
         # meta check here keeps exact_total exact. Rarity buckets apply here too.
         meta_filter = {k: v for k, v in card_filter.items() if k != "text"}
         rows = [row for row in rows if self._matches_card_meta(dict(row), meta_filter)]
+        if _effective_product(card_filter) != "sealed":
+            # LIKE is a substring: "Lugia V" also hit "Lugia VSTAR".
+            rows = _prefer_name_matches(card_filter.get("text"), rows)
         if order == "newest":
             rows = sorted(rows, key=lambda row: str(row["set_release_date"] or ""), reverse=True)
         owned_rows = [row for row in rows if row["id"] in owned_ids]
@@ -974,7 +1110,7 @@ class CollectionTools:
             )
         query = " ".join(terms)
         game = card_filter.get("game") or GAME
-        product = card_filter.get("product") or "any"
+        product = _effective_product(card_filter) or "any"
         raw_results: list[dict[str, Any]] = []
         capped = False
         if product != "sealed":
@@ -993,11 +1129,13 @@ class CollectionTools:
                 )
                 capped = capped or len(found) >= size
                 raw_results.extend(found)
-        if product != "single" and card_filter.get("text"):
+        if product == "sealed" and card_filter.get("text"):
+            sealed, sealed_capped = self._sealed_text_pool(card_filter, size=size)
+            capped = capped or sealed_capped
+            raw_results.extend(sealed)
+        elif product != "single" and card_filter.get("text"):
             # Card search never returns sealed product; it has its own name search.
-            sealed_size = size if product == "sealed" else SEALED_TEXT_POOL_SIZE
-            sealed = search_sealed_products(self.conn, card_filter["text"], game=game, limit=sealed_size)
-            capped = capped or (product == "sealed" and len(sealed) >= sealed_size)
+            sealed = search_sealed_products(self.conn, card_filter["text"], game=game, limit=SEALED_TEXT_POOL_SIZE)
             raw_results.extend(sealed)
         seen: set[str] = set()
         pool: list[dict[str, Any]] = []
@@ -1009,7 +1147,73 @@ class CollectionTools:
             # `text` already drove retrieval; re-checking it here would drop alias/typo hits.
             if self._matches_card_meta(card, {k: v for k, v in card_filter.items() if k != "text"}):
                 pool.append(card)
+        if product != "sealed":
+            singles = _prefer_name_matches(card_filter.get("text"), [c for c in pool if not is_sealed_card(c)])
+            kept = {str(card["id"]) for card in singles}
+            pool = [card for card in pool if str(card["id"]) in kept or is_sealed_card(card)]
         return pool, capped
+
+    def _sealed_text_pool(self, card_filter: dict[str, Any], *, size: int) -> tuple[list[dict[str, Any]], bool]:
+        """Sealed products for a sealed search's text: the set / character words must be
+        in the name or set; products whose name holds the type ("Booster Box") first,
+        then the rest of that set or character. No game = every game, Pokémon first."""
+        required, types = sealed_text_parts(card_filter["text"])
+        game = card_filter.get("game")
+        found: list[dict[str, Any]] = []
+        if types:
+            # The type words as a query of their own, so typed hits beyond the newest
+            # page of a big set still come first.
+            found.extend(search_sealed_products(self.conn, " ".join(required + types), game=game, limit=size))
+        if required or not types:
+            found.extend(search_sealed_products(self.conn, " ".join(required), game=game, limit=size))
+        capped = len(found) >= size
+        order = {str(card.get("id")): index for index, card in enumerate(found)}
+
+        def key(card: dict[str, Any]) -> tuple[int, int, int, int]:
+            in_name, at_end = sealed_type_rank(card.get("name"), types)
+            other_game = 0 if game or (card.get("game") or GAME) == GAME else 1
+            return in_name, at_end, other_game, order[str(card.get("id"))]
+
+        unique = list({str(card.get("id")): card for card in found if card.get("id")}.values())
+        return sorted(unique, key=key), capped
+
+    def _rank_alt_art_first(self, pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Named alt-art searches ("Lugia V alt art"): artwork that fills the card
+        (composition full_art_scene) first, regular holos ("Rare Holo V") last, the
+        pricier printing first within each (an alt art outprices its full art)."""
+        ids = [str(card.get("id")) for card in pool if card.get("id")]
+        full_scene: set[str] = set()
+        prices: dict[str, float] = {}
+        if ids:
+            marks = ",".join("?" for _ in ids)
+            if self._has_table("card_art_tags") and self._has_table("card_art_group_members"):
+                full_scene = {
+                    str(row[0])
+                    for row in self.conn.execute(
+                        f"SELECT m.card_id FROM card_art_group_members m JOIN card_art_tags t "
+                        f"ON t.art_group_id = m.art_group_id WHERE m.card_id IN ({marks}) "
+                        "AND t.facet = 'composition' AND t.value = 'full_art_scene'",
+                        ids,
+                    ).fetchall()
+                }
+            # Same approximate USD price as _structured_rows (Japanese: TCGplayer only).
+            prices = {
+                str(row[0]): float(row[1])
+                for row in self.conn.execute(
+                    "SELECT c.id, COALESCE(s.main_raw_market_price, CASE WHEN s.display_currency_code = 'USD' "
+                    "AND COALESCE(c.language, '') != 'Japanese' COLLATE NOCASE THEN s.default_raw_market_price END) "
+                    f"FROM cards c JOIN card_price_snapshots s ON s.card_id = c.id WHERE c.id IN ({marks})",
+                    ids,
+                ).fetchall()
+                if row[1] is not None
+            }
+
+        def key(card: dict[str, Any]) -> tuple[int, int, float]:
+            card_id = str(card.get("id"))
+            regular = str(card.get("rarity") or "").strip().casefold().startswith("rare holo")
+            return int(regular), int(card_id not in full_scene), -prices.get(card_id, 0.0)
+
+        return sorted(pool, key=key)
 
     @staticmethod
     def _words(text: Any) -> list[str]:
@@ -1154,7 +1358,9 @@ class CollectionTools:
         sort: str,
         max_ids: int,
     ) -> tuple[list[str], int, bool]:
-        """Page art_search up to `max_ids`. Returns (ids, total_estimate, capped)."""
+        """Page art_search up to `max_ids`. Returns (ids, total_estimate, capped).
+        Every matching printing (no artwork dedupe): callers use it as a
+        membership pool (rankings, holdings, set completion)."""
         ids: list[str] = []
         cursor: str | None = None
         total = 0
@@ -1168,6 +1374,7 @@ class CollectionTools:
                 sort=sort,
                 limit=min(ART_PAGE_SIZE, max_ids - len(ids)),
                 cursor=cursor,
+                dedupe_art=False,
             )
             ids.extend(str(card_id) for card_id in result.get("card_ids") or [])
             total = int(result.get("total_estimate") or len(ids))
@@ -1187,11 +1394,23 @@ class CollectionTools:
     # Tools
     # ------------------------------------------------------------------
 
-    def _art_coverage(self) -> dict[str, Any]:
-        tagged = self.conn.execute("SELECT COUNT(*) FROM card_art_group_members").fetchone()[0] if self._has_table(
-            "card_art_group_members"
-        ) else 0
-        total = self.conn.execute("SELECT COUNT(*) FROM cards WHERE game = ?", (GAME,)).fetchone()[0]
+    @staticmethod
+    def _art_game(card_filter: dict[str, Any]) -> str:
+        try:
+            return art_search.scope_game(card_filter)
+        except art_search.ArtFilterError:
+            return GAME
+
+    def _art_coverage(self, game: str = GAME) -> dict[str, Any]:
+        scoped = game != art_search.GAME_ALL
+        tagged = self.conn.execute(
+            "SELECT COUNT(*) FROM card_art_group_members m JOIN cards c ON c.id = m.card_id"
+            + (" WHERE c.game = ?" if scoped else ""),
+            (game,) if scoped else (),
+        ).fetchone()[0] if self._has_table("card_art_group_members") else 0
+        total = self.conn.execute(
+            "SELECT COUNT(*) FROM cards" + (" WHERE game = ?" if scoped else ""), (game,) if scoped else ()
+        ).fetchone()[0]
         return {
             "tagged_cards": int(tagged),
             "catalog_cards": int(total),
@@ -1217,14 +1436,15 @@ class CollectionTools:
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
         ).fetchone() is not None
 
-    def list_facets(self, owner_user_id: str) -> dict[str, Any]:
+    def list_facets(self, owner_user_id: str, *, game: str = GAME) -> dict[str, Any]:
         del owner_user_id  # catalog-wide; no account data
-        result = self._art_call("list_facets", self.conn, game=GAME)
+        result = self._art_call("list_facets", self.conn, game=game)
         facets = result.get("facets") or {}
         return {
             "facets": {facet: facets.get(facet) or [] for facet in FILTERABLE_FACETS},
             "themes": result.get("themes") or [],
-            "art_coverage": self._art_coverage(),
+            **({"characters": result["characters"]} if "characters" in result else {}),
+            "art_coverage": self._art_coverage(game),
         }
 
     def search_cards(
@@ -1238,10 +1458,19 @@ class CollectionTools:
         cursor: str | None = None,
         window: str = DEFAULT_CHANGE_WINDOW,
         count: int | None = None,
+        min_confidence: float | None = None,
     ) -> dict[str, Any]:
         """``window`` applies to change sorts only; ``count`` caps a change
-        ranking's total ("top 50")."""
+        ranking's total ("top 50"). ``min_confidence`` lowers the art-tag floor
+        (art filters, non-change sorts); the next cursor carries it, so later
+        pages keep it without passing it again."""
+        # normalize_card_filter drops product "any", so an explicit one is read first.
+        explicit_any = isinstance(card_filter, dict) and str(card_filter.get("product") or "").strip().lower() == "any"
         card_filter, set_resolved = self._resolve_set(normalize_card_filter(card_filter))
+        if "product" not in card_filter and not explicit_any and not mentions_sealed(card_filter.get("text")):
+            # Card search means cards: "most expensive cards" / "newest pikachu" never
+            # return booster boxes unless the words ask (owner, 2026-12-07).
+            card_filter = {**card_filter, SINGLES_DEFAULT_KEY: True}
         if owned not in OWNED_MODES:
             raise ToolInputError(f"owned must be one of {', '.join(OWNED_MODES)}.")
         if sort not in SEARCH_SORTS:
@@ -1262,19 +1491,33 @@ class CollectionTools:
         query_hash = self._query_hash(card_filter, owned, sort)
         price_ranked = sort in PRICE_SORTS
         japanese_ok = self._price_ranked_japanese_ok(card_filter)
+        # Priciest-first for a named card keeps its TCGplayer-priced Japanese printings;
+        # cheapest-first stays English (cheap Japanese bulk would flood it).
+        named = sort == "price_desc" and bool(
+            card_filter.get("text") or card_filter.get("pokemon") or card_filter.get("character")
+        )
 
         def ranked_ok(item: dict[str, Any]) -> bool:
-            # Priciest/cheapest lists: no Japanese cards unless asked for, no stale/untrusted prices.
+            # Priciest/cheapest lists: no stale/untrusted prices, and a Japanese card only
+            # with a TCGplayer price (Scrydex raw-JP numbers are yen anchors). Dropping
+            # every Japanese card hid Ooyama's Pikachu ($999.99, TCGplayer) from "pikachu
+            # over $1000"'s closest matches while "over $500" showed it (owner, 2026-12-07).
             if _quality_excluded(item):
                 return False
-            return japanese_ok or not is_japanese_card(item["card_id"], item.get("language"))
+            if japanese_ok or not is_japanese_card(item["card_id"], item.get("language")):
+                return True
+            # Broad lists ("priciest cards") stay English; a named card keeps its
+            # TCGplayer-priced Japanese printings.
+            return named and item.get("price_source") == "tcgplayer"
 
         if uses_art_filters(card_filter):
-            if card_filter.get("game", GAME) != GAME or card_filter.get("product") == "sealed":
-                raise ToolInputError("Art filters cover Pokémon single cards only.")
+            if card_filter.get("product") == "sealed":
+                raise ToolInputError("Art filters cover single cards only.")
             payload = decode_cursor(cursor, kind="search_art")
             if payload is not None and payload.get("q") != query_hash:
                 raise ToolInputError("cursor belongs to a different query; start again without cursor.")
+            if min_confidence is None and payload is not None:
+                min_confidence = payload.get("m")
             result = self._art_call(
                 "search_card_ids",
                 self.conn,
@@ -1284,6 +1527,7 @@ class CollectionTools:
                 sort=sort,
                 limit=limit,
                 cursor=(payload or {}).get("c"),
+                min_confidence=min_confidence,
             )
             ids = [str(card_id) for card_id in (result.get("card_ids") or [])][:limit]
             summaries = self._summaries(ids)
@@ -1293,21 +1537,28 @@ class CollectionTools:
                 results = [distrust_japanese_anchor(item) for item in results if ranked_ok(item)]
             return {
                 "results": results,
-                "next_cursor": encode_cursor({"k": "search_art", "q": query_hash, "c": next_art})
+                "next_cursor": encode_cursor({
+                    "k": "search_art", "q": query_hash, "c": next_art,
+                    **({"m": min_confidence} if min_confidence is not None else {}),
+                })
                 if next_art
                 else None,
                 "total_estimate": int(result.get("total_estimate") or len(ids)),
-                "art_coverage": self._art_coverage(),
+                "art_coverage": self._art_coverage(self._art_game(card_filter)),
                 **({"set_resolved": set_resolved} if set_resolved else {}),
             }
 
         offset = self._offset_from_cursor(cursor, kind="search", query_hash=query_hash)
         pool, capped, exact_total = self._catalog_pool(
             card_filter, size=SEARCH_POOL_SIZE, order=sort, owned_ids=owned_ids, owned_mode=owned,
-            price_ranked=price_ranked,
+            price_ranked=price_ranked, text_price=True,
         )
         if owned_ids is not None:
             pool = [card for card in pool if (card["id"] in owned_ids) == (owned == "owned")]
+        if sort == "relevance" and card_filter.get("text") and _ALT_ART_RANK_BUCKETS <= set(
+            card_filter.get("rarity_bucket") or []
+        ):
+            pool = self._rank_alt_art_first(pool)
         cards = {card["id"]: card for card in pool}
         needs_prices = sort in ("price_asc", "price_desc") or (
             "price_min_usd" in card_filter or "price_max_usd" in card_filter
@@ -1320,6 +1571,10 @@ class CollectionTools:
             items = [item for item in items if self._matches_price(item["price_usd"], card_filter)]
             if price_ranked:
                 items = self._sort_by_price(items, descending=sort == "price_desc")
+            elif sort == "relevance" and card_filter.get("product") == "sealed" and card_filter.get("text"):
+                # "evolving skies booster box under 300": the boxes before the set's other products.
+                types = sealed_text_parts(card_filter["text"])[1]
+                items = sorted(items, key=lambda item: sealed_type_rank(item.get("name"), types))
             page = items[offset : offset + limit]
             total = len(items)
         else:
@@ -1450,7 +1705,8 @@ class CollectionTools:
         grader = slab.get("grader")
         grade = slab.get("grade")
         summary = self._card_summary(
-            card, pricing, tcgplayer_id=tcgplayer_id, quality=quality, graded=bool(grader or grade)
+            card, pricing, tcgplayer_id=tcgplayer_id, quality=quality, graded=bool(grader or grade),
+            count_stale=True,
         )
         quantity = int(entry.get("quantity") or 0)
         unit = summary["price_usd"]
@@ -1573,7 +1829,9 @@ class CollectionTools:
         next_offset = offset + limit
         priced = [item for item in items if item["price_usd"] is not None]
         top_keys = ("card_id", "name", "set", "number", "language", "holding_id", "quantity", "condition", "grader",
-                    "grade", "variant", "price_usd", "value_usd")
+                    "grade", "variant", "price_usd", "value_usd", "collection")
+        # Unscoped reads span every visible collection: with more than one, the answer says which.
+        collection_names = sorted({str(item["collection"]) for item in items if item.get("collection")})
 
         def top(key: str) -> dict[str, Any] | None:
             best = self._sort_by_price(priced, descending=True, key=key)[:1]
@@ -1587,6 +1845,14 @@ class CollectionTools:
             "top_by_total_value": top("value_usd"),
             "total_value_usd": round(total_value, 2),
             "total_count": len(items),
+            **(
+                {"collections_note": (
+                    f"These holdings span {len(collection_names)} collections ({', '.join(collection_names)}); "
+                    "each item's collection says which one it is in."
+                )}
+                if collection_id is None and len(collection_names) > 1
+                else {}
+            ),
             "unpriced_count": sum(1 for item in items if item["value_usd"] is None and not _quality_excluded(item)),
             **_quality_exclusion_counts(items),
             "value_basis": (
@@ -1885,8 +2151,8 @@ class CollectionTools:
         games: dict[str, str] = {}
 
         if uses_art_filters(card_filter):
-            if card_filter.get("game", GAME) != GAME or card_filter.get("product") == "sealed":
-                raise ToolInputError("Art filters cover Pokémon single cards only.")
+            if card_filter.get("product") == "sealed":
+                raise ToolInputError("Art filters cover single cards only.")
             # Ask art_search for the not-owned side directly so the pool cap only
             # bounds what we return, and count the owned side exactly.
             pool_ids, missing_total, capped = self._art_ids(
@@ -1904,6 +2170,7 @@ class CollectionTools:
                 owned_mode="owned",
                 sort="relevance",
                 limit=1,
+                dedupe_art=False,
             )
             summaries = self._summaries(pool_ids)
             matching = [distrust_japanese_anchor(summaries[card_id]) for card_id in pool_ids if card_id in summaries]
@@ -2000,7 +2267,7 @@ class CollectionTools:
                 else {}
             ),
             **({"set_resolved": set_resolved} if set_resolved else {}),
-            **({"art_coverage": self._art_coverage()} if uses_art_filters(card_filter) else {}),
+            **({"art_coverage": self._art_coverage(self._art_game(card_filter))} if uses_art_filters(card_filter) else {}),
         }
 
     def _fill_last_recorded_prices(self, items: list[dict[str, Any]]) -> None:

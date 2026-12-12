@@ -11,6 +11,7 @@ import {
   type CatalogRawCondition,
   type CatalogSearchGrade,
   type CatalogSearchGrader,
+  type CatalogSearchLanguage,
 } from '@spotlight/api-client';
 import {
   Button,
@@ -30,7 +31,6 @@ import {
   DEFAULT_SEARCH_FILTERS,
   GRADERS,
   GRADES,
-  LANGUAGES,
   LANGUAGE_LABELS,
   RAW_CONDITIONS,
   SORT_OPTIONS,
@@ -48,6 +48,9 @@ const CONDITION_MODES: readonly { label: string; value: CatalogConditionMode }[]
   { label: 'UNGRADED', value: 'ungraded' },
   { label: 'GRADED', value: 'graded' },
 ];
+
+// Figma 6808:13146: two chips; none selected = every language.
+const LANGUAGES: readonly CatalogSearchLanguage[] = ['en', 'ja'];
 
 const CHECKBOX_SIZE = 20;
 // Checkbox → label gap (Figma 6808:13370); not on the spacing scale.
@@ -154,7 +157,8 @@ export function CatalogSearchFilterSheet({
     });
   const allConditionsChecked = draft.conditions.length === RAW_CONDITIONS.length;
 
-  const labelStyle = [theme.typography.label, { color: theme.colors.gray900 }];
+  // Figma "Caption-medium" section titles.
+  const labelStyle = [theme.typography.captionMedium, { color: theme.colors.gray900 }];
 
   const renderCheckRow = (key: string, label: string, checked: boolean, onPress: () => void) => (
     <Pressable
@@ -167,19 +171,20 @@ export function CatalogSearchFilterSheet({
       testID={`${testID}-${key}`}
     >
       <Checkbox checked={checked} size={CHECKBOX_SIZE} variant="dark" />
-      <Text style={[theme.typography.chatBody, { color: theme.colors.gray700 }]}>{label}</Text>
+      <Text style={[theme.typography.caption, { color: theme.colors.gray700 }]}>{label}</Text>
     </Pressable>
   );
 
+  // Option chips: Regular 12 on a ~29pt chip; the grade chips keep Caption 13 on the same xs shell (Figma 6808:13377, 30pt).
   const chip = (key: string, label: string, selected: boolean, onPress: () => void, minWidth?: number) => (
     <PillButton
       key={key}
       label={label}
-      labelRole="caption"
+      labelRole={minWidth ? 'caption' : 'overline'}
       minWidth={minWidth}
       onPress={onPress}
       selected={selected}
-      size="sm"
+      size="xs"
       testID={`${testID}-${key}`}
       tone="secondary"
       uppercase
@@ -326,6 +331,7 @@ export function CatalogSearchFilterSheet({
                 containerStyle={styles.priceInput}
                 keyboardType="decimal-pad"
                 label="MIN"
+                labelTone="muted"
                 onChangeText={(value) => setMinText(value.replace(/[^0-9.]/g, ''))}
                 placeholder="$0"
                 placeholderTextColor={theme.colors.gray400}
@@ -341,6 +347,7 @@ export function CatalogSearchFilterSheet({
                 containerStyle={styles.priceInput}
                 keyboardType="decimal-pad"
                 label="MAX"
+                labelTone="muted"
                 onChangeText={(value) => setMaxText(value.replace(/[^0-9.]/g, ''))}
                 placeholder="ANY"
                 placeholderTextColor={theme.colors.gray400}

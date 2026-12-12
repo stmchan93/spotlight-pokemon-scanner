@@ -18,6 +18,7 @@ import { ChangePasswordScreen } from '@/features/auth/screens/change-password-sc
 import { clearCardDetailCache } from '@/features/cards/card-detail-prefetch';
 import { CardSimilarSection } from '@/features/cards/components/card-similar-section';
 import { CardDetailScreen } from '@/features/cards/screens/card-detail-screen';
+import { PriceScrubChart } from '@/features/cards/components/price-scrub-chart';
 import { ScanCandidateReviewScreen } from '@/features/cards/screens/scan-candidate-review-screen';
 import { CatalogSearchFilterSheet, type SearchFilters } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { CatalogSearchScreen } from '@/features/catalog/screens/catalog-search-screen';
@@ -32,6 +33,8 @@ import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-av
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
 import { InsightsScreen } from '@/features/insights/screens/insights-screen';
+import { clearProEntitlements } from '@/features/monetization/pro-entitlement-store';
+import { PaywallScreen, type PaywallServices } from '@/features/monetization/screens/paywall-screen';
 import { InventoryBrowserScreen } from '@/features/inventory/screens/inventory-browser-screen';
 import { ComingUpBlock } from '@/features/meta-feed/components/coming-up-block';
 import { HotCardsBlock } from '@/features/meta-feed/components/hot-cards-block';
@@ -57,6 +60,7 @@ import type { CollapsibleScrollTarget } from '@/components/page-tab-pager';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
 import type { ZoomedSet } from '@/features/market/components/set-performance-view';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
+import { HomeScreen } from '@/features/home/screens/home-screen';
 import { SalesHistoryScreen } from '@/features/portfolio/screens/sales-history-screen';
 import { setDevProfileOverrides } from '@/features/profile/profile-service';
 import { EditProfileScreen } from '@/features/profile/screens/edit-profile-screen';
@@ -149,11 +153,17 @@ const devScreens: Record<string, () => ReactElement> = {
   'feed-your-posts': () => <FeedScreen initialTab="yourPosts" />,
   insights: () => <InsightsScreen />,
   portfolio: () => <PortfolioScreen />,
+  // Home → FOR YOU (the default tab).
+  home: () => <HomeScreen />,
+  // Home → CARD SHOWS (Figma 7347:6232).
+  'home-events': () => <HomeScreen requestedTab="events" />,
   // Home's other profile tabs (Figma 6642:5964 + owner, 2026-11-22), opened the
   // way `/?tab=…` opens them.
   'portfolio-masterset': () => <PortfolioScreen requestedProfileTab="masterset" />,
   'portfolio-watchlist': () => <PortfolioScreen requestedProfileTab="watchlist" />,
   'portfolio-market': () => <PortfolioScreen requestedProfileTab="market" />,
+  // Profile → CARD SHOWS (Figma 7373:17283).
+  'portfolio-events': () => <PortfolioScreen requestedProfileTab="events" />,
   // The WATCHLIST bottom tab's two pages (Figma 6775:16938).
   'watchlist-tab': () => <WatchlistTabScreen />,
   'watchlist-tab-market': () => <WatchlistTabScreen requestedTab="market" />,
@@ -164,9 +174,18 @@ const devScreens: Record<string, () => ReactElement> = {
   'market-analytics-set': () => (
     <DevMarketAnalytics zoomedSet={{ setId: 'sv8', game: 'pokemon', name: 'Surging Sparks', logoUrl: null }} />
   ),
+  // The zoomed set scrolled to its full card list (sub-$1 bulk, unpriced and unmoved rows).
+  'market-analytics-set-cards': () => (
+    <DevMarketAnalytics
+      scrollY={480}
+      zoomedSet={{ setId: 'sv8', game: 'pokemon', name: 'Surging Sparks', logoUrl: null }}
+    />
+  ),
   'market-analytics-search-name': () => <DevMarketAnalytics query="surging" />,
   'market-analytics-search': () => <DevMarketAnalytics query="top 20 charizard gainers 90 days" />,
   'card-detail-price-position': () => <CardDetailScreen cardId="sm7-1" onBack={() => undefined} />,
+  // PDP price chart with a $20 watch target the series runs through (label placement).
+  'price-chart-target': () => <DevPriceChartTarget />,
   // Ask Ekalight on the mock repository: empty chat (Home), the seeded saved
   // thread, and the Scanner entry with two tray cards as context.
   assistant: () => <AssistantScreen onBack={() => undefined} onOpenCard={() => undefined} source="home" />,
@@ -241,6 +260,8 @@ const devScreens: Record<string, () => ReactElement> = {
   // The gear on Home (Figma 6642:6202); replaced the hamburger drawer.
   settings: () => <SettingsScreen />,
   'public-profile': () => <PublicProfileScreen handle={DEV_PROFILE_HANDLE} onBack={noop} />,
+  // The same profile WITH a cover photo (Figma 7373:15018's header variant).
+  'public-profile-cover': () => <PublicProfileScreen handle={DEV_PROFILE_HANDLE} onBack={noop} />,
   'follow-list': () => <FollowListScreen mode="followers" onBack={noop} userID={DEV_PROFILE_ID} />,
   'post-detail': () => <PostDetailScreen postId={DEV_POST_ID} />,
   'new-post': () => <NewPostScreen />,
@@ -275,6 +296,9 @@ const devScreens: Record<string, () => ReactElement> = {
   // Search's filter sheet (Figma 6813:15189), opened on its GRADED state with
   // PSA 10 / 9.5 picked, a sort, two games and a price range.
   'search-filter-sheet': () => <DevSearchFilterSheetScreen />,
+  // The sheet's other states: nothing picked (6808:13144), UNGRADED with its checklist (6808:13146).
+  'search-filter-sheet-default': () => <DevSearchFilterSheetScreen initial={DEFAULT_SEARCH_FILTERS} key="default" />,
+  'search-filter-sheet-ungraded': () => <DevSearchFilterSheetScreen initial={DEV_SEARCH_FILTERS_UNGRADED} key="ungraded" />,
   // Search as the bottom-bar tab (Figma 6813:16067 flow): landing 16172,
   // FOCUSED 16128, TYPING 16068; results CARDS 6813:13617, SEALED 13782,
   // COLLECTORS 13905. Session filters cleared; recent searches seeded.
@@ -282,6 +306,8 @@ const devScreens: Record<string, () => ReactElement> = {
   'search-focused': () => <DevSearchScreen initialFocusText="" />,
   'search-typing': () => <DevSearchScreen initialFocusText="Gen" />,
   'search-results': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} />,
+  // RESULTS with applied-filter chips under the field (Figma 6813:15572).
+  'search-results-filtered': () => <DevSearchScreen filters={DEV_SEARCH_FILTERS_APPLIED} initialQuery={DEV_SEARCH_QUERY} />,
   'search-results-sealed': () => <DevSearchScreen initialQuery={DEV_SEARCH_QUERY} initialTab="sealed" />,
   'search-results-collectors': () => <DevSearchScreen initialQuery={DEV_COLLECTORS_QUERY} initialTab="people" />,
   'search-people': () => (
@@ -353,7 +379,50 @@ const devScreens: Record<string, () => ReactElement> = {
   'grading-plan': () => (
     <GradingPlanScreen onClose={noop} onOpenCard={noop} rawCardCount={87} source="collection" />
   ),
+  // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): the paywall's
+  // states with mock store packages, and gated surfaces with the flag on.
+  'paywall': () => <PaywallScreen onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
+  'paywall-guest': () => <PaywallScreen forceGuest onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
+  'paywall-preview': () => (
+    <PaywallScreen onClose={noop} services={DEV_PAYWALL_UNAVAILABLE('staging')} source="settings" />
+  ),
+  'paywall-unavailable': () => (
+    <PaywallScreen onClose={noop} services={DEV_PAYWALL_UNAVAILABLE('production')} source="settings" />
+  ),
+  'grading-plan-pro-locked': () => (
+    <GradingPlanScreen onClose={noop} onOpenCard={noop} rawCardCount={87} source="collection" />
+  ),
+  'grading-card-pro-locked': () => (
+    <GradingCardScreen
+      cardId="swsh7-215"
+      cardNumber="215/203"
+      imageUrl={devImageUriForUrl('https://images.pokemontcg.io/swsh7/215.png')}
+      name="Umbreon VMAX"
+      onClose={noop}
+      setName="Evolving Skies"
+      source="card"
+      variant="Holofoil"
+    />
+  ),
 };
+
+// Mock store packages (USD, as the store would format them) for the paywall dev screens.
+const DEV_PAYWALL_SERVICES: Partial<PaywallServices> = {
+  availability: () => 'available',
+  loadPackages: async () => [
+    { id: 'annual', kind: 'annual', title: 'Annual', priceString: '$39.99', periodSuffix: '/yr', trialText: '7-day free trial', priceAmount: 39.99 },
+    { id: 'monthly', kind: 'monthly', title: 'Monthly', priceString: '$4.99', periodSuffix: '/mo', trialText: null, priceAmount: 4.99 },
+  ],
+  purchase: async () => ({ status: 'cancelled' }),
+  restore: async () => ({ status: 'restored', pro: false }),
+  managementUrl: async () => null,
+};
+
+function DEV_PAYWALL_UNAVAILABLE(appEnv: string): Partial<PaywallServices> {
+  return { availability: () => 'no_module', appEnv: () => appEnv };
+}
+
+const DEV_SESSION_OWNER_KEY = 'dev-screens';
 
 const DEV_PROGRESS_VALUES = [0, 0.08, 0.45, 0.5, 0.92, 1];
 
@@ -426,6 +495,7 @@ function DevScanReviewScreen() {
 const socialOverrideScreens = new Set([
   'feed-your-posts',
   'public-profile',
+  'public-profile-cover',
   'search-people',
   'follow-list',
   'post-detail',
@@ -434,6 +504,14 @@ const socialOverrideScreens = new Set([
   'conversation',
   'blocked-accounts',
 ]);
+
+// A bundled landscape photo stands in for an uploaded cover.
+const DEV_COVER_URI = Image.resolveAssetSource(require('../../assets/images/events/events-header.jpg'))?.uri ?? null;
+const devCoverProfileOverrides = {
+  ...devProfileOverrides,
+  profiles: devProfileOverrides.profiles.map((candidate) =>
+    candidate.userID === devProfile.userID ? { ...candidate, coverURL: DEV_COVER_URI } : candidate),
+};
 
 function setSocialOverridesInstalled(installed: boolean) {
   setDevSocialOverrides(installed ? devSocialOverrides : null);
@@ -451,8 +529,24 @@ const DEV_SEARCH_FILTERS: SearchFilters = {
   sort: 'price_asc',
 };
 
-function DevSearchFilterSheetScreen() {
-  const [filters, setFilters] = useState<SearchFilters>(DEV_SEARCH_FILTERS);
+const DEV_SEARCH_FILTERS_UNGRADED: SearchFilters = {
+  ...DEV_SEARCH_FILTERS,
+  condition: 'ungraded',
+  grades: {},
+};
+
+// PRICE: LOW TO HIGH · a price range · POKÉMON · RAW, as the results frame draws them.
+const DEV_SEARCH_FILTERS_APPLIED: SearchFilters = {
+  ...DEFAULT_SEARCH_FILTERS,
+  condition: 'ungraded',
+  games: ['pokemon'],
+  priceMax: 1255,
+  priceMin: 10,
+  sort: 'price_asc',
+};
+
+function DevSearchFilterSheetScreen({ initial = DEV_SEARCH_FILTERS }: { initial?: SearchFilters }) {
+  const [filters, setFilters] = useState<SearchFilters>(initial);
   return (
     <>
       <SearchSurface mode="tab" />
@@ -464,14 +558,17 @@ function DevSearchFilterSheetScreen() {
 // Three that match TYPING's "Gen", so it draws four suggestion rows with the card name.
 const DEV_RECENT_SEARCHES = ['Gengar PSA 10', 'Gengar VMAX', 'Gengar ex'];
 
-function DevSearchScreen(props: Omit<ComponentProps<typeof SearchSurface>, 'mode'>) {
+function DevSearchScreen({
+  filters = DEFAULT_SEARCH_FILTERS,
+  ...props
+}: Omit<ComponentProps<typeof SearchSurface>, 'mode'> & { filters?: SearchFilters }) {
   const { sessionOwnerKey } = useAppServices();
-  // Applied filters live for the app session; start the dev route clean.
+  // Applied filters live for the app session; start the dev route from `filters`.
   useEffect(() => {
-    setSessionSearchFilters(DEFAULT_SEARCH_FILTERS);
+    setSessionSearchFilters(filters);
     clearRecentSearches(sessionOwnerKey);
     [...DEV_RECENT_SEARCHES].reverse().forEach((query) => addRecentSearch(sessionOwnerKey, query));
-  }, [sessionOwnerKey]);
+  }, [filters, sessionOwnerKey]);
   return <SearchSurface mode="tab" {...props} />;
 }
 
@@ -573,16 +670,22 @@ export function DevScreenHost({ screen }: { screen: string }) {
   if (screen === 'search-results-collectors') {
     setDevProfileOverrides(devSearchCollectorOverrides);
   }
+  if (screen === 'public-profile-cover') {
+    setDevProfileOverrides(devCoverProfileOverrides);
+  }
 
   useEffect(() => {
     let cancelled = false;
     // The PDP's module-level caches are keyed by cardId only — clear them so a
     // real session's data never bleeds into a dev screenshot (or vice versa).
     clearCardDetailCache();
+    // Each dev screen's mock decides the paywall flag; never reuse another's.
+    clearProEntitlements(DEV_SESSION_OWNER_KEY);
     void createDevRepository({
       rawPricingMatrices: devScannerPricingMatrices,
       seedFavorites: screen !== 'watchlist-empty',
       grading: screen.startsWith('grading-'),
+      proGate: screen.endsWith('-pro-locked'),
     }).then((repo) => {
       if (!cancelled) {
         setRepository(screen === 'feed' || screen === 'feed-empty' ? withDevFeedNews(repo, screen) : repo);
@@ -620,7 +723,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
   }
 
   return (
-    <AppProviders sessionOwnerKey="dev-screens" spotlightRepository={repository}>
+    <AppProviders sessionOwnerKey={DEV_SESSION_OWNER_KEY} spotlightRepository={repository}>
       <StaticTabsPageProvider page="portfolio">
         <StatusBar style="dark" />
         {renderScreen()}
@@ -693,3 +796,42 @@ const styles = StyleSheet.create({
     paddingTop: 59,
   },
 });
+
+const DEV_CHART_DAY = 86_400_000;
+const DEV_CHART_END = Date.UTC(2026, 10, 30);
+const DEV_CHART_START = DEV_CHART_END - 30 * DEV_CHART_DAY;
+// Three shapes against a $20 target: crossing the default (top-right) spot,
+// crossing both right-hand spots, and the owner's Pikachu ex ~$22-26 report.
+const DEV_CHART_SERIES: { title: string; values: number[] }[] = [
+  { title: 'Crosses top-right', values: [26, 25.4, 24.8, 25.1, 24.2, 23.6, 23.9, 22.8, 22.1, 21.4, 20.9, 20.6, 20.7, 20.5] },
+  { title: 'Climbs through the line at the right', values: [17, 17.2, 16.8, 17.1, 16.9, 17.3, 17, 17.2, 17.1, 18, 19.4, 20.8, 22.5, 24] },
+  { title: 'Pikachu ex ~$22-26', values: [24, 25.5, 26, 24.8, 23.4, 22.6, 23.2, 22.4, 22.1, 22.9, 23.6, 22.3, 21.6, 22.2] },
+];
+
+function DevPriceChartTarget() {
+  return (
+    <ScrollView contentContainerStyle={{ gap: spacing.lg, paddingTop: 80, backgroundColor: colors.gray0 }}>
+      {DEV_CHART_SERIES.map(({ title, values }) => (
+        <View key={title}>
+          <Text style={[textStyles.body, { paddingHorizontal: spacing.sm }]}>{title}</Text>
+          <PriceScrubChart
+            areaFill
+            color={colors.purple500}
+            cursor="drop"
+            fillGrid={false}
+            height={210}
+            onScrub={() => undefined}
+            points={values.map((v, index) => ({
+              t: DEV_CHART_START + (index * 30 * DEV_CHART_DAY) / (values.length - 1),
+              v,
+            }))}
+            referenceLine={{ value: 20, label: 'Target $20', color: colors.targetLine }}
+            variant="line"
+            windowEndMs={DEV_CHART_END}
+            windowStartMs={DEV_CHART_START}
+          />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}

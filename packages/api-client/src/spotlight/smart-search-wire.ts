@@ -29,6 +29,8 @@ export type SmartSearchWire = {
   /** Raw card rows, the same shape /api/v1/cards/search returns. */
   rawResults: unknown[];
   nextCursor: string | null;
+  /** `relaxed.message` when the server loosened an empty filter. */
+  relaxedMessage: string | null;
 };
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -91,7 +93,7 @@ export function parseSmartSearchResponse(body: unknown): SmartSearchWire {
   const interpretation = raw ? parseSmartSearchInterpretation(raw.interpretation) : null;
   // A "search" without the interpretation it ran can't page or drop chips: treat it as plain.
   if (intent === 'search' && !interpretation) {
-    return { chips: [], intent: 'plain', interpretation: null, nextCursor: null, rawResults: [] };
+    return { chips: [], intent: 'plain', interpretation: null, nextCursor: null, rawResults: [], relaxedMessage: null };
   }
   const chips = (Array.isArray(raw?.chips) ? raw.chips : []).flatMap((item): SmartSearchChip[] => {
     const chip = record(item);
@@ -106,6 +108,7 @@ export function parseSmartSearchResponse(body: unknown): SmartSearchWire {
     interpretation,
     nextCursor: typeof raw?.nextCursor === 'string' && raw.nextCursor ? raw.nextCursor : null,
     rawResults: Array.isArray(raw?.results) ? raw.results : [],
+    relaxedMessage: typeof record(raw?.relaxed)?.message === 'string' ? (record(raw?.relaxed)?.message as string) : null,
   };
 }
 

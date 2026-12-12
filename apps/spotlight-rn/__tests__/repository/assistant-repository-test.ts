@@ -76,6 +76,30 @@ describe('assistant wire normalization', () => {
     ]);
   });
 
+  it('parses tile collections: needs id + name, quantity defaults to 0, absent = []', () => {
+    const message = parseAssistantMessage({
+      ...wireAssistantMessage,
+      cards: [
+        {
+          ...wireAssistantMessage.cards[0],
+          quantity_owned: 2,
+          collections: [
+            { id: 'c-main', name: 'Main Collection', quantity: 1 },
+            { id: 'c-test', name: ' Test ', quantity: '1' }, // not a number: 0
+            { id: 'c-bad' },
+            { name: 'no id' },
+            'junk',
+          ],
+        },
+      ],
+    });
+    expect(message?.cards[0]?.collections).toEqual([
+      { id: 'c-main', name: 'Main Collection', quantity: 1 },
+      { id: 'c-test', name: 'Test', quantity: 0 },
+    ]);
+    expect(parseAssistantMessage(wireAssistantMessage)?.cards[0]?.collections).toEqual([]);
+  });
+
   it('parses update_holding and watch_card params', () => {
     expect(parseAssistantAction({ id: 'a', type: 'update_holding', summary: 's', params: { holding_id: 'entry-2', quantity: 3, condition: 'lp' }, state: 'confirmed' }))
       .toEqual({ id: 'a', type: 'update_holding', summary: 's', state: 'confirmed', params: { holdingId: 'entry-2', quantity: 3, condition: 'LP' } });
@@ -97,6 +121,26 @@ describe('assistant wire normalization', () => {
       .toBe('undone');
   });
 
+  it('parses a batch add with one Undo for the whole batch, and a batch removal without one', () => {
+    const added = parseAssistantAction({
+      id: 'act_b', type: 'add_batch', summary: 'Added 29 Stunfisk to your Watchlist', state: 'done',
+      params: { target: 'watchlist', card_ids: ['s1', 's2'], count: 29 },
+      undo: { batch: true, count: 29, expires_at: '2026-12-08T00:00:00Z', items: [{ card_id: 's1' }] },
+    });
+    expect(added).toEqual({
+      id: 'act_b', type: 'add_batch', summary: 'Added 29 Stunfisk to your Watchlist', state: 'done',
+      params: { target: 'watchlist', cardIds: ['s1', 's2'], count: 29 },
+      undo: { deckEntryId: null, quantityAdded: 29, expiresAt: '2026-12-08T00:00:00Z' },
+    });
+    const removed = parseAssistantAction({
+      id: 'act_r', type: 'remove_batch', summary: 'Removed 12 cards from your Collection', state: 'done',
+      params: { target: 'collection', card_ids: ['c1'], count: 12 },
+    });
+    expect(removed).toMatchObject({ type: 'remove_batch', params: { target: 'collection', count: 12 } });
+    expect(removed?.undo).toBeUndefined();
+    expect(parseAssistantAction({ id: 'x', type: 'add_batch', summary: '', params: { target: 'binder' } })).toBeNull();
+  });
+
   it('builds a snake_case send body and caps scanner context at 20 unique ids', () => {
     const ids = Array.from({ length: 25 }, (_, index) => `card-${index % 22}`);
     const body = buildAssistantSendBody({ threadId: null, clientMessageId: 'cid', text: 'hi', context: { source: 'scanner', cardIds: ids } });
@@ -104,17 +148,17 @@ describe('assistant wire normalization', () => {
       thread_id: null,
       client_message_id: 'cid',
       text: 'hi',
-      capabilities: ['direct_add'],
+      capabilities: ['direct_add', 'bulk_actions'],
       context: { source: 'scanner', card_ids: Array.from({ length: 20 }, (_, index) => `card-${index}`) },
     });
   });
 
-  it('sends attached (photo) card ids as attached_card_ids, deduped and capped at 5, beside the tray', () => {
+  it('sends attached (photo) card ids as attached_card_ids, deduped and capped at 30, beside the tray', () => {
     const body = buildAssistantSendBody({
       threadId: 'thr_1', clientMessageId: 'cid', text: 'worth grading?',
-      context: { source: 'scanner', cardIds: ['tray-1'], attachedCardIds: ['a', 'a', 'b', 'c', 'd', 'e', 'f'] },
+      context: { source: 'scanner', cardIds: ['tray-1'], attachedCardIds: ['a', 'a', ...Array.from({ length: 34 }, (_, i) => `c${i}`)] },
     });
-    expect(body.context).toEqual({ source: 'scanner', card_ids: ['tray-1'], attached_card_ids: ['a', 'b', 'c', 'd', 'e'] });
+    expect(body.context).toEqual({ source: 'scanner', card_ids: ['tray-1'], attached_card_ids: ['a', ...Array.from({ length: 29 }, (_, i) => `c${i}`)] });
     const none = buildAssistantSendBody({
       threadId: null, clientMessageId: 'cid', text: 'hi', context: { source: 'home', attachedCardIds: [] },
     });
@@ -212,6 +256,13 @@ describe('assistant wire normalization', () => {
     expect(parseAssistantMessage(wireAssistantMessage)?.suggestions).toEqual([]);
     expect(parseAssistantMessage({ ...wireAssistantMessage, role: 'user', suggestions: ['x'] })?.suggestions).toEqual([]);
   });
+
+  it('reads photo_card_count on user messages only; zero or an older server leaves it absent', () => {
+    expect(parseAssistantMessage({ ...wireAssistantMessage, role: 'user', photo_card_count: 3 })?.photoCardCount).toBe(3);
+    expect(parseAssistantMessage({ ...wireAssistantMessage, role: 'user', photo_card_count: 0 })).not.toHaveProperty('photoCardCount');
+    expect(parseAssistantMessage({ ...wireAssistantMessage, role: 'user' })).not.toHaveProperty('photoCardCount');
+    expect(parseAssistantMessage({ ...wireAssistantMessage, photo_card_count: 3 })).not.toHaveProperty('photoCardCount');
+  });
 });
 
 describe('HttpSpotlightRepository — assistant', () => {
@@ -241,11 +292,13 @@ describe('HttpSpotlightRepository — assistant', () => {
     expect(url).toBe('http://example.test/api/v1/assistant/messages');
     expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer tok');
+    // Daily caps reset at the user's own midnight: every request carries the device zone.
+    expect(new Headers(init?.headers).get('X-Client-Timezone')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(JSON.parse(String(init?.body))).toEqual({
       thread_id: null,
       client_message_id: 'client-1',
       text: "What's my collection worth?",
-      capabilities: ['direct_add'],
+      capabilities: ['direct_add', 'bulk_actions'],
       context: { source: 'home' },
     });
     expect(result.threadId).toBe('thr_1');
@@ -349,5 +402,39 @@ describe('MockSpotlightRepository — assistant', () => {
     expect(threads.threads[0].id).toBe(first.threadId);
     const confirmed = await repo.setAssistantActionState(first.message.actions[0].id, 'confirmed');
     expect(confirmed.state).toBe('confirmed');
+  });
+});
+
+describe('HttpSpotlightRepository — client timezone header', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  function pinZone(timeZone: string) {
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+    jest.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...args: ConstructorParameters<typeof Intl.DateTimeFormat>) => {
+      const real = new RealDateTimeFormat(...args);
+      return Object.assign(Object.create(real), { resolvedOptions: () => ({ ...real.resolvedOptions(), timeZone }) });
+    }) as unknown as typeof Intl.DateTimeFormat);
+  }
+
+  it('sends X-Client-Timezone on grading requests, with or without a session', async () => {
+    pinZone('America/Los_Angeles');
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse(200, {
+      jobId: 'job-1', status: 'queued', checked: 0, total: 3, plan: null, queuePosition: 1,
+    })) as typeof fetch;
+
+    await new HttpSpotlightRepository('http://example.test', { getAccessToken: () => 'tok' })
+      .startCollectionGradingPlanJob({ prefer: 'best' });
+    let headers = new Headers(lastRequest()[1]?.headers);
+    expect(headers.get('X-Client-Timezone')).toBe('America/Los_Angeles');
+    expect(headers.get('Authorization')).toBe('Bearer tok');
+
+    await new HttpSpotlightRepository('http://example.test').startCollectionGradingPlanJob({ prefer: 'psa' });
+    headers = new Headers(lastRequest()[1]?.headers);
+    expect(headers.get('X-Client-Timezone')).toBe('America/Los_Angeles');
+    expect(headers.get('Authorization')).toBeNull();
   });
 });

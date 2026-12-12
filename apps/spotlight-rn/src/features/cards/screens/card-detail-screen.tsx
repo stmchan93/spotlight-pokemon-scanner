@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as Haptics from 'expo-haptics';
 
 import {
   buildWatchKey,
@@ -30,6 +31,7 @@ import {
   type CardPriceTrendList as CardPriceTrendListRecord,
   type CardPriceTrendRow,
   type CardEbayListingsRecord,
+  type Collection,
   type CardRecentSalesRecord,
   type DeckConditionCode,
   type InventoryCardEntry,
@@ -52,10 +54,16 @@ import {
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
-import { NavArrowLeft, ShareIos, Trash } from 'iconoir-react-native';
+import { ShareIos, Trash } from 'iconoir-react-native';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { useTrackCardDetailViewed } from '@/features/cards/card-detail-analytics';
 import { AddToCollectionSheet } from '@/features/cards/components/add-to-collection-sheet';
+import {
+  AddToCollectionsSheet,
+  type AddToCollectionsToast,
+} from '@/features/cards/components/add-to-collections-sheet';
 import {
   InventoryEntryMenu,
   type InventoryEntryMenuAnchor,
@@ -125,7 +133,11 @@ import { keyboardClearance } from '@/lib/keyboard-insets';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { isNewTargetPastFreeAlerts, PAYWALL_AFTER_SHEET_MS } from '@/features/monetization/pro-gates';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useAppServices } from '@/providers/app-providers';
+import { useScreenTransitionSettled } from '@/lib/use-screen-transition-settled';
+import { releaseCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 
 // Identity block shows the bare number (Figma 992-7373 / 1080-3404: "095/094",
 // no "#" prefix). Null when the card has none — blank, or the "--" placeholder
@@ -139,6 +151,19 @@ function displayNumber(value?: string | null): string | null {
 // Catalog release dates arrive as "YYYY/MM/DD" / "YYYY-MM-DD" (or a bare year).
 // Render like the Figma identity line ("Jun 10, 2000"); fall back to the year,
 // then the raw string. Built from local Y/M/D parts to avoid a UTC off-by-one.
+// Caption for a loaded card with no price anywhere (no trend rows, no market
+// price): says so plainly, and why when the set has not released yet.
+function noPriceDataCaption(releaseDate?: string | null, nowMs: number = Date.now()): string {
+  const ymd = (releaseDate ?? '').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymd) {
+    const release = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
+    if (!Number.isNaN(release.getTime()) && release.getTime() > nowMs) {
+      return `No price data yet. Releases ${formatReleaseDate(releaseDate)}.`;
+    }
+  }
+  return 'No price data yet.';
+}
+
 function formatReleaseDate(value?: string | null): string | null {
   const raw = (value ?? '').trim();
   if (!raw) {
@@ -253,7 +278,22 @@ export function CardDetailScreen({
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const router = useRouter();
+  // First frame = hero, identity, configurator and skeletons; the chart, Price
+  // Trend rows, card text and Similar cards mount once the push has finished.
+  // A warm cache answers within a frame of mount, and building those views
+  // mid-transition stalled Android's slide-in (session replay, 1.3.4).
+  const transitionSettled = useScreenTransitionSettled();
+  // The page is now in front of the tile that opened it: further taps on that
+  // tile are impossible, so the double-push guard can let go.
+  useEffect(() => {
+    if (transitionSettled) {
+      releaseCardDetailOpen(cardId);
+    }
+  }, [cardId, transitionSettled]);
+  useEffect(() => () => releaseCardDetailOpen(cardId), [cardId]);
   const { gate } = useGuestGate();
+  // Ekalight Pro: a target past the free alert cards (inert while the flag is off).
+  const { gateActive: proGateActive, limits: proLimits, usage: proUsage, noteWouldHit, openGate: openProGate } = useProGate();
   const {
     spotlightRepository,
     dataVersion,
@@ -308,6 +348,14 @@ export function CardDetailScreen({
   // The "Add to Collection" sheet hosts Grade + Quantity (moved out of the
   // always-visible configurator). Opened by ADD ITEM (add) or Edit (owned line).
   const [addSheetOpen, setAddSheetOpen] = useState(false);
+  // ADD TO sheet (hero grid-plus): instant adds into named collections + watch switch.
+  const [addToSheetOpen, setAddToSheetOpen] = useState(false);
+  const [addToCollections, setAddToCollections] = useState<Collection[]>([]);
+  const [addToCollectionsLoading, setAddToCollectionsLoading] = useState(false);
+  const [addToPendingIDs, setAddToPendingIDs] = useState<ReadonlySet<string>>(new Set());
+  // collectionID → deckEntryID for adds made while the sheet is open (✓ + undo).
+  const [addToSessionAdds, setAddToSessionAdds] = useState<ReadonlyMap<string, string>>(new Map());
+  const [addToToast, setAddToToast] = useState<AddToCollectionsToast | null>(null);
   // The add sheet owns its OWN variant/grader/grade/condition, seeded from the page
   // when it opens. Editing the sheet must NOT change what the PDP shows behind it.
   const [addVariant, setAddVariant] = useState<string | null>(null);
@@ -457,6 +505,8 @@ export function CardDetailScreen({
   // multi-game carry no game) and every reader must treat it as Pokémon — which
   // is exactly what the capability helpers do.
   const cardGame = detail?.game ?? detailPreview?.game;
+  // Waits for this card's full detail so `game` is the real one.
+  useTrackCardDetailViewed(cardId, detail?.game, detail?.cardId === cardId);
   // Sealed product (booster box, ETB, tin…): no number, condition, grade,
   // printing or language. Added as one condition-less entry and watched like a
   // card. Declared up here for the same dependency-array reason as `cardGame`.
@@ -850,13 +900,19 @@ export function CardDetailScreen({
   // Reset the per-lane selection whenever the grader switches so the grade
   // label always reflects the active lane.
   const handleSelectGrader = useCallback((grader: string) => {
+    // User taps only (seeding calls setSelectedGrader directly): how often people
+    // look at graded prices, and which grader.
+    const previous = selectedGrader ?? 'Raw';
+    if (grader !== previous) {
+      capturePostHogEvent('pdp_price_tab_selected', { tab: grader, previous, game: cardGame ?? 'pokemon' });
+    }
     setSelectedGrader(grader);
     if (grader === 'Raw') {
       setSelectedCondition((current) => current ?? deckConditionOptions[0]?.code ?? null);
     } else {
       setSelectedGrade((current) => current ?? ownedSlabContext?.grade ?? '10');
     }
-  }, [ownedSlabContext]);
+  }, [cardGame, ownedSlabContext, selectedGrader]);
 
   // User-driven variant pick (configurator chip). Marks the variant dirty so an
   // owned-entry SAVE knows the variant reflects USER intent, not just the seed
@@ -1453,7 +1509,9 @@ export function CardDetailScreen({
     tcgPlayerProductId,
   ]);
 
-  const handleToggleFavorite = useCallback(() => {
+  // `promptTarget`: the hero heart used to follow a watch with the target sheet;
+  // the ADD TO sheet's switch doesn't (no sheet-on-sheet). Target stays on Watchlist.
+  const handleToggleFavorite = useCallback((options: { surface: string; promptTarget: boolean }) => {
     if (isFavoritePending) {
       return;
     }
@@ -1492,7 +1550,12 @@ export function CardDetailScreen({
         // write that silently disagreed with the UI is not counted as a save.
         capturePostHogEvent(
           result.isFavorite ? AnalyticsEvent.watchlistItemAdded : AnalyticsEvent.watchlistItemRemoved,
-          { source: 'card_detail', kind: isSealed ? 'sealed' : 'card', has_printing: variant != null },
+          {
+            source: 'card_detail',
+            surface: options.surface,
+            kind: isSealed ? 'sealed' : 'card',
+            has_printing: variant != null,
+          },
         );
         applyWatched(result.isFavorite);
         setWatchState((current) => ({
@@ -1509,7 +1572,7 @@ export function CardDetailScreen({
           { ...result, watchVariant: result.watchVariant ?? variant ?? null },
           detail?.cardId === activeCardId ? watchlistCardBasicsFromDetail(detail) : null,
         );
-        if (nextIsFavorite && result.isFavorite) {
+        if (nextIsFavorite && result.isFavorite && options.promptTarget) {
           setPromptTargetAfterWatch(true);
         }
         // The short-TTL detail cache still holds the pre-toggle `isFavorite`;
@@ -1579,6 +1642,15 @@ export function CardDetailScreen({
   );
 
   const hasDisplayContent = detail != null || detailPreview != null;
+  const showNoPriceData = detail != null
+    && detail.cardId === activeCardId
+    && !isSealed
+    && isRawLane
+    && !priceTrendsLoading
+    && priceTrends != null
+    && priceTrends.rows.length === 0
+    && detail.marketPrice == null
+    && !detail.priceStatus;
 
   const displayName = detail?.name ?? detailPreview?.name ?? '';
   const displayImageUrl = detail?.largeImageUrl
@@ -1693,11 +1765,35 @@ export function CardDetailScreen({
     };
 
     const kind = isSealed ? 'sealed' : 'card';
+    const hadTarget = targetSheetEntry?.cardId === cardIdForTarget && targetSheetEntry.targetPriceCents != null;
+    const ownWatchKey = buildWatchKey(cardIdForTarget, variant);
+    const rowLocked = watchlistStore.getSnapshot().entries?.find((entry) => entry.watchKey === ownWatchKey)?.alertsLocked;
+    const otherTargetedCards = () => {
+      const entries = watchlistStore.getSnapshot().entries;
+      const ownKey = ownWatchKey;
+      return entries
+        ? entries.filter((entry) => entry.watchKey !== ownKey && entry.targetPriceCents != null).length
+        : proUsage?.priceAlertCards ?? 0;
+    };
     const reportTargetSet = () => {
       capturePostHogEvent(AnalyticsEvent.watchTargetSet, {
         source: 'card_detail',
         cleared: cents === null,
       });
+      // The target saved; past the free alert cards its alert is Pro.
+      const otherTargeted = otherTargetedCards();
+      const beyondFree = isNewTargetPastFreeAlerts({
+        hadTarget,
+        hasTarget: cents !== null,
+        rowLocked,
+        otherTargetedCards: otherTargeted,
+        freeCards: proLimits?.priceAlertCards,
+      });
+      if (beyondFree && proGateActive) {
+        setTimeout(() => openProGate('price_alert'), PAYWALL_AFTER_SHEET_MS);
+      } else if (beyondFree) {
+        noteWouldHit('price_alert', { targeted_cards: otherTargeted + 1 });
+      }
     };
 
     const result = await spotlightRepository.setCardFavoriteTarget(cardIdForTarget, cents, { variant });
@@ -1752,7 +1848,19 @@ export function CardDetailScreen({
     applySaved(retry.target.targetPriceCents);
     reportTargetSet();
     return 'saved';
-  }, [activeCardId, detail, isSealed, spotlightRepository, targetSheetEntry, watchlistStore]);
+  }, [
+    activeCardId,
+    detail,
+    isSealed,
+    noteWouldHit,
+    openProGate,
+    proGateActive,
+    proLimits,
+    proUsage,
+    spotlightRepository,
+    targetSheetEntry,
+    watchlistStore,
+  ]);
 
   useEffect(() => {
     if (!promptTargetAfterWatch) {
@@ -2190,6 +2298,156 @@ export function CardDetailScreen({
     scanReviewSession,
     spotlightRepository,
   ]);
+
+  // --- ADD TO sheet (Figma 7108:40233) ---
+  // Collections holding this card: owned entries (unscoped read) + this session's adds.
+  const addToContainedIDs = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>();
+    for (const entry of inventoryEntries) {
+      if (entry.collectionId) {
+        ids.add(entry.collectionId);
+      }
+    }
+    for (const collectionID of addToSessionAdds.keys()) {
+      ids.add(collectionID);
+    }
+    return ids;
+  }, [addToSessionAdds, inventoryEntries]);
+  const addToChangedRef = useRef(false);
+
+  const handleOpenAddTo = useCallback(() => {
+    setAddToSessionAdds(new Map());
+    setAddToToast(null);
+    setAddToSheetOpen(true);
+    setAddToCollectionsLoading(true);
+    void spotlightRepository.listCollections()
+      .then((snapshot) => setAddToCollections(snapshot.collections))
+      .catch(() => setAddToToast({ message: 'Could not load your collections.' }))
+      .finally(() => setAddToCollectionsLoading(false));
+  }, [spotlightRepository]);
+
+  // Optimistic count/value; a fresh collection borrows this card's art as its cover.
+  const bumpAddToCollection = useCallback((collectionID: string, direction: 1 | -1) => {
+    const unitValue = isRawLane && detail?.marketPrice != null ? detail.marketPrice : 0;
+    setAddToCollections((current) => current.map((collection) => (
+      collection.id === collectionID
+        ? {
+            ...collection,
+            cardCount: Math.max(0, collection.cardCount + direction),
+            totalValue: Math.max(0, collection.totalValue + direction * unitValue),
+            coverImageUrl: collection.coverImageUrl ?? (direction > 0 ? heroImageUrl : null),
+          }
+        : collection
+    )));
+  }, [detail?.marketPrice, heroImageUrl, isRawLane]);
+
+  // ⊕ adds ONE copy as the page shows it now: displayed language's card, selected
+  // printing, and Raw+condition or the selected grader+grade.
+  const addCurrentSelectionTo = useCallback(async (collection: Collection, options: { isNewCollection: boolean }) => {
+    setAddToPendingIDs((current) => new Set(current).add(collection.id));
+    const slabContext: SlabContext | null = isSealed || isRawLane || !selectedGrader
+      ? null
+      : {
+          grader: selectedGrader,
+          grade: selectedGrade,
+          certNumber: null,
+          variantName: selectedGrade ? `${selectedGrader} ${selectedGrade}` : null,
+        };
+    const sourceScanID = scanReviewSession?.candidates.some((candidate) => candidate.cardId === activeCardId)
+      ? scanReviewSession.scanID
+      : null;
+    try {
+      const response = await spotlightRepository.createInventoryEntry({
+        cardID: activeCardId,
+        slabContext,
+        variantName: isSealed || slabContext ? null : selectedVariantLabel,
+        condition: isSealed || slabContext ? null : selectedCondition,
+        quantity: 1,
+        sourceScanID,
+        addedAt: new Date().toISOString(),
+        collectionID: collection.id,
+      });
+      addToChangedRef.current = true;
+      setAddToSessionAdds((current) => new Map(current).set(collection.id, response.deckEntryID));
+      bumpAddToCollection(collection.id, 1);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      capturePostHogEvent('card_detail_add_item_succeeded', {
+        kind: isSealed ? 'sealed' : slabContext ? 'graded' : 'raw',
+        quantity: 1,
+        surface: 'add_to_sheet',
+        is_new_collection: options.isNewCollection,
+      });
+      setAddToToast({
+        message: `Added to ${collection.name} · Tap to undo`,
+        onUndo: () => {
+          setAddToToast(null);
+          void spotlightRepository.deletePortfolioEntry({ deckEntryID: response.deckEntryID })
+            .then(() => {
+              setAddToSessionAdds((current) => {
+                const next = new Map(current);
+                next.delete(collection.id);
+                return next;
+              });
+              bumpAddToCollection(collection.id, -1);
+            })
+            .catch(() => setAddToToast({ message: 'Could not undo that add.' }));
+        },
+      });
+    } catch {
+      setAddToToast({ message: `Could not add to ${collection.name}.` });
+    } finally {
+      setAddToPendingIDs((current) => {
+        const next = new Set(current);
+        next.delete(collection.id);
+        return next;
+      });
+    }
+  }, [
+    activeCardId,
+    bumpAddToCollection,
+    isRawLane,
+    isSealed,
+    scanReviewSession,
+    selectedCondition,
+    selectedGrade,
+    selectedGrader,
+    selectedVariantLabel,
+    spotlightRepository,
+  ]);
+
+  const handleAddToCollection = useCallback((collection: Collection) => {
+    if (addToPendingIDs.has(collection.id)) {
+      return;
+    }
+    void addCurrentSelectionTo(collection, { isNewCollection: false });
+  }, [addCurrentSelectionTo, addToPendingIDs]);
+
+  // ✓ is not destructive: removal stays in the Collection screen.
+  const handlePressContained = useCallback(() => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }, []);
+
+  // CREATE = make the collection, put it on top, then add this card into it.
+  const handleCreateCollectionAndAdd = useCallback(async (name: string) => {
+    const created = await spotlightRepository.createCollection(name);
+    capturePostHogEvent(AnalyticsEvent.collectionCreated, {
+      collection_count_after: addToCollections.length + 1,
+      surface: 'add_to_sheet',
+    });
+    setAddToCollections((current) => [created, ...current.filter((entry) => entry.id !== created.id)]);
+    // Resolve once created; an add failure surfaces as a toast, not a re-create.
+    void addCurrentSelectionTo(created, { isNewCollection: true });
+  }, [addCurrentSelectionTo, addToCollections.length, spotlightRepository]);
+
+  const handleCloseAddTo = useCallback(() => {
+    setAddToSheetOpen(false);
+    setAddToToast(null);
+    if (addToChangedRef.current) {
+      addToChangedRef.current = false;
+      invalidateCardDetailCache(activeCardId);
+      refreshData();
+    }
+  }, [activeCardId, refreshData]);
 
   // Opening the Add to Collection sheet always starts a fresh add at a fixed
   // default — first variant, Raw / Near Mint, quantity 1 — regardless of what the
@@ -2831,7 +3089,9 @@ export function CardDetailScreen({
         ref={scrollRef}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: headerHeight, paddingBottom: footerHeight + keyboardInset },
+          // The sticky footer is the bottom of the visible area here (it owns
+          // the home-indicator inset), so the last section rests 16 above it.
+          { paddingTop: headerHeight, paddingBottom: footerHeight + theme.layout.pageBottomPadding + keyboardInset },
         ]}
         keyboardShouldPersistTaps="handled"
         onScroll={scrollHandler}
@@ -2841,10 +3101,11 @@ export function CardDetailScreen({
         testID="detail-scroll"
       >
         <CardDetailHero
+          imageUnavailable={detail != null && detail.cardId === activeCardId && !heroImageUrl}
           imageUrl={heroImageUrl}
-          isFavorite={isFavorite}
           name={displayName}
-          onToggleFavorite={gate(handleToggleFavorite)}
+          onPressAddTo={gate(handleOpenAddTo)}
+          owned={inventoryEntries.length > 0 || addToSessionAdds.size > 0}
           testID="detail-hero-card"
           variant={isSealed ? 'product' : 'card'}
         />
@@ -2931,15 +3192,22 @@ export function CardDetailScreen({
               </Text>
             ) : null}
           </View>
-          {/* Owned copies: "Qty: N ▾" opens the list below (Figma 6322:8769). */}
-          {inventoryEntries.length > 0 && !isSealed ? (
-            <InventoryQtyPill
-              entries={inventoryEntries}
-              expanded={inventoryExpanded}
-              onPress={() => setInventoryToggle(!inventoryExpanded)}
-              testID="detail-inventory-header"
-            />
-          ) : null}
+          {/* Right edge: "✦ Grade" level with the name, "Qty: N ▾" at the bottom (Figma 6322:8769). */}
+          <View style={styles.identityActions}>
+            {showWorthGrading ? (
+              <View style={styles.identityGradeSlot}>
+                <WorthGradingButton onPress={() => setGradingSheetOpen(true)} testID="detail-worth-grading" />
+              </View>
+            ) : null}
+            {inventoryEntries.length > 0 && !isSealed ? (
+              <InventoryQtyPill
+                entries={inventoryEntries}
+                expanded={inventoryExpanded}
+                onPress={() => setInventoryToggle(!inventoryExpanded)}
+                testID="detail-inventory-header"
+              />
+            ) : null}
+          </View>
         </View>
         {inventoryExpanded && inventoryEntries.length > 0 && !isSealed ? (
           // Drops out of the Qty pill rather than popping in, so the tap reads
@@ -2974,6 +3242,16 @@ export function CardDetailScreen({
           </Text>
         ) : null}
 
+        {/* Loaded, raw lane, and nothing priced at all (e.g. a pre-release
+            TCGplayer listing): say so instead of leaving a blank page. */}
+        {showNoPriceData ? (
+          <View style={[styles.chartCard, styles.noPriceDataCard]} testID="detail-no-price-data">
+            <Text style={[theme.typography.body, { color: theme.colors.gray600 }]}>
+              {noPriceDataCaption(detail?.releaseDate)}
+            </Text>
+          </View>
+        ) : null}
+
         {/* Sealed: no chart yet. Graded on a TCGplayer-only card has no data. */}
         {isSealed || (isTcgplayerOnly && !isRawLane) ? null : (
           <CardPriceChartSection
@@ -2999,6 +3277,7 @@ export function CardDetailScreen({
             testID="detail-price-chart"
             variantLabel={selectedVariantLabel}
             watchTargetUsd={selectedWatchTargetUsd}
+            deferRender={!transitionSettled}
           />
         )}
 
@@ -3054,9 +3333,6 @@ export function CardDetailScreen({
                 testID="detail-configurator"
                 variants={variantOptions}
                 variantsLoading={detail == null && errorMessage == null}
-                aiAction={showWorthGrading ? (
-                  <WorthGradingButton onPress={() => setGradingSheetOpen(true)} testID="detail-worth-grading" />
-                ) : undefined}
               />
 
               {isOwnedEdit ? (
@@ -3110,7 +3386,7 @@ export function CardDetailScreen({
             </View>
           ) : null}
 
-          {displayedPriceTrends && displayedPriceTrends.rows.length > 0 ? (
+          {displayedPriceTrends && displayedPriceTrends.rows.length > 0 && transitionSettled ? (
             <View style={styles.trendBlock}>
               <CardPriceTrendList
                 expandedContent={expandedTrendContent}
@@ -3124,14 +3400,14 @@ export function CardDetailScreen({
                 testID="detail-price-trends"
               />
             </View>
-          ) : priceTrendsLoading ? (
+          ) : priceTrendsLoading || (displayedPriceTrends && displayedPriceTrends.rows.length > 0) ? (
             <View style={styles.trendBlock}>
               <CardPriceTrendSkeleton testID="detail-price-trends-skeleton" />
             </View>
           ) : null}
         </View>
 
-        {detail?.cardText ? (
+        {detail?.cardText && transitionSettled ? (
           <CardProductDetails
             cardText={detail.cardText}
             style={styles.section}
@@ -3144,13 +3420,34 @@ export function CardDetailScreen({
         {isSealed ? null : (
           <CardSimilarSection
             cardId={activeCardId}
-            enabled={detail != null}
+            enabled={detail != null && transitionSettled}
             onPressCard={handlePressSimilarCard}
             repository={spotlightRepository}
             style={styles.section}
             testID="detail-similar"
           />
         )}
+
+        <AddToCollectionsSheet
+          cardImageUrl={heroImageUrl}
+          collections={addToCollections}
+          containedCollectionIDs={addToContainedIDs}
+          loading={addToCollectionsLoading}
+          onAddToCollection={handleAddToCollection}
+          onClose={handleCloseAddTo}
+          onCreateCollection={handleCreateCollectionAndAdd}
+          onPressContained={handlePressContained}
+          onToastDismiss={() => setAddToToast(null)}
+          pendingCollectionIDs={addToPendingIDs}
+          subtitle={[displayName.toUpperCase(), displayNumber(displayCardNumber)].filter(Boolean).join(' · ')}
+          testID="detail-add-to-sheet"
+          toast={addToToast}
+          visible={addToSheetOpen}
+          watch={{
+            watched: isFavorite,
+            onToggle: () => handleToggleFavorite({ surface: 'add_to_sheet', promptTarget: false }),
+          }}
+        />
 
         <AddToCollectionSheet
           confirmDisabled={isAddPending || !addDetail}
@@ -3237,15 +3534,7 @@ export function CardDetailScreen({
               This bar used to draw its own 40pt "regular" glass pills, which
               read as a different app next to Home (user, 2026-09-10).
             */}
-            <GlassNavBubble
-              accessibilityLabel="Go back"
-              material="frost"
-              onPress={onBack}
-              size="medium"
-              testID="detail-back"
-            >
-              <NavArrowLeft color={theme.colors.gray900} height={glassNavBubbleGlyphSize} strokeWidth={glassNavBubbleGlyphStrokeWidth} width={glassNavBubbleGlyphSize} />
-            </GlassNavBubble>
+            <ChromeBackButton iosGlyphs="iconoir" accessibilityLabel="Go back" material="frost" onPress={onBack} testID="detail-back" />
           </View>
           <Text
             ellipsizeMode="tail"
@@ -3401,6 +3690,10 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   // Inset white chart card, 8 off the page edges and 8 from its neighbors.
+  noPriceDataCard: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.lg,
+  },
   priceUnavailableCaption: {
     marginHorizontal: spacing.md,
     marginTop: spacing.xs,
@@ -3475,8 +3768,18 @@ const styles = StyleSheet.create({
   identityMeta: {
     color: colors.gray600,
   },
-  identityRow: {
+  identityActions: {
     alignItems: 'flex-end',
+    gap: 12,
+    justifyContent: 'space-between',
+  },
+  // The name's first line is 30pt tall; the pill centres on it.
+  identityGradeSlot: {
+    justifyContent: 'center',
+    minHeight: 30,
+  },
+  identityRow: {
+    alignItems: 'stretch',
     flexDirection: 'row',
     gap: 12,
     justifyContent: 'space-between',

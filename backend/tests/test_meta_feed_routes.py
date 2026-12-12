@@ -43,6 +43,7 @@ HOT_CARDS_KEYS = {"computedAt", "windowHours", "minDistinctUsers", "eligible", "
 HOT_CARD_KEYS = {
     "cardId", "game", "name", "number", "setName", "imageUrl", "distinctUsers",
     "baselineRatio", "priceNow", "changePercent7d", "currencyCode",
+    "priceKind", "condition", "grader", "grade",
 }
 SET_SPOTLIGHT_KEYS = {"computedAt", "set", "topByPrice", "topMovers", "topPsa10", "callout", "videos", "news"}
 NEWS_ITEM_KEYS = {
@@ -314,7 +315,8 @@ class MetaFeedRoutesTests(unittest.TestCase):
 
     def test_hot_serves_newest_run_and_filters_by_game(self) -> None:
         self._seed_hot()
-        status, payload = self._get("/api/v1/market/hot?game=pokemon")
+        with mock.patch.dict(os.environ, {"HOT_CARDS_MIN_PAYLOAD_ITEMS": "1"}):
+            status, payload = self._get("/api/v1/market/hot?game=pokemon")
         self.assertEqual(status, HTTPStatus.OK)
         self.assertTrue(payload["eligible"])
         self.assertEqual([i["cardId"] for i in payload["items"]], ["sv8-1"])

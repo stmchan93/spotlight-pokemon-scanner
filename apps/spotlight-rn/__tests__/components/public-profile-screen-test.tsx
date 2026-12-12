@@ -14,7 +14,11 @@ import {
 } from '@/features/profile/profile-service';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { fetchAuthorActivity } from '@/features/social/social-service';
-import { PublicProfileScreen } from '@/features/profile/screens/public-profile-screen';
+import {
+  PublicProfileScreen,
+  isStatusBarOverProfileCover,
+} from '@/features/profile/screens/public-profile-screen';
+import { PROFILE_SHEET_OVERLAP } from '@/features/profile/components/profile-header';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
 
@@ -24,6 +28,22 @@ const mockPush = jest.fn();
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, back: jest.fn() }),
+}));
+
+// Surfaces the requested status-bar style so tests can read it.
+jest.mock('@/components/focused-status-bar', () => {
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  return {
+    FocusedStatusBar: ({ style }: { style: string }) => (
+      <View accessibilityValue={{ text: style }} testID="focused-status-bar" />
+    ),
+  };
+});
+
+// The `new_tab_layout` switch; off unless a test turns it on.
+let mockNewTabLayout = false;
+jest.mock('@/lib/new-tab-layout', () => ({
+  isNewTabLayoutEnabled: () => mockNewTabLayout,
 }));
 
 jest.mock('@/features/social/dm-service', () => ({
@@ -145,6 +165,7 @@ function renderPublicProfile(
 describe('PublicProfileScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNewTabLayout = false;
     (fetchProfileByHandle as jest.Mock).mockResolvedValue(profile);
     (fetchProfileById as jest.Mock).mockResolvedValue(null);
     (isFollowing as jest.Mock).mockResolvedValue(false);
@@ -152,6 +173,90 @@ describe('PublicProfileScreen', () => {
     (unfollowUser as jest.Mock).mockResolvedValue(true);
     (fetchAuthorActivity as jest.Mock).mockResolvedValue([]);
     (findOrCreateDm as jest.Mock).mockResolvedValue('conversation-1');
+  });
+
+  describe('tabs by layout', () => {
+    it('keeps Collection · Watchlist · Activity with the switch off', async () => {
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
+      expect(screen.getByTestId('public-profile-tabs-tab-wishlist')).toBeTruthy();
+      expect(screen.getByTestId('public-profile-tabs-tab-activity')).toBeTruthy();
+      expect(screen.queryByTestId('public-profile-tabs-tab-masterset')).toBeNull();
+      expect(screen.queryByTestId('public-profile-tabs-tab-events')).toBeNull();
+    });
+
+    it('shows Collection · Post · Master Set · Card Shows with the switch on', async () => {
+      mockNewTabLayout = true;
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
+      expect(screen.getByTestId('public-profile-tabs-tab-activity')).toHaveTextContent('POST');
+      expect(screen.getByTestId('public-profile-tabs-tab-masterset')).toHaveTextContent('MASTER SET');
+      expect(screen.getByTestId('public-profile-tabs-tab-events')).toHaveTextContent('CARD SHOWS');
+      expect(screen.queryByTestId('public-profile-tabs-tab-wishlist')).toBeNull();
+      expect(screen.queryByTestId('public-profile-tabs-tab-forsale')).toBeNull();
+    });
+
+    it('opens a ?tab=wishlist link on Collection with the switch on', async () => {
+      mockNewTabLayout = true;
+      renderPublicProfile({ initialTab: 'wishlist' });
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-tabs-tab-collection').props.accessibilityState).toEqual(
+        expect.objectContaining({ selected: true }),
+      );
+    });
+
+    it('draws empty states for Master Set and Events, and their posts under Post', async () => {
+      mockNewTabLayout = true;
+      (fetchAuthorActivity as jest.Mock).mockResolvedValue(
+        authored(buildPost({ id: 'post-1', body: 'Pulled a Charizard' })),
+      );
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
+
+      expect(screen.getByTestId('public-profile-masterset-empty')).toBeTruthy();
+      expect(screen.getByText('No saved shows')).toBeTruthy();
+
+      fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
+      await waitFor(() => expect(screen.getByText('Pulled a Charizard')).toBeTruthy());
+      expect(fetchAuthorActivity).toHaveBeenCalledWith('user-1');
+    });
+  });
+
+  describe('status bar over the cover', () => {
+    const statusBarStyle = () => screen.getByTestId('focused-status-bar').props.accessibilityValue.text;
+
+    it('is light over a cover photo at rest', async () => {
+      (fetchProfileByHandle as jest.Mock).mockResolvedValue({ ...profile, coverURL: 'https://example.com/cover.jpg' });
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-header')).toBeTruthy());
+      expect(statusBarStyle()).toBe('light');
+    });
+
+    it('is dark when the collector has no cover', async () => {
+      renderPublicProfile();
+      await waitFor(() => expect(screen.getByTestId('public-profile-header')).toBeTruthy());
+      expect(statusBarStyle()).toBe('dark');
+    });
+
+    it('flips dark once the white sheet scrolls under the bar', () => {
+      const header = 400;
+      const statusBarHeight = 59;
+      // Unmeasured header = at rest.
+      expect(isStatusBarOverProfileCover({ scrollOffset: 9999, headerHeight: 0, statusBarHeight })).toBe(true);
+      // At rest, and iOS's negative rest offset, the cover is under the bar.
+      expect(isStatusBarOverProfileCover({ scrollOffset: 0, headerHeight: header, statusBarHeight })).toBe(true);
+      expect(isStatusBarOverProfileCover({ scrollOffset: -statusBarHeight, headerHeight: header, statusBarHeight })).toBe(true);
+      // The sheet top crosses the middle of the status bar.
+      const crossing = header - PROFILE_SHEET_OVERLAP - statusBarHeight / 2;
+      expect(isStatusBarOverProfileCover({ scrollOffset: crossing - 1, headerHeight: header, statusBarHeight })).toBe(true);
+      expect(isStatusBarOverProfileCover({ scrollOffset: crossing, headerHeight: header, statusBarHeight })).toBe(false);
+      expect(isStatusBarOverProfileCover({ scrollOffset: header, headerHeight: header, statusBarHeight })).toBe(false);
+    });
   });
 
   it('shows a loading state before the profile resolves', () => {
@@ -169,7 +274,8 @@ describe('PublicProfileScreen', () => {
       expect(screen.getByTestId('public-profile-header')).toBeTruthy();
     });
 
-    expect(screen.getByText('ASH KETCHUM')).toBeTruthy();
+    // Same top section as your own Profile (Figma 7373:15018): the handle, no name line.
+    expect(screen.queryByText('ASH KETCHUM')).toBeNull();
     expect(screen.getByTestId('public-profile-header-name').props.children).toBe('ash');
     expect(screen.getByText('12')).toBeTruthy();
     expect(screen.getByText('34')).toBeTruthy();
@@ -308,7 +414,10 @@ describe('PublicProfileScreen', () => {
         expect(screen.getByTestId('public-profile-wishlist-grid-tile-want-1')).toBeTruthy();
       });
       expect(screen.queryByTestId('public-profile-wishlist-grid-tile-want-1-quantity')).toBeNull();
-      expect(screen.getByTestId('public-profile-collection-grid-tile-entry-1-quantity')).toBeTruthy();
+      expect(screen.queryByText(/QTY 0/)).toBeNull();
+      // Collection tiles write the count out on the condition line (Figma 7257:4537).
+      expect(screen.getByTestId('public-profile-collection-grid-tile-entry-1-quality'))
+        .toHaveTextContent('NEAR MINT · QTY 1');
     });
 
     /*

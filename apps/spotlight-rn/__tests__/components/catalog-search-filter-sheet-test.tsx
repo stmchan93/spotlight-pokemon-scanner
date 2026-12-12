@@ -1,6 +1,8 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, within } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import type { CardGame } from '@spotlight/api-client';
+import { colors, textStyles as typography } from '@spotlight/design-system';
 
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
 import { DEFAULT_SEARCH_FILTERS, type SearchFilters } from '@/features/catalog/search-filters';
@@ -34,9 +36,9 @@ const isDisabled = (testID: string) => screen.getByTestId(testID).props.accessib
 const press = (suffix: string) => fireEvent.press(screen.getByTestId(`${ID}-${suffix}`));
 
 describe('CatalogSearchFilterSheet', () => {
-  it('shows CANCEL · FILTER · RESET, SORT BY, CATEGORY with the rarity row, CONDITION and PRICE', () => {
+  it('shows CANCEL · FILTER · RESET, SORT BY, CATEGORY with the rarity row, LANGUAGE, CONDITION and PRICE', () => {
     renderSheet();
-    for (const label of ['CANCEL', 'FILTER', 'RESET', 'SORT BY', 'CATEGORY', 'CONDITION', 'PRICE', 'CONFIRM']) {
+    for (const label of ['CANCEL', 'FILTER', 'RESET', 'SORT BY', 'CATEGORY', 'LANGUAGE', 'CONDITION', 'PRICE', 'CONFIRM']) {
       expect(screen.getByText(label)).toBeTruthy();
     }
     for (const sort of ['price_asc', 'price_desc', 'trending', 'newest']) {
@@ -49,8 +51,33 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.getByTestId(`${ID}-rarity-chip-sir`)).toBeTruthy();
     expect(screen.queryByText(/sealed/i)).toBeNull();
     expect(isSelected(`${ID}-condition-all`)).toBe(true);
+    expect(isSelected(`${ID}-language-en`)).toBe(false);
+    expect(isSelected(`${ID}-language-ja`)).toBe(false);
     // Nothing changed yet: CONFIRM is off.
     expect(isDisabled(`${ID}-confirm`)).toBe(true);
+  });
+
+  it('titles sections in Caption-medium 13 and draws option chips at Regular 12 with no 32 min height (Figma 6808:13145)', () => {
+    renderSheet();
+    const title = StyleSheet.flatten(screen.getByText('SORT BY').props.style);
+    expect(title.fontSize).toBe(typography.captionMedium.fontSize);
+    expect(title.fontFamily).toBe(typography.captionMedium.fontFamily);
+    const label = StyleSheet.flatten(within(screen.getByTestId(`${ID}-sort-newest`)).getByText('NEWEST').props.style);
+    expect(label.fontSize).toBe(typography.overline.fontSize);
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-sort-newest`).props.style).minHeight).toBe(0);
+  });
+
+  it('draws the muted CONDITION toggle labels at 13: SemiBold selected, Regular unselected (Figma 6876:4274)', () => {
+    renderSheet();
+    const all = StyleSheet.flatten(within(screen.getByTestId(`${ID}-condition`)).getByText('ALL').props.style);
+    expect(all.fontSize).toBe(13);
+    expect(all.fontFamily).toBe(typography.labelStrong.fontFamily);
+    press('condition-graded');
+    const ungraded = StyleSheet.flatten(
+      within(screen.getByTestId(`${ID}-condition`)).getByText('UNGRADED').props.style,
+    );
+    expect(ungraded.fontSize).toBe(13);
+    expect(ungraded.fontFamily).toBe(typography.caption.fontFamily);
   });
 
   it('CONFIRM applies the draft: single-select sort, multi-select games, rarity and a price range', () => {
@@ -62,6 +89,10 @@ describe('CatalogSearchFilterSheet', () => {
     press('game-pokemon');
     press('game-onepiece');
     press('rarity-chip-secret');
+    // MIN/MAX eyebrows are gray-500 (Figma 216:147).
+    for (const eyebrow of ['MIN', 'MAX']) {
+      expect(StyleSheet.flatten(screen.getByText(eyebrow).props.style).color).toBe(colors.gray500);
+    }
     fireEvent.changeText(screen.getByTestId(`${ID}-price-min`), '$10');
     fireEvent.changeText(screen.getByTestId(`${ID}-price-max`), '1,255');
     expect(screen.getByTestId(`${ID}-price-min`).props.value).toBe('$10');
@@ -83,8 +114,10 @@ describe('CatalogSearchFilterSheet', () => {
     expect(screen.queryByTestId(`${ID}-conditions`)).toBeNull();
     press('condition-ungraded');
     for (const label of ['SELECT ALL', 'NEAR MINT', 'LIGHTLY PLAYED', 'MODERATELY PLAYED', 'HEAVILY PLAYED', 'DAMAGED']) {
-      expect(screen.getByText(label)).toBeTruthy();
+      // Checklist labels are Caption 13 (Figma 6808:13146), 16 under the segmented control (8 group gap + 8).
+      expect(StyleSheet.flatten(screen.getByText(label).props.style).fontSize).toBe(13);
     }
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-conditions`).props.style).marginTop).toBe(8);
     press('condition-NM');
     press('condition-LP');
     expect(isChecked(`${ID}-condition-NM`)).toBe(true);
@@ -116,6 +149,8 @@ describe('CatalogSearchFilterSheet', () => {
       expect(screen.getByTestId(`${ID}-grade-PSA-${grade}`)).toBeTruthy();
     }
     expect(screen.getByText('≤7')).toBeTruthy();
+    // Grade chips share the xs shell (no 32pt floor): 30pt in Figma 6808:13377.
+    expect(StyleSheet.flatten(screen.getByTestId(`${ID}-grade-PSA-10`).props.style).minHeight).toBe(0);
     expect(screen.queryByTestId(`${ID}-grades-CGC`)).toBeNull();
     press('grade-PSA-10');
     press('grade-PSA-9.5');
@@ -135,6 +170,21 @@ describe('CatalogSearchFilterSheet', () => {
 
     press('confirm');
     expect(onApply).toHaveBeenCalledWith({ ...DEFAULT_SEARCH_FILTERS, condition: 'graded', grades: { PSA: ['10', '9.5'] } });
+  });
+
+  it('LANGUAGE is two single-select chips (Figma 6808:13146); tapping the selected one clears it', () => {
+    const { onApply, rerender, element } = renderSheet();
+    press('language-ja');
+    expect(isSelected(`${ID}-language-ja`)).toBe(true);
+    expect(isSelected(`${ID}-language-en`)).toBe(false);
+    press('confirm');
+    expect(onApply).toHaveBeenLastCalledWith({ ...DEFAULT_SEARCH_FILTERS, language: 'ja' });
+
+    rerender(element({ active: { ...DEFAULT_SEARCH_FILTERS, language: 'en' }, visible: true }));
+    expect(isSelected(`${ID}-language-en`)).toBe(true);
+    press('language-en');
+    press('confirm');
+    expect(onApply).toHaveBeenLastCalledWith(DEFAULT_SEARCH_FILTERS);
   });
 
   it('CANCEL discards the draft; reopening shows the applied values', () => {

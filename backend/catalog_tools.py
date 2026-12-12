@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import functools
 import json
 import os
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 import unicodedata
 
 from price_insight import compute_price_insight
@@ -2553,78 +2554,6 @@ def _graded_contexts_payload(value: Any) -> dict[str, Any]:
     return payload
 
 
-def build_headline_graded_reference(
-    card_id: str,
-    raw_contexts: dict[str, Any] | None,
-    graded_contexts: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """A "graded reference" price for a graded-ONLY card — one with NO raw/
-    ungraded price but populated graded pricing (e.g. an XY-P promo grail that
-    never trades ungraded). Scan candidates for such cards otherwise carry no
-    price at all; this surfaces the headline graded value instead, clearly
-    flagged so the client can tag it (e.g. "PSA 10").
-
-    Picks PSA 10 when present, else the highest-market graded entry. Skips
-    signed/perfect/error sub-records (their prices are autograph/one-off
-    outliers, not the card's value). Returns None when the card has ANY raw
-    price (not a reference case) or no usable graded entry.
-    """
-    raw_variants = raw_contexts.get("variants") if isinstance(raw_contexts, dict) else None
-    if isinstance(raw_variants, dict) and raw_variants:
-        return None  # has raw pricing — never a graded reference
-    graders = graded_contexts.get("graders") if isinstance(graded_contexts, dict) else None
-    if not isinstance(graders, dict) or not graders:
-        return None
-
-    def usable(entry: Any) -> bool:
-        return (
-            isinstance(entry, dict)
-            and isinstance(entry.get("market"), (int, float))
-            and not entry.get("isSigned")
-            and not entry.get("isPerfect")
-            and not entry.get("isError")
-        )
-
-    best: tuple[float, str, str, dict[str, Any]] | None = None
-    psa10: tuple[float, str, str, dict[str, Any]] | None = None
-    for grader_name, grades in graders.items():
-        if not isinstance(grades, dict):
-            continue
-        for grade, entries in grades.items():
-            if not isinstance(entries, list):
-                continue
-            for entry in entries:
-                if not usable(entry):
-                    continue
-                market = float(entry["market"])
-                if str(grader_name).upper() == "PSA" and str(grade) == "10":
-                    if psa10 is None or market > psa10[0]:
-                        psa10 = (market, str(grader_name), str(grade), entry)
-                if best is None or market > best[0]:
-                    best = (market, str(grader_name), str(grade), entry)
-
-    chosen = psa10 or best
-    if chosen is None:
-        return None
-    market, grader_name, grade, entry = chosen
-    return {
-        "cardID": card_id,
-        "pricingMode": "graded_reference",
-        "provider": entry.get("provider") or "scrydex",
-        "source": entry.get("provider") or "scrydex",
-        "grader": grader_name.upper(),
-        "grade": grade,
-        "variant": entry.get("variant"),
-        "currencyCode": entry.get("currencyCode") or "USD",
-        "market": market,
-        "low": entry.get("low"),
-        "mid": entry.get("mid"),
-        "high": entry.get("high"),
-        "trend": entry.get("trend"),
-        "isGradedReference": True,
-    }
-
-
 def _price_summary_payload(
     *,
     provider: str | None = None,
@@ -4302,7 +4231,9 @@ def _manual_search_unquote(value: str) -> str:
     return cleaned
 
 
-def _manual_search_parse_query(query: str) -> tuple[dict[str, tuple[str, ...]], str]:
+def _manual_search_parse_query(
+    query: str, *, rarity_aliases: bool = True
+) -> tuple[dict[str, tuple[str, ...]], str]:
     structured: dict[str, list[str]] = {field: [] for field in _MANUAL_SEARCH_FIELD_NAMES}
     free_parts: list[str] = []
 
@@ -4332,8 +4263,11 @@ def _manual_search_parse_query(query: str) -> tuple[dict[str, tuple[str, ...]], 
 
     # Free-text rarity aliases ("sir umbreon", "gold star zapdos") become
     # structured rarity filters and are stripped from the name-term text.
-    free_terms, alias_buckets = _manual_search_extract_rarity_aliases(free_parts)
-    structured["rarity"].extend(alias_buckets)
+    if rarity_aliases:
+        free_terms, alias_buckets = _manual_search_extract_rarity_aliases(free_parts)
+        structured["rarity"].extend(alias_buckets)
+    else:
+        free_terms = [token for part in free_parts for token in part.split()]
 
     search_terms = free_terms[:]
     for field in _MANUAL_SEARCH_FIELD_NAMES:
@@ -4510,11 +4444,21 @@ def _manual_search_candidate_rows_for_phrase(
     #
     # No LIKE escaping needed — tokenize() (`[^\W_]+`) has already stripped `%`
     # and `_` out of normalized_phrase.
+    #
+    # Anchored at a WORD start ("% tok%"): the bare start is the prefix tier
+    # above, and a mid-word hit ("luffy" in "Fluffy", "nami" in "Tsunami") is
+    # noise that the scorer's word-start gate would drop anyway. CJK names have
+    # no spaces, so they keep the plain substring.
     if len(normalized_phrase) >= 3 and " " not in normalized_phrase:
+        like_pattern = (
+            f"%{normalized_phrase}%"
+            if _contains_japanese_text(normalized_phrase)
+            else f"% {normalized_phrase}%"
+        )
         query_specs.append(
             (
                 "SELECT card_id AS id, 300.0 AS score FROM card_name_aliases WHERE normalized_alias LIKE ? LIMIT ?",
-                (f"%{normalized_phrase}%",),
+                (like_pattern,),
             )
         )
 
@@ -4649,14 +4593,24 @@ def _manual_search_candidate_rows_for_set_names(
         return []
     word_tokens = tokens[:12]
     matched: dict[str, tuple[float, int, int]] = {}  # stored → (score, start, end)
+    # Spans that spelled a set name exactly. A shorter run inside one is part
+    # of that name, not another set: "base set 2" never also means "Base".
+    exact_spans: list[tuple[int, int]] = []
     for size in range(len(word_tokens), 0, -1):
         for start in range(0, len(word_tokens) - size + 1):
             phrase = " ".join(word_tokens[start:start + size])
             if len(phrase) < 3:
                 continue
+            if any(
+                span_start <= start and start + size <= span_end and span_end - span_start > size
+                for span_start, span_end in exact_spans
+            ):
+                continue
             names_a_card: bool | None = None
+            # "base set" is how people name the set stored as "Base".
+            bare_phrase = phrase[: -len(" set")] if size > 1 and phrase.endswith(" set") else None
             for normalized, stored in set_names:
-                if normalized == phrase:
+                if normalized == phrase or normalized == bare_phrase:
                     score = 400.0
                 elif normalized.startswith(phrase if size > 1 else f"{phrase} "):
                     if size == 1:
@@ -4673,6 +4627,8 @@ def _manual_search_candidate_rows_for_set_names(
                 # Longest spelled-out run wins; it is found first.
                 if stored not in matched:
                     matched[stored] = (score, start, start + size)
+                    if score >= 400.0:
+                        exact_spans.append((start, start + size))
     if not matched or len(matched) > _MANUAL_SEARCH_MAX_MATCHED_SETS:
         return []
 
@@ -4697,15 +4653,21 @@ def _manual_search_candidate_rows_for_set_names(
         other_words = [
             token
             for index, token in enumerate(word_tokens)
-            if not start <= index < end and len(token) >= 3 and not any(ch.isdigit() for ch in token)
+            if not start <= index < end
+            and len(token) >= 3
+            and not any(ch.isdigit() for ch in token)
+            and token not in MANUAL_SEARCH_STOP_WORDS
         ]
+        # The set the query names EXACTLY outranks sets it is only a prefix
+        # of: "base set charizard" is Base, then Base Set 2.
+        in_set_score = 560.0 if score >= 400.0 else 540.0
         for token in other_words:
             # tokenize() already stripped LIKE's `%` and `_`.
             for row in connection.execute(
                 "SELECT id FROM cards WHERE set_name = ? AND name LIKE ? AND supertype IS NOT ? LIMIT ?",
                 (stored, f"%{token}%", SEALED_SUPERTYPE, clause_limit),
             ):
-                record(row["id"], 540.0, set_tokens + (token,))
+                record(row["id"], in_set_score, set_tokens + (token,))
     return [(card_id, score, hit_tokens) for card_id, (score, hit_tokens) in results.items()]
 
 
@@ -4797,6 +4759,7 @@ def _manual_search_candidate_rows_for_name_qualifiers(
     ]
     if len(alpha_tokens) < 2:
         return []
+    alpha_tokens = [token for token in alpha_tokens if token not in MANUAL_SEARCH_STOP_WORDS]
     name_tokens = [token for token in alpha_tokens if len(token) >= 3]
     qualifier_tokens = [token for token in alpha_tokens if len(token) >= 2]
     if not name_tokens:
@@ -4856,6 +4819,149 @@ def _manual_search_candidate_rows_for_name_qualifiers(
                 ).fetchall()
             )
     return list(best_scores.items())
+
+
+# Connective words that never identify a card on their own: "pikachu with grey
+# felt hat" must not match "Withdraw" or "The Empty Throne". They still take
+# part in multi-word phrases; they just never count as a matched word.
+MANUAL_SEARCH_STOP_WORDS = frozenset(
+    {"a", "an", "and", "the", "of", "with", "on", "in", "at", "to", "for", "from", "or", "by", "is"}
+    # Filler in a card catalog: "charizard card(s)", "base set charizard". A
+    # name holding one ("Card Sharp") still matches through its other words
+    # and the whole-phrase retrieval tiers.
+    | {"card", "cards", "set", "sets"}
+)
+
+# "pokemon card(s)" is filler too, but "pokemon" alone is a name word
+# ("Pokémon Catcher"), so it only drops when a filler noun follows it.
+_MANUAL_SEARCH_FILLER_NOUNS = frozenset({"card", "cards"})
+_MANUAL_SEARCH_FILLER_GAME_WORDS = frozenset({"pokemon"})
+
+
+def _manual_search_fold(text: str) -> str:
+    """Lowercase + accent-fold ("Pokémon" → "pokemon") so typed ASCII matches."""
+    decomposed = unicodedata.normalize("NFKD", str(text or ""))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def manual_search_meaningful_tokens(query: str) -> tuple[str, ...]:
+    """The typed words that must identify a card: no collector numbers (they
+    only narrow), no stop-words, no structured/rarity filter words."""
+    _, search_text = _manual_search_parse_query(query)
+    return _manual_search_meaningful_text_tokens(search_text)
+
+
+def _manual_search_meaningful_text_tokens(search_text: str) -> tuple[str, ...]:
+    seen: dict[str, None] = {}
+    tokens = tokenize(_manual_search_fold(search_text))
+    for index, token in enumerate(tokens):
+        if any(ch.isdigit() for ch in token) or token in MANUAL_SEARCH_STOP_WORDS:
+            continue
+        if (
+            token in _MANUAL_SEARCH_FILLER_GAME_WORDS
+            and index + 1 < len(tokens)
+            and tokens[index + 1] in _MANUAL_SEARCH_FILLER_NOUNS
+        ):
+            continue
+        seen.setdefault(token, None)
+    return tuple(seen)
+
+
+def _manual_search_card_word_fields(card: dict[str, Any]) -> list[list[str]]:
+    """The card's searchable text as one word list per field (title values, set
+    name, set id, set code, number, artist, rarity)."""
+    fields = list(_candidate_title_values(card)) + [
+        str(card.get("setName") or ""),
+        bare_catalog_id(card.get("setID")),
+        str(card.get("setPtcgoCode") or ""),
+        str(card.get("number") or ""),
+        str(card.get("artist") or ""),
+        str(card.get("rarity") or ""),
+    ]
+    return [words for words in (tokenize(_manual_search_fold(value)) for value in fields) if words]
+
+
+def _manual_search_token_hits_words(token: str, field_words: list[list[str]]) -> bool:
+    # CJK text has no spaces, so a Japanese name is one "word": substring there.
+    if _contains_japanese_text(token):
+        return any(token in word for words in field_words for word in words)
+    for words in field_words:
+        for index, word in enumerate(words):
+            if word.startswith(token):
+                return True
+            # Punctuation splits a name into pieces the user types joined:
+            # "hooh" (Ho-Oh), "rockets" (Rocket's), "farfetchd". Still anchored
+            # at a word start, so "luffy" never hits "Fluffy".
+            if token.startswith(word) and "".join(words[index:]).startswith(token):
+                return True
+    return False
+
+
+def manual_search_card_token_hits(card: dict[str, Any], tokens: Iterable[str]) -> frozenset[str]:
+    """Which of `tokens` start a word of the card's name/set/number/artist/rarity
+    text. Word-start, not substring: "nami" is not in "Tsunami", "box" is not
+    in "Jukebox"."""
+    field_words = _manual_search_card_word_fields(card)
+    return frozenset(token for token in tokens if _manual_search_token_hits_words(token, field_words))
+
+
+def manual_search_relevance_filter(
+    cards: list[dict[str, Any]], query: str
+) -> list[dict[str, Any]]:
+    """Cross-game result gate (all-games search merges per-game lists):
+
+    - If any card matches EVERY meaningful word, only such cards survive:
+      "roronoa zoro" keeps One Piece Zoro and drops Pokémon Zoroark; "charizard
+      ex" drops Riftbound "Existential Dread".
+    - Otherwise the word that is a whole word in the most card NAMES is the
+      name the user means ("pikachu" in "pikachu booster box", "charizard" in
+      "show me charizard"; earliest word on a tie), and cards missing it are
+      dropped.
+    """
+    tokens = manual_search_meaningful_tokens(query)
+    if not tokens or not cards:
+        return cards
+    # A NAME that holds the filler words too ("card sharp" → Card Sharp) is the
+    # card typed, ahead of cards that only answer the non-filler words.
+    _, search_text = _manual_search_parse_query(query)
+    all_words = tuple(
+        dict.fromkeys(
+            token
+            for token in tokenize(_manual_search_fold(search_text))
+            if not any(ch.isdigit() for ch in token)
+        )
+    )
+    if len(all_words) > len(tokens):
+        whole_name = [
+            card
+            for card in cards
+            if all(
+                _manual_search_token_hits_words(
+                    word,
+                    [tokenize(_manual_search_fold(value)) for value in _candidate_title_values(card)],
+                )
+                for word in all_words
+            )
+        ]
+        if whole_name:
+            return whole_name
+    hits = [manual_search_card_token_hits(card, tokens) for card in cards]
+    full = [card for card, hit in zip(cards, hits) if len(hit) == len(tokens)]
+    if full:
+        return full
+    name_counts = dict.fromkeys(tokens, 0)
+    for card in cards:
+        title_words = {
+            word
+            for value in _candidate_title_values(card)
+            for word in tokenize(_manual_search_fold(value))
+        }
+        for token in tokens:
+            if token in title_words:
+                name_counts[token] += 1
+    main = max(tokens, key=lambda token: name_counts[token])  # max keeps the first on ties
+    with_main = [card for card, hit in zip(cards, hits) if main in hit]
+    return with_main or cards
 
 
 def _manual_search_score(
@@ -5127,6 +5233,7 @@ _MANUAL_SEARCH_TYPO_STRUCTURED_GUARD = re.compile(r"\b(name|set|number|rarity)\s
 def reset_manual_search_vocabulary() -> None:
     global _MANUAL_SEARCH_VOCAB_CACHE
     _MANUAL_SEARCH_VOCAB_CACHE = None
+    _MANUAL_SEARCH_KNOWN_WORDS_CACHE.clear()
 
 
 def _manual_search_vocabulary(
@@ -5242,6 +5349,236 @@ def _manual_search_corrected_query(connection: sqlite3.Connection, query: str) -
     return corrected
 
 
+# ---------------------------------------------------------------------------
+# Exact collector numbers: "charizard 4/102", "pikachu 025/165", "charizard
+# 199". The printing whose number matches exactly ranks first, then the other
+# printings of the name. Leading zeros never matter ("025/165" = "25/165").
+# ---------------------------------------------------------------------------
+
+_LEADING_ZEROS = re.compile(r"(?<!\d)0+(?=\d)")
+
+
+def _collector_number_key(value: object) -> tuple[str, ...]:
+    """Collector number as zero-stripped '/'-parts: "004/102" → ("4", "102")."""
+    canonical = canonicalize_collector_number(str(value or ""))
+    if not canonical:
+        return tuple()
+    return tuple(_LEADING_ZEROS.sub("", part) for part in canonical.split("/"))
+
+
+def _manual_search_typed_number_keys(
+    connection: sqlite3.Connection,
+    search_text: str,
+    structured_filters: dict[str, tuple[str, ...]],
+) -> tuple[tuple[str, ...], ...]:
+    """The collector numbers the user typed, as _collector_number_key tuples.
+    A bare number ("199") is a 1-tuple and matches the left side of a card's
+    number. A number that is part of a set name the query spells out ("base
+    set 2", "151") is the set, not a collector number."""
+    keys: list[tuple[str, ...]] = []
+
+    def add(value: str) -> None:
+        key = _collector_number_key(value)
+        if key and any(ch.isdigit() for ch in key[0]) and key not in keys:
+            keys.append(key)
+
+    for clause in structured_filters.get("number", ()):
+        add(clause)
+    text = str(search_text or "")
+    for match in _MANUAL_SEARCH_EXACT_NUMBER_PATTERN.finditer(text):
+        add(match.group(1))
+    remainder = _MANUAL_SEARCH_EXACT_NUMBER_PATTERN.sub(" ", text)
+    bare = [
+        token
+        for token in (part.strip("#").lower() for part in remainder.split())
+        if token and any(ch.isdigit() for ch in token) and re.fullmatch(r"[a-z0-9-]+", token)
+    ]
+    if bare:
+        query_words = f" {' '.join(tokenize(_manual_search_fold(text)))} "
+        set_phrases = [
+            normalized
+            for normalized, _ in _manual_search_set_names(connection)
+            if any(ch.isdigit() for ch in normalized) and f" {normalized} " in query_words
+        ]
+        for token in bare:
+            if any(f" {token} " in f" {phrase} " for phrase in set_phrases):
+                continue
+            add(token)
+    return tuple(keys)
+
+
+def _manual_search_number_key_matches(
+    card_number: object, typed_keys: tuple[tuple[str, ...], ...]
+) -> bool:
+    card_key = _collector_number_key(card_number)
+    if not card_key:
+        return False
+    for typed in typed_keys:
+        if len(typed) > 1:
+            if card_key == typed:
+                return True
+        elif card_key[0] == typed[0]:
+            return True
+    return False
+
+
+def _manual_search_candidate_rows_for_name_numbers(
+    connection: sqlite3.Connection,
+    meaningful_tokens: tuple[str, ...],
+    typed_keys: tuple[tuple[str, ...], ...],
+) -> list[tuple[str, float, str]]:
+    """Cards whose name starts with the first typed name word AND whose number
+    is a typed number — a common name has more printings than the per-phrase
+    retrieval cap, so the exact printing must be fetched directly. One indexed
+    alias range joined to cards by primary key; the number test is in Python
+    (zero-padding varies by set)."""
+    name_token = next((token for token in meaningful_tokens if len(token) >= 3), None)
+    if not typed_keys or name_token is None:
+        return []
+    rows = connection.execute(
+        "SELECT DISTINCT a.card_id AS id, c.number AS number "
+        "FROM card_name_aliases a JOIN cards c ON c.id = a.card_id "
+        "WHERE a.normalized_alias >= ? AND a.normalized_alias < ? LIMIT 5000",
+        _manual_search_prefix_bounds(name_token),
+    ).fetchall()
+    return [
+        (str(row["id"]), 600.0, name_token)
+        for row in rows
+        if row["id"] and _manual_search_number_key_matches(row["number"], typed_keys)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Query rewrite before search: a plural last word ("dark charizards") reads
+# singular, and a misspelled name word ("umbroen vmax") reads as the closest
+# catalog name word. Both fire ONLY for a word that starts no word anywhere in
+# the catalog, so a query that already matches is never touched.
+# ---------------------------------------------------------------------------
+
+# (cache stamp, sorted words) per database. Words = every word of every card
+# name / alias / set name / artist / rarity / set code, plus each
+# punctuation-joined chunk as typed ("rockets", "hooh", "farfetchd").
+_MANUAL_SEARCH_KNOWN_WORDS_CACHE: dict[str, tuple[int, tuple[str, ...]]] = {}
+
+# Query words that are never card names but are not typos either.
+_MANUAL_SEARCH_NON_NAME_WORDS = frozenset(
+    "japanese english korean chinese french german italian spanish portuguese "
+    "holo holofoil reverse foil graded grade mint psa cgc bgs cheap cheapest expensive "
+    "price prices priced value sealed promo promos vintage modern raw slab slabs".split()
+)
+
+
+def _manual_search_known_words(connection: sqlite3.Connection) -> tuple[str, ...]:
+    database_file = ""
+    for row in connection.execute("PRAGMA database_list"):
+        if row[1] == "main":
+            database_file = str(row[2] or "")
+    cache_key = database_file or f"memory:{id(connection)}"
+    stamp = int(connection.execute("SELECT MAX(rowid) FROM cards").fetchone()[0] or 0)
+    cached = _MANUAL_SEARCH_KNOWN_WORDS_CACHE.get(cache_key)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    words: set[str] = set(_MANUAL_SEARCH_NON_NAME_WORDS)
+
+    def ingest(text: object) -> None:
+        folded = _manual_search_fold(str(text or ""))
+        for chunk in folded.split():
+            pieces = tokenize(chunk)
+            words.update(pieces)
+            if len(pieces) > 1:
+                words.add("".join(pieces))
+
+    for row in connection.execute(
+        "SELECT DISTINCT name, set_name, set_id, set_ptcgo_code, rarity FROM cards"
+    ):
+        for value in row:
+            ingest(value)
+    if _table_exists(connection, "card_name_aliases"):
+        for row in connection.execute("SELECT DISTINCT normalized_alias FROM card_name_aliases"):
+            ingest(row[0])
+    if _table_exists(connection, "card_artist_aliases"):
+        for row in connection.execute("SELECT DISTINCT normalized_token FROM card_artist_aliases"):
+            ingest(row[0])
+    _MANUAL_SEARCH_KNOWN_WORDS_CACHE[cache_key] = (stamp, tuple(sorted(words)))
+    return _MANUAL_SEARCH_KNOWN_WORDS_CACHE[cache_key][1]
+
+
+def _manual_search_word_is_known(token: str, known_words: tuple[str, ...]) -> bool:
+    """True when `token` starts some catalog word (the search's own match rule)."""
+    index = bisect.bisect_left(known_words, token)
+    return index < len(known_words) and known_words[index].startswith(token)
+
+
+def _manual_search_singular(word: str) -> str | None:
+    """'charizards' -> 'charizard', 'boxes' -> 'box'; None without a plural ending.
+    (Mirrors mcp_server.assistant.search_rules._singular.)"""
+    if len(word) > 4 and word.endswith("es") and word[-3] in "sxz":
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return None
+
+
+def manual_search_rewritten_query(
+    connection: sqlite3.Connection, query: str
+) -> tuple[str, bool] | None:
+    """(rewritten query, whether a typo was corrected), or None when the query
+    stands as typed. Free text only: structured clauses are precise intent."""
+    raw_query = str(query or "")
+    if _MANUAL_SEARCH_TYPO_STRUCTURED_GUARD.search(raw_query):
+        return None
+    _, search_text = _manual_search_parse_query(raw_query)
+    tokens = [
+        token
+        for token in _manual_search_meaningful_text_tokens(search_text)
+        if token.isascii() and token.isalpha()
+    ]
+    if not tokens:
+        return None
+    known_words = _manual_search_known_words(connection)
+    if not known_words:
+        return None
+    replacements: dict[str, str] = {}
+    typo = False
+    # Same line as the zero-hit corrector: a typed number is precise intent,
+    # so a query carrying one is never spell-corrected.
+    has_digits = any(ch.isdigit() for ch in search_text)
+    last = tokens[-1]
+    if not _manual_search_word_is_known(last, known_words):
+        singular = _manual_search_singular(last)
+        if singular and _manual_search_word_is_known(singular, known_words):
+            replacements[last] = singular
+    for token in tokens:
+        if has_digits or token in replacements or len(token) < 5:
+            continue
+        if _manual_search_word_is_known(token, known_words):
+            continue
+        frequencies, buckets = _manual_search_vocabulary(connection)
+        suggestion = _manual_search_best_vocab_match(token, frequencies, buckets)
+        if suggestion:
+            replacements[token] = suggestion
+            typo = True
+    if not replacements:
+        return None
+    # Keep the user's own text (casing, accents) unless a word only exists in
+    # its folded form ("pokémons").
+    rewritten = raw_query
+    if not all(re.search(rf"\b{re.escape(token)}\b", raw_query, re.IGNORECASE) for token in replacements):
+        rewritten = _manual_search_fold(raw_query)
+    def cased(replacement: str) -> Callable[[re.Match[str]], str]:
+        def apply(match: re.Match[str]) -> str:
+            typed = match.group(0)
+            if typed.isupper() and len(typed) > 1:
+                return replacement.upper()
+            return replacement.capitalize() if typed[:1].isupper() else replacement
+
+        return apply
+
+    for token, replacement in replacements.items():
+        rewritten = re.sub(rf"\b{re.escape(token)}\b", cased(replacement), rewritten, flags=re.IGNORECASE)
+    return rewritten, typo
+
+
 class ManualSearchResults(list):
     """Card-dict list annotated with the typo correction that produced it."""
 
@@ -5288,6 +5625,27 @@ def search_cards(
     ManualSearchResults carrying ``corrected_query``.
     """
     game = normalize_game(game)
+    rewrite = manual_search_rewritten_query(connection, query)
+    if rewrite is not None:
+        # A plural / misspelled word that starts no catalog word: search the
+        # fixed text. Falls through to the query as typed when that finds nothing.
+        rewritten, typo_corrected = rewrite
+        rewritten_results, _ = _search_cards_attempt(
+            connection,
+            rewritten,
+            limit,
+            game=game,
+            offset=offset,
+            pool_ceiling=pool_ceiling,
+            rarity_bucket_filter=rarity_bucket_filter,
+            full_pool=full_pool,
+        )
+        if rewritten_results:
+            if not typo_corrected:
+                return rewritten_results
+            annotated = ManualSearchResults(rewritten_results)
+            annotated.corrected_query = rewritten
+            return annotated
     results, correctable_miss = _search_cards_attempt(
         connection,
         query,
@@ -5298,6 +5656,23 @@ def search_cards(
         rarity_bucket_filter=rarity_bucket_filter,
         full_pool=full_pool,
     )
+    if not results and _manual_search_rarity_alias_is_a_name(connection, query, game=game, offset=offset):
+        # "sir hiss" is Lorcana's Sir Hiss, not the SIR bucket filtering
+        # "hiss": when reading a word as a rarity leaves nothing, read it as
+        # part of the name instead.
+        literal_results, _ = _search_cards_attempt(
+            connection,
+            query,
+            limit,
+            game=game,
+            offset=offset,
+            pool_ceiling=pool_ceiling,
+            rarity_bucket_filter=rarity_bucket_filter,
+            full_pool=full_pool,
+            rarity_aliases=False,
+        )
+        if literal_results:
+            return literal_results
     if not correctable_miss:
         return results
     corrected = _manual_search_corrected_query(connection, query)
@@ -5318,6 +5693,25 @@ def search_cards(
     return annotated
 
 
+def _manual_search_rarity_alias_is_a_name(
+    connection: sqlite3.Connection, query: str, *, game: str, offset: int
+) -> bool:
+    """True when free-text words were read as a rarity filter, name words remain
+    alongside them, and that reading finds nothing on ANY page (checked at
+    offset 0 so page 2 of a literal search never mixes with page 1 of the
+    rarity reading)."""
+    structured, search_text = _manual_search_parse_query(query)
+    literal_structured, _ = _manual_search_parse_query(query, rarity_aliases=False)
+    if len(structured.get("rarity", ())) == len(literal_structured.get("rarity", ())):
+        return False  # no free-text alias was extracted
+    if not _normalized_alias_text(search_text):
+        return False  # a bare "sir" is a rarity browse
+    if offset > 0:
+        first, _ = _search_cards_attempt(connection, query, 1, game=game, offset=0)
+        return not first
+    return True
+
+
 def _search_cards_attempt(
     connection: sqlite3.Connection,
     query: str,
@@ -5328,11 +5722,12 @@ def _search_cards_attempt(
     pool_ceiling: int | None = None,
     rarity_bucket_filter: str | None = None,
     full_pool: bool = False,
+    rarity_aliases: bool = True,
 ) -> tuple[list[dict[str, Any]], bool]:
     """One retrieval+scoring pass, scoped to `game` (required — see search_cards).
     Second element: True only when retrieval ran and produced zero candidates —
     the only state the typo fallback may act on."""
-    structured_filters, search_text = _manual_search_parse_query(query)
+    structured_filters, search_text = _manual_search_parse_query(query, rarity_aliases=rarity_aliases)
     if rarity_bucket_filter:
         normalized_bucket = str(rarity_bucket_filter).strip().lower()
         if normalized_bucket:
@@ -5357,11 +5752,17 @@ def _search_cards_attempt(
     tokens = tokenize(search_text)
     # Word (non-number) tokens the user typed — used to down-weight cards that
     # match only on collector number when a name/set word was clearly typed.
+    # Stop-words ("card", "set", "the") are not words a card has to cover.
     name_query_tokens = {token for token in tokens if not any(ch.isdigit() for ch in token)}
+    name_query_tokens = {
+        token for token in name_query_tokens if token not in MANUAL_SEARCH_STOP_WORDS
+    } or name_query_tokens
     requested_limit = _normalized_manual_search_limit(limit)
     offset = max(0, int(offset or 0))
     query_phrases = _manual_search_query_phrases(tokens)
     explicit_number_forms = _manual_search_exact_number_forms_from_query(search_text, structured_filters)
+    typed_number_keys = _manual_search_typed_number_keys(connection, search_text, structured_filters)
+    meaningful_tokens = _manual_search_meaningful_text_tokens(search_text)
     candidate_scores: dict[str, float] = {}
     candidate_order: list[str] = []
     seen_candidates: set[str] = set()
@@ -5398,7 +5799,16 @@ def _search_cards_attempt(
     ):
         add_candidate(card_id, score)
 
+    for card_id, score, name_token in _manual_search_candidate_rows_for_name_numbers(
+        connection, meaningful_tokens, typed_number_keys
+    ):
+        add_candidate(card_id, score, (name_token,))
+
     for phrase in query_phrases:
+        if phrase in MANUAL_SEARCH_STOP_WORDS and len(tokens) > 1:
+            # A lone "with"/"the" retrieves only noise; it still rides along in
+            # the multi-word phrases above it.
+            continue
         phrase_tokens = tokenize(phrase)
         for card_id, score in _manual_search_candidate_rows_for_phrase(
             connection,
@@ -5461,6 +5871,10 @@ def _search_cards_attempt(
     # the search's server time. The returned page is re-hydrated in full below.
     candidate_map = cards_by_ids(connection, candidate_order, include_source_payload=False)
     scored_cards: list[tuple[float, dict[str, Any]]] = []
+    full_match_by_id: dict[str, bool] = {}
+    # The printing whose collector number IS the typed one leads its name's
+    # other printings ("charizard 4/102" → Base Charizard first).
+    number_match_by_id: dict[str, bool] = {}
     for card_id in candidate_order:
         card = candidate_map.get(card_id)
         if card is None:
@@ -5489,6 +5903,16 @@ def _search_cards_attempt(
             continue
         if not _manual_search_card_matches_structured_filters(card, structured_filters, game=game):
             continue
+        # Word-start gate: a card that matches none of the typed words at a
+        # word start was pulled in by a substring ("Fluffy" for "luffy"), a
+        # stop-word, or a shared collector number alone — never a result when
+        # the user typed a name. Cards matching every word rank first.
+        full_match = True
+        if meaningful_tokens:
+            token_hits = manual_search_card_token_hits(card, meaningful_tokens)
+            if not token_hits:
+                continue
+            full_match = len(token_hits) == len(meaningful_tokens)
         search_score = _manual_search_score(
             card,
             search_text,
@@ -5539,6 +5963,11 @@ def _search_cards_attempt(
         final_score = retrieval_score + search_score + coverage_score
         if final_score <= 0:
             continue
+        full_match_by_id[card_id] = full_match
+        if typed_number_keys:
+            number_match_by_id[card_id] = _manual_search_number_key_matches(
+                card.get("number"), typed_number_keys
+            )
         scored_cards.append((final_score, card))
 
     # Desirability tie-break: within an IDENTICAL final score, pricier cards
@@ -5550,6 +5979,8 @@ def _search_cards_attempt(
     )
     scored_cards.sort(
         key=lambda item: (
+            not full_match_by_id.get(str(item[1].get("id") or ""), True),
+            not number_match_by_id.get(str(item[1].get("id") or ""), True),
             -item[0],
             -price_usd_by_id.get(str(item[1].get("id") or ""), 0.0),
             str(item[1]["name"]),
@@ -6245,7 +6676,14 @@ def main_raw_cell_series_by_variant(
     # The main printing's cells belong to the Scrydex printing they ARE
     # (Computer Search: "Normal" -> "Unlimited"), so its NM line is the one the
     # merged PDP chip draws.
-    main_key, main_label = served_main_printing_alias(price_snapshot_row(connection, card_id))
+    snapshot = price_snapshot_row(connection, card_id)
+    main_key, main_label = served_main_printing_alias(snapshot)
+    # The card's own keying first: "Unlimited Holofoil" is a TCGplayer subtype
+    # AND a Scrydex label, so a label-keyed cell must not be read as a subtype
+    # (base1-4's NM line split in two on 2026-09-14 when the sync's keys changed).
+    cell_labels = printing_labels_by_cell_key(
+        _cell_field(snapshot, "main_raw_printings_json") if snapshot is not None else None
+    )
     result: dict[str, dict[str, Any]] = {}
     for row in connection.execute(query, params).fetchall():
         sub_type = str(_cell_field(row, "variant_key") or "").strip()
@@ -6253,7 +6691,7 @@ def main_raw_cell_series_by_variant(
         # already the label (the sync keys subtype-collision printings — One
         # Piece alt arts, Poke Ball reverses — by label).
         aliased = main_label is not None and sub_type == main_key
-        label = main_label if aliased else printing_label(sub_type)
+        label = main_label if aliased else (cell_labels.get(sub_type) or printing_label(sub_type))
         if label is None:
             continue
         market = _coerce_price_float(_cell_field(row, "market"))
@@ -10056,6 +10494,167 @@ def record_sale_event(
     return sale_id
 
 
+# --- holding equivalence ------------------------------------------------------
+#
+# `identity_key` spells the printing literally, so the same physical holding can
+# be written under two keys: rows from before clients sent a printing carry
+# variant_name NULL ("raw|<card>"), while today's scan/PDP adds send the printing
+# the row shows ("raw|<card>|Holofoil|near_mint"). Equivalence treats a
+# printing-less holding as the printing it DISPLAYS as (the card's main raw
+# printing), so those merge instead of becoming two holdings.
+
+
+def deck_printing_match_key(
+    variant_name: str | None,
+    *,
+    grader: str | None = None,
+    grade: str | None = None,
+) -> str:
+    """Spelling-insensitive printing key; '' = no printing. A grade label stored
+    as the variant ("PSA 10", an old slab bug) or "Raw" is not a printing."""
+    text = str(variant_name or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"\b1st\b", "First", text, flags=re.IGNORECASE)
+    key = re.sub(r"[^a-z0-9]+", "", text.lower())
+    if key in {"", "raw"}:
+        return ""
+    grade_label = re.sub(r"[^a-z0-9]+", "", f"{grader or ''}{grade or ''}".lower())
+    if grade_label and key == grade_label:
+        return ""
+    return key
+
+
+def card_main_printing_profile(connection: sqlite3.Connection, card_id: str) -> tuple[str, frozenset[str]]:
+    """(match key of the printing a printing-less holding displays as — the
+    TCGCSV main printing, else Scrydex's default — and every printing key the
+    card is known to have)."""
+    row = None
+    for columns in (
+        "default_raw_variant, main_raw_variant, raw_contexts_json, main_raw_printings_json",
+        "default_raw_variant, raw_contexts_json",
+    ):
+        try:
+            row = connection.execute(
+                f"SELECT {columns} FROM card_price_snapshots WHERE card_id = ? LIMIT 1",
+                (str(card_id or "").strip(),),
+            ).fetchone()
+            break
+        except sqlite3.OperationalError:
+            row = None
+    if row is None:
+        return "", frozenset()
+    keys = set(row.keys())
+    main_variant = row["main_raw_variant"] if "main_raw_variant" in keys else None
+    default_key = deck_printing_match_key(main_variant) or deck_printing_match_key(row["default_raw_variant"])
+    printings: set[str] = set()
+    raw_contexts = _json_load(row["raw_contexts_json"], {})
+    variants = raw_contexts.get("variants") if isinstance(raw_contexts, dict) else None
+    if isinstance(variants, dict):
+        printings.update(deck_printing_match_key(label) for label in variants)
+    if "main_raw_printings_json" in keys:
+        main_printings = _json_load(row["main_raw_printings_json"], {})
+        if isinstance(main_printings, dict):
+            printings.update(deck_printing_match_key(label) for label in main_printings)
+    printings.discard("")
+    if default_key:
+        printings.add(default_key)
+    return default_key, frozenset(printings)
+
+
+def printing_less_holding_matches(printing_key: str, profile: tuple[str, frozenset[str]]) -> bool:
+    """Does a holding with no printing stand for `printing_key` on this card?"""
+    default_key, printings = profile
+    if not printing_key:
+        return True
+    if default_key:
+        return printing_key == default_key
+    # No main/default printing on record: only unambiguous when the card has
+    # (at most) this one printing.
+    return printings <= {printing_key}
+
+
+def _deck_condition_match_key(condition: str | None) -> str:
+    return str(condition or "").strip().lower() or "near_mint"
+
+
+def _deck_slab_fields_key(row_or_values: Any) -> tuple[str, str, str]:
+    grader, grade, cert_number = row_or_values
+    return (
+        str(grader or "").strip().upper(),
+        str(grade or "").strip().upper(),
+        str(cert_number or "").strip().upper(),
+    )
+
+
+def find_equivalent_deck_entry(
+    connection: sqlite3.Connection,
+    *,
+    owner_user_id: str,
+    card_id: str,
+    grader: str | None = None,
+    grade: str | None = None,
+    cert_number: str | None = None,
+    variant_name: str | None = None,
+    condition: str | None = None,
+    collection_id: str | None = None,
+    exclude_deck_entry_id: str | None = None,
+) -> sqlite3.Row | None:
+    """The owner's existing holding that `(card, printing, condition, grade)`
+    denotes when its identity_key is spelled differently: printing case/spelling
+    ("holofoil" vs "Holofoil", "1st" vs "First"), a printing-less legacy row vs
+    the card's main printing, a grade label leaked into variant_name. Scoped to
+    the collection when one is given (same rule as the exact lookup). Active
+    holdings first, then the oldest."""
+    is_slab = any(str(value or "").strip() for value in (grader, grade, cert_number))
+    item_kind = "slab" if is_slab else "raw"
+    params: list[Any] = [str(owner_user_id or "").strip(), str(card_id or "").strip(), item_kind]
+    collection_clause = ""
+    normalized_collection_id = str(collection_id or "").strip()
+    if normalized_collection_id:
+        collection_clause = "AND collection_id = ?"
+        params.append(normalized_collection_id)
+    normalized_exclude_id = str(exclude_deck_entry_id or "").strip()
+    if normalized_exclude_id:
+        collection_clause += " AND id != ?"
+        params.append(normalized_exclude_id)
+    rows = connection.execute(
+        f"""
+        SELECT *
+        FROM deck_entries
+        WHERE owner_user_id = ?
+          AND card_id = ?
+          AND COALESCE(item_kind, 'raw') = ?
+          {collection_clause}
+        ORDER BY CASE WHEN quantity > 0 THEN 0 ELSE 1 END, added_at, id
+        """,
+        params,
+    ).fetchall()
+    if not rows:
+        return None
+    wanted_printing = deck_printing_match_key(variant_name, grader=grader, grade=grade)
+    wanted_slab = _deck_slab_fields_key((grader, grade, cert_number))
+    wanted_condition = _deck_condition_match_key(condition)
+    profile: tuple[str, frozenset[str]] | None = None
+    for row in rows:
+        if is_slab:
+            if _deck_slab_fields_key((row["grader"], row["grade"], row["cert_number"])) != wanted_slab:
+                continue
+        elif _deck_condition_match_key(row["condition"]) != wanted_condition:
+            # No condition means Near Mint, exactly as in deck_entry_storage_key.
+            continue
+        row_printing = deck_printing_match_key(row["variant_name"], grader=row["grader"], grade=row["grade"])
+        if row_printing == wanted_printing:
+            return row
+        if row_printing and wanted_printing:
+            continue
+        if profile is None:
+            profile = card_main_printing_profile(connection, card_id)
+        if printing_less_holding_matches(row_printing or wanted_printing, profile):
+            return row
+    return None
+
+
 def upsert_deck_entry(
     connection: sqlite3.Connection,
     *,
@@ -10078,7 +10677,13 @@ def upsert_deck_entry(
     added_market_price: float | None = None,
     added_market_date: str | None = None,
     collection_id: str | None = None,
+    exclude_deck_entry_id: str | None = None,
 ) -> str:
+    """Add copies to the owner's holding of this exact identity (merging into an
+    equivalent, differently spelled one — see `find_equivalent_deck_entry`), or
+    insert a new holding. `exclude_deck_entry_id` keeps a row out of the
+    equivalence match: an identity-changing replace must not merge into the row
+    it is replacing (which it then zeroes)."""
     normalized_owner_user_id = (
         str(owner_user_id or "").strip()
         or _runtime_default_owner_user_id()
@@ -10125,6 +10730,41 @@ def upsert_deck_entry(
             """,
             (normalized_owner_user_id, identity_key),
         ).fetchone()
+    # The row the update leaves behind keeps a real printing: a printing-less
+    # add into an explicit-printing holding must not blank it, and a legacy
+    # printing-less row adopts the printing it was displayed as.
+    stored_variant_name = variant_name
+    stored_identity_key = identity_key
+    if existing_row is None:
+        equivalent_row = find_equivalent_deck_entry(
+            connection,
+            owner_user_id=normalized_owner_user_id,
+            card_id=card_id,
+            grader=grader,
+            grade=grade,
+            cert_number=cert_number,
+            variant_name=variant_name,
+            condition=condition,
+            collection_id=normalized_collection_id,
+            exclude_deck_entry_id=exclude_deck_entry_id,
+        )
+        if equivalent_row is not None:
+            existing_row = equivalent_row
+            if not deck_printing_match_key(variant_name, grader=grader, grade=grade):
+                existing_variant = str(equivalent_row["variant_name"] or "").strip() or None
+                stored_variant_name = (
+                    existing_variant
+                    if deck_printing_match_key(existing_variant, grader=grader, grade=grade)
+                    else variant_name
+                )
+            stored_identity_key = deck_entry_storage_key(
+                card_id=card_id,
+                grader=grader,
+                grade=grade,
+                cert_number=cert_number,
+                variant_name=stored_variant_name,
+                condition=condition or (str(equivalent_row["condition"] or "").strip() or None),
+            )
     deck_entry_id = str(existing_row["id"] or "").strip() if existing_row is not None else f"deckentry:{uuid.uuid4().hex}"
     if existing_row is None:
         connection.execute(
@@ -10173,6 +10813,7 @@ def upsert_deck_entry(
                 grade = ?,
                 cert_number = ?,
                 variant_name = ?,
+                identity_key = ?,
                 condition = COALESCE(?, condition),
                 quantity = quantity + ?,
                 cost_basis_total = round(COALESCE(cost_basis_total, 0) + ?, 2),
@@ -10188,7 +10829,8 @@ def upsert_deck_entry(
                 grader,
                 grade,
                 cert_number,
-                variant_name,
+                stored_variant_name,
+                stored_identity_key,
                 str(condition or "").strip() or None,
                 normalized_quantity,
                 cost_basis_total,
@@ -10215,12 +10857,275 @@ def upsert_deck_entry(
         grader=grader,
         grade=grade,
         cert_number=cert_number,
-        variant_name=variant_name,
+        variant_name=stored_variant_name,
         source_scan_id=source_scan_id,
         source_confirmation_id=source_confirmation_id,
         created_at=added_at or utc_now(),
     )
     return deck_entry_id
+
+
+# Tables whose `deck_entry_id` must follow a merged-away holding to its survivor.
+_DECK_ENTRY_REFERENCING_TABLES = ("deck_entry_events", "sale_events", "scan_events", "scan_confirmations")
+
+
+def _deck_duplicate_clusters(
+    connection: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+) -> list[list[sqlite3.Row]]:
+    """Split one (owner, collection, card, kind, condition|grade) group into
+    holdings: one per printing, with printing-less rows folded into the
+    printing they display as (only when that is unambiguous)."""
+    buckets: dict[str, list[sqlite3.Row]] = {}
+    for row in rows:
+        key = deck_printing_match_key(row["variant_name"], grader=row["grader"], grade=row["grade"])
+        buckets.setdefault(key, []).append(row)
+    printing_less = buckets.pop("", [])
+    if printing_less:
+        target_key: str | None = None
+        if buckets:
+            profile = card_main_printing_profile(connection, str(rows[0]["card_id"]))
+            matching = [key for key in buckets if printing_less_holding_matches(key, profile)]
+            if len(matching) == 1:
+                target_key = matching[0]
+        if target_key is not None:
+            buckets[target_key].extend(printing_less)
+        else:
+            buckets[""] = printing_less
+    return [cluster for cluster in buckets.values() if len(cluster) > 1]
+
+
+def merge_duplicate_deck_entries(
+    connection: sqlite3.Connection,
+    *,
+    owner_user_id: str | None = None,
+    dry_run: bool = True,
+    now: str | None = None,
+    max_reported_merges: int = 200,
+) -> dict[str, Any]:
+    """Fold duplicate holdings — rows that `find_equivalent_deck_entry` would
+    treat as the same holding — into one row per owner + collection.
+
+    Only ACTIVE rows (quantity > 0) merge; sold-out rows are history. The
+    survivor is the earliest-added row: it keeps its id, added_at and "since you
+    added it" baseline; quantity and cost_basis_total are summed; the per-unit
+    cost_basis_cents becomes the quantity-weighted average over the copies that
+    had one; the printing becomes the explicit one. Events, sales, scan rows and
+    confirmations are re-pointed to the survivor before the others are deleted.
+
+    A NULL collection_id counts as the owner's default collection (the lazy
+    adoption would file it there on the next read anyway). Idempotent: a second
+    run finds nothing. `owner_user_id` scopes the pass to one account; None
+    walks every owner (each owner's rows only ever merge with their own).
+    `dry_run` (the default) reports what would change and writes nothing."""
+    if not _table_exists(connection, "deck_entries"):
+        return {"dryRun": bool(dry_run), "ownersScanned": 0, "groupsMerged": 0, "rowsRemoved": 0, "merges": []}
+    deck_columns = _table_columns(connection, "deck_entries")
+    timestamp = now or utc_now()
+    params: list[Any] = []
+    owner_clause = ""
+    normalized_owner = str(owner_user_id or "").strip()
+    if normalized_owner:
+        owner_clause = "AND owner_user_id = ?"
+        params.append(normalized_owner)
+    rows = connection.execute(
+        f"""
+        SELECT *
+        FROM deck_entries
+        WHERE quantity > 0
+          AND owner_user_id IS NOT NULL AND TRIM(owner_user_id) != ''
+          {owner_clause}
+        ORDER BY owner_user_id, card_id, added_at, id
+        """,
+        params,
+    ).fetchall()
+
+    default_collection_by_owner: dict[str, str] = {}
+    has_collections = _table_exists(connection, "collections")
+
+    def default_collection_for(owner: str) -> str:
+        if owner not in default_collection_by_owner:
+            found = None
+            if has_collections:
+                found = connection.execute(
+                    "SELECT id FROM collections WHERE owner_user_id = ? ORDER BY sort_order, created_at, id LIMIT 1",
+                    (owner,),
+                ).fetchone()
+            default_collection_by_owner[owner] = str(found["id"] or "").strip() if found is not None else ""
+        return default_collection_by_owner[owner]
+
+    groups: dict[tuple[Any, ...], list[sqlite3.Row]] = {}
+    owners: set[str] = set()
+    for row in rows:
+        owner = str(row["owner_user_id"]).strip()
+        owners.add(owner)
+        collection = (
+            str(row["collection_id"] or "").strip() if "collection_id" in deck_columns else ""
+        ) or default_collection_for(owner)
+        kind = str(row["item_kind"] or "raw").strip() or "raw"
+        if kind == "slab":
+            discriminator: tuple[str, ...] = _deck_slab_fields_key((row["grader"], row["grade"], row["cert_number"]))
+        else:
+            discriminator = (_deck_condition_match_key(row["condition"]),)
+        group_key = (owner, collection, str(row["card_id"]).strip(), kind, *discriminator)
+        groups.setdefault(group_key, []).append(row)
+
+    merges: list[dict[str, Any]] = []
+    groups_merged = 0
+    rows_removed = 0
+    referencing_tables = [
+        table
+        for table in _DECK_ENTRY_REFERENCING_TABLES
+        if _table_exists(connection, table) and "deck_entry_id" in _table_columns(connection, table)
+    ]
+    try:
+        for group_key, group_rows in groups.items():
+            if len(group_rows) < 2:
+                continue
+            owner, collection = group_key[0], group_key[1]
+            for cluster in _deck_duplicate_clusters(connection, group_rows):
+                cluster = sorted(cluster, key=lambda row: (str(row["added_at"] or ""), str(row["id"])))
+                survivor, losers = cluster[0], cluster[1:]
+                merged = _merged_deck_entry_values(cluster, deck_columns)
+                merged["collection_id"] = collection or None
+                merged["identity_key"] = deck_entry_storage_key(
+                    card_id=str(survivor["card_id"]),
+                    grader=survivor["grader"],
+                    grade=survivor["grade"],
+                    cert_number=survivor["cert_number"],
+                    variant_name=merged["variant_name"],
+                    condition=merged["condition"],
+                )
+                groups_merged += 1
+                rows_removed += len(losers)
+                if len(merges) < max_reported_merges:
+                    merges.append(
+                        {
+                            "ownerUserID": owner,
+                            "collectionID": collection or None,
+                            "cardID": str(survivor["card_id"]),
+                            "survivorID": str(survivor["id"]),
+                            "mergedIDs": [str(row["id"]) for row in losers],
+                            "variantName": merged["variant_name"],
+                            "condition": merged["condition"],
+                            "quantity": merged["quantity"],
+                        }
+                    )
+                if dry_run:
+                    continue
+                loser_ids = [str(row["id"]) for row in losers]
+                placeholders = ",".join("?" for _ in loser_ids)
+                for table in referencing_tables:
+                    connection.execute(
+                        f"UPDATE {table} SET deck_entry_id = ? WHERE deck_entry_id IN ({placeholders})",
+                        [str(survivor["id"]), *loser_ids],
+                    )
+                # Losers go first: the survivor's new identity_key may be a loser's.
+                connection.execute(
+                    f"DELETE FROM deck_entries WHERE owner_user_id = ? AND id IN ({placeholders})",
+                    [owner, *loser_ids],
+                )
+                assignments = {key: value for key, value in merged.items() if key in deck_columns}
+                # A sold-out (quantity 0) row outside the merge can already hold
+                # the target key; fall back rather than violate the unique index.
+                survivor_key = str(survivor["identity_key"] or "").strip()
+                survivor_collection = (
+                    str(survivor["collection_id"] or "").strip() or None if "collection_id" in deck_columns else None
+                )
+                for candidate_key, candidate_collection, candidate_variant in (
+                    (merged["identity_key"], merged["collection_id"], merged["variant_name"]),
+                    (survivor_key, merged["collection_id"], survivor["variant_name"]),
+                    (survivor_key, survivor_collection, survivor["variant_name"]),
+                ):
+                    taken = connection.execute(
+                        "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND identity_key = ? "
+                        "AND collection_id IS ? AND id != ? LIMIT 1",
+                        (owner, candidate_key, candidate_collection, str(survivor["id"])),
+                    ).fetchone()
+                    if taken is None:
+                        assignments["identity_key"] = candidate_key
+                        assignments["variant_name"] = candidate_variant
+                        if "collection_id" in assignments:
+                            assignments["collection_id"] = candidate_collection
+                        break
+                else:
+                    assignments.pop("identity_key", None)
+                    assignments.pop("variant_name", None)
+                    assignments.pop("collection_id", None)
+                assignments["updated_at"] = max(
+                    [str(row["updated_at"] or "") for row in cluster] + [timestamp]
+                )
+                set_clause = ", ".join(f"{column} = ?" for column in assignments)
+                connection.execute(
+                    f"UPDATE deck_entries SET {set_clause} WHERE id = ? AND owner_user_id = ?",
+                    [*assignments.values(), str(survivor["id"]), owner],
+                )
+        if not dry_run:
+            connection.commit()
+    except Exception:
+        if not dry_run:
+            connection.rollback()
+        raise
+    return {
+        "dryRun": bool(dry_run),
+        "ownersScanned": len(owners),
+        "groupsMerged": groups_merged,
+        "rowsRemoved": rows_removed,
+        "merges": merges,
+    }
+
+
+def _merged_deck_entry_values(cluster: list[sqlite3.Row], deck_columns: set[str]) -> dict[str, Any]:
+    """Column values for the surviving row of one duplicate cluster (oldest first)."""
+    survivor = cluster[0]
+
+    def first_present(column: str) -> Any:
+        if column not in deck_columns:
+            return None
+        for row in cluster:
+            value = row[column]
+            if value is not None and str(value).strip() != "":
+                return value
+        return None
+
+    explicit_variant = next(
+        (
+            str(row["variant_name"]).strip()
+            for row in cluster
+            if deck_printing_match_key(row["variant_name"], grader=row["grader"], grade=row["grade"])
+        ),
+        None,
+    )
+    quantity = sum(max(0, int(row["quantity"] or 0)) for row in cluster)
+    values: dict[str, Any] = {
+        "variant_name": explicit_variant,
+        "condition": first_present("condition"),
+        "quantity": quantity,
+        "cost_basis_total": round(sum(float(row["cost_basis_total"] or 0.0) for row in cluster), 2),
+        "cost_basis_currency_code": first_present("cost_basis_currency_code"),
+        "added_at": min(str(row["added_at"] or "") for row in cluster) or survivor["added_at"],
+        "source_scan_id": first_present("source_scan_id"),
+        "source_confirmation_id": first_present("source_confirmation_id"),
+    }
+    if "cost_basis_cents" in deck_columns:
+        priced = [row for row in cluster if row["cost_basis_cents"] is not None]
+        priced_quantity = sum(max(0, int(row["quantity"] or 0)) for row in priced)
+        values["cost_basis_cents"] = (
+            int(round(sum(int(row["cost_basis_cents"]) * max(0, int(row["quantity"] or 0)) for row in priced) / priced_quantity))
+            if priced_quantity > 0
+            else None
+        )
+    if "added_market_price" in deck_columns:
+        # The baseline travels with the add date it was captured for.
+        baseline_row = next((row for row in cluster if row["added_market_price"] is not None), None)
+        values["added_market_price"] = baseline_row["added_market_price"] if baseline_row is not None else None
+        values["added_market_date"] = baseline_row["added_market_date"] if baseline_row is not None else None
+    if "listing_url" in deck_columns:
+        listing_row = next((row for row in cluster if str(row["listing_url"] or "").strip()), None)
+        values["listing_url"] = listing_row["listing_url"] if listing_row is not None else None
+        values["listing_price_cents"] = listing_row["listing_price_cents"] if listing_row is not None else None
+        values["listed_at"] = listing_row["listed_at"] if listing_row is not None else None
+    return values
 
 
 def upsert_scan_confirmation(

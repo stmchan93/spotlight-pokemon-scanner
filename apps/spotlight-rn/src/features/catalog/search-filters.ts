@@ -4,7 +4,6 @@ import {
   CATALOG_RAW_CONDITIONS,
   CATALOG_SEARCH_GRADERS,
   CATALOG_SEARCH_GRADES,
-  CATALOG_SEARCH_LANGUAGES,
   RARITY_BUCKET_LABELS,
   gameDisplayName,
   type CardGame,
@@ -19,21 +18,20 @@ import {
   type RarityFilterBucket,
 } from '@spotlight/api-client';
 
+import type { SmartSearchRefine } from '@/features/catalog/hooks/use-smart-catalog-search';
+
 import type { CatalogSearchScope } from '@/features/catalog/hooks/use-catalog-card-search';
 
 /**
  * Search's filters (Figma 6813:15189): SORT BY, CATEGORY (games, plus the
  * rarity row), CONDITION (all / ungraded with conditions / graded with
- * graders and grades), LANGUAGE (English / Japanese prints) and a USD
- * PRICE range.
+ * graders and grades), LANGUAGE (all / English / Japanese) and a USD PRICE range.
  */
 export type SearchFilters = {
   sort: CatalogSearchSort;
   /** Empty = every game. */
   games: readonly CardGame[];
   rarity: RarityFilterBucket | null;
-  /** Card print language. Null = every language. */
-  language: CatalogSearchLanguage | null;
   condition: CatalogConditionMode;
   /** UNGRADED: the checked conditions. Empty = all. */
   conditions: readonly CatalogRawCondition[];
@@ -41,6 +39,8 @@ export type SearchFilters = {
   grades: Partial<Record<CatalogSearchGrader, readonly CatalogSearchGrade[]>>;
   priceMin: number | null;
   priceMax: number | null;
+  /** Card language; null = every language. Cards only: sealed search ignores it. */
+  language: CatalogSearchLanguage | null;
 };
 
 export const DEFAULT_SEARCH_FILTERS: SearchFilters = {
@@ -62,18 +62,17 @@ export const SORT_OPTIONS: readonly { value: Exclude<CatalogSearchSort, 'relevan
   { label: 'NEWEST', value: 'newest' },
 ];
 
-export const LANGUAGES = CATALOG_SEARCH_LANGUAGES;
-export const LANGUAGE_LABELS: Record<CatalogSearchLanguage, string> = {
-  english: 'ENGLISH',
-  japanese: 'JAPANESE',
-};
-
 export const CONDITION_LABELS: Record<CatalogRawCondition, string> = {
   DMG: 'DAMAGED',
   HP: 'HEAVILY PLAYED',
   LP: 'LIGHTLY PLAYED',
   MP: 'MODERATELY PLAYED',
   NM: 'NEAR MINT',
+};
+
+export const LANGUAGE_LABELS: Record<CatalogSearchLanguage, string> = {
+  en: 'ENGLISH',
+  ja: 'JAPANESE',
 };
 
 export const RAW_CONDITIONS = CATALOG_RAW_CONDITIONS;
@@ -109,6 +108,7 @@ export function normalizeSearchFilters(filters: SearchFilters): SearchFilters {
     conditions: filters.condition === 'ungraded' ? RAW_CONDITIONS.filter((value) => filters.conditions.includes(value)) : [],
     games: [...filters.games],
     grades,
+    // `?? null`: filters persisted before LANGUAGE existed have no key.
     language: filters.language ?? null,
     priceMax,
     priceMin,
@@ -139,6 +139,28 @@ export function hasServerOnlyFilters(filters: SearchFilters): boolean {
 }
 
 /**
+ * Filters a smart (AI) search can't take, so the name search runs instead.
+ * Sort and price range ride on the smart search itself (see `smartSearchRefine`).
+ */
+export function hasSmartIncompatibleFilters(filters: SearchFilters): boolean {
+  return (
+    filters.sort === 'trending'
+    || filters.condition !== 'all'
+    || filters.games.length > 1
+    || filters.language != null
+  );
+}
+
+/** The sheet's sort + price range for a smart search (null when neither is set). */
+export function smartSearchRefine(filters: SearchFilters): SmartSearchRefine | null {
+  const sort = filters.sort === 'relevance' || filters.sort === 'trending' ? null : filters.sort;
+  if (sort == null && filters.priceMin == null && filters.priceMax == null) {
+    return null;
+  }
+  return { sort, priceMin: filters.priceMin ?? null, priceMax: filters.priceMax ?? null };
+}
+
+/**
  * The repository options for these filters (besides `game`, `rarityBucket`
  * and `kind`, which the search hook owns). Sealed search takes price + sort only.
  */
@@ -160,10 +182,13 @@ export function searchFiltersToOptions(
   if (normalized.priceMax != null) {
     options.priceMax = normalized.priceMax;
   }
-  if (!sealed && normalized.language) {
+  if (sealed) {
+    return options;
+  }
+  if (normalized.language != null) {
     options.language = normalized.language;
   }
-  if (sealed || normalized.condition === 'all') {
+  if (normalized.condition === 'all') {
     return options;
   }
   options.condition = normalized.condition;
@@ -188,7 +213,7 @@ export function searchFiltersToOptions(
 }
 
 export type AppliedFilterChip = {
-  /** `sort`, `game:<id>`, `rarity`, `language`, `condition`, `price`. */
+  /** `sort`, `game:<id>`, `rarity`, `condition`, `language`, `price`. */
   id: string;
   label: string;
   accessibilityLabel: string;
@@ -232,13 +257,13 @@ export function appliedFilterChips(input: SearchFilters): AppliedFilterChip[] {
     const label = RARITY_BUCKET_LABELS[filters.rarity].toUpperCase();
     chips.push({ accessibilityLabel: `Remove ${label}`, id: 'rarity', label });
   }
-  if (filters.language) {
-    const label = LANGUAGE_LABELS[filters.language];
-    chips.push({ accessibilityLabel: `Remove ${label}`, id: 'language', label });
-  }
   const condition = conditionChipLabel(filters);
   if (condition) {
     chips.push({ accessibilityLabel: `Remove ${condition}`, id: 'condition', label: condition });
+  }
+  if (filters.language) {
+    const label = LANGUAGE_LABELS[filters.language];
+    chips.push({ accessibilityLabel: `Remove ${label}`, id: 'language', label });
   }
   if (filters.priceMin != null || filters.priceMax != null) {
     const range = `${filters.priceMin != null ? formatUsd(filters.priceMin) : '$0'} to ${filters.priceMax != null ? formatUsd(filters.priceMax) : 'any'}`;
@@ -259,11 +284,11 @@ export function removeAppliedFilter(filters: SearchFilters, chipId: string): Sea
   if (chipId === 'rarity') {
     return { ...filters, rarity: null };
   }
-  if (chipId === 'language') {
-    return { ...filters, language: null };
-  }
   if (chipId === 'condition') {
     return { ...filters, condition: 'all', conditions: [], grades: {} };
+  }
+  if (chipId === 'language') {
+    return { ...filters, language: null };
   }
   if (chipId === 'price') {
     return { ...filters, priceMax: null, priceMin: null };
@@ -272,8 +297,8 @@ export function removeAppliedFilter(filters: SearchFilters, chipId: string): Sea
 }
 
 /*
-  The applied filters live for the app session: shared by the Search tab and
-  the /catalog/search sheet, kept across their remounts, gone on relaunch.
+  The applied filters live while Search is open (shared by its screens); the
+  search screen clears them when it closes, so each open starts with none.
 */
 let sessionFilters: SearchFilters = DEFAULT_SEARCH_FILTERS;
 const listeners = new Set<() => void>();
@@ -290,7 +315,7 @@ export function setSessionSearchFilters(next: SearchFilters) {
   listeners.forEach((listener) => listener());
 }
 
-/** Tests: back to no filters. */
+/** Back to no filters: Search calls this as it closes. */
 export function resetSessionSearchFilters() {
   setSessionSearchFilters(DEFAULT_SEARCH_FILTERS);
 }

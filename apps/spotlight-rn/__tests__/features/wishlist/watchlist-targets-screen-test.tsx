@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router';
 
 import type { CardFavoriteEntry, DealAlert, DealAlertsPage, WatchTarget } from '@spotlight/api-client';
 
-import { StyleSheet } from 'react-native';
+import { Platform, Share, StyleSheet } from 'react-native';
 
 import { colors } from '@spotlight/design-system';
 
@@ -250,10 +250,12 @@ describe('Watchlist price targets', () => {
     expect(screen.queryByTestId('wishlist-row-none-suggestion-under_market_10')).toBeNull();
   });
 
-  it('sets a first target from a long-press on a no-target row', async () => {
+  it('sets a first target from the row\'s Set target action', async () => {
     const { setCardFavoriteTarget } = setup();
     await act(async () => {
-      fireEvent(await screen.findByTestId('wishlist-row-none'), 'longPress');
+      fireEvent(await screen.findByTestId('wishlist-row-none'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'editTarget' },
+      });
     });
     const sheet = await screen.findByTestId('wishlist-target-sheet');
     // The sheet offers the same one-tap suggestions.
@@ -263,7 +265,7 @@ describe('Watchlist price targets', () => {
       fireEvent.press(screen.getByTestId('wishlist-target-save'));
     });
     expect(setCardFavoriteTarget).toHaveBeenCalledWith('none', 4400, { variant: null });
-    expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'sheet' });
+    expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'row_prompt' });
   });
 
   it('opens the sheet from the row\'s edit-target action and saves a sheet suggestion in one tap', async () => {
@@ -730,6 +732,165 @@ describe('Watchlist price targets', () => {
       await waitFor(() => expect(screen.getByTestId('wishlist-column-header-mode-label')).toHaveTextContent('TO TARGET'));
       const order = screen.getAllByTestId(/^wishlist-row-(hit|close|far|none)$/).map((node) => node.props.testID);
       expect(order).toEqual(['wishlist-row-hit', 'wishlist-row-close', 'wishlist-row-far', 'wishlist-row-none']);
+    });
+  });
+  /*
+    Long-press menu (owner 2026-11-30, replaced swipe-to-remove/target, which
+    fought the tab pager). Set/Edit target and Share wait for the menu's Modal
+    to be gone; jest never drives iOS's native dismissal, so those run as
+    Android, where the sheet's own timer reports it.
+  */
+  describe('row long-press menu', () => {
+    const realOS = Platform.OS;
+
+    afterEach(() => {
+      Platform.OS = realOS;
+    });
+
+    async function openMenu(rowTestID: string) {
+      await act(async () => {
+        fireEvent(await screen.findByTestId(rowTestID), 'longPress');
+      });
+      return screen.findByTestId('watchlist-row-menu');
+    }
+
+    it('renders plain rows: no swipe wrapper, no menu until a long-press', async () => {
+      setup();
+      await screen.findByTestId('wishlist-row-far');
+      expect(screen.queryAllByTestId(/^watchlist-swipe-/)).toHaveLength(0);
+      expect(screen.queryByTestId('watchlist-row-menu')).toBeNull();
+    });
+
+    it('offers Set target, Share and Remove on a no-target row, with a haptic tick', async () => {
+      setup();
+      const menu = await openMenu('wishlist-row-none');
+      expect(Haptics.impactAsync).toHaveBeenCalledWith(Haptics.ImpactFeedbackStyle.Medium);
+      expect(within(menu).getByText('Bulbasaur')).toBeTruthy();
+      expect(within(menu).getByTestId('watchlist-row-menu-target')).toHaveTextContent('SET TARGET…');
+      expect(within(menu).getByTestId('watchlist-row-menu-share')).toHaveTextContent('SHARE');
+      expect(within(menu).getByTestId('watchlist-row-menu-remove')).toHaveTextContent('REMOVE FROM WATCHLIST');
+      // Opening the menu does not navigate.
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it('says Edit target on a row that has one, and draws Remove in red', async () => {
+      setup();
+      const menu = await openMenu('wishlist-row-far');
+      expect(within(menu).getByTestId('watchlist-row-menu-target')).toHaveTextContent('EDIT TARGET…');
+      const removeLabel = within(screen.getByTestId('watchlist-row-menu-remove')).getByText('REMOVE FROM WATCHLIST');
+      expect(StyleSheet.flatten(removeLabel.props.style).color).toBe(colors.deltaDownText);
+    });
+
+    it('Set target opens the sheet as a first-target prompt', async () => {
+      Platform.OS = 'android';
+      const { setCardFavoriteTarget } = setup();
+      await openMenu('wishlist-row-none');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('watchlist-row-menu-target'));
+      });
+      fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '44');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-target-save'));
+      });
+      expect(setCardFavoriteTarget).toHaveBeenCalledWith('none', 4400, { variant: null });
+      expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'row_prompt' });
+    });
+
+    it('Edit target opens the sheet as an edit', async () => {
+      Platform.OS = 'android';
+      const { setCardFavoriteTarget } = setup();
+      await openMenu('wishlist-row-far');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('watchlist-row-menu-target'));
+      });
+      fireEvent.changeText(await screen.findByTestId('wishlist-target-input'), '44');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-target-save'));
+      });
+      expect(setCardFavoriteTarget).toHaveBeenCalledWith('far', 4400, { variant: null });
+      expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'sheet' });
+    });
+
+    it('Share hands the native share sheet the card and a TCGplayer link', async () => {
+      Platform.OS = 'android';
+      const shareSpy = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' } as never);
+      try {
+        setup();
+        await openMenu('wishlist-row-far');
+        await act(async () => {
+          fireEvent.press(screen.getByTestId('watchlist-row-menu-share'));
+        });
+        await waitFor(() => expect(shareSpy).toHaveBeenCalledTimes(1));
+        const [payload] = shareSpy.mock.calls[0] as [{ message: string; url?: string }];
+        expect(payload.message).toBe('Abra · #4 · Base Set');
+        expect(payload.url).toContain('tcgplayer.com');
+      } finally {
+        shareSpy.mockRestore();
+      }
+    });
+
+    it('Remove drops the row optimistically and logs the removal once the write lands', async () => {
+      const setCardFavorite = jest.fn(async () => ({ cardId: 'far', isFavorite: false }));
+      const repository = createTestSpotlightRepository({
+        getCardFavorites: async () => MIXED,
+        listDealAlerts: jest.fn(async () => ({ alerts: [], limit: 5, unseenCount: 0 })),
+        setCardFavorite,
+      });
+      renderWithProviders(<WishlistScreen />, { spotlightRepository: repository });
+      await openMenu('wishlist-row-far');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('watchlist-row-menu-remove'));
+      });
+      expect(setCardFavorite).toHaveBeenCalledWith('far', false, { variant: null });
+      expect(screen.queryByTestId('wishlist-row-far')).toBeNull();
+      expect(screen.getByTestId('wishlist-row-close')).toBeTruthy();
+      await waitFor(() => {
+        expect(capturePostHogEvent).toHaveBeenCalledWith('watchlist_item_removed', expect.objectContaining({
+          count: 1,
+          source: 'watchlist_row_menu',
+        }));
+      });
+    });
+
+    it('opens no menu in edit mode (a long-press is just a selection target then)', async () => {
+      setup();
+      await screen.findByTestId('wishlist-row-far');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-header-edit'));
+      });
+      fireEvent(screen.getByTestId('wishlist-row-far'), 'longPress');
+      expect(screen.queryByTestId('watchlist-row-menu')).toBeNull();
+      expect(screen.getByTestId('wishlist-row-far').props.accessibilityActions).toBeUndefined();
+    });
+
+    it('keeps the menu\'s actions reachable without a long-press (VoiceOver)', async () => {
+      setup();
+      const row = await screen.findByTestId('wishlist-row-far');
+      expect(row.props.accessibilityActions).toEqual([
+        { name: 'activate' },
+        { name: 'editTarget', label: 'Edit target' },
+        { name: 'remove', label: 'Remove' },
+      ]);
+      expect(screen.getByTestId('wishlist-row-none').props.accessibilityActions)
+        .toEqual(expect.arrayContaining([{ name: 'editTarget', label: 'Set target' }]));
+    });
+
+    it('tapping the "$40" tag edits the target without opening the card', async () => {
+      setup({
+        favorites: [favorite({ cardId: 'spark', name: 'Mew', marketPrice: 52, sparkPoints: [60, 56, 52], targetPriceCents: 4000 })],
+      });
+      const tag = await screen.findByTestId('wishlist-row-spark-sparkline-reference-label', { includeHiddenElements: true });
+      expect(tag.props.hitSlop).toEqual(expect.objectContaining({ top: 12, bottom: 12 }));
+      await act(async () => {
+        fireEvent.press(tag);
+      });
+      expect(await screen.findByTestId('wishlist-target-sheet')).toBeTruthy();
+      expect(push).not.toHaveBeenCalled();
+      fireEvent.changeText(screen.getByTestId('wishlist-target-input'), '44');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('wishlist-target-save'));
+      });
+      expect(targetSetEvents()[0][1]).toMatchObject({ target_source: 'sheet' });
     });
   });
 });

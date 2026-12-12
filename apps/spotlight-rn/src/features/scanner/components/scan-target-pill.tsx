@@ -6,6 +6,9 @@ import { GlassSurface, Text, colors, textStyles } from '@spotlight/design-system
 import { RoundFlag } from './round-flag';
 
 /**
+ * Plain variant (Figma 7189:12214 "Collection Selector"): white Medium 14 text,
+ * flag and chevron with 6 gaps, no pill, centered over the dimmed camera.
+ *
  * The "Pokémon EN/JP" scan-target control: a content-sized pill at the top
  * right of the scanner's frame (Figma Scan-1 6642:5410): dark-pinned clear glass with white content — the SCAN/TOTAL pill
  * recipe. Light glass borrows brightness from the backdrop and vanished over
@@ -16,12 +19,30 @@ export function ScanTargetPill({
   flag,
   onPress,
   testID,
+  variant = 'pill',
 }: {
   label: string;
   flag?: 'en' | 'jp';
   onPress: () => void;
   testID?: string;
+  variant?: 'pill' | 'plain';
 }) {
+  if (variant === 'plain') {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Scanning for ${label}. Change scan target`}
+        hitSlop={12}
+        onPress={onPress}
+        style={({ pressed }) => [styles.plain, pressed && styles.pillPressed]}
+        testID={testID}
+      >
+        <Text numberOfLines={1} style={[styles.label, styles.plainLabel]}>{label.toUpperCase()}</Text>
+        {flag ? <RoundFlag language={flag} size={18} /> : null}
+        <PillChevron color={colors.gray0} />
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -51,13 +72,13 @@ export function ScanTargetPill({
 
 // SF chevron.down at the Figma glyph box (14×8); a 24-box icon set can't hit
 // that box without padding the row's 6pt gaps.
-function PillChevron() {
+function PillChevron({ color = colors.gray900 }: { color?: string }) {
   return (
     <Svg height={8} testID="scan-target-pill-chevron" viewBox="0 0 14 8" width={14}>
       <Path
         d="M1 1L7 7L13 1"
         fill="none"
-        stroke={colors.gray900}
+        stroke={color}
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={2}
@@ -91,6 +112,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingHorizontal: 16,
     flexShrink: 1,
+  },
+  plain: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 1,
+    gap: 6,
+  },
+  plainLabel: {
+    color: colors.gray0,
   },
   pillPressed: {
     opacity: 0.85,

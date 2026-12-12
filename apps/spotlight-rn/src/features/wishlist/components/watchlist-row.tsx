@@ -24,6 +24,8 @@ import {
 } from '@spotlight/design-system';
 
 import { getCardImageUrl } from '@/lib/card-images';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 import {
   WATCH_PRICE_PILL_HEIGHT,
   WATCH_PRICE_PILL_WIDTH,
@@ -84,10 +86,19 @@ export type WatchlistRowProps = {
   pillMode?: WatchPillMode;
   onCyclePillMode?: () => void;
   onPress: () => void;
-  /** origin `row_prompt` for a first target, `sheet` to edit one. */
+  /** origin `row_prompt` for a first target, `sheet` to edit one. Also the "$40" tag's tap. */
   onEditTarget: (origin: 'row_prompt' | 'sheet') => void;
+  /** Long-press (not in edit mode): the row's actions menu. */
+  onOpenMenu?: () => void;
+  /** VoiceOver's "Remove" action — the menu's Remove without the long-press. */
+  onRemove?: () => void;
+  /** Ekalight Pro: this target's alert is paused (past the free alert cards). */
+  alertsLocked?: boolean;
+  onUnlockAlerts?: () => void;
   testID: string;
 };
+
+export const ALERT_LOCKED_LABEL = 'Alert paused · Pro';
 
 function metaLine(entry: CardFavoriteEntry): string {
   return [entry.cardNumber?.trim(), entry.setName?.trim()].filter(Boolean).join(' · ');
@@ -104,6 +115,10 @@ function WatchlistRowInner({
   onCyclePillMode,
   onPress,
   onEditTarget,
+  onOpenMenu,
+  onRemove,
+  alertsLocked = false,
+  onUnlockAlerts,
   testID,
 }: WatchlistRowProps) {
   const theme = useSpotlightTheme();
@@ -124,6 +139,7 @@ function WatchlistRowInner({
   };
 
   const hasTarget = target.state !== 'none' && target.targetUsd !== null;
+  const showAlertLock = alertsLocked && hasTarget && !editMode && onUnlockAlerts != null;
   const isHit = target.state === 'hit';
   const pill = watchPillContent(pillMode, entry, target);
   const windowPct = watchWindowChangePct(entry);
@@ -155,12 +171,15 @@ function WatchlistRowInner({
     hasTarget && targetText ? `target ${targetText}` : 'no target',
     hasTarget ? distance : null,
     hitMoment ? 'Hit target' : null,
+    showAlertLock ? 'alert paused, Pro' : null,
   ].filter(Boolean).join(', ');
   const targetActionName = hasTarget ? 'Edit target' : 'Set target';
 
   const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
     if (event.nativeEvent.actionName === 'editTarget') {
       onEditTarget(hasTarget ? 'sheet' : 'row_prompt');
+    } else if (event.nativeEvent.actionName === 'remove') {
+      onRemove?.();
     } else if (event.nativeEvent.actionName === 'activate') {
       onPress();
     }
@@ -202,14 +221,18 @@ function WatchlistRowInner({
 
   return (
     <Pressable
-      accessibilityActions={editMode ? undefined : [{ name: 'activate' }, { name: 'editTarget', label: targetActionName }]}
+      accessibilityActions={editMode ? undefined : [
+        { name: 'activate' },
+        { name: 'editTarget', label: targetActionName },
+        ...(onRemove ? [{ name: 'remove', label: 'Remove' }] : []),
+      ]}
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={editMode ? { selected } : undefined}
       delayLongPress={350}
       onAccessibilityAction={handleAccessibilityAction}
       // Not while multi-selecting: the row is a selection target then.
-      onLongPress={editMode ? undefined : () => onEditTarget('sheet')}
+      onLongPress={editMode ? undefined : onOpenMenu}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -239,13 +262,26 @@ function WatchlistRowInner({
       <View style={[styles.column, styles.cardColumn]} testID={`${testID}-col-card`}>
         {thumbnail}
         <View style={styles.copy}>
-          <AppText color="gray900" numberOfLines={1} testID={`${testID}-name`} variant="labelStrong">
+          <AppText color="gray900" numberOfLines={1} testID={`${testID}-name`} variant="bodyStrong">
             {entry.name}
           </AppText>
           {meta ? (
-            <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="overline">
+            <AppText color="gray600" numberOfLines={1} testID={`${testID}-meta`} variant="caption">
               {meta}
             </AppText>
+          ) : null}
+          {showAlertLock ? (
+            <Pressable
+              accessibilityHint="Opens Ekalight Pro"
+              accessibilityRole="button"
+              hitSlop={spacing.xxs}
+              onPress={onUnlockAlerts}
+              testID={`${testID}-alert-locked`}
+            >
+              <AppText color="brandStrong" numberOfLines={1} variant="overlineMedium">
+                {ALERT_LOCKED_LABEL}
+              </AppText>
+            </Pressable>
           ) : null}
         </View>
       </View>
@@ -257,7 +293,17 @@ function WatchlistRowInner({
             height={SPARK_HEIGHT}
             points={sparkPoints ?? []}
             referenceLine={hasTarget && target.targetUsd !== null
-              ? { value: target.targetUsd, dashed: true, color: theme.colors.targetLine, label: targetText }
+              ? {
+                value: target.targetUsd,
+                dashed: true,
+                color: theme.colors.targetLine,
+                label: targetText,
+                // Tap the "$40" tag to edit it; the rest of the row opens the card.
+                onPressLabel: editMode ? null : () => {
+                  capturePostHogEvent(AnalyticsEvent.watchlistTargetTagTapped);
+                  onEditTarget('sheet');
+                },
+              }
               : null}
             testID={`${testID}-sparkline`}
             trendPct={windowPct}
@@ -291,7 +337,7 @@ function WatchlistRowInner({
               color="targetHit"
               numberOfLines={1}
               testID={`${testID}-hit-moment`}
-              variant="captionTinyMedium"
+              variant="overlineMedium"
             >
               {HIT_MOMENT_LABEL}
             </AppText>

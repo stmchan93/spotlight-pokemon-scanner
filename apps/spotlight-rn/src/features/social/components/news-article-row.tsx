@@ -22,11 +22,19 @@ const THUMBNAIL_SIZE = 80;
 const PLAY_BADGE_SIZE = 32;
 const PLAY_ICON_SIZE = 16;
 const TITLE_MAX_LINES = 5;
+/** Figma 6977:9402 / 7172:10103: Home feed titles truncate at 2 lines, lead or not. */
+const HOME_TITLE_MAX_LINES = 2;
 
 type NewsArticleRowProps = {
   item: NewsItem;
   /** The first story on the page: a large image above the reactions. */
   lead?: boolean;
+  /**
+   * Home → SOCIAL (Figma 7127:4906): rows pad 8 top and bottom; the lead
+   * stacks on 8 (7172:10103); text rows are source + a 2-line title with no
+   * reactions (7127:4964). The NEWS page keeps 6322:7596.
+   */
+  homeFeed?: boolean;
   /** Absent until someone first reacts to this article. */
   thread?: NewsThread | null;
   liked?: boolean;
@@ -53,6 +61,7 @@ function PlayBadge({ testID }: { testID: string }) {
 export function NewsArticleRow({
   item,
   lead = false,
+  homeFeed = false,
   thread = null,
   liked: seededLiked = false,
   reposted: seededReposted = false,
@@ -179,11 +188,16 @@ export function NewsArticleRow({
   }, [item]);
 
   const isVideo = item.kind === 'video';
+  const showMetrics = !(homeFeed && !lead);
   const source = (
     <Text
       numberOfLines={1}
-      // Figma 6322:7600: Caption SemiBold 13 gray-400.
-      style={[theme.typography.labelStrong, { color: theme.colors.gray400 }]}
+      // Lead (Figma 6813:14950): Caption-medium, Medium 13. Others (6813:15058):
+      // SemiBold 13. Both gray-400.
+      style={[
+        lead || homeFeed ? theme.typography.captionMedium : theme.typography.labelStrong,
+        { color: theme.colors.gray400 },
+      ]}
       testID={`${testID}-source`}
     >
       {item.source}
@@ -192,7 +206,15 @@ export function NewsArticleRow({
 
   return (
     <View style={{ backgroundColor: theme.colors.gray0 }} testID={testID}>
-      <View style={[styles.card, lead ? styles.cardLead : styles.cardStandard]}>
+      <View
+        style={[
+          styles.card,
+          lead ? styles.cardLead : styles.cardStandard,
+          homeFeed ? styles.homeCard : null,
+          lead && homeFeed ? styles.homeLeadGap : null,
+        ]}
+        testID={`${testID}-card`}
+      >
         <Pressable
           accessibilityLabel={`Open ${item.title}`}
           accessibilityRole="link"
@@ -200,13 +222,13 @@ export function NewsArticleRow({
           testID={`${testID}-open`}
         >
           {lead ? (
-            <View style={styles.leadBody}>
+            <View style={[styles.leadBody, homeFeed ? styles.homeLeadGap : null]}>
               <View style={styles.textStack}>
                 {source}
                 <Text
-                  numberOfLines={TITLE_MAX_LINES}
-                  // Figma 6322:7601: Medium 16.
-                  style={[theme.typography.headlineMedium, { color: theme.colors.gray900 }]}
+                  numberOfLines={homeFeed ? HOME_TITLE_MAX_LINES : TITLE_MAX_LINES}
+                  // Figma 6813:14951: Label, Medium 14.
+                  style={[theme.typography.label, { color: theme.colors.gray900 }]}
                   testID={`${testID}-title`}
                 >
                   {item.title}
@@ -237,9 +259,13 @@ export function NewsArticleRow({
               {/* The thumbnail lines up with the title, not the source above it. */}
               <View style={styles.standardRow}>
                 <Text
-                  numberOfLines={TITLE_MAX_LINES}
-                  // Figma 6322:7634: SemiBold 15, up to 5 lines.
-                  style={[theme.typography.bodyStrong, styles.standardTitle, { color: theme.colors.gray900 }]}
+                  numberOfLines={homeFeed ? HOME_TITLE_MAX_LINES : TITLE_MAX_LINES}
+                  // Figma 6322:7634: SemiBold 15, up to 5 lines; Home 6977:9402: Medium 14.
+                  style={[
+                    homeFeed ? theme.typography.label : theme.typography.bodyStrong,
+                    styles.standardTitle,
+                    { color: theme.colors.gray900 },
+                  ]}
                   testID={`${testID}-title`}
                 >
                   {item.title}
@@ -268,18 +294,20 @@ export function NewsArticleRow({
           )}
         </Pressable>
 
-        <PostMetricsRow
-          commentCount={commentCount}
-          likeCount={likeCount}
-          liked={liked}
-          onOpenComments={handleOpenComments}
-          onShare={handleShare}
-          onToggleLike={handleToggleLike}
-          onToggleRepost={handleToggleRepost}
-          repostCount={repostCount}
-          reposted={reposted}
-          testID={testID}
-        />
+        {showMetrics ? (
+          <PostMetricsRow
+            commentCount={commentCount}
+            likeCount={likeCount}
+            liked={liked}
+            onOpenComments={handleOpenComments}
+            onShare={handleShare}
+            onToggleLike={handleToggleLike}
+            onToggleRepost={handleToggleRepost}
+            repostCount={repostCount}
+            reposted={reposted}
+            testID={testID}
+          />
+        ) : null}
       </View>
 
       <View style={[styles.band, { backgroundColor: theme.colors.gray50 }]} />
@@ -336,6 +364,14 @@ const styles = StyleSheet.create({
   },
   fill: {
     flex: 1,
+  },
+  // Figma 7127:4908 / 7127:4964: py-8 on every Home row.
+  homeCard: {
+    paddingVertical: spacing.xxs,
+  },
+  // Figma 7172:10103: gap-8.
+  homeLeadGap: {
+    gap: spacing.xxs,
   },
   leadBody: {
     gap: spacing.xs,

@@ -332,8 +332,9 @@ describe('misc route wrappers', () => {
 
     const tabRoutes = fs.readdirSync(tabsDir).filter((name: string) => name.endsWith('.tsx'));
     // Home / Scan / Search / Social, plus the layout and four redirects
-    // (/portfolio, /you, /wishlist -> Home; /events -> Social).
-    expect(tabRoutes).toHaveLength(9);
+    // (/portfolio, /you, /wishlist -> Home; /events -> Social), plus the new
+    // tab layout's Chat and Profile (redirects while its switch is off).
+    expect(tabRoutes).toHaveLength(11);
 
     for (const name of tabRoutes.filter((route: string) => route !== '_layout.tsx')) {
       const source: string = fs.readFileSync(path.join(tabsDir, name), 'utf8');

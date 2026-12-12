@@ -1460,6 +1460,141 @@ def set_summary(payload: dict[str, Any]) -> dict[str, Any]:
     return {field: payload.get(field) for field in SET_SUMMARY_FIELDS}
 
 
+# --- set card list (Market Analytics set view: every card) ----------------------------
+#
+# GET /api/v1/market/sets/{setId}/cards: every single in the set with its main
+# printing's raw NM price and window change, ordered by collector number (the
+# app sorts/searches). Same reads and pairing as set_performances, two
+# differences: a stale price still counts at its last value (the app shows it),
+# only an untrusted one is withheld; and no mover guardrails (min price,
+# collectible) since this is a full list, not a ranking.
+
+# A price older than this (newest history row before ref_date) is not listed.
+SET_CARDS_NOW_LOOKBACK_DAYS = 30
+
+
+def _number_sort_key(number: str | None) -> tuple[Any, ...]:
+    """Natural collector-number order: 2 < 10 < 100, "TG01" after numerics,
+    a missing number last."""
+    text = str(number or "").strip().lower()
+    if not text:
+        return (2,)
+    parts = tuple(
+        (0, int(token), "") if token.isdigit() else (1, 0, token)
+        for token in re.findall(r"\d+|\D+", text)
+    )
+    return (0 if text[0].isdigit() else 1, parts)
+
+
+def set_cards(
+    connection: sqlite3.Connection,
+    set_id: str,
+    window: str,
+    *,
+    today: date | None = None,
+    bounds: tuple[str | None, str | None] | None = None,
+) -> dict[str, Any] | None:
+    """The set's singles with price + window change, or None for an unknown set."""
+    days = WINDOWS[window]
+    today = today or datetime.now(timezone.utc).date()
+    set_id = str(set_id or "").strip()
+    if not set_id:
+        return None
+    meta = _sets_meta(connection, [set_id]).get(set_id)
+    all_cards = _load_cards(connection, set_id=set_id)
+    if meta is None and not all_cards:
+        return None
+    cards = {card_id: card for card_id, card in all_cards.items() if not card.sealed}
+    first_card = next(iter(all_cards.values()), None)
+    game = (meta or {}).get("game") or (first_card.game if first_card else "pokemon")
+    ordered = sorted(cards.values(), key=lambda card: (_number_sort_key(card.number), card.name, card.card_id))
+    rows_out: dict[str, dict[str, Any]] = {
+        card.card_id: {
+            "cardId": card.card_id, "name": card.name, "number": card.number, "imageUrl": card.image_url,
+            "variant": None, "rarity": card.rarity,
+            "priceUsd": None, "thenPriceUsd": None, "changePct": None, "changeUsd": None,
+        }
+        for card in ordered
+    }
+    payload: dict[str, Any] = {"setId": set_id, "game": game, "window": window, "asOf": None, "cards": []}
+    history_end = (bounds if bounds is not None else _history_bounds(connection))[1]
+    if history_end and cards:
+        ref_date = date.fromisoformat(history_end)
+        payload["asOf"] = ref_date.isoformat()
+        _fill_set_cards(connection, cards, rows_out, days=days, ref_date=ref_date)
+    payload["cards"] = list(rows_out.values())
+    return payload
+
+
+def _fill_set_cards(
+    connection: sqlite3.Connection,
+    cards: dict[str, _Card],
+    rows_out: dict[str, dict[str, Any]],
+    *,
+    days: int,
+    ref_date: date,
+) -> None:
+    then_end = ref_date - timedelta(days=days)
+    then_start = then_end - timedelta(days=THEN_TOLERANCE_DAYS.get(days, 7))
+    now_start = ref_date - timedelta(days=SET_CARDS_NOW_LOOKBACK_DAYS)
+    history = _set_history(
+        connection, sorted(cards), start=min(then_start, now_start).isoformat(), end=ref_date.isoformat()
+    )
+    priced: dict[str, _Priced] = {}
+    ends: dict[str, tuple[_DailyRow | None, _DailyRow | None]] = {}
+    for card_id, card in cards.items():
+        now_row, now_main = _newest(card_id, history.get(card_id) or [], now_start.isoformat(), ref_date.isoformat())
+        # TCGCSV main is served only while current: an older main price than the
+        # newest row (past the movers' tolerance) falls back to the default lane.
+        if (
+            now_main is not None and now_row is not None
+            and (date.fromisoformat(now_row.price_date) - date.fromisoformat(now_main.price_date)).days
+            > NOW_TOLERANCE_DAYS
+        ):
+            now_main = None
+        if now_main is not None:
+            item = _Priced(card, SOURCE_MAIN_RAW, now_main.main_variant, now_main.main_raw, now_main.price_date, {})
+        elif now_row is not None and not card.japanese and now_row.currency == "USD" and now_row.default_raw is not None:
+            item = _Priced(card, SOURCE_DEFAULT_RAW, None, now_row.default_raw, now_row.price_date, {})
+        else:
+            continue
+        if item.price <= 0:
+            continue
+        priced[card_id] = item
+        ends[card_id] = (now_row, now_main)
+    if not priced:
+        return
+
+    # Untrusted only: the "0000" cutoff never calls a price stale.
+    facts = price_quality.load_price_quality(connection, list(priced))
+    for card_id, item in priced.items():
+        pricing = {"refreshedAt": item.now_date, "variant": item.variant}
+        if item.source == SOURCE_MAIN_RAW:
+            pricing["mainPriceSource"] = "tcgcsv"
+        if price_quality.assess_price(pricing, item.price, facts.get(card_id), graded=False, cutoff="0000"):
+            continue
+        row = rows_out[card_id]
+        row["variant"] = item.variant
+        row["priceUsd"] = round(item.price, 2)
+        now_row, now_main = ends[card_id]
+        then_row, then_main = _newest(
+            card_id, history.get(card_id) or [], then_start.isoformat(), then_end.isoformat()
+        )
+        pair = _usd_pair(
+            then_main=then_main, now_main=now_main, then_row=then_row, now_row=now_row, japanese=item.card.japanese,
+        )
+        if pair is None:
+            continue
+        _, then_price, now_price = pair
+        if then_price <= 0 or now_price <= 0:
+            continue
+        if max(then_price, now_price) / min(then_price, now_price) > MAX_PAIR_MULTIPLE:
+            continue
+        row["thenPriceUsd"] = round(then_price, 2)
+        row["changePct"] = round(_pct(now_price, then_price), 2)
+        row["changeUsd"] = round(now_price - then_price, 2)
+
+
 # --- set search (Market tab) ------------------------------------------------------
 
 SET_SEARCH_LIMIT = 20

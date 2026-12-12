@@ -30,6 +30,7 @@ import { resolveScannerCameraDevice } from '@/features/scanner/scanner-camera-le
 import {
   Text,
   colors,
+  radii,
   textStyles,
 } from '@spotlight/design-system';
 
@@ -40,6 +41,8 @@ import { rawCardReticleAspectRatio } from '@/features/scanner/scanner-normalized
 // this long so the first allowed tap lands on a settled, sharp frame. NOT focusTo —
 // AF is never disabled; this is just a brief capture gate. Tune on-device. Zero in
 // tests so the suite isn't slowed.
+/** textStyles.label line height; centres the prompt on the frame. */
+const SCAN_PROMPT_LINE_HEIGHT = 18;
 const SETTLE_MS = process.env.NODE_ENV === 'test' ? 0 : 700;
 
 /**
@@ -86,7 +89,9 @@ export const reticleLockedOutlineColor = colors.gray0;
 /** Binder pocket lines stay the pale lilac so the 3x3 reads as a hint under the frame. */
 export const reticleBinderGridColor = colors.purple200;
 export const scannerReticleOutlineStrokeWidth = 1;
-export const scannerReticleCornerRadius = 12;
+// Visual only (Figma 7174:11583, radius-16): the drawn outline and the scrim
+// cut-out. The crop sent to matching is a plain rect and never reads this.
+export const scannerReticleCornerRadius = radii.lg;
 export const slabGuideHorizontalInset = 8;
 
 /**
@@ -291,7 +296,6 @@ export function makeRawScannerCaptureLayout({
   // tracks the device, ~card-shaped on a 393pt phone) — the crop sent to matching
   // is decoupled below to keep the true card aspect.
   const inset = 40;
-  const topChromeBottom = safeAreaTop + SCANNER_TOP_CHROME_HEIGHT + 16;
   // Grey header band (Figma 1041-4241): 121pt tall on a 59pt safe area = the back
   // button (positioned at safeAreaTop+10, 34pt tall) plus 18pt below it. The
   // reticle's top padding is measured from THIS bottom edge.
@@ -368,7 +372,8 @@ export function makeRawScannerCaptureLayout({
     modeToggleWidth: Math.min(containerWidth - 48, 264),
     previewHeight: containerHeight,
     previewWidth: containerWidth,
-    promptTop: Math.max(topChromeBottom + 8, y + 12),
+    // Centred in the frame (owner, 2026-12-06): middle of the drawn box.
+    promptTop: Math.round(y + height / 2 - SCAN_PROMPT_LINE_HEIGHT / 2),
     // Figma box: draw the card-shaped crop itself. Single and the 3x3 page then
     // draw the SAME rect, so switching modes never resizes the frame (user,
     // 2026-11-16: "I don't want the size to change, width or height").
@@ -920,7 +925,7 @@ const styles = StyleSheet.create({
   },
   /*
     The reticle frame itself — Figma 5085:15171: a 1px `Color/purple/200`
-    stroke on a 12pt continuous-corner rounded rect, drawn edge to edge of the
+    stroke on a 16pt continuous-corner rounded rect, drawn edge to edge of the
     shell. `borderCurve` is what keeps the corner reading as Figma's smooth
     squircle rather than iOS's plain circular arc.
   */
@@ -979,7 +984,7 @@ const styles = StyleSheet.create({
   outsideBlurStrip: {
     position: 'absolute',
   },
-  // "Tap to scan", Label (Medium 14) white (Figma 6711:6012).
+  // "TAP TO SCAN", Label (Medium 14) white, centred in the frame.
   scanPrompt: {
     ...textStyles.label,
     alignSelf: 'center',

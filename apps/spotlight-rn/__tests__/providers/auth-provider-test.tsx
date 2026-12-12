@@ -1081,6 +1081,69 @@ describe('AuthProvider', () => {
     expect(getByText('user:guest-1')).toBeTruthy();
   });
 
+  it('GUEST FUNNEL: guest_converted fires ONCE when the sign-in delivers the session several times', async () => {
+    const guestSession = {
+      access_token: 'anon-token',
+      user: { id: 'guest-1', is_anonymous: true },
+    } as any;
+    const linkedSession = {
+      access_token: 'linked-token',
+      user: { id: 'guest-1', email: 'linked@example.com', is_anonymous: false },
+    } as any;
+    // A slow profile read: every auth event lands while the first is awaiting it.
+    let releaseProfile: () => void = () => {};
+    const profileGate = new Promise<void>((resolve) => {
+      releaseProfile = resolve;
+    });
+    const resolveAppUserFromSession = jest.fn(async (session: any) => {
+      await profileGate;
+      return {
+        adminEnabled: false,
+        avatarURL: null,
+        displayName: 'Collector',
+        email: session.user.email,
+        id: session.user.id,
+        labelerEnabled: false,
+        providers: ['google'],
+      };
+    });
+
+    const { act, authStateChangeHandler, capturePostHogEvent, fireEvent, getByTestId, getByText, waitFor } = renderAuthProvider({
+      authServiceOverrides: {
+        getCurrentSession: jest.fn(async () => guestSession),
+        getNeedsProfile: jest.fn(() => false),
+        linkOAuthIdentityToCurrentUser: jest.fn(async () => linkedSession),
+        resolveAppUserFromSession,
+      },
+    });
+
+    await waitFor(() => {
+      expect(getByText('guest:true')).toBeTruthy();
+    });
+
+    fireEvent.press(getByTestId('sign-in-google'));
+    await act(async () => {
+      const handler = authStateChangeHandler as ((event: string, session: any) => void) | null;
+      handler?.('SIGNED_IN', linkedSession);
+      handler?.('USER_UPDATED', linkedSession);
+      handler?.('TOKEN_REFRESHED', linkedSession);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await act(async () => {
+      releaseProfile();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    await waitFor(() => {
+      expect(getByText('user:guest-1')).toBeTruthy();
+    });
+    const conversions = capturePostHogEvent.mock.calls.filter(([name]) => name === 'guest_converted');
+    expect(conversions).toHaveLength(1);
+    expect(conversions[0][1]).toEqual(expect.objectContaining({ preserved_identity: true }));
+    // The burst shared one profile read for the same user.
+    expect(resolveAppUserFromSession).toHaveBeenCalledTimes(1);
+  });
+
   it('GUEST FUNNEL: an ordinary signed-out login is NOT a conversion', async () => {
     const realSession = {
       access_token: 'google-token',

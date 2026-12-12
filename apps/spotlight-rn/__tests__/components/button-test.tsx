@@ -97,6 +97,31 @@ describe('Button', () => {
     });
   });
 
+  describe('disabled', () => {
+    it.each(['primary', 'dark', 'accent', 'destructive'] as const)(
+      'collapses %s to a gray200 fill with a gray500 label and no border',
+      (variant) => {
+        // Owner 2026-12-06: every disabled CTA uses the redesign's gray-200 / gray-500 look.
+        renderButton(<Button disabled label="Action" testID="disabled-button" variant={variant} />);
+
+        const flattened = flattenPressableStyle(screen.getByTestId('disabled-button').props.style);
+        expect(flattened.backgroundColor).toBe('#E8E8E8');
+        expect(flattened.borderColor).toBe('transparent');
+        expect(labelStyleFor('disabled-button').color).toBe('#A0A0A0');
+      },
+    );
+
+    it("keeps the variant's own fill when disabledAppearance='faded'", () => {
+      renderButton(
+        <Button disabled disabledAppearance="faded" label="Action" testID="faded-button" variant="accent" />,
+      );
+
+      const flattened = flattenPressableStyle(screen.getByTestId('faded-button').props.style);
+      expect(flattened.backgroundColor).toBe('#A54BFA');
+      expect(flattened.opacity).toBe(0.45);
+    });
+  });
+
   describe("shape", () => {
     it("applies radius 8 when shape='rounded'", () => {
       renderButton(<Button label="Action" shape="rounded" testID="rounded-button" variant="outline" />);

@@ -126,6 +126,9 @@ TAG_PATTERNS: list[tuple[str, str]] = [
 TAG_OVERRIDES: dict[str, list[str]] = {
     # Signing up but has no Treasure profile yet.
     "hnlcardfest": ["Pokémon"],
+    # Seattle 12/12: sells one-touch holders, tagged Sports on its profile (user, 2026-12-01).
+    # The ticket type isn't used: several Pokémon-only shops bought Sports tables.
+    "gticardsupply": ["Sports"],
 }
 
 # Organizer calls that REPLACE every other tag source for a vendor.

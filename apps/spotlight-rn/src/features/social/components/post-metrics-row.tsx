@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { ChatBubbleEmpty, Repeat, ShareIos, ThumbsUp } from 'iconoir-react-native';
+import { ChatBubbleEmpty, Heart, Repeat, ShareIos } from 'iconoir-react-native';
 
 import { spacing, Text, useSpotlightTheme } from '@spotlight/design-system';
 
@@ -9,10 +9,12 @@ const ICON_SIZE = 20;
 // showed ~1.25 and read thin.
 const ICON_STROKE = 2;
 const REPOST_ICON_SIZE = 24;
-// The comment icon and its count are two separate targets 4px apart, so their
-// hit slops are trimmed on the facing edges instead of overlapping.
-const COMMENT_ICON_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 2 } as const;
-const COMMENT_COUNT_HIT_SLOP = { top: 8, bottom: 8, left: 2, right: 8 } as const;
+// Figma 7127:4916: icon and count sit 4pt apart, groups 16pt apart, counts are
+// 12pt SemiBold. The tap areas stay big (owner 2026-12-10: counts were hard to
+// tap) through hit slop instead of visible space: icon and count split the 4pt
+// gap between them, and each group reaches 8pt out, half the 16pt gap.
+const COMMENT_ICON_HIT_SLOP = { top: 12, bottom: 12, left: 8, right: 2 } as const;
+const COMMENT_COUNT_HIT_SLOP = { top: 12, bottom: 12, left: 2, right: 8 } as const;
 
 export type PostMetricsRowProps = {
   liked: boolean;
@@ -21,6 +23,8 @@ export type PostMetricsRowProps = {
   reposted: boolean;
   repostCount: number;
   onToggleLike: () => void;
+  /** Tapping the like COUNT opens who liked it; without it the count is part of the like button. */
+  onOpenLikes?: () => void;
   onOpenComments: () => void;
   onToggleRepost: () => void;
   onShare: () => void;
@@ -42,6 +46,7 @@ export function PostMetricsRow({
   reposted,
   repostCount,
   onToggleLike,
+  onOpenLikes,
   onOpenComments,
   onToggleRepost,
   onShare,
@@ -51,41 +56,71 @@ export function PostMetricsRow({
 }: PostMetricsRowProps) {
   const theme = useSpotlightTheme();
   const primaryColor = onDark ? theme.colors.gray0 : theme.colors.gray900;
-  // Liked = solid purple thumb (stroke + fill) with a matching count.
-  const likeColor = liked ? theme.colors.purple500 : primaryColor;
+  // Liked = solid red heart (stroke + fill) with a matching count.
+  const likeColor = liked ? theme.colors.red500 : primaryColor;
   // Reposted tints stroke + count, but does NOT fill: the repeat glyph is an
   // open path (two arrows), so filling it floods the space between them.
   const repostColor = reposted ? theme.colors.purple500 : primaryColor;
 
+  const likeIcon = (
+    <Heart
+      color={likeColor}
+      // The glyph's outline is a closed path, so filling it with the same
+      // color reads as a single solid shape.
+      fill={liked ? theme.colors.red500 : 'none'}
+      height={ICON_SIZE}
+      strokeWidth={ICON_STROKE}
+      testID={`${testID}-like-icon`}
+      width={ICON_SIZE}
+    />
+  );
+  const likeCountText = (
+    <Text style={[theme.typography.captionStrong, { color: likeColor }]} testID={`${testID}-like-count`}>
+      {likeCount}
+    </Text>
+  );
+
   return (
     <View style={[styles.row, style]} testID={`${testID}-metrics`}>
       <View style={styles.left}>
-        <Pressable
-          accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
-          accessibilityRole="button"
-          accessibilityState={{ selected: liked }}
-          hitSlop={8}
-          onPress={onToggleLike}
-          style={styles.item}
-          testID={`${testID}-like-button`}
-        >
-          <ThumbsUp
-            color={likeColor}
-            // The glyph's outline is a closed path, so filling it with the same
-            // color reads as a single solid shape.
-            fill={liked ? theme.colors.purple500 : 'none'}
-            height={ICON_SIZE}
-            strokeWidth={ICON_STROKE}
-            testID={`${testID}-like-icon`}
-            width={ICON_SIZE}
-          />
-          <Text
-            style={[theme.typography.labelStrong, { color: likeColor }]}
-            testID={`${testID}-like-count`}
+        {onOpenLikes ? (
+          // Same split as comments: the thumb likes, the number shows who liked it.
+          <View style={styles.item}>
+            <Pressable
+              accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+              accessibilityRole="button"
+              accessibilityState={{ selected: liked }}
+              hitSlop={COMMENT_ICON_HIT_SLOP}
+              onPress={onToggleLike}
+              testID={`${testID}-like-button`}
+            >
+              {likeIcon}
+            </Pressable>
+            <Pressable
+              accessibilityLabel={`See who liked this, ${likeCount} ${likeCount === 1 ? 'like' : 'likes'}`}
+              accessibilityRole="button"
+              disabled={likeCount === 0}
+              hitSlop={COMMENT_COUNT_HIT_SLOP}
+              onPress={onOpenLikes}
+                testID={`${testID}-like-count-button`}
+            >
+              {likeCountText}
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityLabel={liked ? 'Unlike post' : 'Like post'}
+            accessibilityRole="button"
+            accessibilityState={{ selected: liked }}
+            hitSlop={8}
+            onPress={onToggleLike}
+            style={styles.item}
+            testID={`${testID}-like-button`}
           >
-            {likeCount}
-          </Text>
-        </Pressable>
+            {likeIcon}
+            {likeCountText}
+          </Pressable>
+        )}
         <View style={styles.item}>
           <Pressable
             accessibilityLabel="Add a comment"
@@ -104,7 +139,7 @@ export function PostMetricsRow({
             testID={`${testID}-comment-count-button`}
           >
             <Text
-              style={[theme.typography.labelStrong, { color: primaryColor }]}
+              style={[theme.typography.captionStrong, { color: primaryColor }]}
               testID={`${testID}-comment-count`}
             >
               {commentCount}
@@ -133,7 +168,7 @@ export function PostMetricsRow({
             width={REPOST_ICON_SIZE}
           />
           <Text
-            style={[theme.typography.labelStrong, { color: repostColor }]}
+            style={[theme.typography.captionStrong, { color: repostColor }]}
             testID={`${testID}-repost-count`}
           >
             {repostCount}
@@ -164,8 +199,7 @@ const styles = StyleSheet.create({
   left: {
     alignItems: 'center',
     flexDirection: 'row',
-    // Figma 4299:94902 — 20 between reaction groups, 4 inside one.
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   row: {
     // Figma 3505:14440 baselines the row on its bottom edge, so the share glyph

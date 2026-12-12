@@ -74,7 +74,8 @@ class CollectionGradingTests(unittest.TestCase):
         self.assertEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"])
 
     def test_app_gets_every_card_the_model_only_the_top_few(self):
-        prices = {key: (10.0, {"10": 500.0 + i}) for i, key in enumerate("abc")}
+        # Same PSA tier for all three (Value covers PSA 10 up to $500), so gain follows price.
+        prices = {key: (10.0, {"10": 300.0 + i}) for i, key in enumerate("abc")}
         result = collection_grading.collection_candidates(FakeService(prices), _db(), "u")
         card = collection_grading.list_card(result)
         self.assertEqual(card["kind"], "grading_list")
@@ -84,6 +85,30 @@ class CollectionGradingTests(unittest.TestCase):
             self.assertEqual(len(collection_grading.for_model(result)["worth_grading"]), 2)
         self.assertEqual(collection_grading.for_model(result)["worth_grading_count"], 3)
         self.assertIsNone(collection_grading.list_card({"worth_grading": []}))
+
+    def test_free_caller_sees_the_top_rows_and_a_locked_teaser(self):
+        prices = {key: (10.0, {"10": 300.0 + i}) for i, key in enumerate("abc")}
+        result = collection_grading.collection_candidates(FakeService(prices), _db(), "u")
+        gated = collection_grading.gate_candidates(result, 2)
+        self.assertEqual([c["card_id"] for c in gated["worth_grading"]], ["c", "b"])
+        self.assertEqual(gated["locked"]["count"], 1)
+        self.assertEqual(gated["locked"]["gain_vs_raw_usd"], result["worth_grading"][2]["gain_vs_raw_usd"])
+        self.assertEqual(gated["worth_grading_count"], 3)  # the counts stay whole
+        card = collection_grading.list_card(gated)
+        self.assertEqual((card["count"], len(card["cards"])), (3, 2))  # title counts all; rows are free
+        self.assertEqual(card["locked"]["count"], 1)
+        self.assertIs(collection_grading.gate_candidates(result, 5), result)  # nothing hidden
+        self.assertNotIn("locked", collection_grading.list_card(result))
+
+    def test_free_caller_card_plans_keep_only_the_verdict_grader(self):
+        plans = [{"card_id": "a", "best_grader": "PSA", "alternative": None,
+                  "graders": [{"grader": "PSA"}, {"grader": "CGC"}, {"grader": "BGS"}]}]
+        gated = collection_grading.gate_card_plans(plans)
+        self.assertEqual(gated[0]["graders"], [{"grader": "PSA"}])
+        self.assertTrue(gated[0]["graders_locked"])
+        self.assertEqual(len(plans[0]["graders"]), 3)  # input untouched
+        summary = {"top_grade": [{"cardId": x} for x in "abcde"], "grade_count": 5}
+        self.assertEqual(len(collection_grading.gate_plan_summary(summary, 3)["top_grade"]), 3)
 
     def test_unpriced_cards_are_counted_not_listed(self):
         result = collection_grading.collection_candidates(FakeService({}), _db(), "u")

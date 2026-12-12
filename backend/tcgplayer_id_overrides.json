@@ -35,5 +35,9 @@
   "ecard2-103": {
     "productId": "88306",
     "note": "Aquapolis Porygon - same letterless-number case ('103a')"
+  },
+  "mep-131": {
+    "productId": "723261",
+    "note": "Pokémon RUN Pikachu #131 - Scrydex carries no TCGplayer id; TCGplayer files it under Southeast Asia Exclusives"
   }
 }

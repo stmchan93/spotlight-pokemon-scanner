@@ -133,19 +133,65 @@ def list_card(result: dict[str, Any]) -> dict[str, Any] | None:
     cards = result.get("worth_grading") or []
     if not cards:
         return None
+    # A gated list's count is the whole list (the title); the rows are the free ones.
+    total = len(cards) + int((result.get("locked") or {}).get("count") or 0)
     keys = ("card_id", "name", "set", "number", "image_small_url", "raw_price_usd", "best_grade", "best_grade_price_usd",
             "gain_vs_raw_usd", "next_grade", "next_grade_gain_vs_raw_usd", "grading_cost_usd")
     return {
         "kind": "grading_list",
-        "count": len(cards),
+        "count": total,
         "checked_count": result.get("checked_count"),
         "cards": [{key: card.get(key) for key in keys} for card in cards],
+        # Ekalight Pro: the cards past the free rows (count + total gain), when gated.
+        **({"locked": {"count": locked["count"], "gain_vs_raw_usd": locked["gain_vs_raw_usd"]}}
+           if isinstance(locked := result.get("locked"), dict) else {}),
     }
 
 
 def for_model(result: dict[str, Any]) -> dict[str, Any]:
     """What the AI reads: the count and the top few (the app shows the rest)."""
     return {**result, "worth_grading": (result.get("worth_grading") or [])[:MODEL_TOP]}
+
+
+def gate_candidates(result: dict[str, Any], free_rows: int) -> dict[str, Any]:
+    """Ekalight Pro: a free caller's "worth grading" list is the top ``free_rows`` cards,
+    like Grade my collection. ``locked`` = the hidden cards' count and total gain (the
+    teaser); the counts stay whole. Unchanged when nothing is hidden."""
+    cards = list(result.get("worth_grading") or [])
+    keep = max(0, int(free_rows))
+    hidden = cards[keep:]
+    if not hidden:
+        return result
+    return {
+        **result,
+        "worth_grading": cards[:keep],
+        "locked": {
+            "count": len(hidden),
+            "gain_vs_raw_usd": round(sum(float(card.get("gain_vs_raw_usd") or 0) for card in hidden), 2),
+            "unlock": "Ekalight Pro shows every card. Say how many more and the total, and that Pro unlocks them.",
+        },
+    }
+
+
+def gate_plan_summary(summary: dict[str, Any] | None, free_rows: int) -> dict[str, Any] | None:
+    """The chat's plan summary for a free caller: the top GRADE rows cut to ``free_rows``."""
+    if not isinstance(summary, dict):
+        return summary
+    return {**summary, "top_grade": list(summary.get("top_grade") or [])[: max(0, int(free_rows))]}
+
+
+def gate_card_plans(plans: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """Compare graders is Pro: each card plan keeps only its verdict grader's row."""
+    if not isinstance(plans, list):
+        return plans
+    out = []
+    for plan in plans:
+        if not isinstance(plan, dict):
+            continue
+        best = str(plan.get("best_grader") or "")
+        graders = [g for g in plan.get("graders") or [] if isinstance(g, dict) and g.get("grader") == best]
+        out.append({**plan, "graders": graders[:1], "graders_locked": True})
+    return out
 
 
 def owned_raw_singles_by_value(conn: Any, owner_user_id: str, limit: int = MAX_COLLECTION_CARDS) -> list[tuple[str, str | None]]:

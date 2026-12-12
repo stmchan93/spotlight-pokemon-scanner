@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   type FlatList,
+  type LayoutChangeEvent,
   Linking,
   type ScrollView,
   StyleSheet,
@@ -16,16 +18,15 @@ import {
   spacing,
   Button,
   InlineLoader,
-  PageTabs,
   type PageTab,
   StateCard,
   Text,
   Toast,
   useSpotlightTheme,
-  radii,
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
+import { FocusedStatusBar } from '@/components/focused-status-bar';
 import {
   AnimatedFlatList,
   AnimatedScrollView,
@@ -49,7 +50,11 @@ import {
   unfollowUser,
 } from '@/features/profile/profile-service';
 import { normalizeSocialLink } from '@/features/profile/social-link';
-import { PROFILE_SHEET_OVERLAP, ProfileHeader } from '@/features/profile/components/profile-header';
+import {
+  PROFILE_SHEET_OVERLAP,
+  ProfileHeader,
+  ProfileTabRail,
+} from '@/features/profile/components/profile-header';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { PostCard } from '@/features/social/components/post-card';
@@ -61,6 +66,8 @@ import {
 } from '@/features/social/social-service';
 import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 
 const GRID_TEST_ID = 'public-profile-collection-grid';
 // The pager mounts every page at once, so the Wishlist grid needs its own
@@ -74,7 +81,7 @@ const COLLECTION_PAGE_SIZE = 200;
 // Collection, Wishlist ("what they're hunting"), and Activity are live; For Sale
 // is still the gated "Coming soon" state. Wishlist is public by the same rule
 // Collection already follows — any signed-in visitor may read it.
-type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity';
+type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity' | 'masterset' | 'events';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'wishlist', label: 'Watchlist' },
@@ -90,6 +97,15 @@ const PROFILE_TABS = ALL_PROFILE_TABS.filter(
 // Left→right order the horizontal page swipe walks. Derived from PROFILE_TABS so
 // the two can never disagree about which tab is "next".
 const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
+// New tab layout: same four tabs as your own Profile. POST is the Activity list.
+const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
+  { value: 'collection', label: 'Collection' },
+  { value: 'activity', label: 'Post' },
+  { value: 'masterset', label: 'Master Set' },
+  // Same label as your own Profile's rail (Figma 7373:15089).
+  { value: 'events', label: 'Card Shows' },
+];
+const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
 
 /** Has the profile row itself resolved? */
 type ProfileStatus = 'loading' | 'ready' | 'not-found';
@@ -179,6 +195,7 @@ export function PublicProfileScreen({
 }: PublicProfileScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
   const { spotlightRepository } = useAppServices();
   const auth = useAuth();
@@ -190,12 +207,15 @@ export function PublicProfileScreen({
   // Backend proxy base + bearer for the authed post-media images (Phase 3a).
   const accessToken = auth.accessToken;
   const apiBaseUrl = resolveRepositoryBaseUrl();
+  const newTabLayout = isNewTabLayoutEnabled();
+  const profileTabs = newTabLayout ? NEW_LAYOUT_PROFILE_TABS : PROFILE_TABS;
+  const profileTabOrder = newTabLayout ? NEW_LAYOUT_PROFILE_TAB_ORDER : PROFILE_TAB_ORDER;
 
   // A deep link may name the opening tab. Fall back to Collection when it names
   // one that isn't currently offered — `PROFILE_TABS` filters out gated tabs, and
   // landing on a page with no tab in the bar would strand the visitor.
   const [activeTab, setActiveTab] = useState<ProfileTab>(
-    initialTab && PROFILE_TAB_ORDER.includes(initialTab) ? initialTab : 'collection',
+    initialTab && profileTabOrder.includes(initialTab) ? initialTab : 'collection',
   );
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('loading');
@@ -221,6 +241,8 @@ export function PublicProfileScreen({
   const wishlistScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
   const forSaleScrollRef = useRef<ScrollView>(null);
   const activityScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
+  const masterSetScrollRef = useRef<ScrollView>(null);
+  const eventsScrollRef = useRef<ScrollView>(null);
   const pageScrollRefs = useMemo<
     Partial<Record<ProfileTab, { readonly current: CollapsibleScrollTarget | null }>>
   >(
@@ -229,6 +251,8 @@ export function PublicProfileScreen({
       wishlist: wishlistScrollRef,
       forsale: forSaleScrollRef,
       activity: activityScrollRef,
+      masterset: masterSetScrollRef,
+      events: eventsScrollRef,
     }),
     [],
   );
@@ -714,6 +738,7 @@ export function PublicProfileScreen({
             <PostCard
               accessToken={accessToken}
               apiBaseUrl={apiBaseUrl}
+              feedLayout
               onPressCard={handleOpenCard}
               post={item.post}
               testID={`${testID}-post`}
@@ -765,12 +790,41 @@ export function PublicProfileScreen({
     [renderRow],
   );
 
+  // STATUS BAR over the cover: white glyphs while the cover is under them, dark
+  // once the white tab sheet scrolls up under the bar (or with no cover at all).
+  // Mirrors your own Profile (portfolio-screen's FocusedStatusBar). The pager
+  // writes its offset into `pagerScrollY`; this only reads it, flipping on the
+  // crossing rather than per frame. Shared code path: expo-status-bar drives
+  // both iOS and Android (edge-to-edge) the same way.
+  const pagerScrollY = useRef(new Animated.Value(0)).current;
+  const [pagerHeaderHeight, setPagerHeaderHeight] = useState(0);
+  const handlePagerHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    setPagerHeaderHeight(event.nativeEvent.layout.height);
+  }, []);
+  const [isBarOverCover, setIsBarOverCover] = useState(true);
+  useEffect(() => {
+    const update = (value: number) => {
+      const next = isStatusBarOverProfileCover({
+        scrollOffset: value,
+        headerHeight: pagerHeaderHeight,
+        statusBarHeight: insets.top,
+      });
+      setIsBarOverCover((current) => (current === next ? current : next));
+    };
+    const listenerId = pagerScrollY.addListener(({ value }) => update(value));
+    return () => pagerScrollY.removeListener(listenerId);
+  }, [insets.top, pagerHeaderHeight, pagerScrollY]);
+  const statusBar = (
+    <FocusedStatusBar style={isBarOverCover && Boolean(profile?.coverURL) ? 'light' : 'dark'} />
+  );
+
   const backButton = onBack ? (
     <ChromeBackButton
       onPress={onBack}
       style={[
         styles.backButton,
-        { left: theme.layout.pageGutter, top: insets.top + 8 },
+        // On the same row as your own Profile's menu bubble (Figma 7373:15786).
+        { left: theme.layout.pageGutter, top: insets.top },
       ]}
       testID={`${testID}-back`}
     />
@@ -853,11 +907,14 @@ export function PublicProfileScreen({
     // once and the corners notch into the cover (deep enough that they finish
     // over the photo — see `PROFILE_SHEET_OVERLAP`). NO zIndex — the bar must
     // paint above this sibling.
-    <View style={[styles.chrome, { backgroundColor: theme.colors.gray0, marginBottom: -PROFILE_SHEET_OVERLAP }]}>
+    <View
+      onLayout={handlePagerHeaderLayout}
+      style={[styles.chrome, { backgroundColor: theme.colors.gray0, marginBottom: -PROFILE_SHEET_OVERLAP }]}
+      testID={`${testID}-pager-header`}
+    >
       <ProfileHeader
-        // 22 between the floating back bubble and the avatar (Figma
-        // 4157:74176 -> 74405): bubble spans insets.top+8..+52, so 52+22 = 74.
-        avatarTop={74}
+        // Same top section as your own Profile (Figma 7373:15018 / 7373:15353),
+        // avatar row at its default 62 under the status bar.
         avatarUrl={profile?.avatarURL}
         bio={profile?.bio}
         coverUrl={profile?.coverURL}
@@ -881,29 +938,14 @@ export function PublicProfileScreen({
     </View>
   );
 
+  // The same white sheet + underline rail as your own Profile.
   const pagerTabBar = (
-    // Same decomposition as Portfolio: opaque 16 above the labels, pulled 16
-    // up over the cover at rest, with the sheet's rounded top corners on the
-    // bar itself (Figma 4157:74399).
-    <View
-      style={{
-        backgroundColor: theme.colors.gray0,
-        borderCurve: 'continuous',
-        // Figma 5938:21765: the profile's white sheet has 20pt top corners.
-        borderTopLeftRadius: radii.xl,
-        borderTopRightRadius: radii.xl,
-        paddingTop: 16,
-      }}
-    >
-      <PageTabs
-        labelSize="caption"
-        onChange={setActiveTab}
-        tabs={PROFILE_TABS}
-        testID={`${testID}-tabs`}
-        uppercase
-        value={activeTab}
-      />
-    </View>
+    <ProfileTabRail
+      onChange={setActiveTab}
+      tabs={profileTabs}
+      testID={`${testID}-tabs`}
+      value={activeTab}
+    />
   );
 
   // ── The Collection page's OWN header ───────────────────────────────────────
@@ -1029,7 +1071,7 @@ export function PublicProfileScreen({
   const renderProfilePage = (tab: ProfileTab, page: CollapsiblePageProps) => {
     const contentContainerStyle = [
       page.contentContainerStyle,
-      { paddingBottom: insets.bottom + 24 },
+      { paddingBottom: bottomPadding },
     ];
 
     if (tab === 'forsale') {
@@ -1057,6 +1099,36 @@ export function PublicProfileScreen({
               message="For Sale is coming soon."
               style={styles.stateCard}
               title="Coming soon"
+              variant="field"
+            />
+          </View>
+        </AnimatedScrollView>
+      );
+    }
+
+    // New tab layout. No public source for someone's master sets or saved
+    // shows yet, so both are honest empty states.
+    if (tab === 'masterset' || tab === 'events') {
+      const isMasterSet = tab === 'masterset';
+      return (
+        <AnimatedScrollView
+          ref={isMasterSet ? masterSetScrollRef : eventsScrollRef}
+          contentContainerStyle={contentContainerStyle}
+          onScroll={page.onScroll}
+          scrollEventThrottle={page.scrollEventThrottle}
+          scrollToOverflowEnabled={page.scrollToOverflowEnabled}
+          testID={`${testID}-${tab}-page`}
+        >
+          <View style={[styles.newTabEmpty, { paddingHorizontal: theme.layout.pageGutter }]}>
+            <StateCard
+              message={
+                isMasterSet
+                  ? "This collector's master sets aren't shared yet."
+                  : "This collector's saved shows aren't shared yet."
+              }
+              style={styles.stateCard}
+              testID={`${testID}-${tab}-empty`}
+              title={isMasterSet ? 'No master sets' : 'No saved shows'}
               variant="field"
             />
           </View>
@@ -1150,6 +1222,7 @@ export function PublicProfileScreen({
       style={[styles.safeArea, { backgroundColor: theme.colors.gray0 }]}
       testID={testID}
     >
+      {statusBar}
       {/*
         Collapsing profile header, pinned tab bar, drag-following pages beneath —
         the same shape the owner's Portfolio has. The left-edge band is spoken
@@ -1159,9 +1232,10 @@ export function PublicProfileScreen({
       <CollapsibleTabPager
         header={pagerHeader}
         onChange={setActiveTab}
-        order={PROFILE_TAB_ORDER}
+        order={profileTabOrder}
         pageRefs={pageScrollRefs}
         renderPage={renderProfilePage}
+        scrollY={pagerScrollY}
         tabBar={pagerTabBar}
         testID={`${testID}-page-tab-pager`}
         value={activeTab}
@@ -1190,6 +1264,28 @@ export function PublicProfileScreen({
       />
     </SafeAreaView>
   );
+}
+
+/**
+ * Is the cover still under the status bar's glyphs? The white tab sheet's top
+ * sits at `headerHeight - PROFILE_SHEET_OVERLAP` at rest and rises with the
+ * scroll; the bar flips once that edge passes the middle of the status bar.
+ * Unmeasured header (0) = at rest, over the cover.
+ */
+export function isStatusBarOverProfileCover({
+  scrollOffset,
+  headerHeight,
+  statusBarHeight,
+}: {
+  scrollOffset: number;
+  headerHeight: number;
+  statusBarHeight: number;
+}): boolean {
+  if (headerHeight <= 0) {
+    return true;
+  }
+  const sheetTop = headerHeight - PROFILE_SHEET_OVERLAP - Math.max(scrollOffset, 0);
+  return sheetTop > statusBarHeight / 2;
 }
 
 const styles = StyleSheet.create({
@@ -1229,6 +1325,10 @@ const styles = StyleSheet.create({
   },
   footerSpinner: {
     paddingVertical: 20,
+  },
+  // Same 24 below the tab bar as the Collection page's own header.
+  newTabEmpty: {
+    paddingTop: spacing.xs,
   },
   messageToast: {
     position: 'absolute',

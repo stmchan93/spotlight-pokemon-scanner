@@ -11,6 +11,7 @@ import { fetchPostById, type FeedPost } from '@/features/social/social-service';
 import { usePostDeletion } from '@/features/social/use-post-deletion';
 import { resolveRepositoryBaseUrl } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type PostDetailScreenProps = {
   postId: string;
@@ -47,6 +48,8 @@ export function PostDetailScreen({
   testID = 'post-detail',
 }: PostDetailScreenProps) {
   const theme = useSpotlightTheme();
+  // The post card closes with its own 4pt band, which counts toward the 16.
+  const bottomPadding = usePageBottomPadding({ trailingSpace: theme.borderWidths.sectionBand });
   const router = useRouter();
   const { accessToken } = useAuth();
   const apiBaseUrl = resolveRepositoryBaseUrl();
@@ -123,7 +126,7 @@ export function PostDetailScreen({
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={{ paddingBottom: bottomPadding }}
           // `handled` so the comment sheet below this screen gets the FIRST tap
           // while its keyboard is up. Unset, a `ScrollView` claims that touch in
           // the capture phase to dismiss the keyboard, and send/⋯/like/reply all
@@ -149,9 +152,6 @@ export function PostDetailScreen({
 }
 
 const styles = StyleSheet.create({
-  content: {
-    paddingBottom: 32,
-  },
   header: {
     alignItems: 'center',
     flexDirection: 'row',

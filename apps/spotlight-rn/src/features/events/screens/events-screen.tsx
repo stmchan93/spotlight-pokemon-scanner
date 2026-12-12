@@ -1,12 +1,10 @@
 import { useRouter } from 'expo-router';
-import { NavArrowDown } from 'iconoir-react-native';
 import { useCallback, useMemo, useState, type RefObject } from 'react';
 import { Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { SpotlightEvent } from '@spotlight/api-client';
 import {
-  PillButton,
   SkeletonBlock,
   StateCard,
   layout,
@@ -15,24 +13,19 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
-import { EventFilterSheet, type EventFilterOption } from '@/features/events/components/event-filter-sheet';
+import { EventFilterChips } from '@/features/events/components/event-filter-chips';
 import { EventListCard } from '@/features/events/components/event-list-card';
-import { eventRegion, eventRegions, formatEventDateRange } from '@/features/events/event-format';
 import { matchesEventToggles, useEventToggles } from '@/features/events/event-toggles';
+import { useEventFilters } from '@/features/events/hooks/use-event-filters';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { useSavedEvents } from '@/features/events/saved-events-store';
-import { tabBarBottomFadeHeight } from '@/lib/tab-bar-insets';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 import {
   AnimatedScrollView,
   PageSwipeGuard,
   type CollapsiblePageProps,
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
-
-const ALL = 'all';
-const ARROW_SIZE = 14;
-
-type OpenSheet = 'location' | 'date' | null;
 
 type EventsPageProps = {
   page: CollapsiblePageProps;
@@ -48,13 +41,12 @@ type EventsPageProps = {
  */
 export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPageProps) {
   const theme = useSpotlightTheme();
+  const bottomPadding = usePageBottomPadding({ automaticInset: true });
   const router = useRouter();
   const { events, failed, refresh } = useSpotlightEvents();
-  const { isSaved, savedIds, toggle } = useSavedEvents();
-  const { isGuest, savedOnly, pastOnly, toggleSaved, togglePast } = useEventToggles();
-  const [region, setRegion] = useState<string>(ALL);
-  const [date, setDate] = useState<string>(ALL);
-  const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
+  const { savedIds } = useSavedEvents();
+  const toggles = useEventToggles();
+  const { savedOnly, pastOnly } = toggles;
   const [refreshing, setRefreshing] = useState(false);
 
   // Upcoming or past, then saved: the pool the dropdowns pick from.
@@ -62,34 +54,8 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
     () => events.filter((event) => matchesEventToggles(event, { savedOnly, pastOnly }, savedIds, 'upcoming')),
     [events, pastOnly, savedIds, savedOnly],
   );
-  // Locations come from the whole feed, so the list doesn't change under the chip.
-  const regionOptions = useMemo<EventFilterOption[]>(
-    () => [{ value: ALL, label: 'All locations' }, ...eventRegions(events)],
-    [events],
-  );
-  const inRegion = useMemo(
-    () => (region === ALL ? pool : pool.filter((event) => eventRegion(event)?.value === region)),
-    [pool, region],
-  );
-  // One option per show date in the current location, in feed order.
-  const dateOptions = useMemo<EventFilterOption[]>(() => {
-    const seen = new Map<string, EventFilterOption>();
-    for (const event of inRegion) {
-      if (!seen.has(event.startDate)) {
-        seen.set(event.startDate, { value: event.startDate, label: formatEventDateRange(event) });
-      }
-    }
-    return [{ value: ALL, label: 'All dates' }, ...seen.values()];
-  }, [inRegion]);
-  // A picked date that left the pool (location or past changed) stops filtering.
-  const activeDate = dateOptions.some((option) => option.value === date) ? date : ALL;
-  const rows = useMemo(
-    () => (activeDate === ALL ? inRegion : inRegion.filter((event) => event.startDate === activeDate)),
-    [activeDate, inRegion],
-  );
-
-  const regionLabel = region === ALL ? 'Location' : regionOptions.find((option) => option.value === region)?.label ?? 'Location';
-  const dateLabel = activeDate === ALL ? 'Date' : dateOptions.find((option) => option.value === activeDate)?.label ?? 'Date';
+  const filters = useEventFilters(pool, events);
+  const { rows } = filters;
 
   const openEvent = useCallback(
     (event: SpotlightEvent) => router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never),
@@ -101,15 +67,6 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
     await refresh();
     setRefreshing(false);
   }, [refresh]);
-
-  const arrow = (active: boolean) => (
-    <NavArrowDown
-      color={active ? theme.colors.gray0 : theme.colors.gray900}
-      height={ARROW_SIZE}
-      strokeWidth={1.5}
-      width={ARROW_SIZE}
-    />
-  );
 
   const renderList = () => {
     if (events.length === 0) {
@@ -134,7 +91,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
     }
     if (rows.length === 0) {
       const empty = savedOnly
-        ? { id: 'saved-empty', title: 'No saved events', message: 'Tap the heart on a show to keep it here.' }
+        ? { id: 'saved-empty', title: 'No saved events', message: 'Tap the bookmark on any show to keep it here.' }
         : pastOnly
           ? { id: 'past-empty', title: 'No past events', message: 'Shows that have wrapped will show up here.' }
           : { id: 'upcoming-empty', title: 'No upcoming events', message: 'New shows are announced here first.' };
@@ -147,13 +104,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
     return (
       <View style={styles.list}>
         {rows.map((event) => (
-          <EventListCard
-            key={event.id}
-            event={event}
-            onPress={() => openEvent(event)}
-            onToggleSaved={isGuest ? undefined : () => toggle(event.id)}
-            saved={isSaved(event.id)}
-          />
+          <EventListCard key={event.id} event={event} onPress={() => openEvent(event)} />
         ))}
       </View>
     );
@@ -165,7 +116,7 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={[
         page.contentContainerStyle,
-        { backgroundColor: theme.colors.gray0, paddingBottom: tabBarBottomFadeHeight },
+        { backgroundColor: theme.colors.gray0, paddingBottom: bottomPadding },
       ]}
       keyboardShouldPersistTaps="handled"
       onScroll={page.onScroll}
@@ -186,80 +137,14 @@ export function EventsPage({ page, scrollRef, testID = 'events' }: EventsPagePro
     >
       {/* Guarded so dragging the chips scrolls the row, not the pagers. */}
       <PageSwipeGuard>
-        <ScrollView
-          contentContainerStyle={[styles.chips, { paddingHorizontal: layout.pageGutter }]}
-          horizontal
-          keyboardShouldPersistTaps="handled"
-          showsHorizontalScrollIndicator={false}
-          testID={`${testID}-filters`}
-        >
-          <PillButton
-            accessibilityLabel={`Location, ${regionLabel}`}
-            label={regionLabel.toUpperCase()}
-            labelRole="caption"
-            onPress={() => setOpenSheet('location')}
-            selected={region !== ALL}
-            testID={`${testID}-filter-location`}
-            tone="filled"
-            trailing={arrow(region !== ALL)}
-          />
-          <PillButton
-            accessibilityLabel={`Date, ${dateLabel}`}
-            label={dateLabel.toUpperCase()}
-            labelRole="caption"
-            onPress={() => setOpenSheet('date')}
-            selected={activeDate !== ALL}
-            testID={`${testID}-filter-date`}
-            tone="filled"
-            trailing={arrow(activeDate !== ALL)}
-          />
-          {isGuest ? null : (
-            <>
-              <PillButton
-                label="SAVED"
-                labelRole="caption"
-                onPress={toggleSaved}
-                selected={savedOnly}
-                testID={`${testID}-filter-saved`}
-                tone="filled"
-              />
-              <PillButton
-                label="PAST EVENTS"
-                labelRole="caption"
-                onPress={togglePast}
-                selected={pastOnly}
-                testID={`${testID}-filter-past`}
-                tone="filled"
-              />
-            </>
-          )}
-        </ScrollView>
+        <EventFilterChips
+          contentContainerStyle={styles.padded}
+          filters={filters}
+          testID={testID}
+          toggles={toggles}
+        />
       </PageSwipeGuard>
       <View style={[styles.listArea, { backgroundColor: theme.colors.gray50 }]}>{renderList()}</View>
-      <EventFilterSheet
-        onClose={() => setOpenSheet(null)}
-        onSelect={(value) => {
-          setRegion(value);
-          setOpenSheet(null);
-        }}
-        options={regionOptions}
-        selected={region}
-        testID={`${testID}-location-sheet`}
-        title="Location"
-        visible={openSheet === 'location'}
-      />
-      <EventFilterSheet
-        onClose={() => setOpenSheet(null)}
-        onSelect={(value) => {
-          setDate(value);
-          setOpenSheet(null);
-        }}
-        options={dateOptions}
-        selected={activeDate}
-        testID={`${testID}-date-sheet`}
-        title="Date"
-        visible={openSheet === 'date'}
-      />
     </AnimatedScrollView>
   );
 }
@@ -294,10 +179,6 @@ export function EventsScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-  },
-  chips: {
-    gap: spacing.xxs,
-    paddingVertical: spacing.md,
   },
   listArea: {
     flexGrow: 1,

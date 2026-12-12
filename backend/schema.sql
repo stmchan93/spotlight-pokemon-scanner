@@ -1025,6 +1025,39 @@ CREATE TABLE IF NOT EXISTS art_themes (
     PRIMARY KEY (theme, facet, value)
 );
 
+-- p2-describe pass (tools/tag_card_art.py --prompt p2-describe): per art group,
+-- a short factual description + one row per notable subject. Never touches the
+-- p1 tables. multiple_forms = model flag OR two subjects of one species in
+-- different forms/shininess; shiny_in_art = a NON-main subject flagged shiny.
+-- Same DDL as art_search.DESCRIBE_TABLES_SQL; reads tolerate it being absent.
+CREATE TABLE IF NOT EXISTS card_art_descriptions (
+    art_group_id TEXT PRIMARY KEY REFERENCES card_art_groups(art_group_id),
+    description TEXT,
+    same_species_multiple_forms INTEGER NOT NULL DEFAULT 0,
+    multiple_forms INTEGER NOT NULL DEFAULT 0,
+    shiny_in_art INTEGER NOT NULL DEFAULT 0,
+    subjects_json TEXT NOT NULL DEFAULT '[]',
+    tagger_model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    described_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS card_art_subjects (
+    art_group_id TEXT NOT NULL REFERENCES card_art_groups(art_group_id),
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,               -- pokemon | person | other
+    dex INTEGER,                      -- resolved national dex, NULL if unresolved
+    role TEXT NOT NULL,               -- main | secondary | background | cameo
+    shiny TEXT NOT NULL,              -- true | false | unknown
+    form TEXT,
+    pose TEXT,
+    holding_doing TEXT,
+    PRIMARY KEY (art_group_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS idx_art_subjects_dex ON card_art_subjects(dex, art_group_id);
+
 -- In-app AI chat ("Ask Ekalight", mcp_server/assistant). Owner-scoped; the
 -- MCP process also creates these at startup. Account deletion clears all of them.
 CREATE TABLE IF NOT EXISTS assistant_threads (
@@ -1088,6 +1121,11 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_assistant_feedback_owner ON assistant_feedback(owner_user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_assistant_feedback_rating ON assistant_feedback(rating, updated_at DESC);
+-- Removal batches the assistant asked the user to confirm ("Type okay to continue"); one per thread, short-lived.
+CREATE TABLE IF NOT EXISTS assistant_pending_removals (
+    owner_user_id TEXT NOT NULL, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (owner_user_id, thread_id)
+);
 -- Market-wide assistant answers replayed across users (mcp_server/assistant/shared_answers.py).
 -- Not owner-scoped: rows hold only user-neutral answers, keyed by question + price data version.
 CREATE TABLE IF NOT EXISTS assistant_shared_answers (
@@ -1197,4 +1235,44 @@ CREATE TABLE IF NOT EXISTS price_highs_runs (
     computed_at TEXT NOT NULL,
     stored_count INTEGER NOT NULL,
     elapsed_ms REAL NOT NULL
+);
+
+-- Home "For you" suggestions (for_you.py; docs/for-you-card-suggestions-plan-2026-12-06.md).
+-- Per-owner rows rebuilt nightly by run_for_you_vm.sh and inline when the owner's
+-- collection/watchlist changed; feedback = shown days + "Not interested".
+-- DDL mirrors for_you.ensure_schema.
+CREATE TABLE IF NOT EXISTS user_card_suggestions (
+    owner_user_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    fit_score REAL NOT NULL,
+    base_fit REAL NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    price_usd REAL NOT NULL,
+    avg_30d_usd REAL,
+    move_30d_pct REAL,
+    move_7d_pct REAL,
+    history_days INTEGER NOT NULL DEFAULT 0,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (owner_user_id, card_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_card_suggestions_rank ON user_card_suggestions(owner_user_id, rank);
+CREATE TABLE IF NOT EXISTS user_card_suggestion_state (
+    owner_user_id TEXT PRIMARY KEY,
+    computed_at TEXT NOT NULL,
+    inputs_signature TEXT NOT NULL,
+    reason TEXT,
+    candidate_count INTEGER NOT NULL DEFAULT 0,
+    stored_count INTEGER NOT NULL DEFAULT 0,
+    elapsed_ms REAL NOT NULL DEFAULT 0,
+    fast INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_card_suggestion_feedback (
+    owner_user_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    shown_days INTEGER NOT NULL DEFAULT 0,
+    first_shown_at TEXT,
+    last_shown_on TEXT,
+    dismissed_at TEXT,
+    PRIMARY KEY (owner_user_id, card_id)
 );

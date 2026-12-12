@@ -932,6 +932,12 @@ def parse_args() -> argparse.Namespace:
         help="Batch id to treat as the new-batch replay group. Repeatable.",
     )
     parser.add_argument(
+        "--init-adapter",
+        type=Path,
+        default=None,
+        help="Start from this adapter checkpoint instead of identity (fine-tune).",
+    )
+    parser.add_argument(
         "--focus-batch-provider-ratio",
         type=float,
         default=None,
@@ -1162,6 +1168,13 @@ def main() -> None:
 
     device = resolve_torch_device(args.device)
     adapter = RawVisualProjectionAdapter(embedding_dim=encoder.embedding_dim).to(device)
+    if args.init_adapter is not None:
+        # Fine-tune from an existing adapter instead of identity, so the new
+        # batch nudges the live model rather than retraining it from scratch.
+        checkpoint = torch.load(args.init_adapter, map_location="cpu", weights_only=False)
+        state = checkpoint.get("adapterStateDict", checkpoint) if isinstance(checkpoint, dict) else checkpoint
+        adapter.load_state_dict(state)
+        print(f"Initialised adapter from {args.init_adapter}")
     optimizer = torch.optim.AdamW(adapter.parameters(), lr=args.learning_rate, weight_decay=args.weight_decay)
 
     augmentor: RawVisualScanAugmentor | None = None

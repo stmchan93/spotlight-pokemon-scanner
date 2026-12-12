@@ -6,7 +6,6 @@ import {
   fetchBoothClaims,
   fetchBoothPosts,
   fetchHotBooths,
-  suggestMyBooth,
   type BoothClaim,
   type BoothPost,
 } from '@/features/events/booth-service';
@@ -14,7 +13,7 @@ import { EVENT_PRESENCE_INTERVAL_MS } from '@/features/events/hooks/use-event-pr
 import { useAuth } from '@/providers/auth-provider';
 
 export type BoothFloor = {
-  /** False until claims load (no client, or social_27 not applied): the card stays as it was, with no claim button. */
+  /** False until claims load (no client, or social_27 not applied): the card stays as it was. */
   enabled: boolean;
   claims: ReadonlyMap<string, BoothClaim>;
   /** Newest first. */
@@ -23,16 +22,8 @@ export type BoothFloor = {
   /** Vendors with a booth post in the last 24h (the pin dot). */
   freshVendorIds: ReadonlySet<string>;
   myUserId: string | null;
-  /**
-   * The signed-in user already holds a booth at this show. One booth per person
-   * (user, 2026-11-16): every claim prompt hides once this is true.
-   */
-  hasMyBooth: boolean;
-  /** Vendors whose Treasure email is the signed-in user's ("This is you"). */
-  suggestedVendorIds: readonly string[];
   /** Vendors with recent card opens from several people, hottest first (no counts). */
   hotVendorIds: ReadonlySet<string>;
-  refreshClaims: () => void;
 };
 
 const NO_CLAIMS: ReadonlyMap<string, BoothClaim> = new Map();
@@ -47,7 +38,6 @@ export function useBoothFloor(eventId: string, vendorIds: readonly string[] | nu
   const myUserId = currentUser?.id ?? null;
   const [claims, setClaims] = useState<ReadonlyMap<string, BoothClaim> | null>(null);
   const [posts, setPosts] = useState<readonly BoothPost[]>([]);
-  const [suggested, setSuggested] = useState<readonly string[]>(NO_IDS);
   const [hot, setHot] = useState<readonly string[]>(NO_IDS);
   const alive = useRef(true);
   useEffect(() => {
@@ -88,19 +78,6 @@ export function useBoothFloor(eventId: string, vendorIds: readonly string[] | nu
     loadClaims();
   }, [loadClaims, myUserId]);
 
-  // Who "this is you" points at depends on the signed-in email, so it follows sign-in.
-  useEffect(() => {
-    if (!eventId || !myUserId) {
-      setSuggested(NO_IDS);
-      return;
-    }
-    void suggestMyBooth(eventId).then((next) => {
-      if (alive.current) {
-        setSuggested(next);
-      }
-    });
-  }, [eventId, myUserId]);
-
   // Heat on the presence cadence, while the show page is focused.
   useFocusEffect(
     useCallback(() => {
@@ -134,12 +111,8 @@ export function useBoothFloor(eventId: string, vendorIds: readonly string[] | nu
       postsByVendor: byVendor,
       freshVendorIds,
       myUserId,
-      hasMyBooth:
-        myUserId != null && [...(claims ?? NO_CLAIMS).values()].some((claim) => claim.userId === myUserId),
-      suggestedVendorIds: suggested,
       hotVendorIds,
-      refreshClaims: loadClaims,
     }),
-    [byVendor, claims, freshVendorIds, hotVendorIds, loadClaims, myUserId, posts, suggested],
+    [byVendor, claims, freshVendorIds, hotVendorIds, myUserId, posts],
   );
 }

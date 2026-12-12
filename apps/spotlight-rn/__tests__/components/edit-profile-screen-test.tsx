@@ -209,7 +209,9 @@ describe('EditProfileScreen', () => {
 
       fireEvent.press(screen.getByTestId('edit-profile-cover-camera'));
 
-      await waitFor(() => expect(ImagePicker.requestMediaLibraryPermissionsAsync).toHaveBeenCalled());
+      await waitFor(() => expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalled());
+      // The system picker needs no Photos permission; asking for it blocked "Selected photos" users.
+      expect(ImagePicker.requestMediaLibraryPermissionsAsync).not.toHaveBeenCalled();
       await waitFor(() =>
         expect(uploadProfileCover).toHaveBeenCalledWith(expect.any(ArrayBuffer)),
       );

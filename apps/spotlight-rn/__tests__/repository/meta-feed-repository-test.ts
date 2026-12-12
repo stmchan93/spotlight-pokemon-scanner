@@ -9,6 +9,7 @@ import {
   mockMetaPulse,
   mockSetSpotlight,
 } from '../../../../packages/api-client/src/spotlight/meta-feed-mock-data';
+import { parseHotCardsPayload } from '../../../../packages/api-client/src/spotlight/meta-feed-wire';
 
 function jsonResponse(status: number, body?: unknown) {
   return {
@@ -237,5 +238,24 @@ describe('MockSpotlightRepository meta feed reads', () => {
     expect((await repository.fetchMetaExposure({ game: 'onepiece' }))?.callout).toBeNull();
     expect((await repository.fetchCalendar({ game: 'onepiece' }))?.items).toHaveLength(1);
     expect((await repository.fetchCalendar({ limit: 2 }))?.items).toHaveLength(2);
+  });
+});
+
+describe('parseHotCardsPayload price condition', () => {
+  it('reads what the price is for, and leaves older payloads null', () => {
+    const base = { cardId: 'c', game: 'pokemon', name: 'C', priceNow: 5, currencyCode: 'USD' };
+    const parsed = parseHotCardsPayload({
+      eligible: true,
+      items: [
+        { ...base, priceKind: 'raw', condition: 'NM', grader: null, grade: null },
+        { ...base, priceKind: 'slab', grader: 'PSA', grade: '10' },
+        base,
+      ],
+    });
+    expect(parsed.items.map((item) => [item.priceKind, item.condition, item.grader, item.grade])).toEqual([
+      ['raw', 'NM', null, null],
+      ['slab', null, 'PSA', '10'],
+      [null, null, null, null],
+    ]);
   });
 });

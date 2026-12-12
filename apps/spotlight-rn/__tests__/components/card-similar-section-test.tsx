@@ -188,45 +188,21 @@ describe('CardSimilarSection analytics', () => {
     jest.clearAllMocks();
   });
 
-  it('reports the section once with its row count, and a tap with row + rank only', async () => {
-    const { onPressCard, rerender } = renderSection(async () => FULL);
+  it('reports a tap with row + rank only', async () => {
+    const { onPressCard } = renderSection(async () => FULL);
 
     await screen.findByText('SIMILAR CARDS');
-    await waitFor(() => {
-      expect(capturePostHogEvent).toHaveBeenCalledWith('similar_cards_shown', {
-        has_goes_with: true,
-        rows: 2,
-      });
-    });
 
     fireEvent.press(screen.getByTestId('similar-same-name-ex3-94'));
     expect(capturePostHogEvent).toHaveBeenCalledWith('similar_card_opened', { rank: 2, row: 'same_name' });
     fireEvent.press(screen.getByTestId('similar-goes-with-ex8-105'));
     expect(capturePostHogEvent).toHaveBeenCalledWith('similar_card_opened', { rank: 1, row: 'goes_with' });
     expect(onPressCard).toHaveBeenCalledTimes(2);
-
-    rerender(
-      <SafeAreaProvider initialMetrics={safeAreaMetrics}>
-        <SpotlightThemeProvider>
-          <CardSimilarSection
-            cardId="ex8-106"
-            enabled
-            onPressCard={onPressCard}
-            repository={{ fetchSimilarCards: jest.fn(async () => FULL) }}
-            testID="similar"
-          />
-        </SpotlightThemeProvider>
-      </SafeAreaProvider>,
-    );
-    await screen.findByText('SIMILAR CARDS');
-    const shownCalls = (capturePostHogEvent as jest.Mock).mock.calls
-      .filter(([event]) => event === 'similar_cards_shown');
-    expect(shownCalls).toHaveLength(1);
   });
 
-  it('does not report an empty section', async () => {
-    renderSection(async () => EMPTY);
-    await act(async () => {});
-    expect(capturePostHogEvent).not.toHaveBeenCalledWith('similar_cards_shown', expect.anything());
+  it('reports nothing just for showing the section', async () => {
+    renderSection(async () => FULL);
+    await screen.findByText('SIMILAR CARDS');
+    expect(capturePostHogEvent).not.toHaveBeenCalled();
   });
 });

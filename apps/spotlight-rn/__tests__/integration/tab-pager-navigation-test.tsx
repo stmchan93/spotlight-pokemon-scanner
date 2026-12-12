@@ -8,6 +8,16 @@ import { useTabsPage } from '@/contexts/tabs-page-context';
 
 import { renderAppRouter } from '../test-utils';
 
+// The real Watchlist tab host (it has an inner pager), with its two pages stubbed.
+jest.mock('@/features/wishlist/screens/wishlist-screen', () => {
+  const { Text: MockText } = jest.requireActual('react-native');
+  return { WatchlistPage: () => <MockText>watchlist page</MockText> };
+});
+jest.mock('@/features/market/screens/market-analytics-page', () => {
+  const { Text: MockText } = jest.requireActual('react-native');
+  return { MarketAnalyticsPage: () => <MockText>market page</MockText> };
+});
+
 /** A tab stub that reports what the pager tells it: navigation focus + activePage. */
 function makeStub(name: string) {
   return function TabStub() {
@@ -30,6 +40,8 @@ const STUBS = {
 };
 
 // Off-screen pages are hidden from accessibility, so include hidden elements.
+type TestNode = ReturnType<typeof screen.getByTestId>;
+
 const stubText = (name: string) =>
   screen.getByTestId(`stub-${name}`, { includeHiddenElements: true }).props.children as string;
 
@@ -47,36 +59,10 @@ describe('tab pager <-> expo-router', () => {
     await waitFor(() => expect(screen.queryByTestId('app-tab-bar')).not.toBeOnTheScreen());
   });
 
-  it('draws the same blur under the bar on every tab page, and none on Scan', async () => {
+  it('draws no fade or blur under the bar on any tab page (owner 2026-12-06)', async () => {
     renderAppRouter('/', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
-    for (const path of ['/scan', '/search', '/wishlist', '/social'] as const) {
-      act(() => {
-        router.push(path);
-      });
-    }
-    await waitFor(() => expect(screen.getByTestId('stub-social', { includeHiddenElements: true })).toBeTruthy());
-    const backdropOn = (page: string) =>
-      screen.getByTestId(`tab-pager-page-${page}`, { includeHiddenElements: true })
-        .findAll((node: { props: { testID?: string } }) => node.props.testID === 'tab-bar-backdrop-blur').length > 0;
-    expect(['index', 'search', 'wishlist', 'social'].map(backdropOn)).toEqual([true, true, true, true]);
-    expect(backdropOn('scan')).toBe(false);
-  });
-
-  it('drops the blur on a page that asks (an edit bar sits above the tab bar)', async () => {
-    const { useTabPagerHideBackdrop } = require('@/components/tab-pager/tab-pager-page-context');
-    function EditingSearch() {
-      useTabPagerHideBackdrop(true);
-      return <Text testID="stub-search">editing</Text>;
-    }
-    renderAppRouter('/search', { ...STUBS, '(tabs)/search': EditingSearch });
-    await waitFor(() => expect(screen.getByTestId('stub-search')).toBeTruthy());
-    await waitFor(() =>
-      expect(
-        screen.getByTestId('tab-pager-page-search').findAll((node: { props: { testID?: string } }) => node.props.testID === 'tab-bar-backdrop-blur'),
-      ).toHaveLength(0),
-    );
-    expect(screen.getByTestId('app-tab-bar')).toBeTruthy();
+    expect(screen.queryAllByTestId('tab-bar-backdrop-fade', { includeHiddenElements: true })).toHaveLength(0);
   });
 
   it('opens on the route the URL names, mounting only that page', async () => {
@@ -111,6 +97,15 @@ describe('tab pager <-> expo-router', () => {
     fireEvent.press(screen.getByTestId('app-tab-social'));
     await waitFor(() => expect(app.getPathname()).toBe('/social'));
     expect(stubText('social')).toBe('focused:portfolio');
+  });
+
+  it('switches the route on touch-down, before the finger lifts', async () => {
+    const app = renderAppRouter('/', STUBS);
+    await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
+
+    fireEvent(screen.getByTestId('app-tab-search'), 'pressIn');
+    await waitFor(() => expect(app.getPathname()).toBe('/search'));
+    expect(screen.getByTestId('app-tab-search').props.accessibilityState).toEqual({ selected: true });
   });
 
   it('jumps (no slide) for launch routing before the user has touched the strip', async () => {
@@ -150,6 +145,25 @@ describe('tab pager <-> expo-router', () => {
     withTiming.mockRestore();
   });
 
+  it('slides the strip on a tap, but jumps it rather than sweep the camera page past', async () => {
+    const app = renderAppRouter('/', STUBS);
+    await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
+    const withTiming = jest.spyOn(Reanimated, 'withTiming');
+
+    // Adjacent: slides.
+    fireEvent.press(screen.getByTestId('app-tab-search'));
+    await waitFor(() => expect(app.getPathname()).toBe('/search'));
+    expect(withTiming).toHaveBeenCalledWith(1, expect.anything(), expect.any(Function));
+    withTiming.mockClear();
+
+    // Search -> Social would cross Scan: the strip jumps, live at once.
+    fireEvent.press(screen.getByTestId('app-tab-social'));
+    await waitFor(() => expect(app.getPathname()).toBe('/social'));
+    expect(withTiming).not.toHaveBeenCalled();
+    expect(stubText('social')).toBe('focused:portfolio');
+    withTiming.mockRestore();
+  });
+
   it('turns the bar dark on Scan by blending, not by swapping bars', async () => {
     renderAppRouter('/scan', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-scan')).toBeTruthy());
@@ -166,6 +180,43 @@ describe('tab pager <-> expo-router', () => {
     expect(screen.getByTestId('app-tab-wishlist').props.accessibilityState).toEqual({ selected: true });
     fireEvent.press(screen.getByTestId('app-tab-social'));
     await waitFor(() => expect(app.getPathname()).toBe('/social'));
+  });
+
+  it('a tab swipe never pages the destination tab\'s inner pager (Social -> Watchlist stays on WATCHLIST)', async () => {
+    // Required lazily: loading gesture-handler before the router harness breaks its setup.
+    const { WatchlistTabScreen } = jest.requireActual('@/features/wishlist/screens/watchlist-tab-screen');
+    const { GestureDetector } = jest.requireActual<typeof import('react-native-gesture-handler')>('react-native-gesture-handler');
+    const app = renderAppRouter('/wishlist', { ...STUBS, '(tabs)/wishlist': () => <WatchlistTabScreen /> });
+    const watchlistTab = () => screen.getByTestId('watchlist-tab-tabs-tab-watchlist', { includeHiddenElements: true });
+    await waitFor(() => expect(watchlistTab().props.accessibilityState).toEqual(expect.objectContaining({ selected: true })));
+    fireEvent.press(screen.getByTestId('app-tab-social'));
+    await waitFor(() => expect(app.getPathname()).toBe('/social'));
+
+    // Drive the strip's own Pan (RNGH's jest utils don't fire touch events).
+    const pager = screen.UNSAFE_getAllByType(GestureDetector).find(
+      (detector: TestNode) => detector.findAll((node: TestNode) => node.props.testID === 'tab-pager-strip').length > 0,
+    );
+    const handlers = (pager?.props.gesture as { handlers: Record<string, (...args: unknown[]) => void> }).handlers;
+    const stateManager = { activate: jest.fn(), begin: jest.fn(), end: jest.fn(), fail: jest.fn() };
+    const touch = (x: number) => ({ absoluteX: x, absoluteY: 400, id: 0, x, y: 400 });
+    act(() => {
+      handlers.onTouchesDown!({ allTouches: [touch(40)], changedTouches: [touch(40)], numberOfTouches: 1 }, stateManager);
+      // Rightward drag = the previous tab, Watchlist.
+      handlers.onTouchesMove!({ allTouches: [touch(80)], changedTouches: [touch(80)], numberOfTouches: 1 }, stateManager);
+    });
+    expect(stateManager.fail).not.toHaveBeenCalled();
+    expect(stateManager.activate).toHaveBeenCalled();
+    act(() => {
+      handlers.onStart!({ translationX: 40, velocityX: 0 });
+      handlers.onUpdate!({ translationX: 300, velocityX: 1200 });
+      handlers.onEnd!({ translationX: 300, velocityX: 1200 }, true);
+    });
+
+    await waitFor(() => expect(app.getPathname()).toBe('/wishlist'));
+    // Not MARKET ANALYTICS: it used to land on the "near edge" inner page.
+    expect(watchlistTab().props.accessibilityState).toEqual(expect.objectContaining({ selected: true }));
+    expect(screen.getByTestId('watchlist-tab-tabs-tab-market', { includeHiddenElements: true }).props.accessibilityState)
+      .toEqual(expect.objectContaining({ selected: false }));
   });
 
   it('redirects /events onto Social, opening its Events page', async () => {

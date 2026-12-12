@@ -839,6 +839,62 @@ class DealRoutingTests(MarketAlertsTestCase):
         self.assertEqual(self.run_job()["sent"], 0)
 
 
+class ProPaywallAlertTests(MarketAlertsTestCase):
+    """Ekalight Pro: with the pro_paywall_enabled flag ON, a free owner's watch pushes
+    cover only their first 3 alert-enabled (targeted) watches and no eBay listing
+    deals; owned cards are never gated. OFF = unchanged."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import pro_entitlements
+
+        self.pe = pro_entitlements
+        pro_entitlements.ensure_schema(self.connection)
+        for i, card in enumerate(("a1", "a2", "a3", "a4", "nt")):
+            self.move(card, 50.0, 70.0, name=card.upper())
+            self.watch("u1", card)
+            self.connection.execute(
+                "UPDATE card_favorites SET created_at = ?, target_price_cents = ? WHERE card_id = ?",
+                (f"2026-09-0{i + 1}T00:00:00+00:00", None if card == "nt" else 1000, card),
+            )
+        self.move("owned", 50.0, 70.0, name="OWNED")
+        self.own("u1", "owned")
+        self.token("u1")
+        self.connection.commit()
+
+    def pushed_card_ids(self) -> set[str]:
+        self.run_job()
+        (message,) = self.sender.messages
+        return set(message.data["cardIds"])
+
+    def test_flag_off_pushes_every_watch(self) -> None:
+        self.assertEqual(self.pushed_card_ids(), {"a1", "a2", "a3", "a4", "nt", "owned"})
+
+    def test_flag_on_free_owner_first_three_targeted_watches_plus_owned(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.assertEqual(self.pushed_card_ids(), {"a1", "a2", "a3", "owned"})
+
+    def test_flag_on_pro_owner_is_unrestricted(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.pe.grant(self.connection, "u1", days=None)
+        self.assertEqual(self.pushed_card_ids(), {"a1", "a2", "a3", "a4", "nt", "owned"})
+
+    def test_flag_on_listing_deals_are_pro_only(self) -> None:
+        self.deal("u1", "a1")
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.run_job()
+        (message,) = self.sender.messages
+        self.assertEqual(message.data["type"], ma.DATA_TYPE_PRICE_MOVE)  # the deal was held back
+        self.connection.execute("DELETE FROM market_alert_pushes")
+        self.connection.execute("DELETE FROM market_alert_card_state")
+        self.connection.commit()
+        self.sender.messages.clear()
+        self.pe.grant(self.connection, "u1", days=None)
+        self.run_job()
+        (message,) = self.sender.messages
+        self.assertEqual(message.data.get("alertId"), "deal-1")
+
+
 class ServiceWiringTests(unittest.TestCase):
     """The server seam: prefs endpoints' service methods, timezone on token
     registration, and the deal scan's user lane routed through the limiter."""

@@ -391,6 +391,18 @@ class UserIsolationTests(unittest.TestCase):
         self.assertGreater(self._owner_row_count("deck_entries", "user-b"), 0)
         self.assertGreater(self._owner_row_count("card_favorites", "user-b"), 0)
 
+    def test_startup_drops_the_deleted_vendor_tables(self) -> None:
+        conn = self.service.connection
+        conn.execute("CREATE TABLE vendor_settings (owner_user_id TEXT, settings_json TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE vendor_purchases (owner_user_id TEXT, payload TEXT)")
+        conn.execute("CREATE INDEX idx_vendor_purchases_owner ON vendor_purchases(owner_user_id)")
+        conn.execute("INSERT INTO vendor_settings VALUES ('user-a', '{}', 'x')")
+        conn.commit()
+        restarted = SpotlightScanService(self.database_path, REPO_ROOT)
+        self.addCleanup(restarted.connection.close)
+        names = {row[0] for row in restarted.connection.execute("SELECT name FROM sqlite_master").fetchall()}
+        self.assertFalse({"vendor_settings", "vendor_purchases", "idx_vendor_purchases_owner"} & names)
+
     def test_delete_deck_entries_bulk_deletes_only_owned_rows(self) -> None:
         self._insert_card(card_id="base-pikachu-58", name="Pikachu", set_name="Base Set", number="58/102", set_code="BS")
         self._insert_card(card_id="base-charizard-4", name="Charizard", set_name="Base Set", number="4/102", set_code="BS")

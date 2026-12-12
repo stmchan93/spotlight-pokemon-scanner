@@ -242,6 +242,18 @@ export function createTestSpotlightRepository(
       return overrides.getTopMovers?.(...args)
         ?? baseRepository.getTopMovers(...args);
     },
+    getTrendingCards: (...args) => {
+      return overrides.getTrendingCards?.(...args)
+        ?? baseRepository.getTrendingCards(...args);
+    },
+    getForYouCards: (...args) => {
+      return overrides.getForYouCards?.(...args)
+        ?? baseRepository.getForYouCards(...args);
+    },
+    dismissForYouCard: (...args) => {
+      return overrides.dismissForYouCard?.(...args)
+        ?? baseRepository.dismissForYouCard(...args);
+    },
     getMarketAnalytics: (...args) => {
       return overrides.getMarketAnalytics?.(...args)
         ?? baseRepository.getMarketAnalytics(...args);
@@ -253,6 +265,10 @@ export function createTestSpotlightRepository(
     getMarketSetPerformance: (...args) => {
       return overrides.getMarketSetPerformance?.(...args)
         ?? baseRepository.getMarketSetPerformance(...args);
+    },
+    getMarketSetCards: (...args) => {
+      return overrides.getMarketSetCards?.(...args)
+        ?? baseRepository.getMarketSetCards(...args);
     },
     searchMarketSets: (...args) => {
       return overrides.searchMarketSets?.(...args)
@@ -396,18 +412,6 @@ export function createTestSpotlightRepository(
     setAiSettings: (...args) => {
       return overrides.setAiSettings?.(...args) ?? baseRepository.setAiSettings(...args);
     },
-    getVendorSettings: (...args) => {
-      return overrides.getVendorSettings?.(...args) ?? baseRepository.getVendorSettings(...args);
-    },
-    setVendorSettings: (...args) => {
-      return overrides.setVendorSettings?.(...args) ?? baseRepository.setVendorSettings(...args);
-    },
-    recordVendorPurchase: (...args) => {
-      return overrides.recordVendorPurchase?.(...args) ?? baseRepository.recordVendorPurchase(...args);
-    },
-    fetchVendorBoughtLog: (...args) => {
-      return overrides.fetchVendorBoughtLog?.(...args) ?? baseRepository.fetchVendorBoughtLog(...args);
-    },
     fetchAlertPreferences: (...args) => {
       return overrides.fetchAlertPreferences?.(...args)
         ?? baseRepository.fetchAlertPreferences(...args);
@@ -538,6 +542,14 @@ export function createTestSpotlightRepository(
     getAccessStatus: (...args) => {
       return overrides.getAccessStatus?.(...args)
         ?? baseRepository.getAccessStatus(...args);
+    },
+    getEntitlements: (...args) => {
+      return overrides.getEntitlements?.(...args)
+        ?? baseRepository.getEntitlements(...args);
+    },
+    refreshEntitlements: (...args) => {
+      return overrides.refreshEntitlements?.(...args)
+        ?? baseRepository.refreshEntitlements(...args);
     },
     redeemInviteCode: (...args) => {
       return overrides.redeemInviteCode?.(...args)

@@ -12,16 +12,26 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
 from typing import Any
 
-from art_search import ART_FACETS, LIST_FILTER_FACETS, THEME_LABELS
+from art_search import (
+    ART_FACETS,
+    ART_POSES,
+    GENERATION_LABELS,
+    LIST_FILTER_FACETS,
+    LOOSE_MIN_CONFIDENCE,
+    THEME_LABELS,
+    art_text_words,
+)
 from catalog_tools import SUPPORTED_GAMES, cards_by_ids, game_display_name
 
 from mcp_server.assistant.config import AssistantConfig, cost_usd
-from mcp_server.assistant.store import AssistantStore, utc_day
+from mcp_server.assistant.search_rules import FILLER_WORDS, CardNameIndex, normalize_words, parse_search_query
+from mcp_server.assistant.store import AssistantStore, user_day, utc_day
 from mcp_server.assistant.tools import _FILTER_SCHEMA
 from mcp_server.filters import ART_FILTER_FIELDS, ALL_FIELDS, ToolInputError, normalize_card_filter
 from mcp_server.tools import (
@@ -33,6 +43,7 @@ from mcp_server.tools import (
     PRICE_SORTS,
     SEARCH_SORTS,
     CollectionTools,
+    mentions_sealed,
 )
 from request_auth import RequestIdentity
 
@@ -41,6 +52,7 @@ logger = logging.getLogger("ekalight.assistant")
 INTENTS = ("search", "question", "plain")
 MAX_QUERY_CHARS = 200
 MAX_LIMIT = 30
+ART_TEXT_MAX_CHARS = 60
 INTERPRET_MAX_TOKENS = 400
 CACHE_SIZE = 512
 TOOL_NAME = "interpret_search"
@@ -54,11 +66,16 @@ RARITY_LABELS = {
     "shiny": "Shiny", "promo": "Promo", "standard": "Common", "other": "Other",
 }
 ALT_ART_BUCKETS = frozenset({"sir", "illustration"})
+# search_rules.SWSH_ALT_ART: "Lugia V alt art" (Sword & Shield alt arts are Rare Ultra / Rainbow).
+SWSH_ALT_ART_BUCKETS = ALT_ART_BUCKETS | {"ultra", "secret"}
 SORT_LABELS = {"price_asc": "Cheapest first", "price_desc": "Priciest first", "newest": "Newest first"}
 CHANGE_SORT_LABELS = {"change_desc": "Biggest gainers", "change_asc": "Biggest losers", "change_movers": "Biggest movers"}
 WINDOW_LABELS = {"7d": "7 days", "30d": "30 days", "90d": "90 days", "1y": "1 year"}
 OWNED_LABELS = {"owned": "Owned", "not_owned": "Not owned"}
 ROLE_LABELS = {"main": "Main subject", "background_or_cameo": "Cameo"}
+ROLE_FIELDS = ("pokemon_role", "character_role")
+FLAG_LABELS = {"shiny_in_art": "Shiny in art", "multiple_forms": "Multiple forms"}
+POSE_LABELS = {"hands_raised": "Hands raised"}
 
 
 def _filter_schema() -> dict[str, Any]:
@@ -67,8 +84,23 @@ def _filter_schema() -> dict[str, Any]:
     props = schema["properties"]
     for facet in LIST_FILTER_FACETS:
         props[facet] = {"type": "array", "items": {"type": "string", "enum": list(ART_FACETS[facet])},
-                        "description": "Art facet (Pokémon single cards only)."}
+                        "description": "Art facet (single cards, any game)."}
     props["theme"] = {"type": "string", "enum": sorted(THEME_LABELS), "description": "Curated art theme."}
+    props["generation"] = {
+        "type": "array", "items": {"type": "integer", "enum": sorted(GENERATION_LABELS)},
+        "description": "Generation of the card's main Pokémon: Kanto / Gen 1 / original 151 = 1, Johto = 2, "
+                       "Hoenn = 3, Sinnoh = 4, Unova = 5, Kalos = 6, Alola = 7, Galar = 8, Paldea = 9.",
+    }
+    props["art_text"] = {
+        "type": "string", "maxLength": ART_TEXT_MAX_CHARS,
+        "description": "1-3 plain words for a visual detail no art enum covers, matched against each artwork's "
+                       "description (every word must appear), e.g. \"leaf\", \"rainbow\", \"birthday cake\".",
+    }
+    props["pose"] = {
+        "type": "array", "items": {"type": "string", "enum": list(ART_POSES)},
+        "description": "Pose of a Pokémon (or other games' character) in the art: hands_raised = both hands / arms / claws raised or reaching "
+                       "toward the viewer (\"nu-metal hands\", \"claws up\"). Never for one raised hand or a wave.",
+    }
     props["rarity_bucket"]["description"] = (
         "alt art / alternate art = [sir, illustration]; special illustration rare = [sir]; illustration rare = "
         "[illustration]; full art = [ultra]; secret / hyper rare = [secret]; promo = [promo]; shiny = [shiny]."
@@ -124,9 +156,27 @@ With a change sort "top" means the ranking, not the price.
 - "my cards / I own / in my collection" = owned "owned"; "I don't own / I'm missing / I need" = owned "not_owned".
 - Japanese / English = language. Booster boxes, ETBs, tins = product sealed.
 - Artwork content ("Pikachu in the rain", "sleeping Snorlax", "cozy", "at the beach"): put the Pokémon in \
-pokemon (who is shown in the art) and use the scene, weather_time, activity, mood, art_style and palette enums. \
-Art fields cover Pokémon single cards only; with them, leave text empty.
-- game only when the user names a game (One Piece = onepiece, Disney Lorcana = lorcana).
+pokemon (who is shown in the art) and use the scene, weather_time, activity, objects, mood, art_style and palette \
+enums. With art fields, leave text empty. Art fields work for every game's single cards.
+- Other games (One Piece, Lorcana, Gundam, Riftbound): put who is shown in character (the name as typed, \
+"Luffy", "Mickey") and set game; a character names its game (Luffy / Zoro / Nami = onepiece, Mickey / Elsa / \
+Stitch = lorcana). pokemon, generation, shiny_in_art and multiple_forms are Pokémon only.
+- objects = things in the picture: "eating food / snacks" = activity eating + objects food; "with an umbrella" = \
+objects umbrella; "cake / candy" = objects sweets.
+- A region or generation ("Kanto", "Gen 1", "original 151", "Paldean Pokémon") = generation; it is an art \
+filter too, so leave text empty with it.
+- art_text = only the visual detail no enum captures, in 1-3 plain words that would appear in a one-sentence \
+description of the picture ("Eevee with a green leaf" -> pokemon Eevee, art_text "green leaf"; "rainbow in the \
+background" -> weather_time rainbow; "holding a microphone" -> art_text "microphone"). Never put a Pokémon name, \
+price, rarity or set in art_text, and leave it out when the enums already say it all.
+- shiny_in_art true = a shiny Pokémon somewhere in the art that is not the card's subject ("shiny hidden in the \
+background", "shiny cameo"); a shiny card itself is rarity_bucket shiny. multiple_forms true = one species shown in \
+different forms ("different forms of the same Pokémon", "Alolan and regular", "male and female", "shiny and \
+normal together"). Both are art filters: leave text empty, and leave them out unless asked.
+- pose [hands_raised] = a Pokémon with both hands / arms / claws raised or reaching toward the viewer ("nu-metal \
+hands", "both hands raised", "claws up", "hands up"); use it instead of art_text for those poses. One raised hand, a \
+wave or a salute is not a pose filter. It is an art filter: leave text empty.
+- game only when the user names a game (One Piece = onepiece, Disney Lorcana = lorcana) or a character from one.
 - Use only enum values; leave out anything the filter cannot express (a release year, a condition).
 
 Examples:
@@ -134,7 +184,18 @@ Examples:
 - "what's dropping in evolving skies this month" -> search, set Evolving Skies, sort change_asc, window 30d.
 - "biggest movers this week" -> search, sort change_desc, window 7d.
 - "zard losers last year" -> search, text Charizard, sort change_asc, window 1y.
-- "charizads going up" -> search, text Charizard, sort change_desc."""
+- "charizads going up" -> search, text Charizard, sort change_desc.
+- "pokemon eating food" -> search, activity [eating], objects [food].
+- "kanto illustration rares" -> search, generation [1], rarity_bucket [illustration].
+- "eevee with a green leaf under $20" -> search, pokemon [Eevee], art_text "green leaf", price_max_usd 20.
+- "cards with a shiny pokemon hidden in the background" -> search, shiny_in_art true.
+- "cards showing different forms of the same pokemon" -> search, multiple_forms true.
+- "pokemon doing the nu-metal hands" -> search, pose [hands_raised].
+- "gengar with both hands raised" -> search, pokemon [Gengar], pose [hands_raised].
+- "shiny charizard cards" -> search, text Charizard, rarity_bucket [shiny].
+- "luffy eating" -> search, game onepiece, character [Luffy], activity [eating].
+- "cute lorcana cards" -> search, game lorcana, mood [cute].
+- "mickey with a sword" -> search, game lorcana, character [Mickey], art_text "sword"."""
 
 
 def _num_label(amount: float) -> str:
@@ -158,15 +219,29 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
         add("text", str(card_filter["text"]))
     if card_filter.get("pokemon"):
         add("pokemon", _words(card_filter["pokemon"]))
-    if card_filter.get("pokemon_role") in ROLE_LABELS:
-        add("pokemon_role", ROLE_LABELS[card_filter["pokemon_role"]])
+    if card_filter.get("character"):
+        add("character", ", ".join(str(name).strip() for name in card_filter["character"]))
+    for role_field in ROLE_FIELDS:
+        if card_filter.get(role_field) in ROLE_LABELS:
+            add(role_field, ROLE_LABELS[card_filter[role_field]])
     buckets = card_filter.get("rarity_bucket") or []
     if buckets:
-        alt = set(buckets) == ALT_ART_BUCKETS
+        alt = set(buckets) in (ALT_ART_BUCKETS, SWSH_ALT_ART_BUCKETS)
         add("rarity_bucket", "Alt art" if alt else ", ".join(RARITY_LABELS.get(b, b) for b in buckets))
     for facet in LIST_FILTER_FACETS:
         if card_filter.get(facet):
             add(facet, _words(card_filter[facet]))
+    if card_filter.get("generation"):
+        add("generation", ", ".join(
+            GENERATION_LABELS.get(gen, f"Gen {gen}") for gen in card_filter["generation"]
+        ))
+    if card_filter.get("art_text"):
+        add("art_text", f"“{card_filter['art_text']}”")
+    for flag, label in FLAG_LABELS.items():
+        if card_filter.get(flag):
+            add(flag, label)
+    if card_filter.get("pose"):
+        add("pose", ", ".join(POSE_LABELS.get(p, _words([p])) for p in card_filter["pose"]))
     if card_filter.get("theme"):
         add("theme", THEME_LABELS.get(card_filter["theme"], _words([card_filter["theme"]])))
     if card_filter.get("set"):
@@ -195,8 +270,51 @@ def build_chips(interpretation: dict[str, Any], *, request_game: str | None) -> 
     return chips
 
 
+_PRICE_TEXT_WORDS = frozenset(
+    "under over below above less more than cheaper at most least up to max min bucks buck dollars dollar usd "
+    "between".split()
+)
+_EDGE_FILLER = frozenset({"cards", "card"})
+
+
+def _clean_text(text: str, card_filter: dict[str, Any]) -> str:
+    """Drop words that are not part of a name, so leftovers never become a loose name
+    match ("cute cards under 20" must not find "20 Damage" or "Under the Sea")."""
+    tokens = text.split()
+    bounds = {card_filter.get("price_min_usd"), card_filter.get("price_max_usd")} - {None}
+    if bounds:
+        kept = []
+        for token in tokens:
+            word = token.strip(".,!").lower()
+            number = word.lstrip("$").replace(",", "")
+            is_bound = False
+            try:
+                is_bound = float(number[:-1]) * 1000 in bounds if number.endswith("k") else float(number) in bounds
+            except ValueError:
+                pass
+            if not (is_bound or word.startswith("$") or word in _PRICE_TEXT_WORDS):
+                kept.append(token)
+        tokens = kept
+    while tokens and tokens[-1].lower() in _EDGE_FILLER:
+        tokens.pop()
+    while tokens and tokens[0].lower() in _EDGE_FILLER:
+        tokens.pop(0)
+    if all(word in FILLER_WORDS for word in normalize_words(" ".join(tokens))):
+        return ""
+    return " ".join(tokens)
+
+
 def sanitize_filter(raw: Any) -> dict[str, Any]:
     """Field-by-field validation: a bad field is dropped, never fails the search."""
+    clean = _sanitize_filter(raw)
+    # normalize_card_filter drops product "any"; kept, since search_cards reads a missing
+    # product as singles only.
+    if isinstance(raw, dict) and str(raw.get("product") or "").strip().lower() == "any" and "product" not in clean:
+        clean["product"] = "any"
+    return clean
+
+
+def _sanitize_filter(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
     clean: dict[str, Any] = {}
@@ -214,11 +332,21 @@ def sanitize_filter(raw: Any) -> dict[str, Any]:
                 clean[facet] = kept
             else:
                 del clean[facet]
+    if "text" in clean:
+        cleaned = _clean_text(clean["text"], clean)
+        if cleaned:
+            clean["text"] = cleaned
+        else:
+            del clean["text"]
     if clean.get("theme") and clean["theme"] not in THEME_LABELS:
         del clean["theme"]
-    if any(field in clean for field in ART_FILTER_FIELDS) and (
-        clean.get("game", "pokemon") != "pokemon" or clean.get("product") == "sealed"
-    ):
+    if "art_text" in clean:
+        # Must leave at least one real word for the description match.
+        if len(clean["art_text"]) > ART_TEXT_MAX_CHARS or not art_text_words(clean["art_text"]):
+            del clean["art_text"]
+    # Art tags cover singles only; normalize_card_filter drops per-game fields
+    # (Pokémon-only ones outside Pokémon, character on Pokémon).
+    if clean.get("product") == "sealed":
         for field in ART_FILTER_FIELDS:
             clean.pop(field, None)
     try:
@@ -256,7 +384,8 @@ def effective_intent(intent: Any, interpretation: dict[str, Any]) -> str:
     if intent != "search":
         return intent
     card_filter = interpretation["filter"]
-    if not any(field in card_filter for field in SUBSTANTIVE_FIELDS) and not (
+    # Sealed alone is a real search: "sealed" lists products, not the whole catalog.
+    if not any(field in card_filter for field in SUBSTANTIVE_FIELDS) and card_filter.get("product") != "sealed" and not (
         interpretation["sort"] in PRICE_SORTS or interpretation["sort"] in CHANGE_SORTS
         or interpretation["owned"] != "any"
     ):
@@ -265,6 +394,117 @@ def effective_intent(intent: Any, interpretation: dict[str, Any]) -> str:
         interpretation["sort"] == "relevance"
     )
     return "plain" if name_only else "search"
+
+
+# --- zero-result relaxation ---------------------------------------------------
+# An understood search that finds nothing retries with a looser filter (DB only, no
+# model call): price bound first (sorted the way the user leaned), then facets one at
+# a time, most specific first. Drops are cumulative; the first step with rows wins.
+# Never dropped: the name (text / pokemon / character), game, product, owned, a change
+# ranking. A facet step must leave a real anchor, so it never widens to the catalog.
+PRICE_FIELDS = ("price_min_usd", "price_max_usd")
+RELAX_FACETS = (
+    "art_text", "pose", "shiny_in_art", "multiple_forms", "theme", *LIST_FILTER_FACETS, "generation",
+    *ROLE_FIELDS, "rarity_bucket", "language", "artist", "set",
+)
+_ANCHOR_FIELDS = tuple(f for f in SUBSTANTIVE_FIELDS if f not in PRICE_FIELDS and f not in ROLE_FIELDS)
+_ROLE_PHRASES = {"main": "as the main subject", "background_or_cameo": "as a cameo"}
+
+
+# Before any facet is dropped, the same filter retries once with low-confidence art
+# tags allowed (LOOSE_MIN_CONFIDENCE): a weak tag that matches beats dropping it.
+# Only fields matched through card_art_tags change under the looser floor.
+LOOSE_TAG_FIELDS = ("pokemon", "character", "generation", "theme", *LIST_FILTER_FACETS)
+
+
+def uses_loose_tags(interpretation: dict[str, Any]) -> bool:
+    return interpretation["sort"] not in CHANGE_SORTS and any(
+        field in interpretation["filter"] for field in LOOSE_TAG_FIELDS
+    )
+
+
+def relax_steps(interpretation: dict[str, Any]) -> list[tuple[dict[str, Any], list[str]]]:
+    """Looser interpretations to try in order, each with every field dropped so far."""
+    current = copy.deepcopy(interpretation)
+    card_filter = current["filter"]
+    dropped: list[str] = []
+    steps: list[tuple[dict[str, Any], list[str]]] = []
+    bounds = [field for field in PRICE_FIELDS if field in card_filter]
+    if bounds:
+        for field in bounds:
+            del card_filter[field]
+        dropped.extend(bounds)
+        if current["sort"] not in PRICE_SORTS and current["sort"] not in CHANGE_SORTS:
+            # Over $X -> priciest first; under $X (or a range) -> cheapest first.
+            current["sort"] = "price_desc" if bounds == ["price_min_usd"] else "price_asc"
+        steps.append((copy.deepcopy(current), list(dropped)))
+    for field in RELAX_FACETS:
+        if field not in card_filter:
+            continue
+        del card_filter[field]
+        dropped.append(field)
+        if not any(anchor in card_filter for anchor in _ANCHOR_FIELDS):
+            break
+        steps.append((copy.deepcopy(current), list(dropped)))
+    return steps
+
+
+def _plural(name: str) -> str:
+    """'Pikachu' -> 'Pikachus' (owner, 2026-12-07: "No Pikachus over $1,000"). Multi-word
+    names ("Charizard ex", "Pikachu with Grey Felt Hat") stay as they are."""
+    if " " in name or not name[-1:].isalpha():
+        return name
+    if name.lower().endswith(("s", "x", "z", "ch", "sh")):
+        return name + "es"
+    return name + "s"
+
+
+def _subject(card_filter: dict[str, Any]) -> str:
+    if card_filter.get("text"):
+        return _plural(str(card_filter["text"]))
+    for field in ("pokemon", "character"):
+        if card_filter.get(field):
+            return " or ".join(str(name).strip() for name in card_filter[field])
+    return "cards"
+
+
+def relax_message(
+    original: dict[str, Any], applied: dict[str, Any], dropped: list[str], *, request_game: str | None,
+    query: str | None = None,
+) -> str:
+    """'No "luffy eating", showing the closest matches.' for a typed search (owner,
+    2026-12-07: quote what they typed); a chip edit has no text, so it names the
+    filter: 'No Pikachus over $10,000, showing the closest matches.' USD only."""
+    typed = " ".join(str(query or "").split())
+    if typed:
+        return f'No "{typed}", showing the closest matches.'
+    card_filter = original["filter"]
+    labels = {chip["field"]: chip["label"] for chip in build_chips(original, request_game=request_game)}
+    subject = _subject(card_filter)
+    parts: list[str] = []
+    low, high = card_filter.get("price_min_usd"), card_filter.get("price_max_usd")
+    if "price_min_usd" in dropped and "price_max_usd" in dropped:
+        parts.append(f"between {_num_label(low)} and {_num_label(high)}")
+    elif "price_min_usd" in dropped:
+        parts.append(f"over {_num_label(low)}")
+    elif "price_max_usd" in dropped:
+        parts.append(f"under {_num_label(high)}")
+    withs = [labels[field] for field in dropped if field in labels and field not in (
+        *PRICE_FIELDS, *ROLE_FIELDS, "artist", "set", "language")]
+    if withs:
+        parts.append("with " + ", ".join(withs))
+    for role_field in ROLE_FIELDS:
+        if role_field in dropped and card_filter.get(role_field) in _ROLE_PHRASES:
+            parts.append(_ROLE_PHRASES[card_filter[role_field]])
+    if "artist" in dropped:
+        parts.append(f"by {card_filter['artist']}")
+    if "set" in dropped:
+        parts.append(f"from {card_filter['set']}")
+    if "language" in dropped:
+        parts.append(f"in {card_filter['language']}")
+    # One ending for every case (owner, 2026-12-07); the results still sort by price
+    # when a price bound was dropped.
+    return f"No {subject} {' '.join(parts)}, showing the closest matches."
 
 
 def _normalized_query(query: str) -> str:
@@ -286,6 +526,7 @@ class SmartSearch:
         self._cache: OrderedDict[tuple[str, str], tuple[str, dict[str, Any]]] = OrderedDict()
         self._calls: dict[tuple[str, str], int] = {}
         self._lock = threading.Lock()
+        self._names = CardNameIndex()
 
     # --- interpretation cache + per-user call counter (one MCP process) ------
 
@@ -333,6 +574,7 @@ class SmartSearch:
             return 400, {"error": "invalid_request", "detail": "cursor must be a string"}
 
         started = time.monotonic()
+        typed_query: str | None = None
         if isinstance(body.get("interpretation"), dict):
             source = "direct"
             interpretation = sanitize_interpretation(body["interpretation"])
@@ -341,9 +583,23 @@ class SmartSearch:
             query = body.get("query")
             if not isinstance(query, str) or not query.strip():
                 return 400, {"error": "invalid_request", "detail": "query or interpretation is required"}
+            typed_query = query.strip()
             if len(query) > MAX_QUERY_CHARS:
                 return 400, {"error": "invalid_request", "detail": f"query must be at most {MAX_QUERY_CHARS} characters"}
-            source, (intent, interpretation) = await self._interpret(caller, query.strip(), raw_game)
+            ruled = await asyncio.to_thread(self._rules_parse, query.strip())
+            if ruled is not None:
+                source, (intent, interpretation) = "rules", ruled
+            else:
+                source, (intent, interpretation) = await self._interpret(caller, query.strip(), raw_game)
+            if source != "rules" and intent == "plain" and mentions_sealed(typed_query):
+                # The model read "pikachu booster box" as a plain name, and the app's name
+                # search never returns sealed product: search sealed by the typed words,
+                # unless they are a real card name ("Booster Energy Capsule").
+                interpretation, intent = self._sealed_from_plain(typed_query, interpretation)
+            if mentions_sealed(typed_query) and "product" not in interpretation["filter"]:
+                # The typed words ask for sealed ("pikachu collection") even when the model left
+                # them out of text: both kinds, not search_cards' singles default.
+                interpretation = {**interpretation, "filter": {**interpretation["filter"], "product": "any"}}
 
         if intent != "search":
             logger.info("assistant_search user=%s source=%s intent=%s latency_ms=%d", caller.user_id, source,
@@ -361,16 +617,69 @@ class SmartSearch:
         except ToolInputError as error:
             logger.info("assistant_search unusable filter user=%s: %s", caller.user_id, error)
             return _fallback()
-        logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d latency_ms=%d",
+        relaxed = None
+        loose = False
+        if not results and cursor is None and uses_loose_tags(interpretation):
+            # Same filter, weaker tags. Normal results (no message); the cursor carries
+            # the floor, so page two stays loose without the app knowing.
+            try:
+                results, next_cursor = await asyncio.to_thread(
+                    self._search_sync, caller.user_id, interpretation, game, limit, None, LOOSE_MIN_CONFIDENCE
+                )
+            except ToolInputError:
+                results, next_cursor = [], None
+            loose = bool(results)
+        if not results and cursor is None:
+            # Paging sends back the applied (relaxed) interpretation with a cursor, so only page one relaxes.
+            for step, dropped in relax_steps(interpretation):
+                try:
+                    found, found_cursor = await asyncio.to_thread(
+                        self._search_sync, caller.user_id, step, game, limit, None
+                    )
+                except ToolInputError:
+                    continue
+                if found:
+                    relaxed = {"dropped": dropped,
+                               "message": relax_message(interpretation, step, dropped, request_game=game,
+                                                        query=typed_query)}
+                    interpretation, results, next_cursor = step, found, found_cursor
+                    break
+        logger.info("assistant_search user=%s source=%s intent=search fields=%s results=%d relaxed=%s%s latency_ms=%d",
                     caller.user_id, source, ",".join(sorted(interpretation["filter"])) or "-", len(results),
+                    ",".join(relaxed["dropped"]) if relaxed else "-", " loose=1" if loose else "",
                     int((time.monotonic() - started) * 1000))
-        return 200, {
+        payload = {
             "intent": "search",
             "interpretation": interpretation,
             "chips": build_chips(interpretation, request_game=game),
             "results": results,
             "nextCursor": next_cursor,
         }
+        if relaxed is not None:
+            payload["relaxed"] = relaxed  # absent unless the filter was loosened; old apps ignore it
+        return 200, payload
+
+    def _sealed_from_plain(self, query: str, interpretation: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        words = tuple(normalize_words(query))
+        if not words or self._names.check(self.tools.conn, words):
+            return interpretation, "plain"
+        card_filter = {**interpretation["filter"], "product": "sealed"}
+        card_filter.setdefault("text", query)
+        sealed = sanitize_interpretation({**interpretation, "filter": card_filter})
+        return sealed, effective_intent("search", sealed)
+
+    def _rules_parse(self, query: str) -> tuple[str, dict[str, Any]] | None:
+        """Common shapes parsed without the model (search_rules); None = ask the model."""
+        try:
+            parsed = parse_search_query(query, is_name=lambda words: self._names.check(self.tools.conn, words))
+        except Exception:  # noqa: BLE001 - the rules are an optimization; the model still answers
+            logger.exception("assistant_search rules parse failed")
+            return None
+        if parsed is None:
+            return None
+        raw_intent, raw = parsed
+        interpretation = sanitize_interpretation(raw)
+        return effective_intent(raw_intent, interpretation), interpretation
 
     async def _interpret(self, caller: Any, query: str, game_key: str) -> tuple[str, tuple[str, dict[str, Any]]]:
         plain = ("plain", sanitize_interpretation(None))
@@ -405,8 +714,10 @@ class SmartSearch:
             logger.warning("assistant_search interpret failed: %s", type(error).__name__)
             return "error", plain
         try:
+            # The user's own spend row is their local day (the chat's per-user spend cap).
             await asyncio.to_thread(
-                self.store.record_spend, caller.user_id, day, cost_usd(getattr(response, "usage", None))
+                self.store.record_spend, caller.user_id, user_day(getattr(caller, "timezone", None)),
+                cost_usd(getattr(response, "usage", None)),
             )
         except Exception:  # noqa: BLE001
             logger.exception("assistant_search spend record failed")
@@ -424,18 +735,46 @@ class SmartSearch:
         self._cache_put(key, value)
         return "model", value
 
+    def _only_game_for_name(self, text: str) -> str | None:
+        """The one game whose card names contain `text`, or None (several, or none)."""
+        key = " ".join(text.lower().split())
+        cache = self.__dict__.setdefault("_name_game_cache", {})
+        if key in cache:
+            return cache[key]
+        # Word start, not substring: "luffy" is inside the Pokémon card "Fluffy Berry".
+        pattern = "*[^a-z0-9]" + re.sub(r"([*?\[])", r"[\1]", key) + "*"
+        games = [
+            game for game in SUPPORTED_GAMES
+            if self.tools.conn.execute(
+                "SELECT 1 FROM cards WHERE +game = ? AND (' ' || LOWER(name)) GLOB ? LIMIT 1", (game, pattern)
+            ).fetchone()
+        ]
+        only = games[0] if len(games) == 1 else None
+        if len(cache) > 2000:
+            cache.clear()
+        cache[key] = only
+        return only
+
     def _search_sync(
-        self, user_id: str, interpretation: dict[str, Any], game: str | None, limit: int, cursor: str | None
+        self, user_id: str, interpretation: dict[str, Any], game: str | None, limit: int, cursor: str | None,
+        min_confidence: float | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
         card_filter = dict(interpretation["filter"])
         if game and "game" not in card_filter:
             card_filter["game"] = game
+        if "game" not in card_filter and card_filter.get("text"):
+            # "luffy eating" (owner, 2026-12-07): no game scoped the art search to
+            # Pokémon by default. A name found in exactly one game searches that game.
+            only = self._only_game_for_name(str(card_filter["text"]))
+            if only:
+                card_filter["game"] = only
         identity = RequestIdentity(user_id=user_id, auth_source="assistant")
         with self.tools.service.request_identity_context(identity):
             found = self.tools.search_cards(
                 user_id, card_filter, owned=interpretation["owned"], sort=interpretation["sort"],
                 limit=limit, cursor=cursor,
                 window=interpretation.get("window") or DEFAULT_CHANGE_WINDOW, count=interpretation.get("count"),
+                **({"min_confidence": min_confidence} if min_confidence is not None else {}),
             )
             found_rows = [item for item in found.get("results") or [] if item.get("card_id")]
             ids = [str(item["card_id"]) for item in found_rows]

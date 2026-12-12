@@ -11,13 +11,20 @@ export type ButtonShape = 'pill' | 'rounded';
  * Label role. `bodyMedium` (Figma Body-medium 14/500) is the default button
  * label; `control` is its legacy alias and `bodyStrong` folds into it (there is
  * no SemiBold-15 button in Figma). `label` is Label 14 for chip-style actions,
- * `caption` is Caption 13 Regular (the FOLLOW-style quiet button).
+ * `caption` is Caption 13 Regular (the FOLLOW-style quiet button). `overline`
+ * is Medium 12, the 32pt VIEW SHOW / SHOW MORE buttons (Figma 7073:25079).
  */
-export type ButtonLabelStyleVariant = 'body' | 'bodyMedium' | 'bodyStrong' | 'caption' | 'control' | 'label';
+export type ButtonLabelStyleVariant = 'body' | 'bodyMedium' | 'bodyStrong' | 'caption' | 'control' | 'label' | 'overline';
 
 type ButtonProps = {
   contentStyle?: StyleProp<ViewStyle>;
   disabled?: boolean;
+  /**
+   * How a disabled filled CTA looks. `flat` (default) = the gray/200 fill with
+   * a gray/500 label. `faded` keeps the variant's own fill at reduced opacity, for a CTA
+   * that is visibly "coming soon" rather than unmet (paywall preview).
+   */
+  disabledAppearance?: 'flat' | 'faded';
   label: string;
   labelStyle?: StyleProp<TextStyle>;
   labelStyleVariant?: ButtonLabelStyleVariant;
@@ -62,9 +69,13 @@ const sizeMetrics: Record<ButtonSize, { minHeight: number; paddingHorizontal: nu
   },
 };
 
+// Matches the '73' (≈45%) premixed alpha the light variants fade to.
+const FADED_DISABLED_OPACITY = 0.45;
+
 export function Button({
   contentStyle,
   disabled = false,
+  disabledAppearance = 'flat',
   label,
   labelStyle,
   labelStyleVariant = 'bodyMedium',
@@ -87,6 +98,8 @@ export function Button({
         ? theme.typography.body
       : labelStyleVariant === 'label'
         ? theme.typography.label
+      : labelStyleVariant === 'overline'
+        ? theme.typography.overlineMedium
         : theme.typography.bodyMedium;
 
   // Light/bordered variants fade when disabled via colors with the alpha BAKED
@@ -142,21 +155,22 @@ export function Button({
             textColor: theme.colors.gray0,
           };
 
-  // Disabled appearance. Filled CTAs collapse to the design-system disabled
-  // token — a flat gray/400 pill, white label, NO border (Figma 3147:10840).
+  // Disabled appearance. Filled CTAs collapse to a flat gray/200 fill with a
+  // gray/500 label, NO border (as drawn in the redesign; owner 2026-12-06).
   // Besides matching the spec, this fixes the dark "outline" the old path drew:
   // a translucent border over a translucent fill composites to a darker edge.
   // Light / bordered variants keep their subtle premixed alpha fade instead.
   const isFilledVariant =
     variant === 'primary' || variant === 'dark' || variant === 'accent' || variant === 'destructive';
+  const fadedDisabled = disabled && disabledAppearance === 'faded';
   const resolvedColors =
-    !disabled
+    !disabled || fadedDisabled
       ? colors
       : isFilledVariant
         ? {
-            backgroundColor: theme.colors.gray400,
+            backgroundColor: theme.colors.gray200,
             borderColor: 'transparent',
-            textColor: theme.colors.gray0,
+            textColor: theme.colors.gray500,
           }
         : {
             backgroundColor: withDisabledAlpha(colors.backgroundColor),
@@ -179,7 +193,7 @@ export function Button({
           borderRadius: shape === 'rounded' ? theme.radii.sm : 999,
           backgroundColor: resolvedColors.backgroundColor,
           borderColor: resolvedColors.borderColor,
-          opacity: pressed ? 0.88 : 1,
+          opacity: fadedDisabled ? FADED_DISABLED_OPACITY : pressed ? 0.88 : 1,
         },
         style,
       ]}

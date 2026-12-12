@@ -664,6 +664,12 @@ describe('recent-captures-persistence (tray DB)', () => {
       expect(await copyToScansDir('file:///cache/tmp.jpg', 'cap-3')).toBeNull();
     });
 
+    it('copyToScansDir discards an empty copy', async () => {
+      mockedFs.__seedFile('file:///cache/empty.jpg', 0);
+      expect(await copyToScansDir('file:///cache/empty.jpg', 'cap-5')).toBeNull();
+      expect(mockedFs.__getFiles().has(`${RECENT_CAPTURES_DIR}cap-5.jpg`)).toBe(false);
+    });
+
     it('deleteScanFile only touches the scans dir', async () => {
       const uri = `${RECENT_CAPTURES_DIR}cap-x.jpg`;
       mockedFs.__seedFile(uri);

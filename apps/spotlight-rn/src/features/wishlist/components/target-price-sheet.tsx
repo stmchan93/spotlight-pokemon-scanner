@@ -3,13 +3,15 @@ import {
   Animated,
   Dimensions,
   Easing,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -26,6 +28,7 @@ import {
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
 import { getCardImageSource } from '@/lib/card-images';
+import { keyboardClearance } from '@/lib/keyboard-insets';
 import { centsToCurrency, parseTargetPriceCents } from '@/features/wishlist/deal-radar';
 import { suggestionCents, targetSuggestionLabel } from '@/features/wishlist/watch-target';
 
@@ -51,6 +54,26 @@ type TargetPriceSheetProps = {
 
 const SCREEN_HEIGHT = Dimensions.get('window').height;
 
+/** Gap between the actions and the top of the keyboard. */
+const KEYBOARD_GAP = 12;
+
+/**
+ * The sheet's bottom padding. With the keyboard up the keyboard's clearance
+ * REPLACES the resting safe-area padding (adding both left dead space under the
+ * actions on iOS). `keyboardClearance` adds the Android nav bar, which the
+ * reported keyboard height excludes.
+ */
+export function targetSheetBottomPadding(
+  keyboardHeight: number,
+  safeAreaBottom: number,
+  platform: string = Platform.OS,
+): number {
+  if (keyboardHeight > 0) {
+    return keyboardClearance(keyboardHeight, safeAreaBottom, platform) + KEYBOARD_GAP;
+  }
+  return Math.max(safeAreaBottom, 16) + 8;
+}
+
 function initialPriceText(cents: number | null | undefined): string {
   if (cents == null || !Number.isFinite(cents) || cents <= 0) {
     return '';
@@ -70,6 +93,9 @@ function initialPriceText(cents: number | null | undefined): string {
 export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: TargetPriceSheetProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const bodyScrollRef = useRef<ScrollView>(null);
   const [priceText, setPriceText] = useState('');
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -119,6 +145,35 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
     });
     return () => animation.stop();
   }, [translateY, visible]);
+
+  // No KeyboardAvoidingView: it is inert on Android (edge-to-edge modal) and on
+  // iOS stacked the keyboard on top of the safe-area padding. Same listener
+  // shape as new-post-screen.
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      return undefined;
+    }
+    const isIOS = Platform.OS === 'ios';
+    const showEvent = isIOS ? 'keyboardWillChangeFrame' : 'keyboardDidShow';
+    const hideEvent = isIOS ? 'keyboardWillHide' : 'keyboardDidHide';
+    const changeSub = Keyboard.addListener(showEvent, (event) => {
+      const endCoordinates = event?.endCoordinates;
+      if (isIOS && endCoordinates?.screenY != null) {
+        // From the keyboard's top, so a dismissing frame (full height, already
+        // off-screen) doesn't keep the sheet lifted.
+        const screenHeight = Dimensions.get('window').height;
+        setKeyboardHeight(Math.max(0, screenHeight - endCoordinates.screenY));
+        return;
+      }
+      setKeyboardHeight(Math.max(0, endCoordinates?.height ?? 0));
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      changeSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
 
   const dragResponder = useMemo(
     () =>
@@ -196,11 +251,7 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
       transparent
       visible
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        pointerEvents={visible ? 'auto' : 'none'}
-        style={styles.root}
-      >
+      <View pointerEvents={visible ? 'auto' : 'none'} style={styles.root}>
         <Pressable
           accessibilityLabel="Close target price"
           accessibilityRole="button"
@@ -213,7 +264,9 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
             styles.sheet,
             {
               backgroundColor: theme.colors.gray0,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
+              // Never under the status bar; the body scrolls if it can't fit.
+              maxHeight: windowHeight - insets.top - 8,
+              paddingBottom: targetSheetBottomPadding(keyboardHeight, insets.bottom),
               transform: [{ translateY }],
             },
           ]}
@@ -235,7 +288,21 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
             </Text>
           </View>
 
-          <View style={styles.body}>
+          <ScrollView
+            alwaysBounceVertical={false}
+            contentContainerStyle={styles.body}
+            keyboardShouldPersistTaps="handled"
+            onLayout={() => {
+              // The viewport shrinks when the keyboard lifts the sheet; keep the
+              // TARGET field (bottom of the body) in view.
+              if (keyboardHeight > 0) {
+                bodyScrollRef.current?.scrollToEnd({ animated: true });
+              }
+            }}
+            ref={bodyScrollRef}
+            style={styles.bodyScroll}
+            testID="wishlist-target-body"
+          >
             {afterWatch ? (
               <Text
                 style={[theme.typography.body, { color: theme.colors.gray700 }]}
@@ -307,7 +374,7 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
                 {message}
               </Text>
             ) : null}
-          </View>
+          </ScrollView>
 
           <View style={styles.actions}>
             <Button
@@ -348,7 +415,7 @@ export function TargetPriceSheet({ entry, onClose, onSubmit, mode = 'edit' }: Ta
             )}
           </View>
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -375,6 +442,10 @@ const styles = StyleSheet.create({
     gap: 16,
     paddingHorizontal: 16,
     paddingTop: 16,
+  },
+  bodyScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   cardRow: {
     alignItems: 'center',

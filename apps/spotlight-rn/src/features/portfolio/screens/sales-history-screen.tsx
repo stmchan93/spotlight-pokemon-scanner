@@ -6,7 +6,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   PillButton,
@@ -24,6 +24,7 @@ import { getCardImageSource } from '@/lib/card-images';
 import { SalePriceEditSheet } from '@/features/portfolio/components/sale-price-edit-sheet';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 type SalesHistoryScreenProps = {
   onBack: () => void;
@@ -183,7 +184,7 @@ function SalesHistorySkeleton() {
 
 export function SalesHistoryScreen({ onBack }: SalesHistoryScreenProps) {
   const theme = useSpotlightTheme();
-  const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const model = usePortfolioScreenModel();
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOption, setSortOption] = useState<SalesSortOption>('recent');
@@ -276,10 +277,12 @@ export function SalesHistoryScreen({ onBack }: SalesHistoryScreenProps) {
 
   return (
     <SafeAreaView
-      edges={['top', 'left', 'right', 'bottom']}
+      // No bottom edge: the list runs under the home indicator and
+      // `usePageBottomPadding` clears it.
+      edges={['top', 'left', 'right']}
       style={[styles.safeArea, { backgroundColor: colors.gray0 }]}
     >
-      <View style={[styles.screen, { paddingBottom: insets.bottom + 24 }]}>
+      <View style={styles.screen}>
         <View style={styles.navRow}>
           <ChromeBackButton onPress={onBack} testID="sales-history-back" />
           {/* Toolbar titles read in capitals on every list frame (Figma 1874:22334 "TRANSACTIONS"). */}
@@ -304,7 +307,7 @@ export function SalesHistoryScreen({ onBack }: SalesHistoryScreenProps) {
         />
 
         <FlatList
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={{ paddingBottom: bottomPadding }}
           data={displayedSales}
           ItemSeparatorComponent={SaleSeparator}
           keyExtractor={(sale) => sale.id}
@@ -520,9 +523,6 @@ const styles = StyleSheet.create({
     gap: 18,
     paddingHorizontal: PAGE_GUTTER,
     paddingTop: 8,
-  },
-  scrollContent: {
-    paddingBottom: 120,
   },
   // The Today card + sort/filter controls ride in the list header and keep the
   // old 18px spacing, then leave 18px before the first sale card.

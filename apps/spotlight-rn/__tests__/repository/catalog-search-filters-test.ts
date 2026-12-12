@@ -97,12 +97,6 @@ describe('catalog search filter params', () => {
     expect(bad.has('priceMax')).toBe(false);
   });
 
-  it('sends a language for cards only', () => {
-    expect(buildCatalogSearchQueryParams('pikachu', 30, 0, { language: 'english' }).get('language')).toBe('english');
-    expect(buildCatalogSearchQueryParams('pikachu', 30, 0, { language: null }).has('language')).toBe(false);
-    expect(buildCatalogSearchQueryParams('etb', 30, 0, { kind: 'sealed', language: 'japanese' }).has('language')).toBe(false);
-  });
-
   it('sealed search sends price and sort only', () => {
     const params = buildCatalogSearchQueryParams('etb', 30, 0, {
       condition: 'graded',
@@ -116,6 +110,12 @@ describe('catalog search filter params', () => {
     expect(params.get('priceMin')).toBe('50');
     expect(params.has('condition')).toBe(false);
     expect(params.has('grades')).toBe(false);
+  });
+
+  it('sends language for cards only', () => {
+    expect(buildCatalogSearchQueryParams('pikachu', 30, 0, { language: 'ja' }).get('language')).toBe('ja');
+    expect(buildCatalogSearchQueryParams('pikachu', 30, 0, { language: null }).has('language')).toBe(false);
+    expect(buildCatalogSearchQueryParams('etb', 30, 0, { kind: 'sealed', language: 'en' }).has('language')).toBe(false);
   });
 });
 
@@ -266,7 +266,7 @@ describe('isFilteredCatalogSearch', () => {
     expect(isFilteredCatalogSearch({ priceMax: -1 })).toBe(false);
     expect(isFilteredCatalogSearch({ condition: 'graded' })).toBe(true);
     expect(isFilteredCatalogSearch({ condition: 'graded', kind: 'sealed' })).toBe(false);
-    expect(isFilteredCatalogSearch({ language: 'english' })).toBe(true);
-    expect(isFilteredCatalogSearch({ kind: 'sealed', language: 'english' })).toBe(false);
+    expect(isFilteredCatalogSearch({ language: 'en' })).toBe(true);
+    expect(isFilteredCatalogSearch({ language: 'ja', kind: 'sealed' })).toBe(false);
   });
 });

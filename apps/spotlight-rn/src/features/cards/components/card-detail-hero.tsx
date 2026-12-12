@@ -6,17 +6,24 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { useSpotlightTheme } from '@spotlight/design-system';
+import { Text, shadows, useSpotlightTheme } from '@spotlight/design-system';
 
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
-import { WatchToggle } from '@/components/heart-toggle';
+import { GridPlus, Plus } from 'iconoir-react-native';
 
 type CardDetailHeroProps = {
   imageUrl: string | null;
+  /**
+   * The loaded card has no art upstream (e.g. a pre-release TCGplayer
+   * listing): draw a "No image yet" card outline instead of an empty band.
+   * Leave false while loading so the outline never flashes.
+   */
+  imageUnavailable?: boolean;
   name: string;
-  isFavorite: boolean;
-  /** Omit to hide the watch toggle. */
-  onToggleFavorite?: () => void;
+  /** The card is in the collection: the button shows the purple grid-plus (Figma 7174:11375). */
+  owned?: boolean;
+  /** Opens the ADD TO sheet (collections + watch). Omit to hide the button. */
+  onPressAddTo?: () => void;
   /**
    * `card` frames portrait 5:7 art; `product` frames a sealed product shot
    * (square-ish, any aspect) contain-fit on a white square tile.
@@ -39,9 +46,10 @@ const MAX_ZOOM = 4;
 
 export function CardDetailHero({
   imageUrl,
+  imageUnavailable = false,
   name,
-  isFavorite,
-  onToggleFavorite,
+  onPressAddTo,
+  owned = false,
   variant = 'card',
   testID,
 }: CardDetailHeroProps) {
@@ -108,41 +116,58 @@ export function CardDetailHero({
           ]}
           testID={testID ? `${testID}-frame` : undefined}
         >
-          <CachedImage
-            accessibilityLabel={name}
-            cachePolicy={imageCachePolicy.hero}
-            contentFit="contain"
-            style={[styles.image, isProduct ? null : { borderRadius: theme.layout.heroArtRadius }]}
-            testID={testID ? `${testID}-image` : undefined}
-            uri={imageUrl}
-          />
+          {imageUrl || !imageUnavailable ? (
+            <CachedImage
+              accessibilityLabel={name}
+              cachePolicy={imageCachePolicy.hero}
+              contentFit="contain"
+              style={[styles.image, isProduct ? null : { borderRadius: theme.layout.heroArtRadius }]}
+              testID={testID ? `${testID}-image` : undefined}
+              uri={imageUrl}
+            />
+          ) : (
+            <View
+              accessibilityLabel={`${name}, no image yet`}
+              style={[
+                styles.image,
+                styles.placeholder,
+                {
+                  backgroundColor: theme.colors.gray100,
+                  borderColor: theme.colors.gray300,
+                  borderCurve: 'continuous',
+                  borderRadius: theme.layout.heroArtRadius,
+                },
+              ]}
+              testID={testID ? `${testID}-placeholder` : undefined}
+            >
+              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>No image yet</Text>
+            </View>
+          )}
         </Animated.View>
       </GestureDetector>
 
-      {onToggleFavorite ? (
+      {onPressAddTo ? (
+        // Figma 6977:10549 — grid-plus replaced the watch heart; watching moved into the sheet.
         <Pressable
-          accessibilityLabel={isFavorite ? 'Remove from watchlist' : 'Add to watchlist'}
+          accessibilityLabel={owned ? 'In your collection. Add to another collection or watchlist' : 'Add to collection or watchlist'}
           accessibilityRole="button"
-          accessibilityState={{ selected: isFavorite }}
           hitSlop={8}
-          onPress={onToggleFavorite}
+          onPress={onPressAddTo}
           style={({ pressed }) => [
-            styles.favorite,
+            styles.addTo,
             {
               backgroundColor: theme.colors.canvasElevated,
               opacity: pressed ? 0.82 : 1,
             },
           ]}
-          testID={testID ? `${testID}-favorite` : undefined}
+          testID={testID ? `${testID}-add-to` : undefined}
         >
-          <WatchToggle
-            bounce="lively"
-            burst
-            filled={isFavorite}
-            fill={theme.colors.brandStrong}
-            size={20}
-            stroke={theme.colors.gray600}
-          />
+          {/* Not owned: black plus (Figma 7132:4909). Owned: purple grid-plus (Figma 7174:11375). */}
+          {owned ? (
+            <GridPlus color={theme.colors.purple500} height={20} testID={testID ? `${testID}-add-to-owned` : undefined} width={20} />
+          ) : (
+            <Plus color={theme.colors.gray900} height={20} width={20} />
+          )}
         </Pressable>
       ) : null}
     </View>
@@ -150,12 +175,16 @@ export function CardDetailHero({
 }
 
 const styles = StyleSheet.create({
-  favorite: {
+  addTo: {
+    // Figma 7132:4909: drop shadow 0/0, blur 4 @ 6% (CALayer radius ≈ half the blur).
+    ...shadows.halo,
+    shadowOpacity: 0.06,
+    shadowRadius: 2,
     alignItems: 'center',
     borderCurve: 'continuous',
     borderRadius: 999,
     // 36×36 to match the header's share/back IconButtons (size 36) — same right
-    // inset (16) + same size keeps the toggle on the same vertical axis as share.
+    // inset (16) + same size keeps the button on the same vertical axis as share.
     height: 36,
     justifyContent: 'center',
     position: 'absolute',
@@ -176,6 +205,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 20,
     width: `${CARD_WIDTH_RATIO * 100}%`,
+  },
+  placeholder: {
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    justifyContent: 'center',
   },
   productWrapper: {
     aspectRatio: 1,

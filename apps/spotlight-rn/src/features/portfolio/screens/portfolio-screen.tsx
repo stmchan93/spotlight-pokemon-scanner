@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   Animated,
@@ -28,6 +29,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ALL_COLLECTIONS_ID, CARD_GAMES, DEFAULT_CARD_GAME } from '@spotlight/api-client';
 import type {
+  CardFavoriteEntry,
   CardGame,
   Collection,
   CollectionsSnapshot,
@@ -36,14 +38,12 @@ import type {
 import {
   EmptyStatePrompt,
   InlineLoader,
-  PageTabs,
   type PageTab,
   SectionHeader,
   StateCard,
   Text,
   Toast,
   useSpotlightTheme,
-  radii,
   spacing,
   cardGrid,
 } from '@spotlight/design-system';
@@ -91,11 +91,8 @@ import {
   tcgPlayerProductIdFromCardId,
 } from '@/features/cards/marketplace-urls';
 import {
-  useTabLanding,
-  useTabPagerHideBackdrop,
   useTabPagerInnerPosition,
 } from '@/components/tab-pager/tab-pager-page-context';
-import { innerPageForLanding } from '@/lib/tab-pager';
 import {
   AnimatedFlatList,
   AnimatedScrollView,
@@ -105,14 +102,11 @@ import {
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
 import { FocusedStatusBar } from '@/components/focused-status-bar';
+import { scrollTargetToTop, useTabReselect } from '@/components/tab-pager/use-tab-reselect';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { EkalightMark } from '@/components/ekalight-mark';
 import { ScanTabIcon } from '@/components/nav-tab-icons';
-import {
-  LAST_CARD_TO_TAB_BAR_GAP,
-  useAutomaticInsetListBottomPadding,
-  useFloatingAffordanceBottom,
-} from '@/lib/tab-bar-insets';
+import { getAutomaticScrollInsetBottom, useFloatingAffordanceBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
 import { usePortfolioScreenModel } from '@/features/portfolio/hooks/use-portfolio-screen-model';
 import { usePortfolioViewMode } from '@/features/portfolio/hooks/use-portfolio-view-mode';
 import { usePortfolioSummaryVisibility } from '@/features/portfolio/use-portfolio-summary-visibility';
@@ -121,15 +115,39 @@ import { useTabsPage } from '@/contexts/tabs-page-context';
 import { useAppServices } from '@/providers/app-providers';
 import { AnalyticsEvent, watchlistKindForCardId } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { useInPageTabViewed } from '@/lib/observability/use-in-page-tab-viewed';
 import { normalizeSocialLink } from '@/features/profile/social-link';
-import { PROFILE_SHEET_OVERLAP, ProfileHeader } from '@/features/profile/components/profile-header';
+import {
+  PROFILE_HEADER_AVATAR_TOP,
+  PROFILE_SHEET_OVERLAP,
+  ProfileHeader,
+  ProfileTabRail,
+} from '@/features/profile/components/profile-header';
 import { FOR_SALE_TAB_ENABLED } from '@/features/profile/for-sale-tab';
 import { getResolvedDisplayName, getUserInitials } from '@/features/auth/auth-models';
 import { watchlistCardBasicsFromInventoryEntry } from '@/features/wishlist/watchlist-store';
 import { MasterSetPage } from '@/features/portfolio/components/master-set-page';
+import { SavedEventsPage } from '@/features/portfolio/components/saved-events-page';
+import {
+  WATCHLIST_ENTRY_ID_PREFIX,
+  watchlistCollectionEntries,
+} from '@/features/portfolio/watchlist-collection-entries';
+import { YourPostsPage } from '@/features/social/screens/your-posts-page';
+import { useUnreadNotificationCount } from '@/features/social/use-unread-notification-count';
+import { saveCardDetailPreviewFromFavorite } from '@/features/cards/card-detail-preview-session';
+import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
+import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
+import { getCardImageUrl } from '@/lib/card-images';
+import { withLoadDeadline } from '@/lib/load-deadline';
+import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAuth } from '@/providers/auth-provider';
-import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
+import {
+  LIVE_SHOW_PILL_GAP,
+  liveShowPillOffset,
+  useLiveShowPill,
+} from '@/features/events/hooks/use-live-show-pill';
 
 const GRID_TEST_ID = 'collection-masonry-grid';
 
@@ -140,13 +158,10 @@ const COLLECTION_EMPTY_MESSAGE = 'Let’s build your collection';
 // Figma nav-glyph size, shared with the bottom tab bar (node 1313:7454).
 const SCAN_GLYPH_SIZE = 22;
 
-// Status bar → avatar slot on Home's cover (Figma 6775:16424: slot at y128 under a 59pt bar).
-const HOME_AVATAR_TOP = 69;
-
 // Home's profile tabs (Figma 6775:16424): COLLECTION | MASTER SET. Watchlist and
-// Market Analytics live on the WATCHLIST bottom tab. For Sale still renders a
-// gated "Coming soon" behind its flag.
-type ProfileTab = 'collection' | 'masterset' | 'forsale';
+// Market Analytics live on the WATCHLIST bottom tab in both layouts. For Sale
+// still renders a gated "Coming soon" behind its flag.
+type ProfileTab = 'collection' | 'masterset' | 'forsale' | 'post' | 'events';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'masterset', label: 'Master Set' },
@@ -154,7 +169,7 @@ const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
 ];
 // Mounts on first visit rather than with Home, so its set-catalog reads are
 // paid only once you open it.
-const LAZY_PROFILE_TABS: ReadonlySet<ProfileTab> = new Set(['masterset']);
+const LAZY_PROFILE_TABS: ReadonlySet<ProfileTab> = new Set(['masterset', 'post', 'events']);
 // For Sale is hidden until the feature exists — see `FOR_SALE_TAB_ENABLED` for
 // why this is a filter rather than a deleted line. Every For Sale render path
 // below stays live and type-checked.
@@ -164,6 +179,20 @@ const PROFILE_TABS = ALL_PROFILE_TABS.filter(
 // Left→right order the horizontal page swipe walks. Derived from PROFILE_TABS so
 // the two can never disagree about which tab is "next".
 const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
+// New tab layout (Figma 6977:2159): this screen is the PROFILE tab.
+const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
+  { value: 'collection', label: 'Collection' },
+  // No Watchlist here: it is its own bottom tab again (owner, 2026-12-10).
+  { value: 'post', label: 'Post' },
+  // Figma 7104:36196 labels, but MASTER SET stays two words (owner 2026-12-06);
+  // values stay for /profile?tab= links.
+  { value: 'masterset', label: 'Master Set' },
+  { value: 'events', label: 'Card Shows' },
+];
+const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
+const EMPTY_FAVORITES: CardFavoriteEntry[] = [];
+// Old layout never reads the watchlist store, so it never re-renders on it.
+const subscribeNever = () => () => {};
 
 // Press-and-hold duration before a card's actions menu opens — a standard
 // long-press (iOS context menus sit around here).
@@ -237,7 +266,7 @@ const TABS_TO_BALANCE_GAP = 24;
 type PortfolioScreenProps = {
   onOpenInventoryEntry?: (entry: InventoryCardEntry) => void;
   /**
-   * A profile tab the route asked for (`/?tab=watchlist`, see
+   * A profile tab the route asked for (`/profile?tab=post`, see
    * `home-profile-tab.ts`). Selected when it changes, then handed back through
    * `onRequestedProfileTabHandled` so the route can clear its param.
    */
@@ -364,6 +393,9 @@ export function applyCollectionFilter(
         .sort((a, b) => (
           timestampMs(b.favoritedAt ?? b.addedAt) - timestampMs(a.favoritedAt ?? a.addedAt)
         ));
+    case 'watchlist':
+      // Swaps the grid's SOURCE (the screen does that), so no-op here.
+      return items;
     case 'ungraded':
       return items.filter((entry) => entry.kind !== 'graded');
     case 'graded':
@@ -391,8 +423,13 @@ export function PortfolioScreen({
   const router = useRouter();
   const auth = useAuth();
   const currentUser = auth.currentUser;
+  const newTabLayout = isNewTabLayoutEnabled();
+  const profileTabs = newTabLayout ? NEW_LAYOUT_PROFILE_TABS : PROFILE_TABS;
+  const profileTabOrder = newTabLayout ? NEW_LAYOUT_PROFILE_TAB_ORDER : PROFILE_TAB_ORDER;
   // Home's profile tab (Collection / Master Set).
   const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('collection');
+  const [activeFilter, setActiveFilter] = useState<CollectionFilterKey>('all');
+  const [sortDirection, setSortDirection] = useState<CollectionSortDirection>('desc');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<ProfileTab>>(() => new Set(['collection']));
   if (!visitedTabs.has(activeProfileTab)) {
     setVisitedTabs(new Set([...visitedTabs, activeProfileTab]));
@@ -403,26 +440,19 @@ export function PortfolioScreen({
     if (!requestedProfileTab) {
       return;
     }
-    // Watchlist / Market links belong to the WATCHLIST bottom tab now; Home
-    // ignores them rather than selecting a tab it no longer has.
-    const requested = PROFILE_TAB_ORDER.find((tab) => tab === requestedProfileTab);
+    // Watchlist / Market links belong to the WATCHLIST bottom tab (the routes
+    // forward them); this screen ignores a tab it doesn't have.
+    const requested = profileTabOrder.find((tab) => tab === requestedProfileTab);
     if (requested) {
       setActiveProfileTab(requested);
     }
     onRequestedProfileTabHandled?.();
-  }, [onRequestedProfileTabHandled, requestedProfileTab]);
-  // Revealed by a drag back from the next bottom tab: show the NEAR edge, so the
-  // strip reads as one continuous row of pages.
-  useTabLanding('index', (edge) => {
-    const page = innerPageForLanding(PROFILE_TAB_ORDER, edge);
-    if (page) {
-      setActiveProfileTab(page);
-    }
-  });
+  }, [onRequestedProfileTabHandled, profileTabOrder, requestedProfileTab]);
+  useInPageTabViewed(AnalyticsEvent.profileTabViewed, activeProfileTab);
   // The bottom-tab pager reads this to hand a drag past the last tab to the outer strip.
   useTabPagerInnerPosition({
-    count: PROFILE_TAB_ORDER.length,
-    index: PROFILE_TAB_ORDER.indexOf(activeProfileTab),
+    count: profileTabOrder.length,
+    index: profileTabOrder.indexOf(activeProfileTab),
   });
   const profileName = currentUser ? getResolvedDisplayName(currentUser) : 'Portfolio';
   const profileInitials = currentUser ? getUserInitials(currentUser) : 'P';
@@ -524,12 +554,6 @@ export function PortfolioScreen({
   }, []);
 
   const model = usePortfolioScreenModel({ isCollectionScopeResolved, refetchOnForeground: true });
-  // Grading agent: "Plan my grading" (signed-in, non-guest only).
-  const gradingSignedIn = Boolean(currentUser) && !auth.isGuest;
-  const rawCardCount = useMemo(
-    () => model.dashboard.inventoryItems.filter((entry) => entry.kind === 'raw').length,
-    [model.dashboard.inventoryItems],
-  );
   const [isCollectionPickerVisible, setIsCollectionPickerVisible] = useState(false);
   const [collectionPendingDelete, setCollectionPendingDelete] = useState<Collection | null>(null);
   // An action to run only AFTER the collection picker's modal has fully gone —
@@ -544,8 +568,6 @@ export function PortfolioScreen({
   const handleTabBarScroll = useTabBarScrollHandler();
   const [activeChartPoint, setActiveChartPoint] = useState<PortfolioChartActivePoint | null>(null);
   const [isChartScrubbing, setIsChartScrubbing] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<CollectionFilterKey>('all');
-  const [sortDirection, setSortDirection] = useState<CollectionSortDirection>('desc');
   // A second tap on the active PRICE / DATE chip flips its direction; picking
   // any chip fresh starts descending (highest / newest first).
   const handleFilterChange = useCallback((next: CollectionFilterKey) => {
@@ -561,7 +583,6 @@ export function PortfolioScreen({
   // card toggles selection instead of opening it.
   const [editMode, setEditMode] = useState(false);
   // The edit bar sits above the tab bar; the blur under the bar would reach it.
-  useTabPagerHideBackdrop(editMode);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -593,6 +614,8 @@ export function PortfolioScreen({
   const scrollRef = useRef<FlatList<CollectionRow>>(null);
   const forSaleScrollRef = useRef<ScrollView>(null);
   const masterSetScrollRef = useRef<CollapsibleScrollTarget>(null);
+  const postScrollRef = useRef<CollapsibleScrollTarget>(null);
+  const eventsScrollRef = useRef<CollapsibleScrollTarget>(null);
   const pageScrollRefs = useMemo<
     Partial<Record<ProfileTab, { readonly current: CollapsibleScrollTarget | null }>>
   >(
@@ -600,6 +623,8 @@ export function PortfolioScreen({
       collection: scrollRef,
       forsale: forSaleScrollRef,
       masterset: masterSetScrollRef,
+      post: postScrollRef,
+      events: eventsScrollRef,
     }),
     [],
   );
@@ -607,6 +632,9 @@ export function PortfolioScreen({
   // page props so `handleSearchFocus` can convert a layout y inside the page's
   // own header into a content offset.
   const chromePaddingRef = useRef(0);
+  // LIVE show pill under the top bubbles: everything below the bar shifts down by its slot.
+  const liveShowPill = useLiveShowPill();
+  const livePillOffset = liveShowPillOffset(liveShowPill);
   // Y offset of the search row within the page header chrome, captured on
   // layout so focusing the field can scroll it into a keyboard-safe position.
   const searchRowYRef = useRef(0);
@@ -620,10 +648,14 @@ export function PortfolioScreen({
   // LIST PADDING: the last card rests 16pt above the tab bar's top edge. The
   // grid's own 4pt closing band counts toward the 16. These lists run
   // `contentInsetAdjustmentBehavior="automatic"`, so UIKit's own bottom inset is
-  // netted out (see `useAutomaticInsetListBottomPadding`).
-  const bottomNavClearance = useAutomaticInsetListBottomPadding(
-    LAST_CARD_TO_TAB_BAR_GAP - (viewMode === 'grid' ? cardGrid.gap : 0),
-  );
+  // netted out (see `usePageBottomPadding`).
+  const bottomNavClearance = usePageBottomPadding({
+    automaticInset: true,
+    trailingSpace: viewMode === 'grid' ? cardGrid.gap : 0,
+  });
+  // Master Set rows close flush, so it takes the plain 16 whatever the
+  // Collection view mode is.
+  const masterSetBottomPadding = usePageBottomPadding({ automaticInset: true });
   const wishlistToastBottom = useFloatingAffordanceBottom(theme.spacing.lg);
 
   const shouldShowInitialError = !model.hasLoadedDashboard
@@ -971,6 +1003,80 @@ export function PortfolioScreen({
     return applyInventorySearch(filtered, model.searchQuery);
   }, [baseInventory, effectiveFilter, model.searchQuery, removedIds, sortDirection]);
 
+  // ── WATCHLIST chip (new tab layout) ────────────────────────────────────────
+  // The grid's source swaps to your unowned watches from the shared store.
+  const isWatchlistView = newTabLayout && effectiveFilter === 'watchlist';
+  const watchlistSnapshot = useSyncExternalStore(
+    newTabLayout ? watchlistStore.subscribe : subscribeNever,
+    watchlistStore.getSnapshot,
+  );
+  const watchlistFavorites = watchlistSnapshot.entries ?? EMPTY_FAVORITES;
+  const [watchlistLoadFailed, setWatchlistLoadFailed] = useState(false);
+  const watchlistLoadingRef = useRef(false);
+  const loadWatchlist = useCallback(async () => {
+    if (watchlistLoadingRef.current) {
+      return;
+    }
+    watchlistLoadingRef.current = true;
+    const readToken = watchlistStore.beginRead();
+    try {
+      const result = await withLoadDeadline(spotlightRepository.getCardFavorites());
+      watchlistStore.commitRead(readToken, result);
+      setWatchlistLoadFailed(false);
+    } catch {
+      setWatchlistLoadFailed(true);
+    } finally {
+      watchlistLoadingRef.current = false;
+    }
+  }, [spotlightRepository, watchlistStore]);
+  const isWatchlistUnread = watchlistSnapshot.entries === null;
+  const isWatchlistStale = watchlistSnapshot.stale;
+  useEffect(() => {
+    if (isWatchlistView && (isWatchlistUnread || isWatchlistStale) && !watchlistLoadFailed) {
+      void loadWatchlist();
+    }
+  }, [isWatchlistStale, isWatchlistUnread, isWatchlistView, loadWatchlist, watchlistLoadFailed]);
+  const unownedWatches = useMemo(
+    () => (isWatchlistView ? watchlistCollectionEntries(watchlistFavorites) : []),
+    [isWatchlistView, watchlistFavorites],
+  );
+  const visibleWatches = useMemo(
+    () => applyInventorySearch(unownedWatches, model.searchQuery),
+    [model.searchQuery, unownedWatches],
+  );
+  const favoritesByRowId = useMemo(
+    () => new Map<string, CardFavoriteEntry>(watchlistFavorites.map((favorite) => [
+      `${WATCHLIST_ENTRY_ID_PREFIX}${favorite.watchKey}`,
+      favorite,
+    ] as const)),
+    [watchlistFavorites],
+  );
+  // A watch opens its card page, where it is edited or removed. Reads the map
+  // through a ref so a watchlist read doesn't re-render every Collection row.
+  const favoritesByRowIdRef = useRef(favoritesByRowId);
+  favoritesByRowIdRef.current = favoritesByRowId;
+  const handleOpenWatch = useCallback((entry: InventoryCardEntry) => {
+    const favorite = favoritesByRowIdRef.current.get(entry.id);
+    if (!favorite || !claimCardDetailOpen(favorite.cardId)) {
+      return;
+    }
+    prefetchCardDetail(
+      spotlightRepository,
+      favorite.cardId,
+      undefined,
+      getCardImageUrl(favorite, 'large') ?? favorite.imageUrl,
+    );
+    const previewId = saveCardDetailPreviewFromFavorite(favorite);
+    router.push({
+      pathname: '/cards/[cardId]',
+      params: {
+        cardId: favorite.cardId,
+        previewId,
+        ...(favorite.watchVariant ? { variant: favorite.watchVariant } : {}),
+      },
+    });
+  }, [router, spotlightRepository]);
+
   // ── Cross-collection search ────────────────────────────────────────────────
   // Searching with more than one collection also surfaces matches from the
   // OTHER folders, under their folder names. The unscoped entries are fetched
@@ -990,7 +1096,7 @@ export function PortfolioScreen({
   // rather than risked as duplicates of active rows; the id check covers a
   // server that tags entries but disagrees with the client about scope.
   const crossCollectionMatches = useMemo(() => {
-    if (!isSearching || !hasMultipleCollections || !allInventoryEntries) {
+    if (isWatchlistView || !isSearching || !hasMultipleCollections || !allInventoryEntries) {
       return [];
     }
     const activeIds = new Set(baseInventory.map((entry) => entry.id));
@@ -1008,6 +1114,7 @@ export function PortfolioScreen({
     effectiveFilter,
     hasMultipleCollections,
     isSearching,
+    isWatchlistView,
     model.searchQuery,
     removedIds,
     sortDirection,
@@ -1089,6 +1196,17 @@ export function PortfolioScreen({
     setDeleteError(null);
   }, []);
 
+  // The SELECT button by the view toggle: in with nothing picked yet, DONE leaves.
+  const handleToggleSelectMode = useCallback(() => {
+    if (editMode) {
+      handleExitSelect();
+      return;
+    }
+    setSelectedIds(new Set());
+    setDeleteError(null);
+    setEditMode(true);
+  }, [editMode, handleExitSelect]);
+
   const selectedCount = selectedIds.size;
   const deleteMessage = `You're about to delete ${selectedCount} item${selectedCount === 1 ? '' : 's'} `
     + "from your Portfolio. This can't be undone, and your Portfolio value and Insights will be recalculated.";
@@ -1132,6 +1250,8 @@ export function PortfolioScreen({
   // The "Back to top" FAB that consumed this was removed 2026-09-10 (user
   // request); the Collection list now feeds the bottom-bar handler directly.
   const pageTopOffset = Platform.OS === 'ios' ? -insets.top : 0;
+  // Tapping PROFILE again scrolls the visible page tab to its rest offset.
+  useTabReselect(() => scrollTargetToTop(pageScrollRefs[activeProfileTab]?.current, pageTopOffset));
   const handleScroll = handleTabBarScroll;
 
   const handlePressEntry = useCallback(
@@ -1310,10 +1430,10 @@ export function PortfolioScreen({
   // tab bar, so you could not see what you typed.
   const handleSearchFocus = useCallback(() => {
     const rowContentY = chromePaddingRef.current + searchRowYRef.current;
-    const pinnedBottom = insets.top + HOME_HEADER_ROW_HEIGHT + tabBarHeightRef.current;
+    const pinnedBottom = insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset + tabBarHeightRef.current;
     const offset = Math.max(rowContentY - pinnedBottom - SEARCH_FOCUS_TOP_GAP, 0);
     scrollRef.current?.scrollToOffset({ offset, animated: true });
-  }, [insets.top]);
+  }, [insets.top, livePillOffset]);
 
   // The horizontal page-tab swipe stands down while the collection filter field
   // has focus — the keyboard is up and the user is typing, not paging. Read from
@@ -1331,6 +1451,10 @@ export function PortfolioScreen({
   // The gear (Figma 6642:6202): Settings replaced the hamburger drawer.
   const handleOpenSettings = useCallback(() => {
     router.push('/settings' as never);
+  }, [router]);
+
+  const handleOpenNotifications = useCallback(() => {
+    router.push('/notifications' as never);
   }, [router]);
 
   // Empty-collection "Scan to add" chip.
@@ -1356,8 +1480,16 @@ export function PortfolioScreen({
     // Grid row indexes run across BOTH sections — they key the per-row testIDs,
     // which would otherwise collide.
     let gridRowCount = 0;
-    const appendEntries = (entries: InventoryCardEntry[], keyPrefix: string, allowSingle: boolean) => {
-      if (viewMode === 'list') {
+    const appendEntries = (entries: InventoryCardEntry[], sectionPrefix: string, allowSingle: boolean) => {
+      // Watches always draw as tiles: the list row is built around owned copies.
+      const asList = viewMode === 'list' && !isWatchlistView;
+      // Keys are scoped to the rendering: a grid row was keyed by its FIRST
+      // tile's id and a list row by its entry's id, so toggling views handed
+      // half the grid's cells (and their cached size/position) to list rows of
+      // a different height — the virtualized list then drew a window that did
+      // not match its data. Disjoint keys make a toggle a clean remount.
+      const keyPrefix = `${asList ? 'list' : 'grid'}:${sectionPrefix}`;
+      if (asList) {
         entries.forEach((entry, index) => {
           rows.push({
             kind: 'list',
@@ -1384,7 +1516,7 @@ export function PortfolioScreen({
         gridRowCount += 1;
       });
     };
-    appendEntries(visibleInventory, '', true);
+    appendEntries(isWatchlistView ? visibleWatches : visibleInventory, '', true);
     if (crossCollectionMatches.length > 0) {
       rows.push({
         kind: 'section-header',
@@ -1396,7 +1528,14 @@ export function PortfolioScreen({
       appendEntries(crossCollectionMatches.map(withCollectionContext), 'cross-', false);
     }
     return rows;
-  }, [crossCollectionMatches, shouldShowInitialError, viewMode, visibleInventory]);
+  }, [
+    crossCollectionMatches,
+    isWatchlistView,
+    shouldShowInitialError,
+    viewMode,
+    visibleInventory,
+    visibleWatches,
+  ]);
 
   const renderItem = useCallback(
     ({ item }: { item: CollectionRow }) => {
@@ -1420,14 +1559,16 @@ export function PortfolioScreen({
           />
         );
       }
+      // Watches: open the card page, no hold menu, no quantity.
+      const gridHandlers = isWatchlistView
+        ? { editMode: false, onLongPressEntry: undefined, onPressEntry: handleOpenWatch, showQuantity: false }
+        : { editMode, onLongPressEntry: handleLongPressEntry, onPressEntry: handlePressEntry, showQuantity: true };
       if (item.kind === 'grid-single') {
         return (
           <CollectionGridSingleRow
             delayLongPress={CARD_LONG_PRESS_MS}
             entry={item.entry}
-            onLongPressEntry={handleLongPressEntry}
-            onPressEntry={handlePressEntry}
-            editMode={editMode}
+            {...gridHandlers}
             selectedIds={selectedIds}
             testID={GRID_TEST_ID}
           />
@@ -1437,11 +1578,9 @@ export function PortfolioScreen({
         <CollectionGridRow
           delayLongPress={CARD_LONG_PRESS_MS}
           isLastRow={item.isLastRow}
-          onLongPressEntry={handleLongPressEntry}
-          onPressEntry={handlePressEntry}
+          {...gridHandlers}
           rowEntries={item.rowEntries}
           rowIndex={item.rowIndex}
-          editMode={editMode}
           selectedIds={selectedIds}
           testID={GRID_TEST_ID}
         />
@@ -1450,7 +1589,9 @@ export function PortfolioScreen({
     [
       editMode,
       handleLongPressEntry,
+      handleOpenWatch,
       handlePressEntry,
+      isWatchlistView,
       selectedIds,
     ],
   );
@@ -1475,17 +1616,19 @@ export function PortfolioScreen({
   const backdropFadeStart = Math.max(
     profileBlockHeight -
       PROFILE_SHEET_OVERLAP -
-      (insets.top + HOME_HEADER_BAR_HEIGHT) -
+      (insets.top + HOME_HEADER_BAR_HEIGHT + livePillOffset) -
       HEADER_BACKDROP_FADE_DISTANCE,
     0,
   );
   const homeHeader = (
-    <HomeHeader
+    <ProfileHomeHeader
+      newTabLayout={newTabLayout}
+      onOpenNotifications={handleOpenNotifications}
+      onOpenSettings={handleOpenSettings}
+      belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID="portfolio-live-show-pill" /> : null}
+      belowRowGap={LIVE_SHOW_PILL_GAP}
+      trailingAccessory={<LiveShowChip pill={liveShowPill} testID="portfolio-live-show-chip" />}
       onOverCoverChange={setIsBarOverCover}
-      trailing={{
-        kind: 'profile',
-        onOpenSettings: handleOpenSettings,
-      }}
       floating
       /*
         `pinnedBackdrop` IS ON, and this was reversed once — read before
@@ -1533,15 +1676,13 @@ export function PortfolioScreen({
       style={[styles.pinnedBlock, { backgroundColor: theme.colors.gray0 }]}
     >
       <ProfileHeader
-        avatarTop={HOME_AVATAR_TOP}
+        avatarTop={PROFILE_HEADER_AVATAR_TOP + livePillOffset}
         avatarUrl={currentUser?.avatarURL}
         bio={currentUser?.bio}
         // Without this your cover shows on Edit Profile and on your PUBLIC
         // profile, but not on your own Portfolio — the one place you look first.
         coverUrl={currentUser?.coverURL}
         displayName={profileName}
-        // Figma 6642:5964: the handle and the link, no name line under them.
-        showDisplayName={false}
         followerCount={currentUser?.followerCount}
         followingCount={currentUser?.followingCount}
         handle={currentUser?.handle}
@@ -1550,6 +1691,7 @@ export function PortfolioScreen({
         onAddBioPress={handleEditProfilePress}
         // Your own avatar opens Edit profile (the bar's edit pencil is gone).
         onAvatarPress={handleEditProfilePress}
+        showAvatarEditBadge={newTabLayout}
         onFollowersPress={handleOpenFollowers}
         onFollowingPress={handleOpenFollowing}
         onSocialLinkPress={handleSocialLinkPress}
@@ -1563,36 +1705,24 @@ export function PortfolioScreen({
   // Focus-gated: this screen stays MOUNTED while the user is on another tab, and
   // an un-gated <StatusBar> would keep setting the style from off-screen — which
   // is exactly what stole the scanner's white bar. See `FocusedStatusBar`.
-  const statusBar = <FocusedStatusBar style={isBarOverCover ? 'light' : 'dark'} />;
+  // No cover = a plain white header (Figma 7373:15353): dark status bar throughout.
+  const hasCoverPhoto = Boolean(currentUser?.coverURL);
+  const statusBar = <FocusedStatusBar style={isBarOverCover && hasCoverPhoto ? 'light' : 'dark'} />;
 
+  // The shared white sheet + underline rail (Figma 7373:15089). At rest it is
+  // pulled up over the cover's bottom edge (pinnedBlock's negative margin), so
+  // its rounded corners notch into the cover; pinned they sit white-on-white
+  // under the toolbar backdrop.
   const pagerTabBar = (
-    // paddingTop 16 = the designed gap above the labels, OPAQUE so nothing
-    // slides through it pinned. The rounded top corners live HERE (Figma
-    // 4157:74399): at rest the bar is pulled 16 up over the cover's bottom
-    // edge (pinnedBlock's negative margin), so the corners notch into the
-    // cover; pinned they sit white-on-white under the toolbar backdrop.
-    <View
+    <ProfileTabRail
+      onChange={setActiveProfileTab}
       onLayout={(event) => {
         tabBarHeightRef.current = event.nativeEvent.layout.height;
       }}
-      style={{
-        backgroundColor: theme.colors.gray0,
-        borderCurve: 'continuous',
-        borderTopLeftRadius: radii.sheet,
-        borderTopRightRadius: radii.sheet,
-        paddingTop: spacing.sm,
-      }}
-    >
-      <PageTabs
-        align="gutter-flush"
-        onChange={setActiveProfileTab}
-        tabs={PROFILE_TABS}
-        testID="portfolio-profile-tabs"
-        uppercase
-        value={activeProfileTab}
-        variant="underline"
-      />
-    </View>
+      tabs={profileTabs}
+      testID="portfolio-profile-tabs"
+      value={activeProfileTab}
+    />
   );
 
   // ── The Collection page's OWN header ───────────────────────────────────────
@@ -1624,17 +1754,21 @@ export function PortfolioScreen({
               activeChartPoint={isChartScrubbing ? activeChartPoint : null}
               isSummaryHidden={isSummaryHidden}
               isValueKnown={isTotalKnown}
+              onPressLabel={newTabLayout ? handleOpenCollectionPicker : undefined}
               onToggleHidden={toggleSummaryHidden}
             />
           </View>
 
-          <View style={styles.chartWrap}>
+          <View style={[styles.chartWrap, newTabLayout ? styles.chartWrapNewLayout : null]}>
             <PortfolioChartCard
               chartMode="portfolio"
               dashboard={model.dashboard}
               isLoading={(model.isLoadingDashboard && !model.hasLoadedDashboard) || model.isLoadingSelectedRange}
               onActivePointChange={setActiveChartPoint}
-              onRangeChange={model.setSelectedRange}
+              onRangeChange={(range) => {
+                capturePostHogEvent(AnalyticsEvent.collectionChartRangeChanged, { range });
+                model.setSelectedRange(range);
+              }}
               onScrubLockChange={setIsChartScrubbing}
               selectedRange={model.selectedRange}
             />
@@ -1667,18 +1801,11 @@ export function PortfolioScreen({
           {/* The search row is the filter field + the view toggle only. The
               "Search Cards" magnifier that used to sit here went with the
               top-bar search bubble (Search is a bottom tab now), and the
-              Select / Done edit-mode toggle was removed alongside it. Edit mode
-              itself is still wired below — it just has no entry point on this
-              row right now. */}
+              Select / Done edit-mode toggle was removed alongside it; SELECT is
+              back by the view toggle (owner, 2026-12-07). */}
           {/* Figma 5938:21808: 8 from the search to the filter chips, not chrome's 16. */}
-          {gradingSignedIn ? (
-            <View style={styles.gradingActionsWrap}>
-              <GradingCollectionActions
-                onOpenPlan={() => router.push({ pathname: '/grading/plan', params: { source: 'collection', count: String(rawCardCount) } } as never)}
-                rawCardCount={rawCardCount}
-              />
-            </View>
-          ) : null}
+          {/* "Grade my collection" removed from Collection (owner, 12/6); the grading
+              plan screen itself still exists. */}
 
           <View onLayout={handleSearchRowLayout} style={styles.searchRowWrap}>
             <CollectionSearchRow
@@ -1687,8 +1814,11 @@ export function PortfolioScreen({
               onChangeQuery={model.setSearchQuery}
               onFocus={handleSearchFocus}
               onPressCollection={handleOpenCollectionPicker}
+              onToggleSelect={handleToggleSelectMode}
               onToggleViewMode={toggleViewMode}
               query={model.searchQuery}
+              selecting={editMode}
+              showSummary={!newTabLayout}
               totalValueLabel={collectionTotalLabel}
               viewMode={viewMode}
             />
@@ -1703,6 +1833,7 @@ export function PortfolioScreen({
               games={availableGames}
               onFilterChange={handleFilterChange}
               sortDirection={sortDirection}
+              watchlistChip={newTabLayout}
             />
           </PageSwipeGuard>
         </>
@@ -1730,7 +1861,41 @@ export function PortfolioScreen({
     Hence the `InlineLoader` while the first read is still in flight.
   */
   const isCollectionStillLoading = model.isLoading && !model.hasLoadedInventory;
-  const listEmpty = shouldShowInitialError ? null : isCollectionStillLoading ? (
+  const watchlistEmpty = watchlistLoadFailed && isWatchlistUnread ? (
+    <View style={{ paddingHorizontal: theme.layout.pageGutter }}>
+      <StateCard
+        actionLabel="Retry"
+        message="Could not load your watchlist right now."
+        onActionPress={() => {
+          setWatchlistLoadFailed(false);
+        }}
+        style={styles.emptyStateCard}
+        testID="collection-watchlist-error"
+        title="Watchlist unavailable"
+      />
+    </View>
+  ) : isWatchlistUnread ? (
+    <InlineLoader label="Loading your watchlist" testID="collection-watchlist-loading" />
+  ) : (
+    <View style={{ paddingHorizontal: theme.layout.pageGutter }}>
+      {unownedWatches.length > 0 ? (
+        <StateCard
+          message="Try a different search."
+          style={styles.emptyStateCard}
+          testID="collection-watchlist-no-match"
+          title="No watched cards match"
+        />
+      ) : (
+        <StateCard
+          message="Watch a card from its card page and it shows up here."
+          style={styles.emptyStateCard}
+          testID="collection-watchlist-empty"
+          title="Your watchlist is empty"
+        />
+      )}
+    </View>
+  );
+  const listEmpty = shouldShowInitialError ? null : isWatchlistView ? watchlistEmpty : isCollectionStillLoading ? (
     <InlineLoader label="Loading your collection" testID="collection-loading" />
   ) : (
     <View
@@ -1785,12 +1950,20 @@ export function PortfolioScreen({
     if (tab === 'masterset') {
       return (
         <MasterSetPage
-          bottomPadding={bottomNavClearance}
+          bottomPadding={masterSetBottomPadding}
           enabled
           page={page}
           scrollRef={masterSetScrollRef}
         />
       );
+    }
+
+    if (tab === 'post') {
+      return <YourPostsPage page={page} scrollRef={postScrollRef} testID="portfolio-posts" />;
+    }
+
+    if (tab === 'events') {
+      return <SavedEventsPage page={page} scrollRef={eventsScrollRef} testID="portfolio-events" />;
     }
 
     if (tab === 'forsale') {
@@ -1878,6 +2051,9 @@ export function PortfolioScreen({
       >
         <AnimatedFlatList
           ref={scrollRef}
+          // Android's default clips off-screen rows and can leave grid/list rows
+          // unpainted after a view switch; the Collection list is short enough to keep them.
+          removeClippedSubviews={false}
           // Keyboard handling for the in-header search field: inset the scroll
           // content by the keyboard height so a small (e.g. single-result)
           // filtered list can still scroll clear of the keyboard instead of
@@ -1989,6 +2165,9 @@ export function PortfolioScreen({
         still reaches the Collection list.
       */}
       <CollapsibleTabPager
+        // UIKit's bottom (home-indicator) inset, netted out of the pages'
+        // minHeight floor like the top one below; see the prop.
+        contentInsetBottom={getAutomaticScrollInsetBottom()}
         // Every page runs `contentInsetAdjustmentBehavior="automatic"`, so UIKit
         // already insets it by the top safe area; without this the chrome
         // padding reserved the same status bar again and opened a second one of
@@ -1999,10 +2178,10 @@ export function PortfolioScreen({
         // Fades the profile block across exactly the strip it would park in, so
         // scrolled down you see only the bubbles and the tabs. Same expression as
         // `pinnedTopInset` below by necessity — keep the two together.
-        headerFadeDistance={insets.top + HOME_HEADER_ROW_HEIGHT}
+        headerFadeDistance={insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset}
         onChange={setActiveProfileTab}
         onPageScroll={handlePageScroll}
-        order={PROFILE_TAB_ORDER}
+        order={profileTabOrder}
         pageRefs={pageScrollRefs}
         // Park the tab bar under the floating bubbles instead of at y=0, where
         // the profile tabs ended up drawn behind the clock.
@@ -2010,7 +2189,7 @@ export function PortfolioScreen({
         // its own height, so a parked gap is a see-through strip with cards
         // sliding through it. The designed 16 below the toolbar is the tab-bar
         // wrapper's own OPAQUE paddingTop instead (Figma 4134:51191).
-        pinnedTopInset={insets.top + HOME_HEADER_ROW_HEIGHT}
+        pinnedTopInset={insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset}
         renderPage={renderProfilePage}
         scrollY={pagerScrollY}
         shouldStandDown={isSearchFieldFocused}
@@ -2198,6 +2377,42 @@ export function PortfolioScreen({
   );
 }
 
+type ProfileHomeHeaderProps = Omit<Parameters<typeof HomeHeader>[0], 'trailing'> & {
+  newTabLayout: boolean;
+  onOpenNotifications: () => void;
+  onOpenSettings: () => void;
+};
+
+/**
+ * The profile toolbar. Today: Chat pill + menu (Figma 6731:9875). New tab
+ * layout: menu left, badged bell right (Figma 6977:2159). Split so only the new
+ * layout reads the unread count.
+ */
+function ProfileHomeHeader({ newTabLayout, onOpenNotifications, onOpenSettings, ...props }: ProfileHomeHeaderProps) {
+  if (newTabLayout) {
+    return <NewLayoutProfileHomeHeader {...props} onOpenNotifications={onOpenNotifications} onOpenSettings={onOpenSettings} />;
+  }
+  return <HomeHeader {...props} trailing={{ kind: 'profile', onOpenSettings }} />;
+}
+
+function NewLayoutProfileHomeHeader({
+  onOpenNotifications,
+  onOpenSettings,
+  ...props
+}: Omit<ProfileHomeHeaderProps, 'newTabLayout'>) {
+  const unreadCount = useUnreadNotificationCount();
+  return (
+    <HomeHeader
+      {...props}
+      trailing={{
+        kind: 'profile',
+        notifications: { onOpen: onOpenNotifications, unreadCount },
+        onOpenSettings,
+      }}
+    />
+  );
+}
+
 const styles = StyleSheet.create({
 
   chartWrap: {
@@ -2205,6 +2420,10 @@ const styles = StyleSheet.create({
     // edge to the collection summary (chrome's gap is 16).
     marginBottom: spacing.xxs,
     marginTop: spacing.xxs,
+  },
+  // Figma 7104:36196: 16 from the plot to the search (chrome's gap alone).
+  chartWrapNewLayout: {
+    marginBottom: 0,
   },
   searchRowWrap: {
     marginBottom: SEARCH_TO_CHIPS_GAP - 16,
@@ -2291,9 +2510,6 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-  },
-  gradingActionsWrap: {
-    marginTop: spacing.sm,
   },
   wishlistToast: {
     position: 'absolute',

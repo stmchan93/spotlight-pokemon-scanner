@@ -9,6 +9,7 @@ import { ChromeBackButton } from '@/components/chrome-back-button';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { type DmConversation, fetchConversations, findOrCreateDm } from '@/features/social/dm-service';
 import { searchUsers } from '@/features/profile/profile-service';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /** Anything past this reads as "a lot" — the badge is a signal, not a counter. */
 const UNREAD_BADGE_MAX = 99;
@@ -51,6 +52,7 @@ const SEARCH_DEBOUNCE_MS = 250;
  */
 export function DmInboxScreen({ testID = 'dm-inbox' }: { testID?: string }) {
   const theme = useSpotlightTheme();
+  const bottomPadding = usePageBottomPadding();
   const router = useRouter();
 
   const [items, setItems] = useState<DmConversation[]>([]);
@@ -333,7 +335,7 @@ export function DmInboxScreen({ testID = 'dm-inbox' }: { testID?: string }) {
         // above it. Two stacked lists of avatars — one of threads, one of
         // strangers — makes it ambiguous which one a tap continues versus starts.
         <FlatList
-          contentContainerStyle={results.length === 0 ? styles.emptyContent : undefined}
+          contentContainerStyle={[results.length === 0 ? styles.emptyContent : null, { paddingBottom: bottomPadding }]}
           data={results}
           keyExtractor={(person) => person.userID}
           keyboardShouldPersistTaps="handled"
@@ -390,7 +392,7 @@ export function DmInboxScreen({ testID = 'dm-inbox' }: { testID?: string }) {
         />
       ) : (
         <FlatList
-          contentContainerStyle={items.length === 0 ? styles.emptyContent : undefined}
+          contentContainerStyle={[items.length === 0 ? styles.emptyContent : null, { paddingBottom: bottomPadding }]}
           data={items}
           keyExtractor={(item) => item.id}
           ListEmptyComponent={

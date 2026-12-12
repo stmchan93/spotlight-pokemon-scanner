@@ -16,12 +16,11 @@ import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { Clock, Heart, HeartSolid, MapsArrowDiagonal, NavArrowLeft, PeopleTag, ShareIos } from 'iconoir-react-native';
+import { Bookmark, BookmarkSolid, Clock, MapsArrowDiagonal, PeopleTag, ShareIos } from 'iconoir-react-native';
 
 import type { SpotlightEvent, SpotlightEventPricing } from '@spotlight/api-client';
 import {
   Button,
-  GlassNavBubble,
   GlassNavBubbleGroup,
   SegmentedControl,
   SkeletonBlock,
@@ -36,6 +35,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { buildBoothStories, orderBoothStories, storyRing } from '@/features/events/booth-stories';
 import {
@@ -60,12 +60,13 @@ import { useBoothFloor } from '@/features/events/hooks/use-booth-floor';
 import { useEventPresence } from '@/features/events/hooks/use-event-presence';
 import { useSpotlightEventMap } from '@/features/events/hooks/use-spotlight-event-map';
 import { useSpotlightEvent } from '@/features/events/hooks/use-spotlight-events';
-import { useSavedEvents } from '@/features/events/saved-events-store';
+import { useEventSave } from '@/features/events/hooks/use-event-save';
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRepositoryBaseUrl } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 // Figma 5882:12594. Gradient band 400 tall; flyer 237×296 at 70 under the status bar.
 const GRADIENT_HEIGHT = 400;
@@ -85,8 +86,8 @@ const FEED_LOAD_MORE_DISTANCE = 600;
 
 type ShowArea = 'map' | 'feed';
 const SHOW_AREA_ITEMS = [
-  { label: 'Map', value: 'map' },
-  { label: 'Feed', value: 'feed' },
+  { label: 'MAP', value: 'map' },
+  { label: 'FEED', value: 'feed' },
 ] as const;
 
 const ticketIcon = require('../../../../assets/images/events/ticket-icon.png');
@@ -116,9 +117,10 @@ export function formatTicketPrice(pricing: Pick<SpotlightEventPricing, 'general'
 export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: EventDetailScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const bottomPadding = usePageBottomPadding();
+  const { width: windowWidth } = useWindowDimensions();
   const { event, failed, refresh } = useSpotlightEvent(eventId);
-  const { isSaved, toggle } = useSavedEvents();
+  const { isSaved, toggleSave } = useEventSave();
   // Guests only look at the event and its map (owner, 2026-11-21): no Feed, save or share; the address asks for an account.
   const { gate, isGuest } = useGuestGate();
   const scrollRef = useRef<ScrollView>(null);
@@ -138,7 +140,7 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
     [],
   );
   const [showArea, setShowArea] = useState<ShowArea>('map');
-  // Ticker, story, "View booth" and feed "Find on map" picks land on the map, whichever tab is open.
+  // Ticker, story and "View booth" picks land on the map, whichever tab is open.
   const selectOnMap = useCallback(
     (vendorId: string) => {
       setShowArea('map');
@@ -151,12 +153,10 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
   const activeShow = useActiveShow();
   const [now] = useState(() => new Date());
   const live = event != null && (activeShow?.id === eventId || isInBoothWindow(event, now));
+  // Map or not: presence counts Map and Feed viewers alike.
   const tickerItems = useMemo(
-    () =>
-      live && map
-        ? buildBoothTickerItems({ browsingNow })
-        : [],
-    [browsingNow, live, map],
+    () => (live ? buildBoothTickerItems({ browsingNow }) : []),
+    [browsingNow, live],
   );
 
   // Booth stories: photo posts from the last day. Images stream with a bearer token only.
@@ -208,9 +208,23 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
       setFeedMounted(true);
     }
   }, [feedVisible]);
+  // Scrolled past Map | Feed? Switching parks the toggle at the top, so a shorter
+  // pane never yanks the page (that's what the old screen-tall floor prevented).
+  const scrollYRef = useRef(0);
+  const bodyYRef = useRef(0);
+  const showAreaYRef = useRef(0);
+  const switchShowArea = useCallback((next: ShowArea) => {
+    const anchor = bodyYRef.current + showAreaYRef.current;
+    if (scrollYRef.current > anchor) {
+      scrollRef.current?.scrollTo({ animated: false, y: anchor });
+    }
+    setShowArea(next);
+  }, []);
+
   const handleScroll = useCallback(
     ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+      scrollYRef.current = contentOffset.y;
       if (feedVisible && contentOffset.y + layoutMeasurement.height >= contentSize.height - FEED_LOAD_MORE_DISTANCE) {
         feedRef.current?.loadMore();
       }
@@ -324,31 +338,36 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
         {event.pricing ? renderPricing(event.pricing) : null}
 
         {/* Map | Feed: the floor (vendors, booth photos) or every post tagged to the show. */}
-        <View style={styles.showArea}>
+        <View
+          onLayout={({ nativeEvent }) => {
+            showAreaYRef.current = nativeEvent.layout.y;
+          }}
+          style={styles.showArea}
+        >
           <BoothLiveTicker items={tickerItems} onSelectVendor={selectOnMap} />
           {isGuest ? null : event.floorMapUrl ? (
             <SegmentedControl
               items={SHOW_AREA_ITEMS}
-              onChange={setShowArea}
+              onChange={switchShowArea}
+              // Same shell as the filter sheet's CONDITION toggle (Figma 6876:4274).
+              size="sm"
               testID="event-detail-show-area"
+              tone="muted"
               value={showArea}
             />
           ) : (
             <SectionTitle title="Feed" />
           )}
           {/*
-            Both panes stay mounted and the hidden one is display:none. Swapping
-            them shrank the page under the reader's scroll offset (the feed opens
-            as a short loading card) and iOS snapped it up to the top. The
-            screen-tall floor keeps the switch from ever shortening the page.
+            Both panes stay mounted and the hidden one is display:none. No
+            screen-tall floor (it left a screen of blank scroll under short
+            content); switching instead parks the toggle at the top (switchShowArea).
           */}
-          <View style={{ minHeight: windowHeight }}>
+          <View>
             {feedMounted ? (
               <View style={feedVisible ? null : styles.hiddenPane} testID="event-detail-feed-pane">
                 <EventFeed
                   eventId={eventId}
-                  // No floor map, nothing to find a booth on.
-                  onFindOnMap={event.floorMapUrl ? selectOnMap : undefined}
                   ref={feedRef}
                   testID="event-feed"
                 />
@@ -397,7 +416,8 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.gray0 }]}>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: spacing.xxl + (canBuy ? 0 : insets.bottom) }}
+        // With Buy Tickets the in-flow footer owns the home indicator.
+        contentContainerStyle={{ paddingBottom: canBuy ? layout.pageBottomPadding : bottomPadding }}
         contentInsetAdjustmentBehavior="never"
         // iOS: room to scroll the vendor search above the keyboard even when results are short.
         automaticallyAdjustKeyboardInsets
@@ -428,34 +448,34 @@ export function EventDetailScreen({ eventId, initialVendorId = null, onBack }: E
             width={FLYER_WIDTH}
           />
         </View>
-        <View style={styles.body}>{renderBody()}</View>
+        <View
+          onLayout={({ nativeEvent }) => {
+            bodyYRef.current = nativeEvent.layout.y;
+          }}
+          style={styles.body}
+        >
+          {renderBody()}
+        </View>
       </ScrollView>
 
       <View pointerEvents="box-none" style={[styles.toolbar, { top: insets.top }]}>
-        <GlassNavBubble accessibilityLabel="Go back" material="frost" onPress={onBack} size="medium" testID="event-detail-back">
-          <NavArrowLeft
-            color={theme.colors.gray900}
-            height={glassNavBubbleGlyphSize}
-            strokeWidth={glassNavBubbleGlyphStrokeWidth}
-            width={glassNavBubbleGlyphSize}
-          />
-        </GlassNavBubble>
+        <ChromeBackButton iosGlyphs="iconoir" accessibilityLabel="Go back" material="frost" onPress={onBack} testID="event-detail-back" />
         {isGuest ? null : (
           <GlassNavBubbleGroup
             items={[
               {
-                accessibilityLabel: saved ? 'Remove from saved events' : 'Save event',
+                accessibilityLabel: saved ? 'Remove from saved shows' : 'Save show',
                 children: saved ? (
-                  <HeartSolid color={theme.colors.red500} height={glassNavBubbleGlyphSize} width={glassNavBubbleGlyphSize} />
+                  <BookmarkSolid color={theme.colors.gray900} height={glassNavBubbleGlyphSize} width={glassNavBubbleGlyphSize} />
                 ) : (
-                  <Heart
+                  <Bookmark
                     color={theme.colors.gray900}
                     height={glassNavBubbleGlyphSize}
                     strokeWidth={glassNavBubbleGlyphStrokeWidth}
                     width={glassNavBubbleGlyphSize}
                   />
                 ),
-                onPress: () => toggle(eventId),
+                onPress: () => toggleSave(eventId, 'detail'),
                 testID: 'event-detail-save',
               },
               {

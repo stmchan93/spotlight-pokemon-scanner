@@ -46,8 +46,8 @@ from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, message, text, 
 TOOLS = frozenset(
     {"search_cards", "get_my_collection", "find_missing", "list_facets", "get_card", "get_my_watchlist",
      "get_portfolio_summary", "get_price_history", "find_price_lows", "find_new_highs", "find_movers", "get_market_trends",
-     "find_top_graded", "grading_upside", "worth_grading", "propose_add_to_collection", "propose_update_holding", "propose_watch_card", "show_cards",
-     "add_to_collection_now", "check_deal", "compare_trade", "list_my_collections", "propose_remove_holding",
+     "find_top_graded", "grading_upside", "worth_grading", "add_to_collection", "propose_update_holding", "add_to_watchlist", "show_cards",
+     "remove_from_collection", "check_deal", "compare_trade", "list_my_collections", "remove_from_watchlist",
      "propose_move_holding", "propose_create_collection", "tray_propose_add", "tray_propose_swap",
      "tray_propose_remove"}
 )
@@ -458,8 +458,8 @@ class PlannedFeatureTests(unittest.TestCase):
 
     def test_planned_tools_skip_before_merge(self) -> None:
         record = turn_record()
-        self.assertTrue(check(record, {"tools_all": ["add_to_collection_now"]}, "tools_all", self.BUILD).skipped)
-        self.assertFalse(check(record, {"tools_all": ["add_to_collection_now"]}, "tools_all", self.MERGED).passed)
+        self.assertTrue(check(record, {"tools_all": ["add_to_collection"]}, "tools_all", self.BUILD).skipped)
+        self.assertFalse(check(record, {"tools_all": ["add_to_collection"]}, "tools_all", self.MERGED).passed)
         # A mixed list keeps the tools that exist.
         mixed = check(record, {"tools_any": ["grading_upside", "search_cards"]}, "tools_any", self.BUILD)
         self.assertTrue(mixed.passed and not mixed.skipped)

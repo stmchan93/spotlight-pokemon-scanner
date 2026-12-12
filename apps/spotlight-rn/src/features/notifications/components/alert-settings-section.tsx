@@ -4,6 +4,7 @@ import { Alert, StyleSheet, Switch, View } from 'react-native';
 import type { AlertPreferences } from '@spotlight/api-client';
 import { Text, borderWidths, useSpotlightTheme } from '@spotlight/design-system';
 
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { resolveDeviceTimeZone } from '@/features/notifications/push-notifications';
 import { usePushPermissionPrompt } from '@/features/notifications/use-push-registration';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -75,6 +76,8 @@ export function AlertSettingsSection({ testID = 'alert-settings' }: AlertSetting
     refresh: refreshPermission,
   } = usePushPermissionPrompt();
 
+  // Ekalight Pro: eBay listing alerts ("Deals under market") are Pro while the flag is on.
+  const { gateActive: proGateActive, requirePro } = useProGate();
   const [prefs, setPrefs] = useState<AlertPreferences>(DEFAULT_PREFS);
   const [busyKey, setBusyKey] = useState<AlertKey | null>(null);
 
@@ -98,6 +101,10 @@ export function AlertSettingsSection({ testID = 'alert-settings' }: AlertSetting
   const handleToggle = useCallback(
     async (key: AlertKey, nextEnabled: boolean) => {
       if (busyKey || permissionBusy) {
+        return;
+      }
+      // Turning listing alerts ON is the paywall moment; turning them off stays free.
+      if (key === 'dealAlertsEnabled' && nextEnabled && requirePro('listing_alerts')) {
         return;
       }
       const previous = prefs;
@@ -131,43 +138,47 @@ export function AlertSettingsSection({ testID = 'alert-settings' }: AlertSetting
         void refreshPermission();
       }
     },
-    [busyKey, enablePushNotifications, permissionBusy, permissionGranted, prefs, refreshPermission, spotlightRepository],
+    [busyKey, enablePushNotifications, permissionBusy, permissionGranted, prefs, refreshPermission, requirePro, spotlightRepository],
   );
 
   return (
     <View testID={testID}>
-      {ROWS.map((row, index) => (
-        <View
-          key={row.key}
-          style={[
-            styles.row,
-            {
-              borderBottomColor: theme.colors.gray300,
-              borderBottomWidth: index === ROWS.length - 1 ? 0 : borderWidths.rule,
-              gap: theme.spacing.xs,
-              paddingVertical: theme.spacing.sm,
-            },
-          ]}
-        >
-          <View style={styles.copy}>
-            <Text style={[theme.typography.bodyMedium, { color: theme.colors.textPrimary }]}>
-              {row.title}
-            </Text>
-            <Text style={[theme.typography.captionMedium, { color: theme.colors.gray600 }]}>
-              {row.description}
-            </Text>
+      {ROWS.map((row, index) => {
+        // Locked: the server scans no listings for free users, so it reads OFF.
+        const locked = proGateActive && row.key === 'dealAlertsEnabled';
+        return (
+          <View
+            key={row.key}
+            style={[
+              styles.row,
+              {
+                borderBottomColor: theme.colors.gray300,
+                borderBottomWidth: index === ROWS.length - 1 ? 0 : borderWidths.rule,
+                gap: theme.spacing.xs,
+                paddingVertical: theme.spacing.sm,
+              },
+            ]}
+          >
+            <View style={styles.copy}>
+              <Text style={[theme.typography.bodyMedium, { color: theme.colors.textPrimary }]}>
+                {row.title}
+              </Text>
+              <Text style={[theme.typography.captionMedium, { color: theme.colors.gray600 }]}>
+                {locked ? `${row.description} · Pro` : row.description}
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel={row.title}
+              disabled={busyKey !== null || permissionBusy}
+              onValueChange={(next) => {
+                void handleToggle(row.key, next);
+              }}
+              testID={row.testID}
+              value={!locked && prefs[row.key] && permissionGranted}
+            />
           </View>
-          <Switch
-            accessibilityLabel={row.title}
-            disabled={busyKey !== null || permissionBusy}
-            onValueChange={(next) => {
-              void handleToggle(row.key, next);
-            }}
-            testID={row.testID}
-            value={prefs[row.key] && permissionGranted}
-          />
-        </View>
-      ))}
+        );
+      })}
     </View>
   );
 }

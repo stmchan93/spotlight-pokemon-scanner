@@ -39,6 +39,12 @@ export type CatalogCardSearch = {
   isLoadingMore: boolean;
   /** A search has settled — the difference between "no results yet" and "none". */
   hasSearched: boolean;
+  /**
+   * The current query (text, chip, scope or filters) has not landed yet, so
+   * `results` still belong to the previous one (or are empty). True from the
+   * first render after the query changes, not just once the debounce fires.
+   */
+  isStale: boolean;
   errorMessage: string;
   hasMore: boolean;
   /** The server is still building its price index: filtered results come later, not "none". */
@@ -61,7 +67,7 @@ export type UseCatalogCardSearchOptions = {
   /** Search sealed product instead of cards; ignores `rarityBucket`. */
   sealed?: boolean;
   initialQuery?: string;
-  /** Search's filter sheet: sort, games, price range, condition / grades. */
+  /** Search's filter sheet: sort, games, price range, condition / grades, language. */
   filters?: SearchFilterOptions;
   /**
    * An empty query is a browse (Search's VIEW ALL): the scope goes out as
@@ -69,6 +75,13 @@ export type UseCatalogCardSearchOptions = {
    * a surface whose box is empty never searches just because it has a scope.
    */
   allowEmptyQuery?: boolean;
+  /**
+   * `catalog_search_performed`: false for a lookup the user never asked for (a
+   * typeahead); a function adds context read when the page lands. On by default.
+   */
+  analytics?: false | (() => Record<string, string | number | boolean>);
+  /** Characters a typed query needs before it searches; Search's typeahead uses 1. */
+  minQueryLength?: number;
 };
 
 /** The filter-sheet options the hook passes through to the repository untouched. */
@@ -85,7 +98,11 @@ export function useCatalogCardSearch({
   initialQuery = '',
   filters = NO_FILTERS,
   allowEmptyQuery = false,
+  analytics,
+  minQueryLength = MIN_QUERY_LENGTH,
 }: UseCatalogCardSearchOptions): CatalogCardSearch {
+  const analyticsRef = useRef(analytics);
+  analyticsRef.current = analytics;
   // Sealed product has no rarity, so the two never combine.
   const rarityBucket = sealed ? null : requestedRarityBucket;
   const { spotlightRepository } = useAppServices();
@@ -99,6 +116,8 @@ export function useCatalogCardSearch({
   const [hasMore, setHasMore] = useState(false);
   const [priceIndexPending, setPriceIndexPending] = useState(false);
   const [revision, setRevision] = useState(0);
+  // The search key the shown results (or error) belong to.
+  const [settledKey, setSettledKey] = useState('');
   // The query the loaded results belong to — guards against a late page from a
   // previous query being appended after the query changed.
   const activeQueryRef = useRef('');
@@ -120,7 +139,7 @@ export function useCatalogCardSearch({
   // A rarity or Sealed chip alone is a valid search (browse, no text); so is
   // the scope alone when the surface allows an empty-query browse.
   const hasActiveQuery =
-    trimmed.length >= MIN_QUERY_LENGTH
+    trimmed.length >= Math.max(1, minQueryLength)
     || rarityBucket != null
     || sealed
     || browsing;
@@ -140,6 +159,7 @@ export function useCatalogCardSearch({
       setErrorMessage('');
       setHasMore(false);
       setPriceIndexPending(false);
+      setSettledKey('');
       activeQueryRef.current = '';
       return;
     }
@@ -170,19 +190,24 @@ export function useCatalogCardSearch({
             around that decision. What this answers is "how often does search
             come back empty", and `scope` says which surface asked.
           */
-          capturePostHogEvent('catalog_search_performed', {
-            has_rarity_filter: rarityBucket != null,
-            has_search_filters: Object.keys(stableFilters).length > 0,
-            is_sealed: sealed,
-            query_length: trimmed.length,
-            result_count: page.cards.length,
-            scope,
-          });
+          const tracking = analyticsRef.current;
+          if (tracking !== false) {
+            capturePostHogEvent('catalog_search_performed', {
+              ...(tracking ? tracking() : {}),
+              has_rarity_filter: rarityBucket != null,
+              has_search_filters: Object.keys(stableFilters).length > 0,
+              is_sealed: sealed,
+              query_length: trimmed.length,
+              result_count: page.cards.length,
+              scope,
+            });
+          }
           setResults(page.cards);
           setHasMore(page.hasMore);
           setPriceIndexPending(page.priceIndexPending === true);
           setIsLoadingMore(false);
           setHasSearched(true);
+          setSettledKey(searchKey);
           setIsLoading(false);
         })
         .catch(() => {
@@ -194,6 +219,7 @@ export function useCatalogCardSearch({
           setPriceIndexPending(false);
           setIsLoadingMore(false);
           setHasSearched(true);
+          setSettledKey(searchKey);
           setIsLoading(false);
           setErrorMessage('Search unavailable right now. Try again in a moment.');
         });
@@ -272,6 +298,7 @@ export function useCatalogCardSearch({
     hasSearched,
     isLoading,
     isLoadingMore,
+    isStale: hasActiveQuery && settledKey !== searchKey,
     loadMore,
     priceIndexPending,
     query,

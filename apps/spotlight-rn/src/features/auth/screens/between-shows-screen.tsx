@@ -96,7 +96,8 @@ export function BetweenShowsScreen() {
           contentContainerStyle={[
             styles.content,
             {
-              paddingBottom: 36,
+              // The SafeAreaView already clears the home indicator.
+              paddingBottom: theme.layout.pageBottomPadding,
               paddingHorizontal: theme.layout.pageGutter,
               paddingTop: theme.layout.pageTopInset,
             },

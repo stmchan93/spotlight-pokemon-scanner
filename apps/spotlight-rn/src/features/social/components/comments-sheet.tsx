@@ -1233,13 +1233,13 @@ export function CommentsSheet({
           damping: 30,
           mass: 1,
           stiffness: 210,
-          useNativeDriver: false,
+          useNativeDriver: true,
         }),
         Animated.timing(backdropOpacity, {
           toValue: 1,
           duration: 240,
           easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
+          useNativeDriver: true,
         }),
       ]);
       animation.start();
@@ -1251,13 +1251,13 @@ export function CommentsSheet({
         toValue: hiddenOffsetRef.current,
         duration: 220,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: false,
+        useNativeDriver: true,
       }),
       Animated.timing(backdropOpacity, {
         toValue: 0,
         duration: 200,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: false,
+        useNativeDriver: true,
       }),
     ]);
     animation.start(({ finished }) => {
@@ -1295,7 +1295,7 @@ export function CommentsSheet({
             damping: 34,
             mass: 1,
             stiffness: 320,
-            useNativeDriver: false,
+            useNativeDriver: true,
           }).start();
         },
       }),
@@ -2465,6 +2465,13 @@ export function CommentsSheet({
             testID={`${testID}-backdrop`}
           />
         </Animated.View>
+        {/*
+          The slide runs on the NATIVE driver, so it stays smooth while the sheet's
+          first render and the thread fetch keep the JS thread busy. It lives on
+          this wrapper because the sheet's height (keyboard) is JS-driven, and one
+          view can't mix the two drivers.
+        */}
+        <Animated.View style={{ transform: [{ translateY }] }}>
         <Animated.View
           style={[
             styles.sheet,
@@ -2484,7 +2491,6 @@ export function CommentsSheet({
               // The home indicator is an overlay content may sit under; the
               // Android nav bar is not. See `composerBottomPadding`.
               paddingBottom: composerBottomPadding(keyboardHeight, bottomInset),
-              transform: [{ translateY }],
             },
           ]}
           testID={testID}
@@ -2748,6 +2754,7 @@ export function CommentsSheet({
               <SendDiagonal color={theme.colors.gray0} height={18} width={18} />
             </Pressable>
           </View>
+        </Animated.View>
         </Animated.View>
 
         {/*

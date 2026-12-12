@@ -1,7 +1,8 @@
-import type {
-  CardGradingPlanAlternative,
-  CollectionGradingPlan,
-  GradingAction,
+import {
+  spotlightDailyLimitKind,
+  type CardGradingPlanAlternative,
+  type CollectionGradingPlan,
+  type GradingAction,
 } from '@spotlight/api-client';
 
 /* Pure helpers for the grading agent screens. USD only. */
@@ -97,7 +98,7 @@ export const PLAN_CHIP_LABELS: Record<GradingAction, string> = {
   grade: 'Grade',
   sell_raw: 'Sell raw',
   hold: 'Hold',
-  skip: 'Skip',
+  skip: 'Not worth it',
 };
 
 export function planGradeCount(plan: CollectionGradingPlan): number {
@@ -114,9 +115,10 @@ export function planHeadline(plan: CollectionGradingPlan): string {
   const count = planGradeCount(plan);
   // No GRADE rows means nothing to act on, whatever the summary says.
   if (count === 0 || plan.groups.grade.length === 0) {
-    return plan.checkedCount > 0
-      ? `Nothing worth grading right now. We checked ${plural(plan.checkedCount, 'card')}.`
-      : 'No raw cards to check yet.';
+    if (plan.checkedCount > 0) {
+      return 'Nothing worth grading right now';
+    }
+    return (plan.noGradingDataCount ?? 0) > 0 ? 'No graded prices for your cards yet' : 'No raw cards to check yet';
   }
   if (plan.headline) {
     return plan.headline;
@@ -129,4 +131,37 @@ export function planHeadline(plan: CollectionGradingPlan): string {
   // Older servers: the suggested package's profit.
   const profit = plan.suggestedSubmission?.expectedProfitUsd;
   return `Grade ${plural(count, 'card')}${profit != null ? ` → about ${signedUsd(profit)} after fees` : ''}`;
+}
+
+/** "2 cards checked · 1 without graded prices yet" (null when nothing was checked). */
+export function planCheckedLine(plan: CollectionGradingPlan): string | null {
+  const noData = plan.noGradingDataCount ?? 0;
+  const total = plan.checkedCount + noData;
+  if (total === 0) {
+    return null;
+  }
+  const checked = `${plural(total, 'card')} checked`;
+  if (noData === 0) {
+    return checked;
+  }
+  if (noData === total) {
+    return `${checked} · none have graded prices yet`;
+  }
+  return `${checked} · ${noData} without graded prices yet`;
+}
+
+// Daily caps while everything is free (owner, 2026-12-01). No paywall here. Caps reset at
+// the user's own midnight (the app sends its timezone), so "tomorrow" is exact. The
+// collection plan is one run a day across both grading modes.
+export const GRADING_CHECKS_LIMIT_COPY = "You've used today's 10 grading checks and questions. Try again tomorrow.";
+export const COLLECTION_PLAN_LIMIT_COPY = 'You can plan your collection once a day. Try again tomorrow.';
+
+/** The copy for a daily-cap 429 on a card grading check; null for any other error. */
+export function gradingCheckLimitMessage(error: unknown): string | null {
+  if (spotlightDailyLimitKind(error) !== 'daily_limit') {
+    return null;
+  }
+  // The server's copy carries the real limit ("today's 10 …").
+  const message = error instanceof Error ? error.message.trim() : '';
+  return message.startsWith("You've used today's") ? message : GRADING_CHECKS_LIMIT_COPY;
 }

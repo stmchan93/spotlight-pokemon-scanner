@@ -153,7 +153,7 @@ describe('HomeHeader', () => {
       expect(screen.getByText('9+')).toBeTruthy();
     });
 
-    it('Home (Figma 6731:9875): the Chat pill top-left, a gear bubble top-right that opens Settings', () => {
+    it('Home (Figma 6731:9875): the Chat pill top-left, a menu bubble top-right that opens Settings', () => {
       const onOpenSettings = jest.fn();
       renderHeader({ floating: true, trailing: profileTrailing(onOpenSettings) });
 
@@ -165,6 +165,9 @@ describe('HomeHeader', () => {
 
       const gear = screen.getByTestId('home-header-settings');
       expect(gear.props.accessibilityLabel).toBe('Settings');
+      // A hamburger glyph, not a gear.
+      expect(within(gear).getByTestId('iconoir-menu')).toBeTruthy();
+      expect(within(gear).queryByTestId('iconoir-settings')).toBeNull();
       expect(StyleSheet.flatten(gear.props.style).width).toBe(glassNavBubbleSizes.medium);
       fireEvent.press(gear);
       expect(onOpenSettings).toHaveBeenCalledTimes(1);
@@ -290,6 +293,38 @@ describe('HomeHeader', () => {
       renderHeader({ floating: true, pinnedBackdrop: true });
 
       expect(screen.queryByTestId('home-header-backdrop')).not.toBeOnTheScreen();
+    });
+  });
+
+  describe('profile variant, new tab layout (Figma 6977:2159)', () => {
+    it('puts the menu bubble left and a badged bell right, with no Chat pill', () => {
+      const onOpenSettings = jest.fn();
+      const onOpen = jest.fn();
+      renderHeader({
+        trailing: { kind: 'profile', onOpenSettings, notifications: { onOpen, unreadCount: 3 } },
+      });
+
+      const row = screen.getByTestId('home-header-row');
+      const trailingGroup = screen.getByTestId('home-header-trailing');
+      expect(screen.queryByTestId('home-header-chat')).not.toBeOnTheScreen();
+      expect(within(trailingGroup).queryByTestId('home-header-settings')).not.toBeOnTheScreen();
+      expect(within(row).getByTestId('home-header-settings')).toBeOnTheScreen();
+      expect(within(trailingGroup).getByTestId('home-header-notifications-badge')).toHaveTextContent('3');
+
+      fireEvent.press(screen.getByTestId('home-header-settings'));
+      fireEvent.press(screen.getByTestId('home-header-notifications'));
+      expect(onOpenSettings).toHaveBeenCalledTimes(1);
+      expect(onOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the Chat pill and the trailing menu without notifications', () => {
+      renderHeader({ trailing: profileTrailing() });
+
+      expect(screen.getByTestId('home-header-chat')).toBeOnTheScreen();
+      expect(
+        within(screen.getByTestId('home-header-trailing')).getByTestId('home-header-settings'),
+      ).toBeOnTheScreen();
+      expect(screen.queryByTestId('home-header-notifications')).not.toBeOnTheScreen();
     });
   });
 });

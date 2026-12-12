@@ -26,22 +26,28 @@ from mcp_server.assistant.engine import (
     picked_cards_context,
 )
 from mcp_server.assistant.flags import flag_turn
-from mcp_server.assistant import game_scope, page_context, tray_actions
+from mcp_server.assistant import bulk_actions, game_scope, page_context, tray_actions
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
     FEEDBACK_RATINGS,
     FEEDBACK_REASONS,
     AssistantStore,
-    next_utc_midnight,
+    user_day,
+    user_resets_at,
     utc_day,
 )
 from mcp_server.assistant.tools import AssistantToolbox
+
+import client_day
+import pro_entitlements
+from request_auth import RequestIdentity
 
 logger = logging.getLogger("ekalight.assistant")
 
 MAX_TEXT_CHARS = 1000
 MAX_CONTEXT_CARDS = 20
-MAX_ATTACHED_CARDS = 5
+# A chat photo can hold a whole binder page or listing (photo_card_detector caps at 30).
+MAX_ATTACHED_CARDS = 30
 MAX_CLIENT_ID_CHARS = 100
 SOURCES = ("home", "scanner")
 DIRECT_ADD_CAPABILITY = "direct_add"
@@ -60,6 +66,13 @@ USER_LOCK_WAIT_SECONDS = 15.0
 class Caller:
     user_id: str
     is_guest: bool
+    # The app's IANA zone (X-Client-Timezone): the daily cap resets at the user's local
+    # midnight. None (MCP connector, evals, older apps) = UTC.
+    timezone: str | None = None
+
+    @property
+    def day(self) -> str:
+        return user_day(self.timezone)
 
 
 def _bad(detail: str) -> tuple[int, dict[str, Any]]:
@@ -108,14 +121,34 @@ class AssistantService:
 
     # --- usage ---------------------------------------------------------------
 
+    def _paywall_sync(self, caller: Caller) -> tuple[bool, bool]:
+        """(Ekalight Pro paywall on, caller is Pro). Off on any read error: the flag
+        must never block chat by accident."""
+        try:
+            conn = self.store.conn
+            if not pro_entitlements.paywall_enabled_for(conn, None if caller.is_guest else caller.user_id):
+                return False, False
+            return True, (not caller.is_guest) and pro_entitlements.is_pro(conn, caller.user_id)
+        except Exception:  # noqa: BLE001
+            logger.exception("assistant paywall read failed")
+            return False, False
+
+    def _limit_sync(self, caller: Caller) -> tuple[int | None, bool]:
+        """(questions per day or None, the limit is the paywall's free cap)."""
+        paywall, pro = self._paywall_sync(caller)
+        if not paywall:
+            return self.config.limit_for(caller.user_id, is_guest=caller.is_guest), False
+        limit = self.config.paywalled_limit_for(caller.user_id, is_guest=caller.is_guest, is_pro=pro)
+        return limit, limit is not None and not pro and caller.user_id not in self.config.unlimited_user_ids
+
     def _usage_sync(self, caller: Caller) -> dict[str, Any]:
-        limit = self.config.limit_for(caller.user_id, is_guest=caller.is_guest)
-        used, _ = self.store.usage_row(caller.user_id, utc_day())
+        limit, _ = self._limit_sync(caller)
+        used, _ = self.store.usage_row(caller.user_id, caller.day)
         return {
             "limit": limit,
             "used_today": used,
             "remaining_today": None if limit is None else max(0, limit - used),
-            "resets_at": next_utc_midnight(),
+            "resets_at": user_resets_at(caller.timezone),
             "is_guest": caller.is_guest,
         }
 
@@ -190,6 +223,8 @@ class AssistantService:
             # there would be added twice on Confirm, so they only get proposals.
             "direct_add": isinstance(capabilities := body.get("capabilities"), list)
             and DIRECT_ADD_CAPABILITY in capabilities,
+            # Builds that render batch results: adds write in the turn, removals ask "Type okay".
+            "bulk": isinstance(capabilities, list) and bulk_actions.BULK_CAPABILITY in capabilities,
         }, None
 
     async def send(self, caller: Caller, body: Any) -> tuple[int, dict[str, Any]]:
@@ -208,7 +243,9 @@ class AssistantService:
             logger.warning("assistant user lock wait timed out user=%s", caller.user_id)
             return 503, {"error": "assistant_busy"}
         try:
-            return await self._send_locked(caller, request, deadline)
+            # The turn's tools (worth-grading marks today's cards) read the caller's day.
+            with client_day.client_timezone_scope(caller.timezone):
+                return await self._send_locked(caller, request, deadline)
         finally:
             lock.release()
 
@@ -239,11 +276,24 @@ class AssistantService:
         if thread_id is not None and await asyncio.to_thread(self.store.owned_thread, user_id, thread_id) is None:
             return NOT_FOUND
 
-        day = utc_day()
+        # A removal this thread asked about: "okay" runs it (no model call); anything else cancels it.
+        removal_note = None
+        if thread_id is not None:
+            pending = await asyncio.to_thread(lambda: bulk_actions.load_pending(self.store.conn, user_id, thread_id))
+            if pending is not None:
+                if bulk_actions.is_confirmation(request["text"]):
+                    return await self._confirm_removal(caller, request, thread_id, pending)
+                await asyncio.to_thread(lambda: bulk_actions.clear_pending(self.store.conn, user_id, thread_id))
+                removal_note = bulk_actions.CANCELLED_NOTE
+
+        # The caller's local day: their question count + their own spend.
+        day = caller.day
         scope = await asyncio.to_thread(self._resolve_game_sync, caller, request)
         usage = await asyncio.to_thread(self._usage_sync, caller)
         if usage["limit"] is not None and usage["used_today"] >= usage["limit"]:
-            return 429, {"error": "daily_limit", "usage": usage}
+            _, paywalled = await asyncio.to_thread(self._limit_sync, caller)
+            # `paywall: true` = the free cap of Ekalight Pro (the app shows the paywall).
+            return 429, {"error": "daily_limit", "usage": usage, **({"paywall": True} if paywalled else {})}
         # A shared answer costs nothing, so it is served before the spend cap check.
         shared_key, shared_version, question_norm, knowledge_key = None, None, "", None
         if self.config.shared_answers and shared_answers.request_eligible(request):
@@ -271,10 +321,19 @@ class AssistantService:
                 cached = await asyncio.to_thread(self.shared.get, shared_key, shared_version)
                 if cached is not None:
                     return await self._send_cached(caller, request, cached, day, scope)
-        spent = await asyncio.to_thread(self.store.spend_today, day)
+        # The server-wide budget stays on the UTC day.
+        spent = await asyncio.to_thread(self.store.spend_today, utc_day())
         if spent >= self.config.daily_spend_cap_usd:
             logger.warning("assistant daily spend cap reached: %.4f >= %.2f", spent, self.config.daily_spend_cap_usd)
             return 503, {"error": "assistant_busy"}
+        user_cap = self.config.user_daily_spend_cap_usd
+        if user_cap > 0 and user_id not in self.config.unlimited_user_ids:
+            _, user_spent = await asyncio.to_thread(self.store.usage_row, user_id, day)
+            if user_spent >= user_cap:
+                # Fair use: this person's own budget for today, not the shared one. No paywall
+                # flag: Pro doesn't lift it (it's the ceiling under "unlimited").
+                logger.warning("assistant user spend cap reached user=%s %.4f >= %.2f", user_id, user_spent, user_cap)
+                return 429, {"error": "daily_limit", "usage": usage}
 
         history = await asyncio.to_thread(self.store.history, user_id, thread_id) if thread_id else []
         thread_refs = await asyncio.to_thread(self.store.thread_card_refs, user_id, thread_id) if thread_id else []
@@ -310,7 +369,8 @@ class AssistantService:
             await asyncio.to_thread(self.toolbox.thread_memory_context, thread_refs, shown_ids) if thread_refs else None
         )
         context = "\n\n".join(
-            part for part in (game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached) if part
+            part for part in (game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, removal_note)
+            if part
         )
         context_card_ids = list(dict.fromkeys(
             [*request["card_ids"], *page_ids, *attached_ids, *(row["card_id"] for row in tray_rows)]
@@ -328,11 +388,15 @@ class AssistantService:
                 self.engine.run_turn(
                     owner_user_id=user_id, history=history, question=request["text"], context=context,
                     context_card_ids=context_card_ids,
-                    client_message_id=request["client_message_id"] if request["direct_add"] else None,
+                    client_message_id=(
+                        request["client_message_id"] if request["direct_add"] or request.get("bulk") else None
+                    ),
+                    bulk=bool(request.get("bulk")),
                     game_scope=scope,
                     deadline=deadline,
                     thread_refs=thread_refs,
                     tray_rows=tray_rows,
+                    photo_card_count=len(attached_ids),
                 ),
                 timeout=max(1.0, deadline + TURN_HARD_GRACE_SECONDS - time.monotonic()),
             )
@@ -383,8 +447,8 @@ class AssistantService:
             "tool_calls": turn.tool_calls,
         }
         try:
-            if turn.choice is not None:
-                pass  # a pick-a-printing reply belongs to this user's write, never shared
+            if turn.choice is not None or getattr(turn, "pending_removal", None):
+                pass  # a pick-a-printing reply or a removal ask belongs to this user's write, never shared
             elif knowledge_key and shared_answers.knowledge_cacheable(request["text"], turn, flags):
                 await asyncio.to_thread(
                     self.shared.put, knowledge_key, question_norm=question_norm,
@@ -410,6 +474,10 @@ class AssistantService:
             game=scope.remembered or turn.scoped_game,
             context_cards=context_cards,
         )
+        if getattr(turn, "pending_removal", None) and turn.status == "ok":
+            await asyncio.to_thread(
+                lambda: bulk_actions.save_pending(self.store.conn, user_id, thread_id, turn.pending_removal)
+            )
         logger.info(
             "assistant_turn user=%s source=%s game=%s game_from=%s status=%s stop=%s rounds=%d tools=%s in=%d "
             "out=%d cache_read=%d cache_write=%d cache_hit=%.2f cost_usd=%.6f latency_ms=%d flags=%s",
@@ -578,6 +646,45 @@ class AssistantService:
             return NOT_FOUND
         return 200, {"action": action}
 
+    def _confirm_removal_sync(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Runs the thread's pending removal for its owner and saves the turn; no model call, not counted."""
+        user_id = caller.user_id
+        identity = RequestIdentity(user_id=user_id, auth_source="assistant")
+        with self.toolbox.tools.service.request_identity_context(identity):
+            removed, card_ids = bulk_actions.execute_removal(self.toolbox.tools.service, user_id, pending)
+        key = bulk_actions.batch_key(request["client_message_id"], "remove", pending)
+        actions = []
+        for target, count in removed.items():
+            actions.append({
+                "id": bulk_actions.action_id_for(f"{key}:{target}"),
+                "type": bulk_actions.REMOVE_BATCH,
+                "summary": f"Removed {count} card{'s' if count != 1 else ''} from your {bulk_actions.TARGET_NAMES[target]}",
+                "params": {"target": target, "card_ids": card_ids, "count": count},
+                "state": "done",
+            })
+        reply = {
+            "flags": [], "text": bulk_actions.removal_done_text(removed), "cards": [], "cards_label": None,
+            "cards_view_all": None, "actions": actions, "suggestions": [], "charts": [], "sets": [], "choice": None,
+            "verdicts": [], "status": "ok", "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+            "cache_write_tokens": 0, "cost_usd": 0.0, "tools_used": [], "tool_calls": [],
+        }
+        thread_id, question, message = self.store.save_turn(
+            user_id, thread_id=thread_id, client_message_id=request["client_message_id"], question=request["text"],
+            reply=reply, counted=False, day=caller.day,
+        )
+        bulk_actions.clear_pending(self.store.conn, user_id, thread_id)
+        logger.info("assistant_removal_confirmed user=%s removed=%s", user_id, removed)
+        return {"thread_id": thread_id, "user_message": question, "message": message}
+
+    async def _confirm_removal(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        payload = await asyncio.to_thread(self._confirm_removal_sync, caller, request, thread_id, pending)
+        payload["usage"] = await asyncio.to_thread(self._usage_sync, caller)
+        return 200, payload
+
     def _undo_sync(self, user_id: str, action_id: str) -> tuple[int, dict[str, Any]]:
         found = self.store.find_action(user_id, action_id)
         if found is None:
@@ -585,7 +692,8 @@ class AssistantService:
         message_id, actions, action = found
         if action.get("state") == "undone":
             return 200, {"action": action}
-        if action.get("state") != "done" or action.get("type") != "add_to_collection" or not action.get("undo"):
+        undoable = action.get("type") in ("add_to_collection", bulk_actions.ADD_BATCH)
+        if action.get("state") != "done" or not undoable or not action.get("undo"):
             return 409, {"error": "not_undoable", "detail": "Only an add the assistant made can be undone."}
         if undo_expired(action):
             return 409, {"error": "undo_expired", "detail": "Undo is only available for 24 hours."}

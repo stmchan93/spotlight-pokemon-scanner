@@ -2,28 +2,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PageTabs, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
+import { PageTabs, glassNavBubbleSizes, layout, spacing, useSpotlightTheme, type PageTab } from '@spotlight/design-system';
 
 import {
   CollapsibleTabPager,
   type CollapsiblePageProps,
   type CollapsibleScrollTarget,
 } from '@/components/page-tab-pager';
-import { useTabLanding, useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
+import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useTabsPage } from '@/contexts/tabs-page-context';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { getAutomaticScrollInsetBottom } from '@/lib/tab-bar-insets';
 import {
   useAssistantPageContext,
   type AssistantPageExtra,
 } from '@/features/assistant/page-context/assistant-page-context';
+import { LIVE_SHOW_CHIP_HEIGHT, LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
+import {
+  LIVE_SHOW_PILL_GAP,
+  liveShowPillOffset,
+  useLiveShowPill,
+} from '@/features/events/hooks/use-live-show-pill';
 import { MarketAnalyticsPage } from '@/features/market/screens/market-analytics-page';
-import { ScanPill } from '@/components/scan-pill';
-import { watchlistSwipeCoordinator } from '@/features/wishlist/components/watchlist-swipe';
-import { WISHLIST_HEADER_BAR_HEIGHT, WishlistHeader } from '@/features/wishlist/components/wishlist-header';
 import { WatchlistPage } from '@/features/wishlist/screens/wishlist-screen';
-import { innerPageForLanding } from '@/lib/tab-pager';
 import { WATCHLIST_PAGE_TABS, type WatchlistPageTab } from '@/lib/watchlist-tab';
 
-const SCAN_TO_TABS_GAP = 24;
 
 const TABS: readonly PageTab<WatchlistPageTab>[] = [
   { value: 'watchlist', label: 'Watchlist' },
@@ -53,10 +57,18 @@ export function WatchlistTabScreen({
   const insets = useSafeAreaInsets();
   const { activePage } = useTabsPage();
   const [activeTab, setActiveTab] = useState<WatchlistPageTab>('watchlist');
+  // Read by selectTab so its identity stays stable (the route effect depends on it).
+  const activeTabRef = useRef<WatchlistPageTab>('watchlist');
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<WatchlistPageTab>>(() => new Set(['watchlist']));
   const [isWatchlistEditing, setIsWatchlistEditing] = useState(false);
+  // MARKET ANALYTICS' zoomed set owns right swipes (back to the overview), not this pager.
+  const [isMarketZoomed, setIsMarketZoomed] = useState(false);
 
   const selectTab = useCallback((next: WatchlistPageTab) => {
+    if (next !== activeTabRef.current) {
+      capturePostHogEvent(AnalyticsEvent.watchlistPageTabSelected, { tab: next });
+    }
+    activeTabRef.current = next;
     setActiveTab(next);
     setVisitedTabs((current) => (current.has(next) ? current : new Set(current).add(next)));
   }, []);
@@ -69,14 +81,6 @@ export function WatchlistTabScreen({
     onRequestedTabHandled?.();
   }, [onRequestedTabHandled, requestedTab, selectTab]);
 
-  // Revealed from the outer strip: land on the near edge (WATCHLIST from Scan,
-  // MARKET ANALYTICS coming back from Social).
-  useTabLanding('wishlist', (edge) => {
-    const page = innerPageForLanding(WATCHLIST_PAGE_TABS, edge);
-    if (page) {
-      selectTab(page);
-    }
-  });
   useTabPagerInnerPosition({
     count: WATCHLIST_PAGE_TABS.length,
     index: WATCHLIST_PAGE_TABS.indexOf(activeTab),
@@ -95,8 +99,9 @@ export function WatchlistTabScreen({
   );
 
   const isPageActive = activePage === 'portfolio';
-  // 24 from the SCAN pill down to the WATCHLIST | MARKET ANALYTICS rail (owner, 2026-11-28).
-  const headerHeight = insets.top + WISHLIST_HEADER_BAR_HEIGHT + SCAN_TO_TABS_GAP;
+  // No top buttons here: the LIVE show pill sits 8 under the safe area, the rail 12 under it.
+  const liveShowPill = useLiveShowPill();
+  const headerHeight = insets.top + spacing.xs + liveShowPillOffset(liveShowPill);
 
   const renderPage = (tab: WatchlistPageTab, page: CollapsiblePageProps) => {
     if (!visitedTabs.has(tab)) {
@@ -106,6 +111,7 @@ export function WatchlistTabScreen({
       return (
         <MarketAnalyticsPage
           assistantContextRef={marketAssistantContextRef}
+          onZoomedChange={setIsMarketZoomed}
           page={page}
           scrollRef={marketScrollRef}
           testID={`${testID}-market-page`}
@@ -129,21 +135,28 @@ export function WatchlistTabScreen({
       testID={testID}
     >
       <CollapsibleTabPager
+        // UIKit's bottom (home-indicator) inset, netted out of the pages'
+        // minHeight floor like the top one below; see the prop.
+        contentInsetBottom={getAutomaticScrollInsetBottom()}
         // Pages run `contentInsetAdjustmentBehavior="automatic"`, so UIKit already
         // insets them by the top safe area; the chrome must not reserve it twice.
         contentInsetTop={Platform.OS === 'ios' ? insets.top : 0}
-        disabled={isWatchlistEditing}
+        disabled={isWatchlistEditing || (activeTab === 'market' && isMarketZoomed)}
         header={(
-          <View style={{ backgroundColor: theme.colors.gray0, height: headerHeight }}>
-            {/* Static title over both pages, like the standalone Watchlist bar. */}
-            <WishlistHeader leading={<ScanPill frostTone="onLight" testID={`${testID}-scan`} />} showTitle={false} testID={`${testID}-header`} />
+          // No toolbar (the SCAN pill was removed, owner 2026-11-30): just the
+          // safe area plus a little air above the WATCHLIST | MARKET ANALYTICS rail.
+          <View style={{ backgroundColor: theme.colors.gray0, height: headerHeight }} testID={`${testID}-header`}>
+            {liveShowPill.visible ? (
+              <LiveShowPill
+                pill={liveShowPill}
+                style={[styles.livePill, { top: insets.top + LIVE_SHOW_PILL_GAP }]}
+                testID={`${testID}-live-show-pill`}
+              />
+            ) : null}
           </View>
         )}
         onChange={selectTab}
         order={WATCHLIST_PAGE_TABS}
-        // A horizontal drag that starts on a Watchlist row swipes that row
-        // (remove / target), never the page.
-        shouldStandDown={watchlistSwipeCoordinator.isRowTouchActive}
         pageRefs={pageRefs}
         // Same height as the header, so nothing collapses and the rail stays put.
         pinnedTopInset={headerHeight}
@@ -163,6 +176,15 @@ export function WatchlistTabScreen({
         testID={`${testID}-pager`}
         value={activeTab}
       />
+      {/* Collapsed: top-right, centred on the row where other tabs' buttons sit; above the rail. */}
+      <LiveShowChip
+        pill={liveShowPill}
+        style={[
+          styles.liveChip,
+          { top: insets.top + (glassNavBubbleSizes.medium - LIVE_SHOW_CHIP_HEIGHT) / 2 },
+        ]}
+        testID={`${testID}-live-show-chip`}
+      />
     </SafeAreaView>
   );
 }
@@ -170,5 +192,15 @@ export function WatchlistTabScreen({
 const styles = StyleSheet.create({
   fill: {
     flex: 1,
+  },
+  livePill: {
+    left: layout.pageGutter,
+    position: 'absolute',
+    right: layout.pageGutter,
+  },
+  liveChip: {
+    position: 'absolute',
+    right: layout.pageGutter,
+    zIndex: 5,
   },
 });

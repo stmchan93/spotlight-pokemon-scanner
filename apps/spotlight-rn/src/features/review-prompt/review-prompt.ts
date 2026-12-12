@@ -157,10 +157,6 @@ export function maybeRequestReview(trigger: ReviewPromptTrigger) {
       if (!StoreReview || !(await StoreReview.isAvailableAsync())) {
         return;
       }
-      capturePostHogEvent(AnalyticsEvent.reviewPromptEligible, {
-        trigger,
-        good_scans: state.goodScans,
-      });
       await new Promise((resolve) => setTimeout(resolve, PROMPT_DELAY_MS));
       // The user may have hit trouble during the delay.
       if (sessionHadTrouble) {

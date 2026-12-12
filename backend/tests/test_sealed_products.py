@@ -228,6 +228,60 @@ class SealedCatalogTests(unittest.TestCase):
         self.assertFalse(any(card_id.startswith("tcgp-sealed-") for card_id in ids))
 
 
+    def test_presale_without_a_photo_is_listed_with_no_image_url(self):
+        presale = {**_product(736730, "Prismatic Evolutions Booster Box", "CardText"), "imageCount": 0}
+        upsert_sealed_products(self.connection, [(3, PRE_GROUP, ETB), (3, PRE_GROUP, presale)])
+        self.connection.commit()
+        box = card_by_id(self.connection, sealed_card_id(736730))
+        self.assertFalse(box["imageURL"])
+        found = search_sealed_products(self.connection, "prismatic", game=None)
+        self.assertEqual({row["id"] for row in found}, {sealed_card_id(593355), sealed_card_id(736730)})
+        # Once TCGplayer has a photo, the next sync fills the URL in.
+        upsert_sealed_products(self.connection, [(3, PRE_GROUP, {**presale, "imageCount": 1})])
+        self.assertIn("736730_in_1000x1000.jpg", card_by_id(self.connection, sealed_card_id(736730))["imageURL"])
+
+    def test_landing_puts_trending_first_and_no_photo_last(self):
+        import sealed_products
+        from datetime import date, timedelta
+
+        from catalog_tools import upsert_expansion
+
+        def product(pid, name, *, set_name, released, photo=True):
+            set_id = set_name.lower().replace(" ", "-")
+            upsert_expansion(self.connection, expansion_id=set_id, name=set_name, language="English",
+                             release_date=released, game="pokemon")
+            upsert_card(
+                self.connection, card_id=sealed_card_id(pid), name=name, set_name=set_name, number="",
+                rarity="", variant="Normal", language="English", game="pokemon", source_provider="tcgcsv_sealed",
+                supertype="Sealed", set_release_date=released,
+                image_url=f"https://img.example/{pid}.jpg" if photo else None,
+                source_payload={"matchedSetIds": [set_id]},
+            )
+
+        today = date.today()
+        recent = (today - timedelta(days=60)).isoformat()
+        product(1, "Old Set Booster Box", set_name="Old Set", released="2020-01-01")
+        product(2, "Hot Set Booster Box", set_name="Hot Set", released=recent)
+        product(3, "Big Set Booster Box", set_name="Big Set", released=recent)
+        product(4, "Future Set Booster Box", set_name="Future Set", released=(today + timedelta(days=90)).isoformat(),
+                photo=False)
+        month_ago = (today - timedelta(days=40)).isoformat()
+        for pid, then in ((2, 100.0), (3, 500.0)):
+            self.connection.execute(
+                "INSERT INTO card_price_history_daily (card_id, provider, price_date, display_currency_code, "
+                "main_raw_market_price, updated_at) VALUES (?, 'tcgcsv', ?, 'USD', ?, '2026-01-01T00:00:00Z')",
+                (sealed_card_id(pid), month_ago, then),
+            )
+        self.connection.commit()
+        prices = {sealed_card_id(1): 50.0, sealed_card_id(2): 180.0, sealed_card_id(3): 520.0}
+        sealed_products._landing_cache.clear()
+        with mock.patch.object(sealed_products, "sealed_market_prices_usd",
+                               side_effect=lambda _conn, ids: {i: prices[i] for i in ids if i in prices}):
+            found = search_sealed_products(self.connection, "", game="pokemon")
+        ids = [row["id"] for row in found]
+        # Hot Set rose 80%, Big Set 4%: Hot first; then the recent priciest; Old Set; the photo-less box last.
+        self.assertEqual(ids, [sealed_card_id(2), sealed_card_id(3), sealed_card_id(1), sealed_card_id(4)])
+
     def test_sealed_gainers_stay_out_of_top_trends(self):
         from datetime import date, timedelta
 
@@ -260,6 +314,14 @@ class SealedCatalogTests(unittest.TestCase):
         self.assertEqual(len(sealed["results"]), 1)
         self.assertTrue(sealed["hasMore"])
         self.assertTrue(sealed["results"][0]["id"].startswith("tcgp-sealed-"))
+        # `total` counts every match, not the page.
+        self.assertEqual(sealed["total"], 2)
+        self.assertEqual(service.search("tin", game=None, limit=5, kind="sealed")["total"], 1)
+        # A browse (no text) counts every game's sealed, cached for the Overview.
+        self.assertEqual(service.search("", game=None, limit=1, kind="sealed")["total"], 2)
+        self.assertEqual(service.search("", game="onepiece", limit=1, kind="sealed")["total"], 0)
+        self.assertNotIn("total", cards_payload := service.search("umbreon", game="pokemon", limit=10))
+        self.assertEqual(len(cards_payload["results"]), 1)
 
         cards = service.search("umbreon", game="pokemon", limit=10)
         self.assertEqual([row["id"] for row in cards["results"]], ["sv8pt5-161"])

@@ -2,6 +2,7 @@ import { usePathname } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
 import { capturePostHogScreen } from './posthog';
+import { noteRunScreen } from './run-marker-runtime';
 
 function isPathOrChild(pathname: string, root: string) {
   return pathname === root || pathname.startsWith(`${root}/`);
@@ -12,25 +13,52 @@ export function resolveScreenName(pathname: string) {
     return 'scan';
   }
 
-  // The feed moved to `/social` when the tabs were reordered; `/` is the
-  // collection again. Both series see a step change at that release — this is
-  // the second time these two names have traded pathnames, so read the split by
-  // NAME and not by path.
-  if (pathname === '/social' || pathname.startsWith('/social/')) {
+  // Old-layout Social tab; `/feed` redirects to it.
+  if (isPathOrChild(pathname, '/social') || pathname === '/feed') {
     return 'feed';
   }
 
-  // Collection is the tabs root. `/you` and `/portfolio` are redirects to it
-  // and may still be seen briefly, so all three map to the same name and the
-  // existing series stays continuous.
+  // `/` is the Home tab (Overview · Social · Events).
+  if (pathname === '/' || pathname === '/index') {
+    return 'home';
+  }
+
+  // The signed-in user's Profile tab (Collection · Master Set · Card Shows).
+  // `/you` and `/portfolio` redirect to it.
   if (
-    pathname === '/'
-    || pathname === '/index'
+    pathname === '/profile'
     || pathname === '/you'
-    || pathname === '/portfolio'
-    || pathname.startsWith('/portfolio/')
+    || isPathOrChild(pathname, '/portfolio')
   ) {
-    return 'portfolio';
+    return 'my_profile';
+  }
+
+  if (pathname === '/chat') {
+    return 'chat';
+  }
+
+  if (pathname === '/for-you') {
+    return 'for_you';
+  }
+
+  if (pathname === '/edit-profile') {
+    return 'edit_profile';
+  }
+
+  if (pathname === '/pro') {
+    return 'paywall';
+  }
+
+  if (isPathOrChild(pathname, '/grading')) {
+    return 'grading';
+  }
+
+  if (pathname === '/catalog/expansion-browser') {
+    return 'set_browser';
+  }
+
+  if (pathname.startsWith('/catalog/expansion/')) {
+    return 'set_detail';
   }
 
   if (pathname === '/inventory' || pathname.startsWith('/inventory/')) {
@@ -69,13 +97,21 @@ export function resolveScreenName(pathname: string) {
     return 'news';
   }
 
-  // `/events` redirects to Social's Events page; an event's own page is `/events/<id>`.
+  // `/events` redirects to the Events tab; an event's own page is `/events/<id>`.
   if (pathname === '/events') {
     return 'events';
   }
 
   if (pathname.startsWith('/events/')) {
     return 'event_detail';
+  }
+
+  if (pathname === '/shows') {
+    return 'all_shows';
+  }
+
+  if (isPathOrChild(pathname, '/trending')) {
+    return 'trending';
   }
 
   if (isPathOrChild(pathname, '/calendar')) {
@@ -99,9 +135,9 @@ export function resolveScreenName(pathname: string) {
     return 'settings';
   }
 
-  // Includes a profile's followers/following lists.
+  // Someone else's profile, including its followers/following lists.
   if (pathname.startsWith('/u/')) {
-    return 'profile';
+    return 'user_profile';
   }
 
   if (pathname.startsWith('/post/')) {
@@ -162,6 +198,7 @@ export function PostHogScreenTracker() {
 
     lastTrackedScreenRef.current = nextScreenName;
     capturePostHogScreen(nextScreenName);
+    noteRunScreen(nextScreenName);
   }, [pathname]);
 
   return null;

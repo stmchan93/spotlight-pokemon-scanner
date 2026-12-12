@@ -3,7 +3,7 @@ import { Alert, Modal, PixelRatio, Pressable, StyleSheet, View } from 'react-nat
 import type { ImageStyle, StyleProp } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { CheckCircle, MapPin, MediaImage, MoreHoriz } from 'iconoir-react-native';
+import { CheckCircle, MediaImage, MoreHoriz } from 'iconoir-react-native';
 
 import {
   Avatar,
@@ -18,17 +18,14 @@ import {
 import { ConfirmDeleteSheet } from '@/features/cards/components/confirm-delete-sheet';
 import { openLinkOut } from '@/features/meta-feed/screens/components/open-link-out';
 import { CommentsSheet } from '@/features/social/components/comments-sheet';
+import { DoubleTapLike } from '@/features/social/components/double-tap-like';
 import { OptionsSheet } from '@/features/social/components/options-sheet';
-import { PostEventBadge, type PostEventBadgeMode } from '@/features/social/components/post-event-badge';
-import {
-  PostMediaViewer,
-  POST_VIEWER_IMAGE_ASPECT_RATIO,
-} from '@/features/social/components/post-media-viewer';
+import { PostEventBadge } from '@/features/social/components/post-event-badge';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { LikesSheet } from '@/features/social/components/likes-sheet';
 import { PostMetricsRow } from '@/features/social/components/post-metrics-row';
 import { SharePostSheet } from '@/features/social/components/share-post-sheet';
-import { isBoothIntent, postIntentLabel, type PostIntent } from '@/features/social/post-intent';
+import { postIntentLabel, type PostIntent } from '@/features/social/post-intent';
 import {
   blockUser,
   type FeedPost,
@@ -44,7 +41,10 @@ import {
 import { profileRouteSlug } from '@/features/social/profile-link';
 import { signalFeedNeedsRefresh } from '@/features/social/screens/new-post-screen';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAuth } from '@/providers/auth-provider';
+import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 
 type PostCardProps = {
   post: FeedPost;
@@ -104,18 +104,21 @@ type PostCardProps = {
   autoOpenComments?: boolean;
   /** Comment to open the thread on — see `CommentsSheet.focusCommentId`. */
   focusCommentId?: string | null;
-  /** How a show-tagged post names its show; `booth` on the show's own feed. */
-  eventBadgeMode?: PostEventBadgeMode;
-  /** Tap a show post's type label (the show feed uses it to filter by that type). */
+  /** "📍 <show>" under a show-tagged post's date; off on the show's own feed, where the show is implied. */
+  showEventBadge?: boolean;
+  /** Tap a show post's type chip (the show feed uses it to filter by that type). */
   onPressIntent?: (intent: PostIntent) => void;
   /**
-   * Select a Selling/Buying booth post's booth on the show map. Passed only by
-   * the show page, which owns the map; omitted, there is no "Find on map".
+   * List layout (Figma 7127:4906): photos run edge to edge with square
+   * corners, and the card pads 8 top and bottom instead of 16. Lists of posts
+   * (Home → SOCIAL, profile Activity) pass it; post detail keeps the inset frame.
    */
-  onFindOnMap?: (vendorId: string) => void;
+  feedLayout?: boolean;
   testID?: string;
 };
 
+/** Post body: Label 14 in the new tab layout (Figma 6977:9085, "14pt everywhere"); Body-medium 15 before. */
+const POST_BODY_ROLE = isNewTabLayoutEnabled() ? 'label' : 'postBody';
 const AVATAR_SIZE = 40;
 /**
  * Portrait image frame. Figma 4299:94902 draws the layer "3x4" at 361 × 491 on
@@ -354,17 +357,17 @@ export function PostCard({
   onUnfollowAuthor,
   autoOpenComments = false,
   focusCommentId = null,
-  eventBadgeMode = 'show',
+  showEventBadge = true,
   onPressIntent,
-  onFindOnMap,
+  feedLayout = false,
   testID = 'post-card',
 }: PostCardProps) {
   const theme = useSpotlightTheme();
   const { currentUser } = useAuth();
   const router = useRouter();
   // Every interaction on a post (profile, like, comment, repost, share, follow,
-  // ⋯, card, photos, link) asks a guest to sign in. Filtering by type and
-  // "Find on map" stay open — they only steer the show page.
+  // ⋯, card, photos, link) asks a guest to sign in. Filtering by type stays
+  // open — it only steers the show page.
   const { gate, isGuest } = useGuestGate();
 
   const author = post.author;
@@ -376,20 +379,7 @@ export function PostCard({
   // identical handler, and the comment thread — a Modal with no navigation
   // callbacks at all — needs the same behaviour. One rule, one implementation.
   const authorLink = profileRouteSlug(author?.handle, post.authorId);
-  // Which photo is full-screen. `viewerMounted` keeps the Modal alive through its
-  // fade-out, and only cards whose photo was actually tapped ever carry one.
-  const [viewerOpen, setViewerOpen] = useState(false);
-  const [viewerMounted, setViewerMounted] = useState(false);
-  const [viewerIndex, setViewerIndex] = useState(0);
-  const openViewer = useCallback((index: number) => {
-    setViewerIndex(index);
-    setViewerMounted(true);
-    setViewerOpen(true);
-  }, []);
-  const closeViewer = useCallback(() => setViewerOpen(false), []);
   const openAuthorProfile = useCallback(() => {
-    // Routing underneath the viewer would leave it presented over the profile.
-    setViewerOpen(false);
     // Tapping YOURSELF goes to the Home tab — your own collection — not to
     // `/u/<your handle>`. The public route would push a read-only copy of your
     // own profile on top of the feed: no Edit, no Collection tabs, and a back
@@ -463,6 +453,9 @@ export function PostCard({
   // it is gone); without it the modal vanished on close and the sheet with it.
   const [shareExiting, setShareExiting] = useState(false);
   const openPrompt = useCallback((kind: 'options' | 'block' | 'share' | 'likes') => {
+    if (kind === 'likes') {
+      capturePostHogEvent(AnalyticsEvent.postLikersOpened);
+    }
     setPrompt({ kind });
     setPromptOpen(true);
     // Share and Likes slide away and report when gone; hold the modal up till then.
@@ -547,10 +540,19 @@ export function PostCard({
       if (!ok) {
         setLiked(wasLiked);
         setLikeCount((count) => Math.max(0, count + (nextLiked ? -1 : 1)));
+      } else {
+        capturePostHogEvent(AnalyticsEvent.postLikeToggled, { liked: nextLiked });
       }
       setLikePending(false);
     })();
   }, [liked, likePending, post.id]);
+
+  // A double tap only ever likes, never unlikes (Instagram).
+  const handleDoubleTapLike = useCallback(() => {
+    if (!liked) {
+      handleToggleLike();
+    }
+  }, [handleToggleLike, liked]);
 
   const openLikerProfile = useCallback(
     (liker: UserProfile) => {
@@ -606,6 +608,7 @@ export function PostCard({
         // contain, and both lists are lazy — without this the row only appears
         // after a cold restart. Signalled on undo too, so the row disappears.
         signalFeedNeedsRefresh();
+        capturePostHogEvent(AnalyticsEvent.postRepostToggled, { reposted: nextReposted });
       }
       setRepostPending(false);
     })();
@@ -714,6 +717,9 @@ export function PostCard({
     />
   );
 
+  // Show post type. Types only exist on show-tagged posts.
+  const intent = post.eventId ? (post.intent ?? null) : null;
+
   // The card and the viewer draw the same header and metrics, so a control can
   // never exist on one and not the other; `onDark` only changes their colors.
   const renderHeader = (prefix: string, onDark: boolean) => {
@@ -785,12 +791,16 @@ export function PostCard({
               {postDate.toUpperCase()}
             </Text>
           ) : null}
-          {post.eventId && !onDark ? (
-            <PostEventBadge
-              boothVendorId={post.boothVendorId ?? null}
-              eventId={post.eventId}
-              mode={eventBadgeMode}
-              testID={`${prefix}-event-badge`}
+          {post.eventId && showEventBadge && !onDark ? (
+            <PostEventBadge eventId={post.eventId} testID={`${prefix}-event-badge`} />
+          ) : null}
+          {intent && !onDark ? (
+            <PillButton
+              label={postIntentLabel(intent)}
+              onPress={onPressIntent ? () => onPressIntent(intent) : undefined}
+              testID={`${prefix}-intent`}
+              tone="brand"
+              uppercase
             />
           ) : null}
         </View>
@@ -838,70 +848,23 @@ export function PostCard({
     );
   };
 
-  // Show post type + "Find on map". Types only exist on show-tagged posts.
-  const intent = post.eventId ? (post.intent ?? null) : null;
-  const findOnMapVendorId = onFindOnMap && isBoothIntent(intent) ? (post.boothVendorId ?? null) : null;
-  const renderIntentRow = () =>
-    intent ? (
-      <View style={styles.intentRow} testID={`${testID}-intent-row`}>
-        <PillButton
-          label={postIntentLabel(intent)}
-          labelRole="caption"
-          onPress={onPressIntent ? () => onPressIntent(intent) : undefined}
-          testID={`${testID}-intent`}
-          tone="filled"
-          uppercase
-        />
-        {findOnMapVendorId ? (
-          <Pressable
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={() => onFindOnMap?.(findOnMapVendorId)}
-            style={styles.findOnMap}
-            testID={`${testID}-find-on-map`}
-          >
-            <MapPin color={theme.colors.purple500} height={14} strokeWidth={1.5} width={14} />
-            <Text style={[theme.typography.captionMedium, { color: theme.colors.purple500 }]}>Find on map</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    ) : null;
-
-  const renderMetrics = (prefix: string, onDark: boolean) => (
-    <>
+  const renderMetrics = (prefix: string, onDark: boolean, flush = false) => (
     <PostMetricsRow
       commentCount={commentCount}
       likeCount={likeCount}
       liked={liked}
       onDark={onDark}
       onOpenComments={gate(() => setCommentsVisible(true))}
+      onOpenLikes={gate(() => openPrompt('likes'))}
       onShare={gate(() => openPrompt('share'))}
       onToggleLike={gate(handleToggleLike)}
       onToggleRepost={gate(handleToggleRepost)}
       repostCount={repostCount}
       reposted={reposted}
-      style={onDark ? null : styles.metricsRowOnCard}
+      style={onDark || flush ? null : styles.metricsRowOnCard}
       testID={prefix}
     />
-    {likeCount > 0 ? (
-      // Instagram's "12 likes" line: tap to see who liked it.
-      <Pressable
-        accessibilityLabel={`See who liked this, ${likeCount} ${likeCount === 1 ? 'like' : 'likes'}`}
-        accessibilityRole="button"
-        hitSlop={6}
-        onPress={gate(() => openPrompt('likes'))}
-        style={styles.likedByLine}
-        testID={`${prefix}-liked-by`}
-      >
-        <Text style={[theme.typography.labelStrong, { color: onDark ? theme.colors.gray0 : theme.colors.gray900 }]}>
-          {`${likeCount.toLocaleString('en-US')} ${likeCount === 1 ? 'like' : 'likes'}`}
-        </Text>
-      </Pressable>
-    ) : null}
-    </>
   );
-
-  const viewerTestID = `${testID}-viewer`;
 
   const sheets = (
     <>
@@ -910,7 +873,6 @@ export function PostCard({
         onClose={() => setCommentsVisible(false)}
         onCommentAdded={() => setCommentCount((count) => count + 1)}
         onCommentCountResolved={setCommentCount}
-        onNavigateAway={closeViewer}
         postId={post.id}
         testID={`${testID}-comments`}
         visible={commentsVisible}
@@ -1007,10 +969,8 @@ export function PostCard({
       style={{ backgroundColor: theme.colors.gray0 }}
       testID={`${testID}-${post.id}`}
     >
-      <View style={styles.cardContent} testID={`${testID}-content`}>
+      <View style={[styles.cardContent, feedLayout ? styles.cardContentFeed : null]} testID={`${testID}-content`}>
         {renderHeader(testID, false)}
-
-        {renderIntentRow()}
 
         {post.body && post.news ? (
           <Pressable
@@ -1023,21 +983,7 @@ export function PostCard({
             testID={`${testID}-news-link`}
           >
             <Text
-              style={[styles.bodyText, theme.typography.postBody, { color: theme.colors.gray800 }]}
-              testID={`${testID}-body`}
-            >
-              {post.body}
-            </Text>
-          </Pressable>
-        ) : post.body && canShowImages ? (
-          // Tapping the text of a photo post opens the photos, same as tapping a photo.
-          <Pressable
-            accessibilityHint="Opens the photos full screen"
-            onPress={gate(() => openViewer(0))}
-            testID={`${testID}-body-button`}
-          >
-            <Text
-              style={[styles.bodyText, theme.typography.postBody, { color: theme.colors.gray800 }]}
+              style={[styles.bodyText, theme.typography[POST_BODY_ROLE], { color: theme.colors.gray800 }]}
               testID={`${testID}-body`}
             >
               {post.body}
@@ -1045,8 +991,8 @@ export function PostCard({
           </Pressable>
         ) : post.body ? (
           <Text
-            // Figma 5768:27193: Body-medium 15/500 gray-800.
-            style={[styles.bodyText, theme.typography.postBody, { color: theme.colors.gray800 }]}
+            // Figma 5768:27193 (6977:9085 in the new layout), gray-800.
+            style={[styles.bodyText, theme.typography[POST_BODY_ROLE], { color: theme.colors.gray800 }]}
             testID={`${testID}-body`}
           >
             {post.body}
@@ -1086,22 +1032,21 @@ export function PostCard({
         ) : null}
 
         {canShowImages ? (
-          <View style={styles.mediaColumn}>
-            {post.media.map((media, index) => (
-              <Pressable
-                accessibilityLabel="View photo full screen"
-                accessibilityRole="imagebutton"
+          <View style={[styles.mediaColumn, feedLayout ? styles.mediaColumnBleed : null]}>
+            {post.media.map((media) => (
+              // Double-tap likes (Instagram); a photo no longer opens full screen (owner 2026-12-10).
+              <DoubleTapLike
                 key={media.id}
-                onPress={gate(() => openViewer(index))}
+                onDoubleTap={gate(handleDoubleTapLike)}
                 testID={`${testID}-image-button-${media.id}`}
               >
-                {renderImage(media, { borderRadius: theme.radii.md }, testID)}
-              </Pressable>
+                {renderImage(media, feedLayout ? null : { borderRadius: theme.radii.md }, testID)}
+              </DoubleTapLike>
             ))}
           </View>
         ) : null}
 
-        {renderMetrics(testID, false)}
+        {renderMetrics(testID, false, feedLayout)}
       </View>
 
       {/*
@@ -1112,39 +1057,7 @@ export function PostCard({
       */}
       <View style={[styles.band, { backgroundColor: theme.colors.gray50 }]} />
 
-      {/*
-        Only one parent at a time: while the viewer is up the sheets move inside its
-        Modal, because a sibling modal cannot present over it.
-      */}
-      {viewerOpen ? null : sheets}
-
-      {viewerMounted ? (
-        <PostMediaViewer
-          body={
-            post.body ? (
-              <Text
-                // Figma 6322:8418: the card's Body-medium, lifted to gray-200 on black.
-                style={[styles.bodyText, theme.typography.postBody, { color: theme.colors.gray200 }]}
-                testID={`${viewerTestID}-body`}
-              >
-                {post.body}
-              </Text>
-            ) : null
-          }
-          header={renderHeader(viewerTestID, true)}
-          initialPage={viewerIndex}
-          metrics={renderMetrics(viewerTestID, true)}
-          onClose={closeViewer}
-          pages={post.media.map((media) =>
-            renderImage(media, { aspectRatio: POST_VIEWER_IMAGE_ASPECT_RATIO }, viewerTestID),
-          )}
-          testID={viewerTestID}
-          title={displayName}
-          visible={viewerOpen}
-        >
-          {viewerOpen ? sheets : null}
-        </PostMediaViewer>
-      ) : null}
+      {sheets}
     </View>
   );
 }
@@ -1166,6 +1079,11 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     paddingTop: spacing.sm,
   },
+  // Figma 7172:10062: 8 top and bottom, and 8 between every block (no +2 above the metrics).
+  cardContentFeed: {
+    paddingBottom: spacing.xxs,
+    paddingTop: spacing.xxs,
+  },
   cardChip: {
     alignItems: 'center',
     alignSelf: 'flex-start',
@@ -1174,11 +1092,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     paddingHorizontal: 10,
     paddingVertical: 6,
-  },
-  findOnMap: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxxs,
   },
   headerRow: {
     alignItems: 'center',
@@ -1198,15 +1111,13 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
   },
-  intentRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-  },
   mediaColumn: {
     gap: 8,
     marginHorizontal: 16,
+  },
+  // Figma 7127:4946: the photo is the full 393 width, no inset.
+  mediaColumnBleed: {
+    marginHorizontal: 0,
   },
   newsImage: {
     flex: 1,
@@ -1223,13 +1134,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     justifyContent: 'center',
-  },
-  // 10 under the image where the rest of the stack runs on 8. NO `paddingBottom`:
-  // `cardContent.paddingBottom` already supplies the gap to the band.
-  likedByLine: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 16,
-    paddingTop: 8,
   },
   metricsRowOnCard: {
     marginTop: 2,

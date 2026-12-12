@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { ClockRotateRight, NavArrowLeft, Xmark } from 'iconoir-react-native';
+import { ClockRotateRight } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -24,7 +24,6 @@ import type {
   AssistantSetRef,
   AssistantThreadSummary,
   CardGame,
-  CatalogSearchResult,
 } from '@spotlight/api-client';
 import {
   Button,
@@ -41,6 +40,7 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
+import { ChromeBackButton } from '@/components/chrome-back-button';
 import { EkalightMark } from '@/components/ekalight-mark';
 import {
   refreshAfterExecutedAdd,
@@ -61,21 +61,27 @@ import {
   rememberThreadPageKey,
 } from '@/features/assistant/page-context/assistant-page-persistence';
 import {
-  assistantPhotoCardLabel,
+  assistantPhotoCardsLabel,
+  assistantPhotoSelectedCard,
   cropAssistantPhoto,
   deleteAssistantPhoto,
   identifyAssistantPhoto,
+  identifyAssistantPhotoCards,
   pickAssistantPhoto,
+  prepareFullAssistantPhoto,
   type AssistantPhotoAttachment,
+  type AssistantPhotoCard,
   type AssistantPhotoSource,
 } from '@/features/assistant/assistant-photo-scan';
 import { assistantPrintingChoiceMessage } from '@/features/assistant/assistant-printing-choice';
 import type { AssistantActionUiState } from '@/features/assistant/components/assistant-action-card';
 import { AssistantComposer } from '@/features/assistant/components/assistant-composer';
 import {
+  AssistantPhotoBubblePlaceholder,
   AssistantPhotoBubbleThumb,
   AssistantPhotoChip,
 } from '@/features/assistant/components/assistant-photo-attachment';
+import { AssistantPhotoCardsSheet } from '@/features/assistant/components/assistant-photo-cards-sheet';
 import { AssistantPhotoMatchSheet } from '@/features/assistant/components/assistant-photo-match-sheet';
 import {
   AssistantMessageBubble,
@@ -91,6 +97,7 @@ import {
   type AssistantPendingQuestion,
 } from '@/features/assistant/use-assistant-chat';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { ASSISTANT_TRAY_VIEW, getScanTrayAssistantBridge } from '@/features/scanner/scan-tray-assistant-bridge';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -106,6 +113,8 @@ const INTRO_MARK_HEIGHT = 48;
 // Mark + greeting sit 80pt under the toolbar (Figma 6607:11777); the list adds spacing.sm.
 const INTRO_TOP_OFFSET = 80 - spacing.sm;
 const COPIED_TOAST_MS = 1500;
+/** Replies with more action cards than this skip the entrance animation. */
+const MAX_ANIMATED_ACTIONS = 3;
 const REVEAL_FALLBACK_MS = 400;
 
 export type AssistantScreenProps = {
@@ -133,8 +142,9 @@ export type AssistantScreenProps = {
    * `sheet` (the app's route): a native form sheet — no status bar above it, the
    * grabber in the top margin, and the sheet's own swipe down closes it.
    * `page` (dev screenshots, tests): a full-screen page under the status bar.
+   * `tab` (the CHAT bottom tab, new tab layout): `page` with no close button.
    */
-  presentation?: 'sheet' | 'page';
+  presentation?: 'sheet' | 'page' | 'tab';
   /** Sign-in for a guest's gated action; the sheet route closes itself first. */
   onOpenLogin?: () => void;
 };
@@ -143,18 +153,37 @@ type ChatRow =
   | { kind: 'message'; key: string; message: AssistantMessage }
   | { kind: 'pending'; key: string; pending: AssistantPendingQuestion };
 
-/** A photo in the composer: being identified, failed, or matched (top 5, one picked). */
+/** The uploaded photo on disk (the whole photo, downscaled). */
+type ComposerPhotoFile = { uri: string; width: number; height: number };
+
+/** A photo in the composer: being identified, failed, or its cards matched (top 10 each, one picked). */
 type ComposerPhoto =
-  | { status: 'identifying'; photoUri: string }
-  | { status: 'failed'; photoUri: string }
-  | { status: 'ready'; photoUri: string; candidates: CatalogSearchResult[]; selectedCardId: string };
+  | { status: 'identifying'; photoUri: string; file: ComposerPhotoFile }
+  | { status: 'failed'; photoUri: string; file: ComposerPhotoFile }
+  | { status: 'ready'; photoUri: string; file: ComposerPhotoFile; cards: AssistantPhotoCard[] };
+
+/** The question a photo sent with no text asks. */
+export const PHOTO_ONLY_QUESTION = 'What cards are in this photo?';
 
 /** What the next content-size change should do with the scroll position. */
 type ScrollIntent = 'none' | 'end' | 'jump' | 'reply';
 
-function resetTimeLabel(resetsAt: string | null): string {
+/** The daily cap's message (no paywall): "You've used today's 10 questions. Try again tomorrow." */
+export function assistantLimitCopy(limit: number, resetsAt: string | null): string {
+  return `You've used today's ${limit} ${limit === 1 ? 'question' : 'questions'}. Try again ${resetTimeLabel(resetsAt)}.`;
+}
+
+/**
+ * The cap resets at the user's own midnight (the app sends its timezone; backend
+ * client_day.py), so it reads "tomorrow". A reset at any other local time (an older
+ * server still on UTC) keeps the clock time.
+ */
+export function resetTimeLabel(resetsAt: string | null): string {
   const date = resetsAt ? new Date(resetsAt) : null;
   if (!date || Number.isNaN(date.getTime())) {
+    return 'tomorrow';
+  }
+  if (date.getHours() === 0 && date.getMinutes() === 0) {
     return 'tomorrow';
   }
   return `at ${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
@@ -229,7 +258,12 @@ export function AssistantScreen({
   const [photo, setPhoto] = useState<ComposerPhoto | null>(null);
   const photoRef = useRef(photo);
   photoRef.current = photo;
-  const [matchSheetVisible, setMatchSheetVisible] = useState(false);
+  // Which photo card's alternates the match sheet shows (null = closed).
+  const [editingCardIndex, setEditingCardIndex] = useState<number | null>(null);
+  const [cardsSheetVisible, setCardsSheetVisible] = useState(false);
+  const editingCard = photo?.status === 'ready' && editingCardIndex != null
+    ? photo.cards[editingCardIndex] ?? null
+    : null;
   // Every chat-photo crop this screen wrote; all deleted when it closes.
   const photoFilesRef = useRef(new Set<string>());
   // Only the newest pick's identification may land.
@@ -264,7 +298,34 @@ export function AssistantScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
   }, [source]);
 
-  const isGuestLimited = chat.isLimitReached && (chat.usage?.isGuest ?? isGuest);
+  // Chat is sign-in only (owner, 2026-12-01: guests get 0 questions a day). A guest sees
+  // the sign-in card on open, before any guest identity is minted; a server that still
+  // gives guests questions (usage.limit > 0) keeps the composer.
+  const guestBlocked = isGuest && (chat.usage == null || chat.usage.limit === 0);
+  const limitReached = chat.isLimitReached || guestBlocked;
+  const isGuestLimited = (chat.isLimitReached && (chat.usage?.isGuest ?? isGuest)) || guestBlocked;
+  // Ekalight Pro: a signed-in user's limit is the free tier's (server says so,
+  // or the paywall flag is on and they aren't Pro) → the paywall is the way on.
+  // Never while the server's paywall flag is off: no Pro UI at all then.
+  const {
+    gateActive: proGateActive,
+    limits: proLimits,
+    noteWouldHit,
+    openGate: openProGate,
+    paywallEnabled,
+  } = useProGate();
+  const proLimited = chat.isLimitReached && !isGuestLimited && paywallEnabled && (chat.limitPaywall || proGateActive);
+  // Paywall off: the first question past the free daily count, once per screen.
+  const wouldHitReportedRef = useRef(false);
+  const freeChatPerDay = proLimits?.chatPerDay ?? null;
+  const usedToday = chat.usage?.usedToday ?? null;
+  useEffect(() => {
+    if (wouldHitReportedRef.current || freeChatPerDay == null || usedToday == null || usedToday <= freeChatPerDay) {
+      return;
+    }
+    wouldHitReportedRef.current = true;
+    noteWouldHit('chat_limit', { used_today: usedToday, free_per_day: freeChatPerDay });
+  }, [freeChatPerDay, noteWouldHit, usedToday]);
   useEffect(() => {
     if (chat.isLimitReached && !limitReportedRef.current) {
       limitReportedRef.current = true;
@@ -359,23 +420,39 @@ export function AssistantScreen({
     }
   }, [applyScrollIntent, chat.lastReplyId]);
 
-  const identifyPhoto = useCallback(async (photoUri: string) => {
-    const run = ++photoRunRef.current;
-    setPhoto({ status: 'identifying', photoUri });
+  /** No card edge found (or an older backend): read the photo as one card filling the frame. */
+  const identifyAsOneCard = useCallback(async (file: ComposerPhotoFile): Promise<AssistantPhotoCard[]> => {
+    const cropped = await cropAssistantPhoto({ kind: 'picked', ...file });
+    if (!cropped) {
+      return [];
+    }
     try {
-      const candidates = await identifyAssistantPhoto(repository, photoUri, game);
-      if (run !== photoRunRef.current) {
-        return;
-      }
-      setPhoto(candidates.length > 0
-        ? { status: 'ready', photoUri, candidates, selectedCardId: candidates[0].cardId }
-        : { status: 'failed', photoUri });
-    } catch {
-      if (run === photoRunRef.current) {
-        setPhoto({ status: 'failed', photoUri });
-      }
+      const candidates = await identifyAssistantPhoto(repository, cropped, game);
+      return candidates.length > 0 ? [{ box: [0, 0, 1, 1], candidates, selectedCardId: candidates[0].cardId }] : [];
+    } finally {
+      deleteAssistantPhoto(cropped);
     }
   }, [game, repository]);
+
+  const identifyPhoto = useCallback(async (file: ComposerPhotoFile) => {
+    const run = ++photoRunRef.current;
+    const photoUri = file.uri;
+    setPhoto({ status: 'identifying', photoUri, file });
+    const found = (async (): Promise<AssistantPhotoCard[]> => {
+      try {
+        const cards = await identifyAssistantPhotoCards(repository, file, game).catch(() => null);
+        // Null = no card edge found (or an older backend): one card filling the frame.
+        return cards ?? await identifyAsOneCard(file);
+      } catch {
+        return [];
+      }
+    })();
+    const cards = await found;
+    capturePostHogEvent(AnalyticsEvent.assistantPhotoIdentified, { source, card_count: cards.length });
+    if (run === photoRunRef.current) {
+      setPhoto(cards.length > 0 ? { status: 'ready', photoUri, file, cards } : { status: 'failed', photoUri, file });
+    }
+  }, [game, identifyAsOneCard, repository, source]);
 
   const discardComposerPhoto = useCallback((current: ComposerPhoto | null) => {
     photoRunRef.current += 1;
@@ -402,18 +479,18 @@ export function AssistantScreen({
       if (picked.kind !== 'picked') {
         return;
       }
-      const cropped = await cropAssistantPhoto(picked);
-      // The picker's own copy is a cache file; only the crop is kept.
+      const file = await prepareFullAssistantPhoto(picked);
+      // The picker's own copy is a cache file; only the downscaled one is kept.
       deleteAssistantPhoto(picked.uri);
-      if (!cropped) {
+      if (!file) {
         Alert.alert('Photo failed', 'Could not read that photo. Please try another.');
         return;
       }
-      photoFilesRef.current.add(cropped);
+      photoFilesRef.current.add(file.uri);
       // A new photo replaces the one in the composer.
       discardComposerPhoto(photoRef.current);
       capturePostHogEvent(AnalyticsEvent.assistantPhotoAttached, { source, photo_source: photoSource });
-      await identifyPhoto(cropped);
+      await identifyPhoto(file);
     } catch {
       Alert.alert('Photo failed', 'Could not open the camera or your photos. Please try again.');
     }
@@ -422,29 +499,45 @@ export function AssistantScreen({
   const handleRemovePhoto = useCallback(() => {
     discardComposerPhoto(photo);
     setPhoto(null);
-    setMatchSheetVisible(false);
+    setEditingCardIndex(null);
+    setCardsSheetVisible(false);
   }, [discardComposerPhoto, photo]);
 
-  const handleSend = useCallback(async (text: string) => {
-    const question = text.trim();
-    if (!question || chat.pending?.status === 'sending' || chat.isLimitReached || photo?.status === 'identifying') {
+  const handleRemovePhotoCard = useCallback((index: number) => {
+    const remaining = photo?.status === 'ready' ? photo.cards.filter((_, i) => i !== index) : [];
+    if (remaining.length === 0) {
+      handleRemovePhoto();
       return;
     }
-    const sentPhoto = photo?.status === 'ready' ? photo : null;
-    const selected = sentPhoto?.candidates.find((card) => card.cardId === sentPhoto.selectedCardId);
-    const attachment: AssistantPhotoAttachment | undefined = sentPhoto && selected
-      ? { photoUri: sentPhoto.photoUri, cardId: selected.cardId, label: assistantPhotoCardLabel(selected) }
+    setPhoto((current) => (current?.status === 'ready' ? { ...current, cards: remaining } : current));
+  }, [handleRemovePhoto, photo]);
+
+  const handleSend = useCallback(async (text: string) => {
+    // A photo sent on its own asks what's in it.
+    // Nothing sends until the photo's cards are found (owner 2026-12-07).
+    const question = text.trim() || (photo?.status === 'ready' ? PHOTO_ONLY_QUESTION : '');
+    if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
+      return;
+    }
+    const toAttachment = (photoUri: string, cards: AssistantPhotoCard[]): AssistantPhotoAttachment => ({
+      photoUri,
+      cardIds: [...new Set(cards.map((card) => assistantPhotoSelectedCard(card).cardId))],
+      label: assistantPhotoCardsLabel(cards),
+    });
+    const sentPhoto = photo?.status === 'ready' && photo.cards.length > 0 ? photo : null;
+    const attachment: AssistantPhotoAttachment | undefined = sentPhoto
+      ? toAttachment(sentPhoto.photoUri, sentPhoto.cards)
       : undefined;
     setDraft('');
     if (attachment) {
-      // The file now belongs to the sent bubble; a failed identification is just dropped.
+      // The file now belongs to the sent bubble.
       setPhoto(null);
     } else if (photo) {
       handleRemovePhoto();
     }
     capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, {
       source,
-      ...(attachment ? { photo: true } : {}),
+      ...(attachment ? { photo: true, photo_card_count: attachment.cardIds.length } : {}),
       ...(activePage ? { page_kind: activePage.kind } : {}),
     });
     if (chat.threadId == null) {
@@ -458,12 +551,12 @@ export function AssistantScreen({
         setPhoto(sentPhoto);
       }
     }
-  }, [activePage, chat, handleRemovePhoto, photo, source]);
+  }, [activePage, chat, handleRemovePhoto, limitReached, photo, source]);
 
   // A tapped candidate printing: ask for the add/update of exactly that card, or (intent "pick")
   // name it so the pending question carries on for it.
   const handlePickCard = useCallback(async (card: AssistantCardRef, message: AssistantMessage) => {
-    if (!message.choice || chat.pending?.status === 'sending' || chat.isLimitReached) {
+    if (!message.choice || chat.pending?.status === 'sending' || limitReached) {
       return;
     }
     void Haptics.selectionAsync().catch(() => undefined);
@@ -471,7 +564,7 @@ export function AssistantScreen({
     await chat.send(assistantPrintingChoiceMessage(message.choice, card).slice(0, MAX_QUESTION_LENGTH), {
       cardIds: [card.cardId],
     });
-  }, [chat, source]);
+  }, [chat, limitReached, source]);
 
   const handleCopy = useCallback((text: string) => {
     void Clipboard.setStringAsync(text)
@@ -558,12 +651,12 @@ export function AssistantScreen({
       return;
     }
     promptSentRef.current = true;
-    if (chat.isLimitReached) {
+    if (limitReached) {
       setDraft(question);
       return;
     }
     void handleSend(question);
-  }, [chat.isLimitReached, chat.isLoadingThread, handleSend, initialPrompt]);
+  }, [limitReached, chat.isLoadingThread, handleSend, initialPrompt]);
 
   const openHistory = useCallback(() => {
     setView('history');
@@ -659,21 +752,22 @@ export function AssistantScreen({
   // same caches the Confirm path refreshes, once per action.
   const refreshedActionIdsRef = useRef(new Set<string>());
   const refreshData = services.refreshData;
+  const watchlistStore = services.watchlistStore;
   useEffect(() => {
     const reply = chat.messages.find((message) => message.id === chat.lastReplyId);
     for (const action of reply?.actions ?? []) {
       if (action.state === 'done' && !refreshedActionIdsRef.current.has(action.id)) {
         refreshedActionIdsRef.current.add(action.id);
-        refreshAfterExecutedAdd(action, { refreshData });
+        refreshAfterExecutedAdd(action, { refreshData, watchlistStore });
         capturePostHogEvent(AnalyticsEvent.assistantActionConfirmed, { type: action.type, direct: true });
       }
     }
-  }, [chat.lastReplyId, chat.messages, refreshData]);
+  }, [chat.lastReplyId, chat.messages, refreshData, watchlistStore]);
 
   const replaceChatAction = chat.replaceAction;
   const handleUndoAction = useCallback(async (action: AssistantProposedAction) => {
     setActionState(action.id, { status: 'undoing' });
-    const outcome = await undoExecutedAdd(action, { repository, refreshData });
+    const outcome = await undoExecutedAdd(action, { repository, refreshData, watchlistStore });
     if (outcome.status === 'failed') {
       setActionState(action.id, { status: 'failed', message: outcome.message });
       return;
@@ -681,7 +775,7 @@ export function AssistantScreen({
     setActionState(action.id, { status: 'undone' });
     replaceChatAction(outcome.action);
     capturePostHogEvent(AnalyticsEvent.assistantActionUndone, { type: action.type });
-  }, [refreshData, replaceChatAction, repository, setActionState]);
+  }, [refreshData, replaceChatAction, repository, setActionState, watchlistStore]);
 
   const handleDismissAction = useCallback((action: AssistantProposedAction) => {
     setActionState(action.id, { status: 'dismissed' });
@@ -710,7 +804,7 @@ export function AssistantScreen({
   // Follow-ups belong to the conversation's newest reply only, and only while
   // the user can still ask.
   const latestMessage = chat.messages[chat.messages.length - 1];
-  const followUps = !chat.pending && !chat.isLimitReached && latestMessage?.role === 'assistant'
+  const followUps = !chat.pending && !limitReached && latestMessage?.role === 'assistant'
     ? latestMessage.suggestions ?? []
     : [];
 
@@ -721,7 +815,9 @@ export function AssistantScreen({
       const bubble = (
         <AssistantMessageBubble
           actionStates={actionStates}
-          animateEntrance={item.message.id === chat.lastReplyId}
+          // A reply with a stack of action cards runs several screens tall; its fade-in is the likely
+          // reason the card rail above them went blank (owner 2026-12-07), so it just appears.
+          animateEntrance={item.message.id === chat.lastReplyId && item.message.actions.length <= MAX_ANIMATED_ACTIONS}
           footer={isLatestReply ? (
             <AssistantPromptChips
               onSelect={(prompt) => void handleSend(prompt)}
@@ -743,16 +839,22 @@ export function AssistantScreen({
           onOpenWatchlist={onOpenWatchlist}
         />
       );
-      return sentPhoto ? (
+      // The local photo while this screen lives; a reloaded thread only knows one was sent.
+      const photoAbove = sentPhoto ? (
+        <AssistantPhotoBubbleThumb photoUri={sentPhoto.photoUri} />
+      ) : item.message.role === 'user' && (item.message.photoCardCount ?? 0) > 0 ? (
+        <AssistantPhotoBubblePlaceholder />
+      ) : null;
+      return photoAbove ? (
         <View style={styles.photoGroup}>
-          <AssistantPhotoBubbleThumb label={sentPhoto.label} photoUri={sentPhoto.photoUri} />
+          {photoAbove}
           {bubble}
         </View>
       ) : bubble;
     }
     const { pending } = item;
     const pendingPhoto = pending.attachment ? (
-      <AssistantPhotoBubbleThumb label={pending.attachment.label} photoUri={pending.attachment.photoUri} />
+      <AssistantPhotoBubbleThumb photoUri={pending.attachment.photoUri} />
     ) : null;
     if (pending.status === 'sending') {
       return (
@@ -763,7 +865,7 @@ export function AssistantScreen({
             <AssistantThinkingIndicator
               label={
                 pending.attachment
-                  ? 'Looking at your card…'
+                  ? 'Looking at your photo…'
                   : source === 'scanner' && cardIds.length > 0 ? 'Looking at your cards…' : 'Thinking…'
               }
               testID="assistant-sending"
@@ -858,7 +960,7 @@ export function AssistantScreen({
           </Text>
         ) : null}
       </View>
-      {chat.isLimitReached || isComposing ? null : (
+      {limitReached || isComposing ? null : (
         <AssistantPromptChips
           layout="stack"
           onSelect={(prompt) => void handleSend(prompt)}
@@ -874,15 +976,26 @@ export function AssistantScreen({
     <StateCard
       actionLabel="Sign in"
       actionTestID="assistant-sign-in"
-      message="You've used today's free question. Sign in to keep asking."
+      message={guestBlocked
+        ? 'Sign in to ask Ekalight about your cards.'
+        : "You've used today's free question. Sign in to keep asking."}
       onActionPress={openLogin}
       testID="assistant-limit-guest"
-      title="Sign in to keep asking"
+      title={guestBlocked ? 'Sign in to ask Ekalight' : 'Sign in to keep asking'}
       variant="muted"
     />
   ) : (
     <StateCard
-      message={`You've used today's ${chat.usage?.limit ?? 0} ${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}.`}
+      {...(proLimited
+        ? {
+          actionLabel: 'Get Ekalight Pro',
+          actionTestID: 'assistant-limit-pro',
+          onActionPress: () => openProGate('chat_limit'),
+        }
+        : {})}
+      message={proLimited
+        ? `You've used today's ${chat.usage?.limit ?? 0} free ${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}, or ask without limits with Pro.`
+        : assistantLimitCopy(chat.usage?.limit ?? 0, chat.usage?.resetsAt ?? null)}
       testID="assistant-limit"
       title="That's all for today"
       variant="muted"
@@ -904,15 +1017,13 @@ export function AssistantScreen({
       {view === 'history' ? (
         // Figma 6530:16826: back, centred HISTORY, CLEAR ALL.
         <View style={styles.header} testID="assistant-history-header">
-          <GlassNavBubble
+          <ChromeBackButton
+iosGlyphs="iconoir"
             accessibilityLabel="Back to chat"
             material="frost"
             onPress={() => setView('chat')}
-            size="medium"
             testID="assistant-back"
-          >
-            <NavArrowLeft {...headerGlyph} />
-          </GlassNavBubble>
+          />
           <View pointerEvents="none" style={styles.headerTitle}>
             <Text accessibilityRole="header" style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>
               HISTORY
@@ -929,15 +1040,11 @@ export function AssistantScreen({
       ) : (
         // Figma 6502:16506: close left; history + NEW CHAT right. No title, no usage badge.
         <View style={styles.header} testID="assistant-chat-header">
-          <GlassNavBubble
-            accessibilityLabel="Close"
-            material="frost"
-            onPress={onBack}
-            size="medium"
-            testID="assistant-back"
-          >
-            <Xmark {...headerGlyph} />
-          </GlassNavBubble>
+          {presentation === 'tab' ? (
+            <View />
+          ) : (
+            <ChromeBackButton iosGlyphs="iconoir" glyph="close" material="frost" onPress={onBack} testID="assistant-back" />
+          )}
           <View style={styles.headerActions}>
             <GlassNavBubble
               accessibilityLabel="Chat history"
@@ -1000,16 +1107,36 @@ export function AssistantScreen({
                 ))
               : emptyState}
           </ScrollView>
+          <AssistantPhotoCardsSheet
+            cards={photo?.status === 'ready' ? photo.cards : []}
+            onClose={() => setCardsSheetVisible(false)}
+            onEditCard={(index) => {
+              setCardsSheetVisible(false);
+              setEditingCardIndex(index);
+            }}
+            onRemoveCard={handleRemovePhotoCard}
+            visible={cardsSheetVisible && photo?.status === 'ready'}
+          />
           <AssistantPhotoMatchSheet
-            candidates={photo?.status === 'ready' ? photo.candidates : []}
-            onClose={() => setMatchSheetVisible(false)}
+            candidates={editingCard?.candidates ?? []}
+            onClose={() => setEditingCardIndex(null)}
             onSelect={(cardId) => {
               void Haptics.selectionAsync().catch(() => undefined);
-              setPhoto((current) => (current?.status === 'ready' ? { ...current, selectedCardId: cardId } : current));
-              setMatchSheetVisible(false);
+              const index = editingCardIndex;
+              setPhoto((current) => (current?.status === 'ready' && index != null
+                ? {
+                    ...current,
+                    cards: current.cards.map((card, i) => (i === index ? { ...card, selectedCardId: cardId } : card)),
+                  }
+                : current));
+              setEditingCardIndex(null);
+              // Several cards: back to the list after fixing one.
+              if (photo?.status === 'ready' && photo.cards.length > 1) {
+                setCardsSheetVisible(true);
+              }
             }}
-            selectedCardId={photo?.status === 'ready' ? photo.selectedCardId : null}
-            visible={matchSheetVisible && photo?.status === 'ready'}
+            selectedCardId={editingCard?.selectedCardId ?? null}
+            visible={editingCard != null}
           />
           <Toast
             durationMs={COPIED_TOAST_MS}
@@ -1029,7 +1156,7 @@ export function AssistantScreen({
               { paddingBottom: keyboardVisible ? spacing.xxs : Math.max(insets.bottom, spacing.xxs) },
             ]}
           >
-            {chat.isLimitReached ? (
+            {limitReached ? (
               limitBlock
             ) : (
               <>
@@ -1044,19 +1171,9 @@ export function AssistantScreen({
                 <AssistantComposer
                   attachment={photo ? (
                     <AssistantPhotoChip
-                      onChangeMatch={() => setMatchSheetVisible(true)}
                       onRemove={handleRemovePhoto}
-                      onRetry={() => void identifyPhoto(photo.photoUri)}
-                      state={photo.status === 'ready'
-                        ? {
-                            status: 'ready',
-                            photoUri: photo.photoUri,
-                            label: assistantPhotoCardLabel(
-                              photo.candidates.find((card) => card.cardId === photo.selectedCardId) ?? photo.candidates[0],
-                            ),
-                            alternateCount: photo.candidates.length - 1,
-                          }
-                        : photo}
+                      onRetry={() => void identifyPhoto(photo.file)}
+                      state={{ status: photo.status, photoUri: photo.photoUri }}
                     />
                   ) : null}
                   isSending={isSending}
@@ -1064,8 +1181,9 @@ export function AssistantScreen({
                   onAttachPhoto={(photoSource) => void handleAttachPhoto(photoSource)}
                   onChangeText={setDraft}
                   onSend={() => void handleSend(draft)}
-                  placeholder={photo ? 'Ask about this card' : undefined}
+                  placeholder={photo ? 'Ask something, or just send' : undefined}
                   sendBlocked={photo?.status === 'identifying'}
+                  sendWithoutText={photo?.status === 'ready'}
                   value={draft}
                 />
               </>

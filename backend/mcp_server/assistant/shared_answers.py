@@ -37,7 +37,7 @@ USER_ARGS = ("collection_id", "holding_type", "holding_id")
 # Keys in a tool result that only exist for this user (owned printing, holdings).
 USER_RESULT_KEYS = frozenset({"resolved_owned_card_id", "resolved_owned_note", "my_holdings", "holding_id"})
 # Card/tile keys carrying the asker's ownership; stripped before storing and serving.
-USER_CARD_KEYS = ("quantity_owned", "holding_id", "my_holdings")
+USER_CARD_KEYS = ("quantity_owned", "holding_id", "my_holdings", "collections")
 # Operational flags (latency, cost) say nothing about the answer's quality.
 NON_QUALITY_FLAGS = frozenset({"slow", "expensive"})
 

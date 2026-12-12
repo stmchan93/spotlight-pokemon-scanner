@@ -1,4 +1,4 @@
-import { ActivityIndicator, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { useSpotlightTheme } from '../theme';
 import { Button, type ButtonVariant } from './button';
@@ -13,6 +13,10 @@ type StateCardProps = {
   loading?: boolean;
   message: string;
   onActionPress?: () => void;
+  /** A low-emphasis text action under the button ("Show name matches instead"). */
+  secondaryActionLabel?: string;
+  secondaryActionTestID?: string;
+  onSecondaryActionPress?: () => void;
   style?: StyleProp<ViewStyle>;
   testID?: string;
   title: string;
@@ -27,6 +31,9 @@ export function StateCard({
   loading = false,
   message,
   onActionPress,
+  secondaryActionLabel,
+  secondaryActionTestID,
+  onSecondaryActionPress,
   style,
   testID,
   title,
@@ -58,6 +65,18 @@ export function StateCard({
             testID={actionTestID}
             variant={actionVariant}
           />
+        ) : null}
+        {secondaryActionLabel && onSecondaryActionPress ? (
+          <Pressable
+            accessibilityLabel={secondaryActionLabel}
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={onSecondaryActionPress}
+            style={({ pressed }) => [centered ? styles.actionCentered : null, { opacity: pressed ? 0.6 : 1 }]}
+            testID={secondaryActionTestID}
+          >
+            <Text style={[theme.typography.control, { color: theme.colors.textSecondary }]}>{secondaryActionLabel}</Text>
+          </Pressable>
         ) : null}
       </View>
     </SurfaceCard>

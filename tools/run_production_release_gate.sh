@@ -8,6 +8,9 @@
 # (tools/deploy_backend.sh production) hard-blocks unless the operator typed
 # SPOTLIGHT_PROD_CONFIRM=yes for THIS invocation — that confirmation must stay
 # per-invocation and human-typed, never baked into a script or profile.
+#
+# Also runs tools/audit_supabase_auth_parity.py first (staging vs production
+# Supabase sign-in settings; fails closed without a Management API token).
 
 set -euo pipefail
 

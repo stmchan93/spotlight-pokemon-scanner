@@ -570,6 +570,57 @@ class DealScanJobTests(WatchWiringTestCase):
 # --- eBay usage persistence ---------------------------------------------------
 
 
+class ProPaywallDealScanTests(WatchWiringTestCase):
+    """Ekalight Pro: eBay listing checks scan only Pro owners' watches while the
+    pro_paywall_enabled flag is ON; OFF = every watcher, as before."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import pro_entitlements
+
+        self.pe = pro_entitlements
+        self._card()
+        self._history()
+        self._watch("free-owner")
+        self._watch("pro-owner")
+
+    def test_flag_off_scans_everyone(self) -> None:
+        summary = self._run_scan(_Transport())
+        self.assertEqual(summary["owners"], 2)
+        self.assertNotIn("proOnlyOwnersSkipped", summary)
+
+    def test_flag_on_scans_only_pro_owners(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.pe.grant(self.connection, "pro-owner", days=None)
+        summary = self._run_scan(_Transport())
+        self.assertEqual((summary["owners"], summary["proOnlyOwnersSkipped"]), (1, 1))
+        owners = {r[0] for r in self.connection.execute("SELECT owner_user_id FROM deal_alerts")}
+        self.assertEqual(owners, {"pro-owner"})
+
+    def test_flag_on_without_pro_owners_makes_no_ebay_call(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        transport = _Transport()
+        summary = self._run_scan(transport)
+        self.assertEqual((summary["owners"], summary["ebayCalls"], transport.search_calls), (0, 0, 0))
+
+    def test_watchlist_rows_carry_alerts_locked(self) -> None:
+        for index, card_id in enumerate(("x1", "x2", "x3", "x4")):
+            self._card(card_id, number=str(10 + index))
+            self._watch("free-owner", card_id, target_cents=5_000)
+            self.connection.execute(
+                "UPDATE card_favorites SET created_at = ? WHERE owner_user_id = 'free-owner' AND card_id = ?",
+                (f"2026-0{index + 1}-01T00:00:00+00:00", card_id),
+            )
+        self.connection.commit()
+        with self.service.request_identity_context(self._identity("free-owner")):
+            off = self.service.card_favorites()
+            self.pe.set_paywall(self.connection, enabled=True)
+            on = self.service.card_favorites()  # same cached payload, flag applied after
+        self.assertTrue(all(row["alertsLocked"] is False for row in off["entries"]))
+        locked = {row["watchKey"].partition("|")[0]: row["alertsLocked"] for row in on["entries"]}
+        self.assertEqual(locked, {"x1": False, "x2": False, "x3": False, "x4": True, CARD_ID: True})
+
+
 class EbayUsagePersistenceTests(WatchWiringTestCase):
     def test_drain_upsert_is_additive(self) -> None:
         ebay_listings.record_ebay_api_call("watch_scan", count=3)

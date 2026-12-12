@@ -1,6 +1,7 @@
-import { FilterList, GraphUp, NavArrowLeft, NavArrowRight } from 'iconoir-react-native';
+import { FilterList, GraphUp } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  InteractionManager,
   Keyboard,
   Pressable,
   ScrollView,
@@ -8,7 +9,12 @@ import {
   View,
   type TextInput,
 } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Reanimated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { AnalyticsEvent } from '@/lib/observability/analytics-events';
+import { capturePostHogEvent } from '@/lib/observability/posthog';
 
 import {
   CARD_GAMES,
@@ -21,12 +27,16 @@ import {
   type SpotlightEvent,
 } from '@spotlight/api-client';
 import {
+  AppliedFilterChips,
+  Avatar,
+  CardThumbnail,
   CountBadge,
   GlassNavBubble,
   InlineLoader,
   InventoryCardTile,
-  PillButton,
+  PageTabs,
   SearchField,
+  SearchSuggestionRow,
   StateCard,
   Text,
   borderWidths,
@@ -34,22 +44,29 @@ import {
   glassNavBubbleGlyphSize,
   glassNavBubbleGlyphStrokeWidth,
   layout,
+  radii,
   spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
-import { ScanPill } from '@/components/scan-pill';
+import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
+import { PageSwipeGuard } from '@/components/page-tab-pager';
+import { useInPageBack } from '@/components/tab-pager/in-page-back';
 import type { UserProfile } from '@/features/auth/auth-models';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
-import { AppliedFilterChips } from '@/features/catalog/components/applied-filter-chips';
+import {
+  AI_SEARCH_ACCESSIBILITY_LABEL,
+  AI_SEARCH_HINTS,
+  AI_SEARCH_PLACEHOLDER,
+} from '@/features/catalog/ai-search-copy';
 import { AskEkalightRow } from '@/features/catalog/components/ask-ekalight-row';
 import { CatalogResultsGrid, resultsSpanMultipleGames } from '@/features/catalog/components/catalog-results-grid';
 import { CatalogSearchFilterSheet } from '@/features/catalog/components/catalog-search-filter-sheet';
+import { SearchPersonRow } from '@/features/catalog/components/search-person-row';
 import { SearchRailTile } from '@/features/catalog/components/search-rail-tile';
 import { SearchSectionHeader } from '@/features/catalog/components/search-section-header';
 import { SearchSetCard } from '@/features/catalog/components/search-set-card';
-import { SmartSearchChips } from '@/features/catalog/components/smart-search-chips';
 import {
   MIN_QUERY_LENGTH,
   useCatalogCardSearch,
@@ -59,48 +76,62 @@ import {
 import { useGameExpansions } from '@/features/catalog/hooks/use-game-expansions';
 import { useSealedRail, useSinglesRail } from '@/features/catalog/hooks/use-search-landing-previews';
 import { useSmartCatalogSearch } from '@/features/catalog/hooks/use-smart-catalog-search';
+import { classifySearchQuery } from '@/features/catalog/smart-search-query';
 import { useTrendingSearches } from '@/features/catalog/hooks/use-trending-searches';
 import { useRecentSearches } from '@/features/catalog/recent-searches-store';
 import {
   appliedFilterChips,
-  hasServerOnlyFilters,
+  hasSmartIncompatibleFilters,
+  smartSearchRefine,
   removeAppliedFilter,
   searchFiltersScope,
   searchFiltersToOptions,
+  resetSessionSearchFilters,
   useSessionSearchFilters,
 } from '@/features/catalog/search-filters';
 import { resultsCountLabel, singlesSourceSets } from '@/features/catalog/search-landing';
 import { sortNewestFirst } from '@/features/catalog/set-progress';
 import { EventListCard } from '@/features/events/components/event-list-card';
 import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
-import { matchesEventToggles, useEventToggles } from '@/features/events/event-toggles';
-import { useSavedEvents } from '@/features/events/saved-events-store';
 import { useHotCards } from '@/features/meta-feed/hooks/use-meta-feed';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import { PeopleSearchResults } from '@/features/profile/components/people-search-results';
+import { usePeopleSearch } from '@/features/profile/hooks/use-people-search';
 import { useAuth } from '@/providers/auth-provider';
 import { useAppServices } from '@/providers/app-providers';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
+import { LIVE_SHOW_PILL_GAP, useLiveShowPill } from '@/features/events/hooks/use-live-show-pill';
 
-/** Figma 6769:10717: the results filter chips. COLLECTORS is the people search. */
-export type SearchResultsTab = 'cards' | 'sealed' | 'people' | 'events';
-const RESULTS_TABS = [
-  { label: 'Cards', value: 'cards' },
-  { label: 'Collectors', value: 'people' },
-  { label: 'Events', value: 'events' },
+/**
+ * Figma 7021:18626: ALL · SINGLES · SEALED · COLLECTORS. `cards` is SINGLES
+ * (value kept for analytics); ALL is singles plus a collectors preview.
+ */
+export type SearchResultsTab = 'all' | 'cards' | 'sealed' | 'people';
+const RESULTS_TABS: { label: string; value: SearchResultsTab }[] = [
+  { label: 'All', value: 'all' },
+  { label: 'Singles', value: 'cards' },
   { label: 'Sealed', value: 'sealed' },
-] as const;
+  { label: 'Collectors', value: 'people' },
+];
 
-const PLACEHOLDER = 'Search cards, collectors, and events';
 const LANDING_TILE_COUNT = 4;
+/** TYPING rows per kind: ALL mixes both, a single tab shows more of one. */
 const SUGGESTION_LIMIT = 8;
+const MIXED_CARD_SUGGESTIONS = 5;
+const MIXED_PEOPLE_SUGGESTIONS = 6;
 const MATCHING_SETS_PREVIEW = 3;
+const MATCHING_PEOPLE_PREVIEW = 3;
 const EVENT_CARD_WIDTH = 316;
-/** Field-row glyphs: the 20pt filter / search icons, the 24pt back chevron (Figma 6813:16118). */
-const FIELD_GLYPH = 20;
-const BACK_GLYPH = 24;
+/** Figma 7021:18626: the 20pt flare at the field's trailing edge. */
+const FLARE_GLYPH = 20;
+/** Figma 6876:2869: the filter-list strokes are 1.25 (2 at the 24pt bubble glyph). */
 const CHIP_GLYPH = 16;
+const SUGGESTION_AVATAR = 32;
 /** The count badge overhangs the filter button's top-right corner by 6 (Figma 6813:15745). */
 const BADGE_OVERHANG = -6;
+/** A smart search past this long adds a "Still searching…" line under the loader. */
+const SMART_SLOW_MS = 4000;
 
 /** First half (rounded up) on the top row: Figma 6813:13476 draws 3 over 2. */
 function splitInTwo<T>(items: readonly T[]): T[][] {
@@ -117,27 +148,19 @@ function isUpcoming(event: SpotlightEvent, today: string): boolean {
   return (event.endDate || event.startDate) >= today;
 }
 
-function eventMatches(event: SpotlightEvent, needle: string): boolean {
-  return [event.title, event.shortTitle, event.venue, event.city, event.address].some((field) =>
-    normalizeForMatch(field ?? '').includes(needle),
-  );
+function initialsOf(profile: UserProfile): string {
+  const words = (profile.displayName || profile.handle || '?').trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] ?? '?') + (words[1]?.[0] ?? '')).toUpperCase();
 }
 
-/** The EVENTS results' empty card for each SAVED / PAST EVENTS combination. */
-function eventsEmptyState(savedOnly: boolean, pastOnly: boolean, prefix: string, browsing = false) {
-  if (savedOnly && pastOnly) {
-    return { testID: `${prefix}-saved-past-empty`, title: 'No saved past shows', message: 'None of your saved shows that match have wrapped.' };
-  }
-  if (savedOnly) {
-    return { testID: `${prefix}-saved-empty`, title: 'No saved shows match', message: 'Tap the heart on a show to save it.' };
-  }
-  if (pastOnly) {
-    return { testID: `${prefix}-past-empty`, title: 'No past shows match', message: 'Turn off PAST EVENTS to see upcoming shows.' };
-  }
-  if (browsing) {
-    return { testID: `${prefix}-empty`, title: 'No upcoming shows', message: 'Check back soon, or turn on PAST EVENTS.' };
-  }
-  return { testID: `${prefix}-empty`, title: 'No matching shows', message: 'Try a city or venue name.' };
+/** "Gengar · 193/162 · Perfect Order" (Figma 6986:16991). */
+function suggestionTitle(result: CatalogSearchResult): string {
+  return [result.name, result.cardNumber, result.setName].filter((part) => part && part.trim()).join(' · ');
+}
+
+/** USD only: never render another currency. */
+function usdPrice(result: CatalogSearchResult): string | null {
+  return result.marketPrice != null && (result.currencyCode ?? 'USD') === 'USD' ? formatCurrency(result.marketPrice, 'USD') : null;
 }
 
 /** LANDING → FOCUSED (empty field) → TYPING (suggestions) → RESULTS. */
@@ -153,6 +176,8 @@ export type SearchScreenProps = {
   onOpenProfile: (profile: UserProfile) => void;
   onOpenHolding: (profile: UserProfile, entry: InventoryCardEntry) => void;
   onOpenEvent: (event: SpotlightEvent) => void;
+  /** UPCOMING SHOWS' VIEW ALL: shows live outside Search now. */
+  onViewAllShows: () => void;
   /** A SETS result. */
   onSelectExpansion: (expansion: ExpansionRecord, game: CardGame) => void;
   /** A question typed in: open the chat with it sent. Absent hides the Ask row. */
@@ -168,16 +193,22 @@ export type SearchScreenProps = {
 /**
  * Search (Figma 6813:16067 flow, 6813:15189 filters):
  * 1. LANDING: the field + filter button, then RECENT SEARCHES, TRENDING
- *    SEARCHES, UPCOMING SHOWS, CARDS and SEALED.
- * 2. FOCUSED: a back chevron, then RECENT and TRENDING only.
- * 3. TYPING: suggestion rows (›) for what is typed, above RECENT and TRENDING.
- * 4. RESULTS: the applied-filter chips, then CARDS | SEALED | COLLECTORS |
- *    EVENTS. The filter sheet holds sort, games + rarity, condition and price;
+ *    SEARCHES, CARDS, SEALED and UPCOMING SHOWS.
+ * 2. FOCUSED (field focused, still empty): back bubble, AI field, filter
+ *    bubble over the LANDING content, so tapping into search shows the master
+ *    search page first (owner, 12/7). No rail yet.
+ * 3. TYPING (Figma 6986:16991): from the first character, the ALL · SINGLES ·
+ *    SEALED · COLLECTORS text rail over card rows, a rule, then collector rows;
+ *    the rail narrows them. A row opens the card or profile; return searches.
+ * 4. RESULTS: the applied-filter chips, then the same tabs on the underline
+ *    rail. The filter sheet holds sort, games + rarity, condition and price;
  *    its choices last for the app session.
  * A landing VIEW ALL never leaves Search: it opens RESULTS as an empty-query
  * browse on the matching chip (SEALED with NEWEST as a normal chip; CARDS with
  * no sort chip). The back chevron returns to the landing and puts the sort back.
  */
+type SearchSubmitSource = 'initial' | 'typed' | 'recent' | 'trending';
+
 export function SearchScreen({
   mode,
   onClose,
@@ -186,64 +217,106 @@ export function SearchScreen({
   onOpenProfile,
   onOpenHolding,
   onOpenEvent,
+  onViewAllShows,
   onSelectExpansion,
   onAskAssistant,
   initialQuery = '',
-  initialTab = 'cards',
+  initialTab = 'all',
   initialFocusText,
   testID = 'search',
 }: SearchScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  const bottomPadding = usePageBottomPadding();
   const { spotlightRepository } = useAppServices();
   const auth = useAuth();
   const viewerId = auth.currentUser?.id ?? null;
   const fieldRef = useRef<TextInput>(null);
+  // Opening the search sheet means "I want to type": land with the cursor in the field.
+  const focusOnOpen = initialFocusText != null || (mode === 'sheet' && !initialQuery.trim());
 
   const [text, setText] = useState(initialFocusText ?? initialQuery);
   const [submitted, setSubmitted] = useState(initialQuery.trim());
-  const [focused, setFocused] = useState(initialFocusText != null);
+  const [focused, setFocused] = useState(focusOnOpen);
+  // autoFocus can lose the race with the sheet's slide-in on iOS; refocus once it settles.
+  useEffect(() => {
+    if (!focusOnOpen) {
+      return;
+    }
+    const task = InteractionManager.runAfterInteractions(() => fieldRef.current?.focus());
+    return () => task.cancel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
   const [tab, setTab] = useState<SearchResultsTab>(initialTab);
-  const [visited, setVisited] = useState<ReadonlySet<SearchResultsTab>>(() => new Set(['cards', initialTab]));
+  // How the current query was submitted, for catalog_search_performed; `initial` = handed in.
+  const submitSourceRef = useRef<SearchSubmitSource>('initial');
+  const [visited, setVisited] = useState<ReadonlySet<SearchResultsTab>>(() => new Set(['all', initialTab]));
   const [filters, setFilters] = useSessionSearchFilters();
+  // Leaving Search clears its filter chips (sort, games, rarity, price…) so the
+  // next open starts clean; recent searches are stored separately and stay
+  // (owner, 2026-12-07).
+  useEffect(() => () => resetSessionSearchFilters(), []);
   const [filterOpen, setFilterOpen] = useState(false);
   const [setsExpanded, setSetsExpanded] = useState(false);
+  // The submitted query whose smart search failed and the user chose its name matches.
+  const [nameMatchesFor, setNameMatchesFor] = useState<string | null>(null);
   // A landing VIEW ALL: RESULTS with no query. `priorSort` is put back on exit.
   const [browse, setBrowse] = useState<{ priorSort: CatalogSearchSort } | null>(null);
 
   const scope = searchFiltersScope(filters);
   const gameOrNull: CardGame | null = scope === 'all' ? null : scope;
   const phase: Phase = focused ? (text.trim() ? 'typing' : 'focused') : submitted || browse ? 'results' : 'landing';
-  // The hidden CARDS tab only browses once it has been shown (not behind SEALED's VIEW ALL).
-  const browsingCards = browse != null && !submitted && visited.has('cards');
+  // ALL and SINGLES share one card search: it only browses once one of them has
+  // been shown (not behind SEALED's VIEW ALL).
+  const cardsTab = tab === 'all' || tab === 'cards';
+  const browsingCards = browse != null && !submitted && (visited.has('cards') || visited.has('all'));
   const filterOptions = useMemo(() => searchFiltersToOptions(filters), [filters]);
   const sealedFilterOptions = useMemo(() => searchFiltersToOptions(filters, { sealed: true }), [filters]);
   const filterChips = useMemo(() => appliedFilterChips(filters), [filters]);
 
   const recent = useRecentSearches();
   const trending = useTrendingSearches(gameOrNull);
-  const { savedIds, toggle: toggleSavedEvent } = useSavedEvents();
-  // EVENTS results: the Events page's SAVED / PAST EVENTS chips (hidden for guests).
-  const { isGuest, savedOnly, pastOnly, toggleSaved, togglePast } = useEventToggles();
 
-  // RESULTS: cards (plain or smart); SEALED, COLLECTORS and EVENTS mount on first visit.
+  // RESULTS: cards (plain or smart); SEALED and COLLECTORS mount on first visit.
   // The rarity only applies to a submitted query or a browse, so the landing never searches.
   const cards = useCatalogCardSearch({
     allowEmptyQuery: browsingCards,
     filters: filterOptions,
     scope,
     rarityBucket: submitted || browsingCards ? filters.rarity : null,
+    analytics: () => ({ surface: 'search', source: browsingCards ? 'view_all' : submitSourceRef.current }),
   });
   // Enabled for the whole submitted query (not just the results phase), so
   // refocusing the field does not drop and re-ask the model. It cannot sort,
   // price-filter or grade-filter, so it stands down while those are on.
   const smart = useSmartCatalogSearch({
-    enabled: submitted.length > 0 && !hasServerOnlyFilters(filters),
+    // Sort and price range refine the smart search; only the rest drop to the name search.
+    enabled: submitted.length > 0 && !hasSmartIncompatibleFilters(filters),
     query: submitted,
+    refine: smartSearchRefine(filters),
     scope,
+    submitted: true,
   });
-  // SUGGEST: a live card search under the field for name suggestions.
-  const live = useCatalogCardSearch({ scope });
+  // A multi-word query's results come ONLY from the smart search (one list, no
+  // silent swap to name matches) unless it fails and the user asks for them,
+  // or the server answers `plain`/`question` (then the name results show).
+  // A failed query that reads like a plain name shows its name results silently.
+  const errorShown = smart.isError && classifySearchQuery(submitted) === 'natural';
+  const smartOwnsResults =
+    smart.kind === 'natural'
+    && nameMatchesFor !== submitted
+    && (smart.isLoading || errorShown || smart.isActive);
+  // SUGGEST: live card / sealed / people searches under the field, per the rail.
+  // Typeahead: not a search the user made, so it stays out of analytics.
+  // Starts at the first letter, like collectors.
+  const live = useCatalogCardSearch({ scope, analytics: false, minQueryLength: 1 });
+  const typing = focused && text.trim().length > 0;
+  const livePeople = usePeopleSearch(text, { enabled: typing && (tab === 'all' || tab === 'people'), viewerId });
+  // ALL's collectors preview over the card results.
+  const resultsPeople = usePeopleSearch(submitted, {
+    enabled: !focused && tab === 'all' && submitted.length > 0 && !smartOwnsResults,
+    viewerId,
+  });
 
   useEffect(() => {
     cards.setQuery(submitted);
@@ -258,9 +331,9 @@ export function SearchScreen({
     }
   }, [smartLoading, smartSubmit]);
   useEffect(() => {
-    live.setQuery(focused ? text : '');
+    live.setQuery(focused && (tab === 'all' || tab === 'cards') ? text : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setQuery is stable.
-  }, [focused, text]);
+  }, [focused, tab, text]);
 
   useAssistantPageContext(() => ({
     kind: 'search',
@@ -269,32 +342,14 @@ export function SearchScreen({
     label: submitted.trim() ? `Search: ${submitted.trim()}` : null,
   }));
 
-  // LANDING reads.
-  const { events } = useSpotlightEvents(phase === 'landing' || visited.has('events'));
+  // LANDING reads: the landing also shows under an empty focused field.
+  const landingShown = phase === 'landing' || phase === 'focused';
+  const { events } = useSpotlightEvents(landingShown);
   const today = new Date().toISOString().slice(0, 10);
   const upcoming = useMemo(() => events.filter((event) => isUpcoming(event, today)), [events, today]);
-  // EVENTS tab: shows whose name or place matches, upcoming first. A browse
-  // (no query) takes every show from the same already-loaded list.
-  const eventNeedle = normalizeForMatch(submitted.trim());
-  const matchingEvents = useMemo(() => {
-    if (!eventNeedle && !browse) {
-      return [] as SpotlightEvent[];
-    }
-    const hits = eventNeedle ? events.filter((event) => eventMatches(event, eventNeedle)) : events;
-    return [...hits.filter((event) => isUpcoming(event, today)), ...hits.filter((event) => !isUpcoming(event, today))];
-  }, [browse, eventNeedle, events, today]);
-  // Both chips off: a query keeps every match (upcoming first), as before the
-  // chips; a browse keeps upcoming shows, like the landing rail.
-  const shownEvents = useMemo(
-    () =>
-      matchingEvents.filter((event) =>
-        matchesEventToggles(event, { savedOnly, pastOnly }, savedIds, eventNeedle ? 'all' : 'upcoming'),
-      ),
-    [eventNeedle, matchingEvents, pastOnly, savedIds, savedOnly],
-  );
-  const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: phase === 'landing' });
+  const hot = useHotCards(gameOrNull ? { game: gameOrNull } : undefined, { enabled: landingShown });
   const hotCards = (hot.data?.items ?? []).slice(0, LANDING_TILE_COUNT);
-  const sealedRail = useSealedRail(scope, phase === 'landing');
+  const sealedRail = useSealedRail(scope, landingShown);
   const { byGame, games } = useGameExpansions();
   // CARDS is trending cards, or with no trending data yet (hot cards need enough
   // traffic) the newest set's priciest cards, so the landing always shows cards.
@@ -308,15 +363,17 @@ export function SearchScreen({
   }, [byGame, games, scope]);
   const singles = useSinglesRail(
     gameOrNull ?? games[0] ?? DEFAULT_CARD_GAME,
-    phase === 'landing' && hotCards.length === 0 ? singlesSourceSets(landingSets) : [],
+    landingShown && hotCards.length < LANDING_TILE_COUNT ? singlesSourceSets(landingSets) : [],
     gameBySet,
   );
   const fallbackCards = singles.results.slice(0, LANDING_TILE_COUNT);
+  // A short hot list (one tile and a blank) loses to the full fallback row.
+  const showHotCards = hotCards.length >= LANDING_TILE_COUNT || (hotCards.length > 0 && fallbackCards.length === 0);
 
   // RESULTS: sets whose name matches, above the cards.
   const matchingSets = useMemo(() => {
     const needle = normalizeForMatch(submitted.trim());
-    if (needle.length < 2 || smart.isActive) {
+    if (needle.length < 2 || smartOwnsResults) {
       return [] as { expansion: ExpansionRecord; game: CardGame }[];
     }
     const pool = filters.games.length > 0 ? filters.games : games;
@@ -325,27 +382,29 @@ export function SearchScreen({
         .filter((expansion) => normalizeForMatch(expansion.name).includes(needle))
         .map((expansion) => ({ expansion, game })),
     );
-  }, [byGame, filters.games, games, smart.isActive, submitted]);
+  }, [byGame, filters.games, games, smartOwnsResults, submitted]);
 
   const commit = useCallback(
-    (query: string) => {
+    (query: string, source: SearchSubmitSource) => {
       const trimmed = query.trim();
       if (!trimmed) {
         return;
       }
+      submitSourceRef.current = source;
       setText(trimmed);
       setSubmitted(trimmed);
-      setTab('cards');
+      setNameMatchesFor(null);
+      // The rail picked while typing carries into RESULTS.
       // A query typed during a browse ends it; its sort stays as a removable chip.
       setBrowse(null);
-      setVisited((current) => (current.has('cards') ? current : new Set([...current, 'cards'])));
+      setVisited((current) => (current.has(tab) ? current : new Set([...current, tab])));
       setFocused(false);
       fieldRef.current?.blur();
       Keyboard.dismiss();
       recent.add(trimmed);
       void spotlightRepository.logSearchEvent(trimmed, gameOrNull);
     },
-    [gameOrNull, recent, spotlightRepository],
+    [gameOrNull, recent, spotlightRepository, tab],
   );
 
   // Back to the landing. Ending a browse puts back the sort its VIEW ALL replaced,
@@ -357,14 +416,15 @@ export function SearchScreen({
     }
     setText('');
     setSubmitted('');
-    setTab('cards');
-    setVisited(new Set(['cards']));
+    setTab('all');
+    setVisited(new Set(['all']));
   };
 
   // A landing VIEW ALL: RESULTS on `next` with no query, sorted by `sort`.
   // CARDS passes `relevance`: no sort chip, and an empty-query browse is price high→low.
   const viewAll = (next: SearchResultsTab, sort?: CatalogSearchSort) => {
     Keyboard.dismiss();
+    capturePostHogEvent(AnalyticsEvent.searchViewAllTapped, { tab: next });
     setBrowse({ priorSort: filters.sort });
     if (sort && sort !== filters.sort) {
       setFilters({ ...filters, sort });
@@ -383,91 +443,75 @@ export function SearchScreen({
     setText(submitted);
   };
 
+  // Only the states with a back chevron are drill-downs (the field, a VIEW ALL
+  // browse): a right swipe (or Android back) leaves them instead of paging to
+  // Home. A typed query's RESULTS are Search's own content and page like any
+  // tab — locking them too left Search stuck on its results (owner, 12/4).
+  const drillDown = phase === 'focused' || phase === 'typing' || (phase === 'results' && browse != null);
+  const inPageBack = useInPageBack(drillDown, phase === 'focused' || phase === 'typing' ? leaveField : clearSearch);
+
   const selectTab = (next: SearchResultsTab) => {
-    setVisited((current) => (current.has(next) ? current : new Set([...current, next])));
-    if (next === 'events') {
-      Keyboard.dismiss();
+    if (next !== tab) {
+      capturePostHogEvent(AnalyticsEvent.searchTabSelected, { tab: next, has_query: submitted.trim().length > 0 });
     }
+    setVisited((current) => (current.has(next) ? current : new Set([...current, next])));
     setTab(next);
   };
 
   const openResult = (result: CatalogSearchResult) => {
     Keyboard.dismiss();
+    capturePostHogEvent('catalog_search_result_opened', {
+      surface: 'search',
+      tab,
+      has_rarity_filter: filters.rarity != null,
+      is_sealed: tab === 'sealed',
+    });
     onOpenCard(result);
   };
 
-  // SUGGEST rows: what you typed matched against your history, trending, then card names.
-  const suggestions = useMemo(() => {
-    const needle = text.trim().toLowerCase();
-    const seen = new Set<string>();
-    const out: { label: string; kind: 'recent' | 'trending' | 'card' }[] = [];
-    const push = (label: string, kind: 'recent' | 'trending' | 'card') => {
-      const key = label.trim().toLowerCase();
-      if (!key || seen.has(key) || out.length >= SUGGESTION_LIMIT) {
-        return;
-      }
-      seen.add(key);
-      out.push({ label: label.trim(), kind });
-    };
-    if (!needle) {
-      return out;
-    }
-    recent.items.filter((item) => item.toLowerCase().includes(needle)).forEach((item) => push(item, 'recent'));
-    trending.filter((item) => item.query.toLowerCase().includes(needle)).forEach((item) => push(item.query, 'trending'));
-    live.results.forEach((result) => push(result.name, 'card'));
-    return out;
-  }, [live.results, recent.items, text, trending]);
+  // TYPING rows, narrowed by the rail: cards first, then collectors (Figma 6986:16991).
+  // SEALED's rows come from `SealedSuggestions`, mounted only while it is picked.
+  const cardSuggestions =
+    tab === 'all' || tab === 'cards' ? live.results.slice(0, tab === 'all' ? MIXED_CARD_SUGGESTIONS : SUGGESTION_LIMIT) : [];
+  const peopleSuggestions =
+    tab === 'all' || tab === 'people'
+      ? livePeople.results.slice(0, tab === 'all' ? MIXED_PEOPLE_SUGGESTIONS : SUGGESTION_LIMIT)
+      : [];
+  const suggestLoading =
+    ((tab === 'all' || tab === 'cards') && live.isLoading) || ((tab === 'all' || tab === 'people') && livePeople.isLoading);
+  const matchingPeople = tab === 'all' && !smartOwnsResults ? resultsPeople.results : [];
+
+  const openFilters = () => {
+    Keyboard.dismiss();
+    setFilterOpen(true);
+  };
+
+  const openProfile = (profile: UserProfile) => {
+    Keyboard.dismiss();
+    onOpenProfile(profile);
+  };
 
   // One per applied-filter chip, so the badge and the chips agree.
   const filterCount = filterChips.length;
   const fieldActive = phase === 'focused' || phase === 'typing';
+  const showAppliedFilters = phase !== 'typing' && filterChips.length > 0;
+  // Tab only, and not while typing: the header is in flow, so content follows it down.
+  const liveShowPill = useLiveShowPill();
+  const showLivePill = mode === 'tab' && !fieldActive && liveShowPill.visible;
+  const showLiveChip = mode === 'tab' && !fieldActive && liveShowPill.collapsed;
 
   const renderHeader = () => (
     <View style={{ paddingTop: insets.top }}>
-      {fieldActive ? null : (
-        // Figma 6769:10724: SCAN top-left, the filter button top-right.
-        <View style={styles.toolbarRow}>
-          <ScanPill frostTone="onLight" testID={`${testID}-scan`} />
-          <View>
-            {/* Figma 6769:7849: the 44pt glass circle, like the SCAN pill beside it. */}
-            <GlassNavBubble
-              accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
-              material="frost"
-              frostTone="onLight"
-              onPress={() => {
-                Keyboard.dismiss();
-                setFilterOpen(true);
-              }}
-              size="medium"
-              testID={`${testID}-filter`}
-            >
-              <FilterList
-                color={filterCount ? theme.colors.purple500 : theme.colors.gray900}
-                height={glassNavBubbleGlyphSize}
-                strokeWidth={glassNavBubbleGlyphStrokeWidth}
-                width={glassNavBubbleGlyphSize}
-              />
-            </GlassNavBubble>
-            <CountBadge count={filterCount} style={styles.filterBadge} testID={`${testID}-filter-badge`} />
-          </View>
-        </View>
-      )}
-      <View style={styles.searchRow}>
+      <View style={styles.searchRow} testID={`${testID}-search-row`}>
         {fieldActive || (phase === 'results' && browse) ? (
-          <Pressable
-            accessibilityLabel="Back"
-            accessibilityRole="button"
-            hitSlop={spacing.xxs}
-            // In a browse's RESULTS, back is the way out to the landing.
-            onPress={fieldActive ? leaveField : clearSearch}
-            testID={`${testID}-back`}
-          >
-            <NavArrowLeft color={theme.colors.gray900} height={BACK_GLYPH} strokeWidth={1.5} width={BACK_GLYPH} />
-          </Pressable>
+          // Figma 7037:20567: the 44pt glass back bubble on both platforms.
+          // In a browse's RESULTS, back is the way out to the landing.
+          <ChromeBackButton iosGlyphs="iconoir" onPress={fieldActive ? leaveField : clearSearch} testID={`${testID}-back`} />
         ) : mode === 'sheet' ? (
           <ChromeBackButton glyph="close" onPress={onClose} testID={`${testID}-close`} />
         ) : null}
         <SearchField
+          accessibilityLabel={AI_SEARCH_ACCESSIBILITY_LABEL}
           containerStyle={styles.field}
           // A tap on a suggestion blurs the field first; with text typed, keep the
           // list up so the tap lands and fills the field (back / commit leave it).
@@ -478,64 +522,106 @@ export function SearchScreen({
           }}
           onChangeText={setText}
           onFocus={() => setFocused(true)}
-          autoFocus={initialFocusText != null}
-          onSubmitEditing={() => commit(text)}
-          placeholder={PLACEHOLDER}
+          autoFocus={focusOnOpen}
+          onSubmitEditing={() => commit(text, 'typed')}
+          placeholder={AI_SEARCH_PLACEHOLDER}
+          placeholderHints={AI_SEARCH_HINTS}
           ref={fieldRef}
           returnKeyType="search"
-          size="collection"
-          surface="muted"
           testID={`${testID}-field`}
           trailing={
-            text ? (
-              <Pressable
-                accessibilityLabel="Clear search"
-                accessibilityRole="button"
-                hitSlop={8}
-                onPress={clearSearch}
-                testID={`${testID}-clear`}
-              >
-                <Text style={[theme.typography.caption, { color: theme.colors.gray500 }]}>✕</Text>
-              </Pressable>
-            ) : null
+            <View style={styles.fieldTrailing}>
+              {text ? (
+                <Pressable
+                  accessibilityLabel="Clear search"
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={clearSearch}
+                  testID={`${testID}-clear`}
+                >
+                  <Text style={[theme.typography.caption, { color: theme.colors.gray500 }]}>✕</Text>
+                </Pressable>
+              ) : null}
+              {/* Decorative for now (owner: what it opens is undecided). */}
+              <View accessible={false} pointerEvents="none" testID={`${testID}-field-flare`}>
+                {/* Figma 6986:16991 `flare`: the single outlined star. */}
+                <EkalightAiSparkle size={FLARE_GLYPH} />
+              </View>
+            </View>
           }
-          uppercasePlaceholder
           value={text}
+          variant="ai"
         />
+        {/* Figma 7037:20617: the 44pt glass filter bubble, shown while typing too. */}
+        <View>
+          {/* Always the glass bubble (Figma 7037:20326); the count badge alone marks filters on. */}
+          <GlassNavBubble
+            accessibilityLabel={filterCount ? `Filters, ${filterCount} on` : 'Filters'}
+            onPress={openFilters}
+            size="medium"
+            testID={`${testID}-filter`}
+          >
+            <FilterList
+              color={theme.colors.gray900}
+              height={glassNavBubbleGlyphSize}
+              strokeWidth={glassNavBubbleGlyphStrokeWidth}
+              width={glassNavBubbleGlyphSize}
+            />
+          </GlassNavBubble>
+          <CountBadge count={filterCount} style={styles.filterBadge} testID={`${testID}-filter-badge`} />
+        </View>
+        {showLiveChip ? <LiveShowChip pill={liveShowPill} testID={`${testID}-live-show-chip`} /> : null}
       </View>
+      {showLivePill ? (
+        <LiveShowPill pill={liveShowPill} style={styles.livePill} testID={`${testID}-live-show-pill`} />
+      ) : null}
+      {/*
+        Figma 6813:15734: one removable chip per applied filter, 12 under the
+        field, wherever the filter button shows (LANDING and RESULTS) — a
+        filter applied from the landing must show its chip there too.
+      */}
+      {showAppliedFilters ? (
+        // Guarded: a sideways drag on the chip row scrolls it, never pages or goes back.
+        <PageSwipeGuard style={styles.appliedFilters}>
+          <AppliedFilterChips
+            chips={filterChips}
+            inset={layout.pageGutter}
+            onRemove={(chipId) => setFilters(removeAppliedFilter(filters, chipId))}
+            testID={`${testID}-applied-filters`}
+          />
+        </PageSwipeGuard>
+      ) : null}
+      {phase === 'typing' ? (
+        // Figma 7021:18626: the bare text rail 24 under the field; it narrows the suggestions.
+        <View style={styles.textRail}>
+          <PageTabs
+            align="text"
+            indicator="none"
+            labelSize="label"
+            onChange={selectTab}
+            tabs={RESULTS_TABS}
+            testID={`${testID}-rail`}
+            uppercase
+            value={tab}
+          />
+        </View>
+      ) : null}
+      {/* 8 under the field so scrolled content never butts against it (owner, 2026-11-30). */}
+      {landingShown ? <View style={styles.fieldBottomGap} testID={`${testID}-field-gap`} /> : null}
       {phase === 'results' ? (
         <>
-          {filterChips.length > 0 ? (
-            <View style={styles.appliedFilters}>
-              <AppliedFilterChips
-                chips={filterChips}
-                onRemove={(chipId) => setFilters(removeAppliedFilter(filters, chipId))}
-                testID={`${testID}-applied-filters`}
-              />
-            </View>
-          ) : null}
           <View style={filterChips.length > 0 ? styles.tabsUnderChips : styles.tabsUnderField}>
-            {/* Figma 6769:7839-7842: single-select chips (black = on), 8 apart. */}
-            <ScrollView
-              contentContainerStyle={styles.resultChips}
-              horizontal
-              keyboardShouldPersistTaps="handled"
-              showsHorizontalScrollIndicator={false}
+            {/* Figma 6771:12533: the underline rail, tab boxes touching, like Social. */}
+            <PageTabs
+              align="gutter-flush"
+              onChange={selectTab}
+              scrollable
+              tabs={RESULTS_TABS}
               testID={`${testID}-tabs`}
-            >
-              {RESULTS_TABS.map((item) => (
-                <PillButton
-                  key={item.value}
-                  label={item.label}
-                  labelRole="caption"
-                  onPress={() => selectTab(item.value)}
-                  selected={item.value === tab}
-                  testID={`${testID}-tabs-tab-${item.value}`}
-                  tone="filter"
-                  uppercase
-                />
-              ))}
-            </ScrollView>
+              uppercase
+              value={tab}
+              variant="underline"
+            />
           </View>
         </>
       ) : null}
@@ -548,13 +634,10 @@ export function SearchScreen({
         accessibilityLabel={`Search ${item}`}
         accessibilityRole="button"
         key={item}
-        onPress={() => commit(item)}
+        onPress={() => commit(item, kind)}
         style={({ pressed }) => [
           styles.chip,
-          kind === 'recent'
-            ? { borderColor: theme.colors.gray200, borderWidth: 1 }
-            : { backgroundColor: theme.colors.gray100 },
-          { opacity: pressed ? 0.7 : 1 },
+          { backgroundColor: theme.colors.gray0, borderColor: theme.colors.gray200, opacity: pressed ? 0.7 : 1 },
         ]}
         testID={`${testID}-${kind}-${item}`}
       >
@@ -564,13 +647,7 @@ export function SearchScreen({
     ));
 
   const renderEventCard = (event: SpotlightEvent, variant: 'list' | 'rail' = 'list') => (
-    <EventListCard
-      event={event}
-      variant={variant}
-      onPress={() => onOpenEvent(event)}
-      onToggleSaved={isGuest ? undefined : () => toggleSavedEvent(event.id)}
-      saved={savedIds.has(event.id)}
-    />
+    <EventListCard event={event} onPress={() => onOpenEvent(event)} variant={variant} />
   );
 
   // RECENT SEARCHES + TRENDING SEARCHES: the top of the landing, and all of FOCUSED / TYPING.
@@ -584,36 +661,38 @@ export function SearchScreen({
               <Text style={[theme.typography.captionMedium, { color: theme.colors.gray500 }]}>CLEAR</Text>
             </Pressable>
           </View>
-          {/* Recent: one scrolling row. Trending: two rows that scroll together. */}
-          <ScrollView
-            contentContainerStyle={[styles.chipRow, styles.bleedContent]}
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            style={styles.bleed}
-          >
-            {renderChips(recent.items, 'recent')}
-          </ScrollView>
+          {/* Recent: one scrolling row. Trending: two rows that scroll together. Rails are guarded: they scroll, never page. */}
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-recent-rail`}>
+            <ScrollView
+              contentContainerStyle={[styles.chipRow, styles.bleedContent]}
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+            >
+              {renderChips(recent.items, 'recent')}
+            </ScrollView>
+          </PageSwipeGuard>
         </View>
       ) : null}
       {trending.length > 0 ? (
         <View style={styles.section} testID={`${testID}-trending`}>
           <Text style={[theme.typography.bodyStrong, { color: theme.colors.gray900 }]}>TRENDING SEARCHES</Text>
-          <ScrollView
-            contentContainerStyle={styles.bleedContent}
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            style={styles.bleed}
-          >
-            <View style={styles.chipRows}>
-              {splitInTwo(trending.map((item) => item.query)).map((row, index) => (
-                <View key={index} style={styles.chipRow}>
-                  {renderChips(row, 'trending')}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-trending-rail`}>
+            <ScrollView
+              contentContainerStyle={styles.bleedContent}
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+            >
+              <View style={styles.chipRows}>
+                {splitInTwo(trending.map((item) => item.query)).map((row, index) => (
+                  <View key={index} style={styles.chipRow}>
+                    {renderChips(row, 'trending')}
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </PageSwipeGuard>
         </View>
       ) : null}
     </>
@@ -646,35 +725,15 @@ export function SearchScreen({
 
   const renderLanding = () => (
     <ScrollView
-      contentContainerStyle={[styles.landing, { paddingBottom: insets.bottom + 120 }]}
+      contentContainerStyle={[styles.landing, { paddingBottom: bottomPadding }]}
+      // Under a focused field the keyboard is up: a drag puts it away, taps still land.
+      keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       testID={`${testID}-landing`}
     >
-      {recent.items.length > 0 || trending.length > 0 ? <View style={styles.searchLists}>{renderSearchLists()}</View> : null}
-      {upcoming.length > 0 ? (
-        <View style={styles.railSection} testID={`${testID}-shows`}>
-          <SearchSectionHeader
-            onViewAll={() => viewAll('events')}
-            testID={`${testID}-shows-header`}
-            title="UPCOMING SHOWS"
-            variant="section"
-          />
-          <ScrollView
-            contentContainerStyle={styles.eventRail}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.bleed}
-          >
-            {upcoming.map((event) => (
-              <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
-                {renderEventCard(event, 'rail')}
-              </View>
-            ))}
-          </ScrollView>
-        </View>
-      ) : null}
-      {hotCards.length > 0 ? (
+      {renderSearchLists()}
+      {showHotCards ? (
         // Titled CARDS either way; VIEW ALL is the plain CARDS browse (no sort chip).
         <View style={styles.railSection} testID={`${testID}-cards`}>
           <SearchSectionHeader
@@ -764,62 +823,115 @@ export function SearchScreen({
           </View>
         </View>
       ) : null}
+      {/* UPCOMING SHOWS last: cards and sealed lead (owner, 2026-12-06). */}
+      {upcoming.length > 0 ? (
+        <View style={styles.railSection} testID={`${testID}-shows`}>
+          <SearchSectionHeader
+            onViewAll={() => {
+              capturePostHogEvent(AnalyticsEvent.searchViewAllTapped, { tab: 'events' });
+              onViewAllShows();
+            }}
+            testID={`${testID}-shows-header`}
+            title="UPCOMING SHOWS"
+            variant="section"
+          />
+          <PageSwipeGuard style={styles.bleed} testID={`${testID}-shows-rail`}>
+            <ScrollView contentContainerStyle={styles.eventRail} horizontal showsHorizontalScrollIndicator={false}>
+              {upcoming.map((event) => (
+                <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
+                  {renderEventCard(event, 'rail')}
+                </View>
+              ))}
+            </ScrollView>
+          </PageSwipeGuard>
+        </View>
+      ) : null}
     </ScrollView>
   );
 
-  // FOCUSED (empty field) and TYPING: suggestion rows for what is typed, then RECENT and TRENDING.
-  const renderFieldActive = () => (
+  // TYPING lists cards, a rule, then collectors.
+  const renderSuggestions = () => (
     <ScrollView
-      contentContainerStyle={[styles.fieldActive, { paddingTop: phase === 'typing' ? spacing.sm : spacing.lg }]}
+      contentContainerStyle={[styles.fieldActive, { paddingBottom: bottomPadding }]}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       style={styles.body}
       testID={`${testID}-suggestions`}
     >
-      {phase === 'typing' ? (
-        <>
-          <View style={styles.suggestionList}>
-            {suggestions.map((item) => (
-              <Pressable
-                accessibilityLabel={`Search ${item.label}`}
-                accessibilityRole="button"
-                key={`${item.kind}-${item.label}`}
-                onPress={() => commit(item.label)}
-                style={({ pressed }) => [styles.suggestion, { opacity: pressed ? 0.6 : 1 }]}
-                testID={`${testID}-suggestion-${item.label}`}
-              >
-                <Text numberOfLines={1} style={[theme.typography.chatBody, styles.suggestionLabel, { color: theme.colors.gray900 }]}>
-                  {item.label}
-                </Text>
-                <NavArrowRight color={theme.colors.gray900} height={FIELD_GLYPH} strokeWidth={1.25} width={FIELD_GLYPH} />
-              </Pressable>
-            ))}
-            {live.isLoading ? <InlineLoader testID={`${testID}-suggest-loading`} /> : null}
-          </View>
-          {recent.items.length > 0 || trending.length > 0 ? (
-            <View style={[styles.divider, { backgroundColor: theme.colors.gray200 }]} />
-          ) : null}
-        </>
+      {tab === 'sealed' ? (
+        <SealedSuggestions onOpenResult={openResult} query={text} scope={scope} testID={testID} />
       ) : null}
-      {renderSearchLists()}
+      {cardSuggestions.map((result) => (
+        <CardSuggestionRow key={result.id} onPress={openResult} result={result} testID={testID} />
+      ))}
+      {cardSuggestions.length > 0 && peopleSuggestions.length > 0 ? (
+        <View style={[styles.divider, { backgroundColor: theme.colors.gray200 }]} testID={`${testID}-suggestion-rule`} />
+      ) : null}
+      {peopleSuggestions.map((profile) => {
+        const name = profile.displayName || (profile.handle ? `@${profile.handle}` : 'Collector');
+        return (
+          <SearchSuggestionRow
+            accessibilityLabel={`Open ${name}'s profile`}
+            key={profile.userID}
+            leading={<Avatar initials={initialsOf(profile)} size={SUGGESTION_AVATAR} uri={profile.avatarURL} />}
+            onPress={() => openProfile(profile)}
+            subtitle={profile.handle && profile.displayName ? `@${profile.handle}` : null}
+            testID={`${testID}-suggestion-person-${profile.userID}`}
+            title={name}
+          />
+        );
+      })}
+      {suggestLoading && cardSuggestions.length === 0 && peopleSuggestions.length === 0 ? (
+        <InlineLoader testID={`${testID}-suggest-loading`} />
+      ) : null}
     </ScrollView>
   );
 
   const cardResults = smart.isActive ? smart.results : cards.results;
   const renderCardsHeader = () => {
     const shownSets = setsExpanded ? matchingSets : matchingSets.slice(0, MATCHING_SETS_PREVIEW);
-    if (!smart.isActive && !(smart.isQuestion && onAskAssistant) && shownSets.length === 0) {
+    const shownPeople = matchingPeople.slice(0, MATCHING_PEOPLE_PREVIEW);
+    // Nothing to show: no header, so the grid sits right under the tabs (it was an empty
+    // 12pt band once the chips went).
+    const relaxedMessage = smart.relaxedMessage;
+    if (!relaxedMessage && !(smart.isQuestion && onAskAssistant) && shownSets.length === 0 && shownPeople.length === 0) {
       return null;
     }
     return (
-      <View style={styles.resultsHeader}>
-        {smart.isActive ? <SmartSearchChips chips={smart.chips} onRemove={smart.removeChip} testID={`${testID}-smart-chips`} /> : null}
+      <View style={styles.resultsHeader} testID={`${testID}-results-header`}>
+        {/* Nothing matched as read: the server loosened the search and says how. */}
+        {relaxedMessage ? (
+          <Text
+            style={[theme.typography.caption, styles.relaxedNote, { color: theme.colors.gray600 }]}
+            testID={`${testID}-relaxed-note`}
+          >
+            {relaxedMessage}
+          </Text>
+        ) : null}
+        {/* No interpretation chips on Search: one plain list, Amazon-style (owner, 12/6). */}
         {smart.isQuestion && onAskAssistant ? (
           <AskEkalightRow
             onPress={() => onAskAssistant(submitted.trim(), gameOrNull)}
             question={submitted.trim()}
             testID={`${testID}-ask-ekalight`}
           />
+        ) : null}
+        {shownPeople.length > 0 ? (
+          <View style={styles.setsSection} testID={`${testID}-all-people`}>
+            <SearchSectionHeader
+              onViewAll={() => selectTab('people')}
+              testID={`${testID}-all-people-header`}
+              title="COLLECTORS"
+            />
+            {shownPeople.map((profile) => (
+              <SearchPersonRow
+                key={profile.userID}
+                onPress={openProfile}
+                profile={profile}
+                testID={`${testID}-all-person-${profile.userID}`}
+              />
+            ))}
+          </View>
         ) : null}
         {shownSets.length > 0 ? (
           <View style={styles.setsSection} testID={`${testID}-sets`}>
@@ -843,7 +955,7 @@ export function SearchScreen({
             ))}
           </View>
         ) : null}
-        {shownSets.length > 0 && cardResults.length > 0 ? (
+        {(shownSets.length > 0 || shownPeople.length > 0) && cardResults.length > 0 ? (
           <SearchSectionHeader testID={`${testID}-cards-header`} title="CARDS" />
         ) : null}
       </View>
@@ -851,7 +963,41 @@ export function SearchScreen({
   };
 
   const renderCardsTab = () => {
-    if (smart.isLoading || (cards.isLoading && cards.results.length === 0)) {
+    if (smartOwnsResults && smart.isLoading) {
+      return <SmartSearchLoader testID={`${testID}-cards-loading`} />;
+    }
+    if (smartOwnsResults && smart.isError) {
+      return (
+        <StateCard
+          actionLabel="Try again"
+          actionTestID={`${testID}-smart-retry`}
+          centered
+          message="The search took too long or hit a problem."
+          onActionPress={smart.retry}
+          onSecondaryActionPress={() => setNameMatchesFor(submitted)}
+          secondaryActionLabel="Show name matches instead"
+          secondaryActionTestID={`${testID}-smart-name-matches`}
+          style={styles.stateCard}
+          testID={`${testID}-smart-error`}
+          title="Couldn't finish that search"
+        />
+      );
+    }
+    if (smartOwnsResults && smart.results.length === 0) {
+      return (
+        <StateCard
+          centered
+          message="Try fewer details, or another game in Filters."
+          style={styles.stateCard}
+          testID={`${testID}-smart-empty`}
+          title="No cards match that search"
+        />
+      );
+    }
+    // Until the submitted query lands, `cards.results` are the PREVIOUS query's:
+    // showing them then swapping read as the search running twice.
+    const cardsPending = cards.query !== submitted || cards.isStale || (cards.isLoading && cards.results.length === 0);
+    if (!smart.isActive && cardsPending) {
       return <InlineLoader style={styles.inlineLoader} testID={`${testID}-cards-loading`} />;
     }
     if (!smart.isActive && cards.errorMessage) {
@@ -881,7 +1027,15 @@ export function SearchScreen({
       );
     }
     const tooShort = submitted.trim().length < MIN_QUERY_LENGTH && !filters.rarity && !cards.hasActiveQuery;
-    if (cardResults.length === 0 && matchingSets.length === 0 && (cards.hasSearched || smart.isActive || tooShort)) {
+    // A question with no card matches still offers the Ask row (the grid's header).
+    const showsAskRow = smart.isQuestion && onAskAssistant != null;
+    if (
+      cardResults.length === 0 &&
+      matchingSets.length === 0 &&
+      matchingPeople.length === 0 &&
+      !showsAskRow &&
+      (cards.hasSearched || smart.isActive || tooShort)
+    ) {
       return (
         <StateCard
           centered
@@ -908,7 +1062,7 @@ export function SearchScreen({
 
   const renderResults = () => (
     <>
-      <View style={[styles.body, tab === 'cards' ? null : styles.hidden]}>{renderCardsTab()}</View>
+      <View style={[styles.body, cardsTab ? null : styles.hidden]}>{renderCardsTab()}</View>
       {visited.has('sealed') ? (
         <View style={[styles.body, tab === 'sealed' ? null : styles.hidden]}>
           <SealedResults
@@ -925,67 +1079,112 @@ export function SearchScreen({
           <PeopleSearchResults
             enabled
             onOpenHolding={onOpenHolding}
-            onOpenProfile={(profile) => {
-              Keyboard.dismiss();
-              onOpenProfile(profile);
-            }}
+            onOpenProfile={openProfile}
             query={submitted}
             testID={`${testID}-people`}
             viewerId={viewerId}
           />
         </View>
       ) : null}
-      {visited.has('events') ? (
-        <View style={[styles.body, tab === 'events' ? null : styles.hidden]} testID={`${testID}-events`}>
-          {isGuest ? null : (
-            <View style={styles.eventChips} testID={`${testID}-events-filters`}>
-              <PillButton
-                label="SAVED"
-                labelRole="caption"
-                onPress={toggleSaved}
-                selected={savedOnly}
-                testID={`${testID}-events-filter-saved`}
-                tone="filled"
-              />
-              <PillButton
-                label="PAST EVENTS"
-                labelRole="caption"
-                onPress={togglePast}
-                selected={pastOnly}
-                testID={`${testID}-events-filter-past`}
-                tone="filled"
-              />
-            </View>
-          )}
-          {shownEvents.length > 0 ? (
-            <ScrollView contentContainerStyle={[styles.eventList, { paddingBottom: insets.bottom + 120 }]}>
-              {shownEvents.map((event) => (
-                <View key={event.id}>{renderEventCard(event)}</View>
-              ))}
-            </ScrollView>
-          ) : (
-            <StateCard centered style={styles.stateCard} {...eventsEmptyState(savedOnly, pastOnly, `${testID}-events`, !eventNeedle)} />
-          )}
-        </View>
-      ) : null}
     </>
   );
 
-  return (
-    <View style={[styles.screen, { backgroundColor: theme.colors.gray0 }]} testID={testID}>
+  const screen = (
+    <Reanimated.View style={[styles.screen, { backgroundColor: theme.colors.gray0 }, inPageBack.style]} testID={testID}>
       {renderHeader()}
-      {fieldActive ? renderFieldActive() : phase === 'results' ? renderResults() : renderLanding()}
+      {phase === 'typing' ? renderSuggestions() : phase === 'results' ? renderResults() : renderLanding()}
       <CatalogSearchFilterSheet
         active={filters}
         games={games.length > 0 ? games : CARD_GAMES}
         onApply={(next) => {
+          capturePostHogEvent(AnalyticsEvent.searchFiltersApplied, {
+            sort: next.sort,
+            game_count: next.games.length,
+            has_rarity: next.rarity !== null,
+            condition: next.condition,
+            language: next.language ?? 'all',
+            has_price_range: next.priceMin !== null || next.priceMax !== null,
+          });
           setFilters(next);
           setFilterOpen(false);
         }}
         onClose={() => setFilterOpen(false)}
         visible={filterOpen}
       />
+    </Reanimated.View>
+  );
+  if (!inPageBack.gesture) {
+    return screen;
+  }
+  // The gray-0 backing is what a back swipe reveals as the page slides off.
+  return (
+    <View style={[styles.screen, styles.backSwipeClip, { backgroundColor: theme.colors.gray0 }]}>
+      <GestureDetector gesture={inPageBack.gesture}>{screen}</GestureDetector>
     </View>
+  );
+}
+
+function CardSuggestionRow({
+  onPress,
+  result,
+  sealed = false,
+  testID,
+}: {
+  onPress: (result: CatalogSearchResult) => void;
+  result: CatalogSearchResult;
+  sealed?: boolean;
+  testID: string;
+}) {
+  const uri = result.smallImageUrl ?? result.imageUrl;
+  return (
+    <SearchSuggestionRow
+      accessibilityLabel={`Open ${result.name}`}
+      leading={<CardThumbnail accessibilityLabel={result.name} size="xs" source={uri ? { uri } : null} />}
+      onPress={() => onPress(result)}
+      subtitle={usdPrice(result)}
+      testID={`${testID}-suggestion-card-${result.cardId}`}
+      title={sealed ? result.name : suggestionTitle(result)}
+      variant="card"
+    />
+  );
+}
+
+/** The results loader; a smart search running long adds a quiet "Still searching…". */
+function SmartSearchLoader({ testID }: { testID: string }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SMART_SLOW_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return <InlineLoader label={slow ? 'Still searching…' : undefined} style={styles.inlineLoader} testID={testID} />;
+}
+
+/** SEALED's typing rows: mounted only while SEALED is picked, so its search only runs then. */
+function SealedSuggestions({
+  onOpenResult,
+  query,
+  scope,
+  testID,
+}: {
+  onOpenResult: (result: CatalogSearchResult) => void;
+  query: string;
+  scope: CatalogSearchScope;
+  testID: string;
+}) {
+  const sealed = useCatalogCardSearch({ scope, sealed: true, analytics: false });
+  const { setQuery } = sealed;
+  useEffect(() => {
+    setQuery(query);
+  }, [query, setQuery]);
+  if (sealed.isLoading && sealed.results.length === 0) {
+    return <InlineLoader testID={`${testID}-suggest-loading`} />;
+  }
+  return (
+    <>
+      {sealed.results.slice(0, SUGGESTION_LIMIT).map((result) => (
+        <CardSuggestionRow key={result.id} onPress={onOpenResult} result={result} sealed testID={testID} />
+      ))}
+    </>
   );
 }
 
@@ -1052,6 +1251,9 @@ function SealedResults({
 }
 
 const styles = StyleSheet.create({
+  relaxedNote: {
+    paddingHorizontal: layout.pageGutter,
+  },
   bleed: {
     marginHorizontal: -layout.pageGutter,
   },
@@ -1064,11 +1266,13 @@ const styles = StyleSheet.create({
   chip: {
     alignItems: 'center',
     borderCurve: 'continuous',
-    borderRadius: 999,
+    borderRadius: radii.pill,
+    borderWidth: borderWidths.containerRule,
     flexDirection: 'row',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    gap: spacing.xxxs,
+    // 12 / 8 with the stroke inside.
+    paddingHorizontal: spacing.xs - borderWidths.containerRule,
+    paddingVertical: spacing.xxs - borderWidths.containerRule,
   },
   chipRow: {
     flexDirection: 'row',
@@ -1076,18 +1280,6 @@ const styles = StyleSheet.create({
   },
   chipRows: {
     gap: spacing.xxs,
-  },
-  // SAVED / PAST EVENTS, spaced like the Events page's chip row.
-  eventChips: {
-    flexDirection: 'row',
-    gap: spacing.xxs,
-    paddingHorizontal: layout.pageGutter,
-    paddingTop: spacing.md,
-  },
-  eventList: {
-    gap: spacing.xs,
-    paddingHorizontal: layout.pageGutter,
-    paddingTop: spacing.sm,
   },
   eventRail: {
     gap: spacing.xs,
@@ -1126,10 +1318,16 @@ const styles = StyleSheet.create({
   divider: {
     height: borderWidths.containerRule,
   },
+  // Figma 6986:16991: rows 20 apart, 24 under the rail.
   fieldActive: {
-    gap: spacing.lg,
-    paddingBottom: spacing.xxxl,
+    gap: spacing.md,
     paddingHorizontal: layout.pageGutter,
+    paddingTop: spacing.lg,
+  },
+  fieldTrailing: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxs,
   },
   filterBadge: {
     position: 'absolute',
@@ -1142,18 +1340,13 @@ const styles = StyleSheet.create({
   appliedFilters: {
     marginTop: spacing.xs,
   },
+  // Figma 6813:15709: the tab rail 28 under the applied-filter chips.
   tabsUnderChips: {
-    marginTop: spacing.lg,
+    marginTop: spacing.xl,
   },
-  // Figma 6769:10712: the chips 8 under the field.
+  // Figma 6813:14257: the tab rail about 12 under the field.
   tabsUnderField: {
-    marginTop: spacing.xxs,
-  },
-  // 8 under the chips, so scrolled results don't butt against them (owner, 2026-11-29).
-  resultChips: {
-    gap: spacing.xxs,
-    paddingBottom: spacing.xxs,
-    paddingHorizontal: layout.pageGutter,
+    marginTop: spacing.xs,
   },
   hidden: {
     display: 'none',
@@ -1180,10 +1373,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     rowGap: spacing.xs,
   },
-  // RECENT over TRENDING sit 24 apart; the sections below them 40.
-  searchLists: {
-    gap: spacing.lg,
-  },
   resultsHeader: {
     gap: spacing.lg,
     paddingTop: spacing.xs,
@@ -1191,18 +1380,21 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
   },
+  backSwipeClip: {
+    overflow: 'hidden',
+  },
+  // Figma 7037:20603: back, field and filter 16 apart.
   searchRow: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: spacing.xxs,
+    gap: spacing.sm,
     paddingHorizontal: layout.pageGutter,
   },
-  toolbarRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    // Figma 6769:10710: the field sits 24 under the SCAN / filter row.
-    paddingBottom: spacing.lg,
+  fieldBottomGap: {
+    height: spacing.xxs,
+  },
+  livePill: {
+    marginTop: LIVE_SHOW_PILL_GAP,
     paddingHorizontal: layout.pageGutter,
   },
   section: {
@@ -1220,16 +1412,7 @@ const styles = StyleSheet.create({
     marginHorizontal: layout.pageGutter,
     marginTop: spacing.lg,
   },
-  suggestion: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xxs,
-    justifyContent: 'space-between',
-  },
-  suggestionLabel: {
-    flexShrink: 1,
-  },
-  suggestionList: {
-    gap: spacing.md,
+  textRail: {
+    marginTop: spacing.lg,
   },
 });

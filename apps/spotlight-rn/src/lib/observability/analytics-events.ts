@@ -5,7 +5,8 @@
  *
  * Every property sent with these must be non-identifying (enums, counts,
  * ranks, lanes). The privacy scrubber redacts ids/prices/urls anyway — don't
- * rely on it.
+ * rely on it. Exception: `CATALOG_CARD_ID_EVENTS` keep a public catalog
+ * `card_id` (to rank viewed/opened cards), never a user's data.
  */
 export const AnalyticsEvent = {
   // Watchlist (the "wishlist_*" names were retired in favour of these).
@@ -25,8 +26,28 @@ export const AnalyticsEvent = {
   comingUpEventOpened: 'coming_up_event_opened',
   newsItemOpened: 'news_item_opened',
 
-  // Card page.
-  similarCardsShown: 'similar_cards_shown',
+  // Trending (Overview section + Trending screen). tab_changed {direction};
+  // range_changed {window}; game_changed {game | all}; card_opened {card_id,
+  // rank, direction, window}.
+  trendingViewAllTapped: 'trending_view_all_tapped',
+  trendingTabChanged: 'trending_tab_changed',
+  trendingRangeChanged: 'trending_range_changed',
+  trendingGameChanged: 'trending_game_changed',
+  trendingCardOpened: 'trending_card_opened',
+
+  // Home "For you" (docs/for-you-card-suggestions-plan-2026-12-06.md). Props are
+  // non-identifying: surface (home | all), mode (dipping | rising | all), rank,
+  // count. viewed {surface, mode, count}; card_opened / watched / dismissed
+  // {surface, mode, rank}; mode_changed {surface, mode}.
+  forYouViewed: 'for_you_viewed',
+  forYouCardOpened: 'for_you_card_opened',
+  forYouWatched: 'for_you_watched',
+  forYouDismissed: 'for_you_dismissed',
+  forYouModeChanged: 'for_you_mode_changed',
+  forYouViewAllTapped: 'for_you_view_all_tapped',
+
+  // Card page. card_detail_viewed {card_id, game} — once per card page open.
+  cardDetailViewed: 'card_detail_viewed',
   similarCardOpened: 'similar_card_opened',
   // "Worth grading?" sheet: opened {cardId (scrubbed), game}; result {verdict,
   // summarySource}; ask_ekalight = its Ask Ekalight button.
@@ -61,6 +82,13 @@ export const AnalyticsEvent = {
   collectionExportSucceeded: 'collection_export_succeeded',
   collectionExportFailed: 'collection_export_failed',
 
+  // In-page tabs (no URL change, so `$screen` misses them). Carry `tab`; fire on
+  // each change of the visible tab and for the first tab shown.
+  // profile_tab_viewed {tab: collection | masterset | forsale | post | events};
+  // home_tab_viewed {tab: overview | social | events}.
+  profileTabViewed: 'profile_tab_viewed',
+  homeTabViewed: 'home_tab_viewed',
+
   // Swipe chain across the bottom tabs. Carries `from_tab`, `to_tab`, `direction` (next | previous).
   tabSwipeNavigated: 'tab_swipe_navigated',
 
@@ -73,15 +101,11 @@ export const AnalyticsEvent = {
   peopleProfileOpened: 'people_profile_opened',
 
   // App Store review prompt.
-  reviewPromptEligible: 'review_prompt_eligible',
   reviewPromptRequested: 'review_prompt_requested',
   reviewStorePageOpened: 'review_store_page_opened',
 
   // Booth posts (docs/booth-posts-vendor-spec-2026-10-29.md). Carry `event_id` + `vendor_id`.
-  boothClaimed: 'booth_claimed',
   boothCardOpened: 'booth_card_opened',
-  boothStatsViewed: 'booth_stats_viewed',
-  boothPostCreated: 'booth_post_created',
   boothBannerTapped: 'booth_banner_tapped',
   // Booth stories: `source` = strip | row | card on open; completed = a vendor's last frame played.
   boothStoryOpened: 'booth_story_opened',
@@ -101,8 +125,10 @@ export const AnalyticsEvent = {
   assistantActionUndone: 'assistant_action_undone',
   // UI tap only (`rating`, `reason`); the server's `assistant_feedback` is the count of record.
   assistantFeedbackTapped: 'assistant_feedback_tapped',
-  // Composer "+" photo cropped and sent to the scanner (`photo_source`: camera | library).
+  // Composer "+" photo sent to the scanner (`photo_source`: camera | library).
   assistantPhotoAttached: 'assistant_photo_attached',
+  // A chat photo finished identifying (`card_count`: cards found, 0 = none).
+  assistantPhotoIdentified: 'assistant_photo_identified',
   // Search box natural-language search: intent, chip_count, result_count, latency_ms, fell_back, trigger.
   // NEVER the query text.
   smartSearchPerformed: 'smart_search_performed',
@@ -115,6 +141,72 @@ export const AnalyticsEvent = {
   marketSetOpened: 'market_set_opened',
   // Set Spotlight performance window toggle (`window`: 7d | 30d | 90d | 1y).
   setPerformanceWindowChanged: 'set_performance_window_changed',
+  // The set page's full card list: sort chip tapped (`sort`: gainers | losers |
+  // price | number); a search settled (`result_count`), once per query. NEVER the text.
+  marketSetCardsSorted: 'market_set_cards_sorted',
+  marketSetCardsSearched: 'market_set_cards_searched',
+
+  // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md). paywall_viewed
+  // {source}; purchase_started {package}; purchase_completed {package, trial};
+  // purchase_failed {reason}; pro_gate_hit {gate}. `package` = annual | monthly | …
+  paywallViewed: 'paywall_viewed',
+  purchaseStarted: 'purchase_started',
+  purchaseCompleted: 'purchase_completed',
+  purchaseFailed: 'purchase_failed',
+  purchaseRestored: 'purchase_restored',
+  proGateHit: 'pro_gate_hit',
+  // While the paywall flag is OFF: a free user did what WOULD hit a Pro limit
+  // {gate, is_guest, …}. Demand before launch; never fires for Pro or flag-on.
+  proLimitWouldHit: 'pro_limit_would_hit',
+  // Paywall interest: paywall_dismissed {source, package, seconds_open, purchased};
+  // paywall_package_selected {source, package}.
+  paywallDismissed: 'paywall_dismissed',
+  paywallPackageSelected: 'paywall_package_selected',
+
+  // Search screen (landing → suggestions → tabbed results). NEVER the query text.
+  // The search itself is `catalog_search_performed` {surface: search, source:
+  // typed | recent | trending | suggestion_<kind> | view_all | initial, result_count…}.
+  // tab_selected {tab, has_query}; view_all_tapped {tab};
+  // filters_applied {sort, game_count, has_rarity, condition, language: all | en | ja, has_price_range}.
+  searchTabSelected: 'search_tab_selected',
+  searchViewAllTapped: 'search_view_all_tapped',
+  searchFiltersApplied: 'search_filters_applied',
+
+  // Watchlist list. row_opened {kind}; row_menu_action {action: target | share | remove};
+  // pill_mode_changed {mode, via: tap | menu}; filter_selected {filter};
+  // page_tab_selected {tab: watchlist | market} (the WATCHLIST | MARKET ANALYTICS switch).
+  watchlistRowOpened: 'watchlist_row_opened',
+  watchlistRowMenuOpened: 'watchlist_row_menu_opened',
+  watchlistRowMenuAction: 'watchlist_row_menu_action',
+  watchlistTargetTagTapped: 'watchlist_target_tag_tapped',
+  watchlistPillModeChanged: 'watchlist_pill_mode_changed',
+  watchlistFilterSelected: 'watchlist_filter_selected',
+  watchlistPageTabSelected: 'watchlist_page_tab_selected',
+
+  // Market Analytics. card_opened {source: set_page}; game_changed {game}.
+  marketCardOpened: 'market_card_opened',
+  marketUpcomingSetOpened: 'market_upcoming_set_opened',
+  marketGameChanged: 'market_game_changed',
+
+  // Social post interactions (client-side, once the write lands).
+  // like_toggled {liked}; repost_toggled {reposted}; likers_opened = "who liked it".
+  postLikeToggled: 'post_like_toggled',
+  postRepostToggled: 'post_repost_toggled',
+  postLikersOpened: 'post_likers_opened',
+
+  // Events list filters (Events tab + Search EVENTS): {filter: location | date | saved | past, on?}.
+  eventsFilterTapped: 'events_filter_tapped',
+  // Show bookmark: {event_id, saved, source: detail | hero | compact | poster}.
+  eventSaveToggled: 'event_save_toggled',
+  // LIVE show pill on the main tabs, while a show is running today. Carry `event_id`.
+  // shown fires once per show per day.
+  liveShowPillShown: 'live_show_pill_shown',
+  liveShowPillTapped: 'live_show_pill_tapped',
+  liveShowPillDismissed: 'live_show_pill_dismissed',
+  // The red LIVE chip a ✕'d pill collapses to; a tap opens the show and restores the pill.
+  liveShowChipTapped: 'live_show_chip_tapped',
+  // Collection chart window {range}.
+  collectionChartRangeChanged: 'collection_chart_range_changed',
 } as const;
 
 export type AnalyticsEventName = (typeof AnalyticsEvent)[keyof typeof AnalyticsEvent];
@@ -132,3 +224,9 @@ const SEALED_CARD_ID_PREFIX = 'tcgp-sealed-';
 export function watchlistKindForCardId(cardId: string | null | undefined): WatchlistItemKind {
   return cardId?.startsWith(SEALED_CARD_ID_PREFIX) ? 'sealed' : 'card';
 }
+
+/** Events whose `card_id` (a public catalog id) survives the PostHog scrub. */
+export const CATALOG_CARD_ID_EVENTS: ReadonlySet<string> = new Set([
+  AnalyticsEvent.cardDetailViewed,
+  AnalyticsEvent.trendingCardOpened,
+]);

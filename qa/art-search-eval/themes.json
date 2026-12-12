@@ -1,0 +1,145 @@
+{
+  "version": 2,
+  "source": "Owner-supplied theme labels from Reddit threads (2026-12-03). Lists are PARTIAL known positives: recall is measured on listed items only and says nothing about precision. Set names / numbers are unverified; entries that do not resolve to a catalog card are reported, never guessed.",
+  "themes": [
+    {
+      "id": "gluttony_eating_food",
+      "query": "Pokémon eating food",
+      "alt_queries": ["gluttonous Pokémon", "Pokémon stuffing its face", "Pokémon with lots of food"],
+      "filters": {
+        "eating+food": {"activity": ["eating"], "objects": ["food", "sweets"]},
+        "eating": {"activity": ["eating"]},
+        "food_theme": {"theme": "food"}
+      },
+      "positives": [
+        {"name": "Gulpin", "set": "Stellar Crown", "number": "154/142"},
+        {"name": "Gulpin", "note": "inhaling a cake; set not given", "ambiguous": true},
+        {"name": "Lickitung", "set": "Temporal Forces"},
+        {"name": "Lickitung", "set": "Jungle", "note": "original WOTC"},
+        {"name": "Pignite", "ambiguous": true},
+        {"name": "Guzzlord", "ambiguous": true},
+        {"name": "Snorlax", "ambiguous": true},
+        {"name": "Miltank", "note": "surrounded by food made from its milk", "ambiguous": true},
+        {"name": "Mightyena", "ambiguous": true},
+        {"name": "Gengar", "note": "huge open mouth", "ambiguous": true},
+        {"name": "Tyranitar", "ambiguous": true},
+        {"name": "Pikachu", "set": "Japanese promo", "number": "105/S-P"}
+      ],
+      "pokemon_any": ["Morpeko", "Skwovet", "Greedent"],
+      "borderline": ["Fuecoco", "Cramorant"]
+    },
+    {
+      "id": "shiny_in_background",
+      "query": "cards with a shiny Pokémon hidden in the background",
+      "filters": {
+        "art_text_shiny": {"art_text": "shiny"},
+        "art_text_shiny_background": {"art_text": "shiny background"},
+        "p2_shiny_in_art": {"shiny_in_art": true}
+      },
+      "positives": [
+        {"name": "Hoopa", "set": "XY Promo (Japanese)", "number": "155/XY-P", "note": "shiny Rayquaza in background"},
+        {"name": "Litten", "set": "Temporal Forces", "number": "167/162", "rarity": "IR", "note": "shiny Litten plush on book cover"},
+        {"name": "Cynthia", "set": "Hidden Fates", "number": "SV82", "note": "shiny Lucario (and likely shiny Garchomp)"},
+        {"name": "Hiroshima's Pikachu", "set": "SV Promo (Japanese)", "number": "261/SV-P", "note": "shiny Gyarados in background"}
+      ],
+      "borderline": ["Wugtrio (Paldean Fates)", "Pawmi (Paldean Fates)"],
+      "negatives": [
+        {"name": "Minior", "set": "Paradox Rift", "rarity": "IR", "note": "hard negative: no shiny"}
+      ]
+    },
+    {
+      "id": "multiple_forms_in_art",
+      "query": "cards showing different forms of the same Pokémon",
+      "external_list": "https://dexlytcg.com/lists/multi-form-artwork/6ZXhSFN3bB",
+      "external_list_status": "2026-12-03: page renders its list with JavaScript; a plain fetch returns only 'Loading…'. Not imported.",
+      "filters": {
+        "art_text_forms": {"art_text": "forms"},
+        "art_text_two_forms": {"art_text": "two forms"},
+        "p2_multiple_forms": {"multiple_forms": true}
+      },
+      "positives": [
+        {"name": "Rotom", "rarity": "SIR", "ambiguous": true},
+        {"name": "Raichu & Alolan Raichu", "rarity": "Tag Team GX"},
+        {"name": "Muk & Alolan Muk", "rarity": "Tag Team GX"},
+        {"name": "Squawkabilly", "note": "only Squawkabilly card with non-green plumage", "ambiguous": true},
+        {"name": "Meowstic", "note": "male and female", "ambiguous": true},
+        {"name": "Pyroar", "rarity": "Full Art", "note": "female Pyroar also in art"},
+        {"name": "Jellicent", "ambiguous": true},
+        {"name": "Mega Gardevoir", "rarity": "SIR"},
+        {"name": "Mega Zygarde", "rarity": "SIR"},
+        {"name": "Deoxys", "note": "lenticular, 3 of 4 forms", "ambiguous": true},
+        {"name": "Unown V", "rarity": "Alt Art"},
+        {"name": "Unown VSTAR"},
+        {"name": "Alph Lithograph", "note": "HGSS era; 4 versions"},
+        {"name": "Shining Magikarp", "note": "regular + shiny"},
+        {"name": "Wugtrio", "set": "Paldean Fates", "note": "shiny + normal"},
+        {"name": "Slowpoke/Slowbro card", "ambiguous": true},
+        {"name": "Bibarel", "note": "Bidoofs in art", "ambiguous": true}
+      ],
+      "pokemon_any": ["Gastrodon", "Shellos"],
+      "rule_based_candidates": ["Modern 2-silver-star Mega ex full arts show the base form in the art"]
+    },
+    {
+      "id": "nu_metal_hands_pose",
+      "query": "Pokémon doing the nu-metal hands pose",
+      "alt_queries": ["Pokémon with both hands raised toward the camera", "claw hands pose"],
+      "label_quality": "low",
+      "filters": {
+        "art_text_claws_raised": {"art_text": "raised claws"},
+        "art_text_hands_raised": {"art_text": "raised hands"},
+        "art_text_fingers": {"art_text": "fingers"},
+        "pose_hands_raised": {"pose": ["hands_raised"]}
+      },
+      "positives": [
+        {"name": "Swampert", "ambiguous": true},
+        {"name": "Gengar", "set": "Generations", "ambiguous": true},
+        {"name": "Lugia", "ambiguous": true},
+        {"name": "Mewtwo", "ambiguous": true}
+      ],
+      "pokemon_mostly": ["Dusclops", "Dusknoir", "Haunter", "Hariyama"],
+      "borderline": ["Drapion", "Squawkabilly", "Darkrai"]
+    },
+    {
+      "id": "rainbow_in_art",
+      "query": "cards with a rainbow in the art",
+      "constraint": "actual rainbow in the scene, NOT rainbow-rare foil",
+      "filters": {
+        "weather_rainbow": {"weather_time": ["rainbow"]},
+        "art_text_rainbow": {"art_text": "rainbow"},
+        "art_text_rainbow_sky": {"art_text": "rainbow sky"}
+      },
+      "positives": [
+        {"name": "Buneary", "set": "XY Flashfire", "number": "84/106"},
+        {"name": "Parasol Lady", "set": "Paradox Rift"},
+        {"name": "Heal Powder", "set": "Neo Destiny", "number": "104/105"},
+        {"name": "Fraxure", "set": "Shrouded Fable", "number": "077/064"},
+        {"name": "Hitmonlee", "number": "25/115", "ambiguous": true},
+        {"name": "Dragonair", "note": "rainbow above the tail", "ambiguous": true},
+        {"name": "Dialga", "ambiguous": true}
+      ],
+      "hard_negatives_category": "rainbow_rare",
+      "hard_negatives_note": "Rainbow Rare secret-rare foil cards (rainbow colors, no rainbow in the scene) must not dominate results"
+    },
+    {
+      "id": "kanto_illustration_rares",
+      "query": "Kanto Pokémon illustration rares",
+      "kind": "metadata",
+      "note": "metadata query (generation 1 dex 1-151 + illustration/SIR rarity); test the filter-parsing path",
+      "filters": {
+        "gen1_ir": {"generation": [1], "rarity_bucket": ["illustration"]},
+        "gen1_ir_sir": {"generation": [1], "rarity_bucket": ["illustration", "sir"]}
+      },
+      "metadata_check": {"generation": [1], "rarity_bucket": ["illustration", "sir"]},
+      "named_in_post": [
+        {"name": "Fearow", "set": "XY Promos"},
+        {"name": "Gyarados", "set": "XY Ancient Origins"},
+        {"name": "Vileplume", "set": "SM Cosmic Eclipse"},
+        {"name": "Zapdos", "set": "151", "rarity": "SIR"},
+        {"name": "Gengar", "set": "Lost Origin", "rarity": "Trainer Gallery"},
+        {"name": "Flareon V", "set": "Promo", "rarity": "Alt Art"},
+        {"name": "Mega Clefable", "set": "Perfect Order"}
+      ],
+      "exclude_not_kanto": ["Hisuian Growlithe", "Hisuian Arcanine", "Hisuian Voltorb", "Wiglett", "Toedscruel", "Scream Tail"]
+    }
+  ]
+}

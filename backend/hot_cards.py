@@ -53,6 +53,9 @@ DEFAULT_MIN_CARD_USERS = 3
 DEFAULT_PER_USER_CAP = 25
 DEFAULT_BASELINE_FLOOR = 1.0
 PAYLOAD_LIMIT = 10
+# Fewer hot cards than this reads as broken (one tile + a blank); send none so
+# clients fall back to their default rail.
+DEFAULT_MIN_PAYLOAD_ITEMS = 4
 STORE_LIMIT = 100  # enough for a per-game top 10 from the stored global list
 KEEP_RUNS = 72
 
@@ -313,7 +316,29 @@ def _prune_runs(connection: sqlite3.Connection) -> None:
         connection.execute("DELETE FROM hot_cards_runs WHERE computed_at = ?", (row[0],))
 
 
-def build_hot_cards_payload(connection: sqlite3.Connection, *, game: str | None = None) -> dict[str, Any]:
+def price_condition_fields(price_now: Any) -> dict[str, Any]:
+    """What `priceNow` prices: always the raw Near Mint lane here (raw_price_changes);
+    grader/grade stay null until a graded price can stand in."""
+    if price_now is None:
+        return {"priceKind": None, "condition": None, "grader": None, "grade": None}
+    return {"priceKind": "raw", "condition": "NM", "grader": None, "grade": None}
+
+
+def build_hot_cards_payload(
+    connection: sqlite3.Connection, *, game: str | None = None, min_items: int | None = None
+) -> dict[str, Any]:
+    """``HotCards`` from the newest stored run, topped up when too short to fill a row."""
+    payload = _stored_hot_payload(connection, game=game)
+    floor = min_items if min_items is not None else _env_int("HOT_CARDS_MIN_PAYLOAD_ITEMS", DEFAULT_MIN_PAYLOAD_ITEMS)
+    if len(payload["items"]) < floor:
+        # A short list drew one tile and a blank; an empty one sent shipped apps to a
+        # client fallback that picked an unreleased set (no images, no prices). Fill
+        # with the newest RELEASED set's priciest cards instead.
+        payload["items"] = _newest_set_fill(connection, game=game, limit=PAYLOAD_LIMIT, floor=floor)
+    return payload
+
+
+def _stored_hot_payload(connection: sqlite3.Connection, *, game: str | None) -> dict[str, Any]:
     """``HotCards`` from the newest stored run; ``game`` None = all games."""
     empty = {
         "computedAt": utc_now(),
@@ -368,9 +393,62 @@ def build_hot_cards_payload(connection: sqlite3.Connection, *, game: str | None 
                 "priceNow": row[4],
                 "changePercent7d": row[5],
                 "currencyCode": "USD",
+                **price_condition_fields(row[4]),
             }
         )
     return payload
+
+
+_NON_MAIN_SET = ("promo", "release event", "pre-release", "prerelease")
+
+
+def _newest_set_fill(
+    connection: sqlite3.Connection, *, game: str | None, limit: int, floor: int, today: str | None = None,
+) -> list[dict[str, Any]]:
+    """Priciest priced, imaged English cards of the newest released main set (walks back up to 8 sets)."""
+    if not _table_exists(connection, "expansions"):
+        return []
+    today = today or datetime.now(timezone.utc).date().isoformat()
+    sql = "SELECT id, name, release_date FROM expansions WHERE release_date IS NOT NULL AND release_date != ''"
+    params: list[Any] = []
+    if game:
+        sql += " AND game = ?"
+        params.append(game)
+    sql += " AND (language IS NULL OR language = '' OR language = 'English') ORDER BY release_date DESC LIMIT 40"
+    for set_id, name, release_date in connection.execute(sql, params).fetchall():
+        if str(release_date).replace("/", "-")[:10] > today:
+            continue
+        if any(marker in str(name).lower() for marker in _NON_MAIN_SET):
+            continue
+        ids = [str(r[0]) for r in connection.execute(
+            "SELECT id FROM cards WHERE set_id = ? AND COALESCE(supertype, '') != 'Sealed' LIMIT 500", (set_id,)
+        ).fetchall()]
+        prices = raw_price_changes(connection, ids)
+        metadata = _card_metadata(connection, list(prices))
+        ranked = sorted(
+            (cid for cid in prices if metadata.get(cid, {}).get("imageUrl")),
+            key=lambda cid: -prices[cid].price_now,
+        )[:limit]
+        if len(ranked) < floor:
+            continue
+        return [
+            {
+                "cardId": cid,
+                "game": str(metadata[cid]["game"]),
+                "name": metadata[cid]["name"],
+                "number": metadata[cid]["number"],
+                "setName": metadata[cid]["setName"],
+                "imageUrl": metadata[cid]["imageUrl"],
+                "distinctUsers": 0,
+                "baselineRatio": 0.0,
+                "priceNow": round_money(prices[cid].price_now),
+                "changePercent7d": round_pct(prices[cid].change_pct),
+                "currencyCode": "USD",
+                **price_condition_fields(prices[cid].price_now),
+            }
+            for cid in ranked
+        ]
+    return []
 
 
 def main() -> int:

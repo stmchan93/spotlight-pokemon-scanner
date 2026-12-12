@@ -1345,9 +1345,7 @@ export async function editComment(commentId: string, body: string): Promise<Edit
 export async function createPost(input: {
   body?: string | null;
   cardId?: string | null;
-  /** Tags the post to the author's claimed booth at a show (social_27). */
-  booth?: { eventId: string; vendorId: string } | null;
-  /** Tags the post to a show without a booth (social_28). Ignored when `booth` is set. */
+  /** Tags the post to a show (social_28). */
   eventId?: string | null;
   /** Show post type (social_33). Dropped unless the post is tagged to a show. */
   intent?: PostIntent | null;
@@ -1361,15 +1359,11 @@ export async function createPost(input: {
   // Tag columns only when tagging, so untagged posts still insert on a
   // database that predates social_27.
   const eventId = (input.eventId ?? '').trim();
-  const boothColumns = input.booth
-    ? { event_id: input.booth.eventId, booth_vendor_id: input.booth.vendorId }
-    : eventId
-      ? { event_id: eventId }
-      : {};
+  const tagColumns = eventId ? { event_id: eventId } : {};
   // Sent only when chosen on a show-tagged post, so every other insert still
   // works on a database that predates social_33.
-  const intent = 'event_id' in boothColumns ? parsePostIntent(input.intent) : null;
-  const row = { author_id: me, body: body.length > 0 ? body : null, card_id: cardId, ...boothColumns };
+  const intent = eventId ? parsePostIntent(input.intent) : null;
+  const row = { author_id: me, body: body.length > 0 ? body : null, card_id: cardId, ...tagColumns };
   const insert = (values: Record<string, unknown>) =>
     supabase!.from(POSTS_TABLE).insert(values).select('id').single();
   try {
@@ -1542,18 +1536,7 @@ const NOTIFICATIONS_TABLE = 'notifications';
 
 /** Types the app renders. `mention`/`message` exist in the schema but nothing
  *  produces them yet (no parser, no DMs), so they are not surfaced. */
-export type NotificationType = 'like' | 'comment' | 'follow' | 'repost' | 'booth_recap';
-
-/** Post-show booth numbers (social_27 `send_booth_recaps`, from `payload`). */
-export type BoothRecap = {
-  eventId: string;
-  eventName: string;
-  vendorId: string;
-  views: number;
-  instagramTaps: number;
-  messages: number;
-  postViews: number;
-};
+export type NotificationType = 'like' | 'comment' | 'follow' | 'repost';
 
 export type AppNotification = {
   id: string;
@@ -1578,8 +1561,6 @@ export type AppNotification = {
   postAuthor: FeedPostAuthor | null;
   /** First image on that post, for the row's thumbnail. Null on text posts. */
   postMediaId: string | null;
-  /** Only on `booth_recap` rows. */
-  boothRecap?: BoothRecap | null;
 };
 
 type NotificationRow = {
@@ -1594,34 +1575,10 @@ type NotificationRow = {
 
 // BOTH this and `NotificationType` have to list a type. `fetchNotifications`
 // filters on this list, so a type widened only in the union is written by the DB
-// trigger and then silently dropped on the way to the screen.
-const RENDERABLE_NOTIFICATION_TYPES: readonly string[] = ['like', 'comment', 'follow', 'repost', 'booth_recap'];
-
-/** A recap without a show id has nowhere to lead and nothing to say: dropped. */
-export function parseBoothRecapPayload(payload: unknown): BoothRecap | null {
-  if (!payload || typeof payload !== 'object') {
-    return null;
-  }
-  const raw = payload as Record<string, unknown>;
-  const eventId = typeof raw.event_id === 'string' ? raw.event_id : '';
-  if (!eventId) {
-    return null;
-  }
-  const counts = (raw.counts && typeof raw.counts === 'object' ? raw.counts : {}) as Record<string, unknown>;
-  const count = (key: string) => {
-    const value = Number(counts[key]);
-    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-  };
-  return {
-    eventId,
-    eventName: typeof raw.event_name === 'string' && raw.event_name.trim() ? raw.event_name.trim() : 'The show',
-    vendorId: typeof raw.vendor_id === 'string' ? raw.vendor_id : '',
-    views: count('card_open'),
-    instagramTaps: count('instagram_tap'),
-    messages: count('message_start'),
-    postViews: count('post_view'),
-  };
-}
+// trigger and then silently dropped on the way to the screen. `booth_recap`
+// (a claimer's post-show booth numbers) is no longer shown: booth claiming was
+// removed from the app (owner, 2026-12-01).
+const RENDERABLE_NOTIFICATION_TYPES: readonly string[] = ['like', 'comment', 'follow', 'repost'];
 
 /**
  * How many unread notifications the signed-in user has — the number on the bell.
@@ -1674,27 +1631,7 @@ export async function fetchNotifications(limit = 50): Promise<AppNotification[]>
       return [];
     }
 
-    const typedRows = (data as NotificationRow[]).filter((row) =>
-      RENDERABLE_NOTIFICATION_TYPES.includes(row.type),
-    );
-
-    // `payload` is a separate read, only when a recap is on the page, so the
-    // main select still works on a database that predates social_27.
-    const recapsById = new Map<string, BoothRecap>();
-    const recapIds = typedRows.filter((row) => row.type === 'booth_recap').map((row) => row.id);
-    if (recapIds.length > 0) {
-      const { data: payloads } = await supabase
-        .from(NOTIFICATIONS_TABLE)
-        .select('id, payload')
-        .in('id', recapIds);
-      for (const row of (payloads ?? []) as { id: string; payload: unknown }[]) {
-        const recap = parseBoothRecapPayload(row.payload);
-        if (recap) {
-          recapsById.set(row.id, recap);
-        }
-      }
-    }
-    const rows = typedRows.filter((row) => row.type !== 'booth_recap' || recapsById.has(row.id));
+    const rows = (data as NotificationRow[]).filter((row) => RENDERABLE_NOTIFICATION_TYPES.includes(row.type));
     if (rows.length === 0) {
       return [];
     }
@@ -1791,7 +1728,6 @@ export async function fetchNotifications(limit = 50): Promise<AppNotification[]>
         isReply: Boolean(comment?.parentId),
         postAuthor,
         postMediaId: post?.mediaId ?? null,
-        boothRecap: recapsById.get(row.id) ?? null,
       };
     });
   } catch {

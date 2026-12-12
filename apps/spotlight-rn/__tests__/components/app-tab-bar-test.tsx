@@ -1,10 +1,25 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet, Text } from 'react-native';
 
-import { AppTabBar, getAppTabBarHeight, TAB_BAR_LABELS } from '@/components/tab-pager/app-tab-bar';
+import { colors, shadows } from '@spotlight/design-system';
+
+import {
+  AppTabBar,
+  getAppTabBarHeight,
+  getTabBarGeometry,
+  TAB_ACCESSIBILITY_LABELS,
+  TAB_BAR_ROW_WIDTH,
+  valueAtPosition,
+} from '@/components/tab-pager/app-tab-bar';
 
 let mockAvatarURL: string | null = null;
 let mockRaster: unknown = null;
+let mockLiquidGlass = false;
+
+jest.mock('@spotlight/design-system', () => ({
+  ...jest.requireActual('@spotlight/design-system'),
+  isLiquidGlassAvailable: () => mockLiquidGlass,
+}));
 
 jest.mock('@/providers/auth-provider', () => ({
   useAuth: () => ({ currentUser: mockAvatarURL ? { avatarURL: mockAvatarURL } : null }),
@@ -26,18 +41,30 @@ describe('AppTabBar', () => {
   beforeEach(() => {
     mockAvatarURL = null;
     mockRaster = null;
+    mockLiquidGlass = false;
   });
 
-  it('labels the five tabs in bar order, in capitals (Figma 6775:16938)', () => {
+  it('draws icons only, naming each tab for screen readers in bar order', () => {
     renderBar();
-    const labels = screen.UNSAFE_getAllByType(Text).map((node) => node.props.children);
-    expect(labels).toEqual(['HOME', 'SEARCH', 'SCAN', 'WATCHLIST', 'SOCIAL']);
+    // No text labels under the icons (owner, 2026-12-10).
+    expect(screen.UNSAFE_queryAllByType(Text)).toHaveLength(0);
+    expect(screen.queryByTestId('app-tab-label-index')).toBeNull();
+    const spoken = ['index', 'search', 'scan', 'wishlist', 'social'].map(
+      (tab) => screen.getByTestId(`app-tab-${tab}`).props.accessibilityLabel,
+    );
+    expect(spoken).toEqual(['Home', 'Search', 'Scan', 'Watchlist', 'Social']);
     expect(screen.queryByTestId('app-tab-settings')).toBeNull();
-    // Owner rule: never "Wishlist" in any casing — not in a label, not in a spoken label.
-    expect(Object.values(TAB_BAR_LABELS)).not.toContain('WISHLIST');
-    expect(screen.queryByText(/wishlist/i)).toBeNull();
-    expect(screen.getByTestId('app-tab-search').props.accessibilityLabel).toBe('search');
-    expect(screen.getByTestId('app-tab-wishlist').props.accessibilityLabel).toBe('watchlist');
+    // Owner rule: never "Wishlist" in any casing, not even in a spoken label.
+    expect(Object.values(TAB_ACCESSIBILITY_LABELS).join(' ')).not.toMatch(/wishlist/i);
+  });
+
+  it('centres the icon in the full row height now that there is no label', () => {
+    renderBar();
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-index').props.style)).toMatchObject({
+      alignItems: 'center',
+      justifyContent: 'center',
+    });
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-index').props.style).paddingTop).toBeUndefined();
   });
 
   it('draws WATCHLIST from the eye rasters, outline + filled', () => {
@@ -59,15 +86,6 @@ describe('AppTabBar', () => {
     expect(new Set(sources).size).toBeGreaterThanOrEqual(2);
   });
 
-  it('keeps labels whole: they ignore the system text size and shrink before clipping', () => {
-    renderBar();
-    const label = screen.getByTestId('app-tab-label-search');
-    expect(label.props.children).toBe('SEARCH');
-    expect(label.props.maxFontSizeMultiplier).toBe(1);
-    expect(label.props.adjustsFontSizeToFit).toBe(true);
-    expect(label.props.numberOfLines).toBe(1);
-  });
-
   it('marks the focused page selected for accessibility', () => {
     renderBar(2);
     expect(screen.getByTestId('app-tab-scan').props.accessibilityState).toEqual({ selected: true });
@@ -80,6 +98,20 @@ describe('AppTabBar', () => {
     fireEvent.press(screen.getByTestId('app-tab-wishlist'));
     fireEvent.press(screen.getByTestId('app-tab-search'));
     expect(onSelectPage.mock.calls).toEqual([[4], [3], [1]]);
+  });
+
+  it('selects on touch-down like UITabBar, once per tap', () => {
+    const onSelectPage = renderBar(0);
+    fireEvent(screen.getByTestId('app-tab-scan'), 'pressIn');
+    // The finger has not lifted yet: the selection is already under way.
+    expect(onSelectPage.mock.calls).toEqual([[2]]);
+    fireEvent(screen.getByTestId('app-tab-scan'), 'pressOut');
+    fireEvent.press(screen.getByTestId('app-tab-scan'));
+    // The release does not select again.
+    expect(onSelectPage.mock.calls).toEqual([[2]]);
+    // Assistive activation (no press-in) still selects.
+    fireEvent.press(screen.getByTestId('app-tab-search'));
+    expect(onSelectPage.mock.calls).toEqual([[2], [1]]);
   });
 
   it('has no Settings control: Settings lives on Home (Figma 6731:9875)', () => {
@@ -145,12 +177,130 @@ describe('AppTabBar', () => {
     expect(after).not.toBe(before);
   });
 
-  it('keeps the scanner bar geometry: 8 + 54 row + max(25, home indicator)', () => {
-    expect(getAppTabBarHeight(0)).toBe(8 + 54 + 25);
-    expect(getAppTabBarHeight(34)).toBe(8 + 54 + 34);
+  it('is 16 + 54 + max(25, inset) on light pages and 8 + 54 + max(25, inset) on Scan', () => {
+    // Figma 6711:2913 (light, 95 tall) and 6813:14890 (Scan, 87 tall).
+    expect(getAppTabBarHeight(0, 'light')).toBe(16 + 54 + 25);
+    expect(getAppTabBarHeight(34, 'light')).toBe(16 + 54 + 34);
+    expect(getAppTabBarHeight(0, 'scan')).toBe(8 + 54 + 25);
+    expect(getAppTabBarHeight(34, 'scan')).toBe(8 + 54 + 34);
+  });
+
+  it('draws each look at its own height, anchored over the same bottom padding', () => {
+    renderBar(0);
+    const light = StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style);
+    expect(light).toMatchObject({ height: 104, paddingBottom: 34 });
+    screen.unmount();
+
+    renderBar(2);
+    const scan = StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style);
+    expect(scan).toMatchObject({ height: 96, paddingBottom: 34 });
+  });
+
+  it('lays the row out with Figma cell widths, overlapping by 8, centered at 349', () => {
+    expect(TAB_BAR_ROW_WIDTH).toBe(349);
+    expect(getTabBarGeometry(393)).toEqual({
+      cellWidths: [67, 77, 65, 93, 75],
+      overlap: 8,
+      // Selection = the cell grown by 2 either side (Figma inset 0/-2).
+      pillLefts: [0, 59, 128, 185, 270],
+      pillWidths: [71, 81, 69, 97, 79],
+      rowWidth: 349,
+    });
+
     renderBar();
-    expect(screen.getByTestId('app-tab-bar').props.style).toEqual(
-      expect.arrayContaining([expect.objectContaining({ height: 96 })]),
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-row').props.style)).toMatchObject({
+      height: 54,
+      paddingHorizontal: 2,
+      width: 349,
+    });
+    const cell = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-${tab}`).props.style);
+    expect(cell('index')).toMatchObject({ marginRight: -8, width: 67 });
+    expect(cell('search')).toMatchObject({ marginRight: -8, width: 77 });
+    expect(cell('scan')).toMatchObject({ marginRight: -8, width: 65 });
+    expect(cell('wishlist')).toMatchObject({ marginRight: -8, width: 93 });
+    expect(cell('social')).toMatchObject({ marginRight: 0, width: 75 });
+  });
+
+  it('scales the whole row down on a window narrower than the row + glass', () => {
+    const narrow = getTabBarGeometry(320);
+    expect(narrow.rowWidth).toBeCloseTo(312);
+    expect(narrow.pillLefts[4]! + narrow.pillWidths[4]!).toBeCloseTo(narrow.rowWidth);
+  });
+
+  it.each([
+    [0, 0, 71],
+    [1, 59, 81],
+    [2, 128, 69],
+    [3, 185, 97],
+    [4, 270, 79],
+  ])('puts the selection pill over page %i at x %i, %ipt wide', (page, left, width) => {
+    renderBar(page);
+    const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);
+    expect(pill.width).toBe(width);
+    expect(pill.transform).toEqual([{ translateX: left }]);
+    expect(pill).toMatchObject({ borderRadius: 999, bottom: 0, top: 0 });
+  });
+
+  it('slides the pill between uneven cells in step with the drag, clamped at the ends', () => {
+    const { pillLefts, pillWidths } = getTabBarGeometry(393);
+    // Halfway from SCAN to WATCHLIST.
+    expect(valueAtPosition(2.5, pillLefts)).toBe((128 + 185) / 2);
+    expect(valueAtPosition(2.5, pillWidths)).toBe((69 + 97) / 2);
+    // Overscroll past either end holds the end cell.
+    expect(valueAtPosition(-0.4, pillLefts)).toBe(0);
+    expect(valueAtPosition(4.3, pillWidths)).toBe(79);
+  });
+
+  it('on a tap slide, puts the pill on its own path and never darkens over Scan', () => {
+    const { pillLefts } = getTabBarGeometry(393);
+    // The strip is crossing Scan, but the bar is halfway through HOME -> SOCIAL.
+    const tapSlide = { progress: { value: 0.5 }, route: { value: { from: 0, to: 4 } } } as never;
+    render(
+      <AppTabBar bottomInset={34} focusedPage={4} onSelectPage={jest.fn()} position={{ value: 2 } as never} tapSlide={tapSlide} />,
     );
+    const pill = StyleSheet.flatten(screen.getByTestId('app-tab-bar-selection').props.style);
+    expect(pill.transform).toEqual([{ translateX: valueAtPosition(2, pillLefts) }]);
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-dark').props.style).opacity).toBe(0);
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar').props.style)).toMatchObject({ height: 104 });
+    screen.unmount();
+
+    // Tapping INTO Scan fades the dark bar in with the pill.
+    const intoScan = { progress: { value: 0.5 }, route: { value: { from: 0, to: 2 } } } as never;
+    render(
+      <AppTabBar bottomInset={34} focusedPage={2} onSelectPage={jest.fn()} position={{ value: 2 } as never} tapSlide={intoScan} />,
+    );
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-dark').props.style).opacity).toBe(0.5);
+  });
+
+  it('fills the light selection pill with #E8E8E8 at 80% (Figma 7127:4256)', () => {
+    expect(colors.tabBarSelection).toBe('rgba(232, 232, 232, 0.8)');
+  });
+
+  it('sizes icons: home and eye 25, search 21', () => {
+    renderBar();
+    const box = (tab: string) => StyleSheet.flatten(screen.getByTestId(`app-tab-icon-${tab}`).props.style);
+    expect(box('index')).toMatchObject({ height: 25, width: 25 });
+    expect(box('wishlist')).toMatchObject({ height: 25, width: 25 });
+    expect(box('search')).toMatchObject({ height: 21, width: 21 });
+    mockAvatarURL = 'https://example.com/me.jpg';
+    screen.unmount();
+    renderBar();
+    expect(StyleSheet.flatten(screen.getByTestId('app-tab-bar-avatar').props.style)).toMatchObject({ height: 21, width: 21 });
+  });
+
+  it('draws the iOS 26 glass capsule 4pt outside the row with the 0/8 blur-40 12% lift', () => {
+    mockLiquidGlass = true;
+    renderBar(0);
+    const capsule = StyleSheet.flatten(screen.getByTestId('app-tab-bar-glass-lift').props.style);
+    expect(capsule).toMatchObject({
+      bottom: 34 - 4,
+      height: 54 + 8,
+      marginLeft: -(349 / 2 + 4),
+      shadowOffset: { height: 8, width: 0 },
+      shadowRadius: 20,
+      width: 349 + 8,
+    });
+    expect(capsule.shadowOpacity).toBeCloseTo(shadows.tabBarCapsule.shadowOpacity);
+    expect(shadows.tabBarCapsule.shadowOpacity).toBe(0.12);
   });
 });

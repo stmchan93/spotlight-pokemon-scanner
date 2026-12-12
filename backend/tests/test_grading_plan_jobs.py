@@ -95,7 +95,9 @@ class JobServiceBase(PlanFeeMixin, unittest.TestCase):
         connection.close()
         self.service = SpotlightScanService(self.database_path, REPO_ROOT)
         self.service._emit_structured_log = Mock()  # type: ignore[method-assign]
-        self.env = patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"})
+        # Job mechanics run several modes per owner; the daily cap has its own tests
+        # (test_grading_daily_caps.py), so it's off here.
+        self.env = patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key", "GRADING_COLLECTION_DAILY_LIMIT": "0"})
         self.env.start()
 
     def tearDown(self) -> None:

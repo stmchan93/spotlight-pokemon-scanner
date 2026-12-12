@@ -5,6 +5,7 @@
 import type {
   AssistantActionState,
   AssistantActionUndo,
+  AssistantCardCollection,
   AssistantCardRef,
   AssistantCardSparkline,
   AssistantCardsViewAll,
@@ -75,6 +76,10 @@ function asActionState(value: unknown): AssistantActionState {
 
 function parseActionUndo(value: unknown): AssistantActionUndo | null {
   const raw = asRecord(value);
+  if (raw?.batch === true) {
+    // A batch add: one Undo for every card; the server holds the per-card details.
+    return { deckEntryId: null, quantityAdded: Math.max(1, asInt(raw.count) ?? 1), expiresAt: asString(raw.expires_at) };
+  }
   const deckEntryId = raw ? asString(raw.deck_entry_id) : null;
   const quantityAdded = raw ? asInt(raw.quantity_added) : null;
   if (!raw || !deckEntryId || quantityAdded == null || quantityAdded < 1) {
@@ -82,6 +87,9 @@ function parseActionUndo(value: unknown): AssistantActionUndo | null {
   }
   return { deckEntryId, quantityAdded, expiresAt: asString(raw.expires_at) };
 }
+
+/** Matches the server's MAX_ATTACHED_CARDS: every card found in one chat photo. */
+const MAX_ATTACHED_CARD_IDS = 30;
 
 export function parseAssistantUsage(value: unknown): AssistantUsage | null {
   const raw = asRecord(value);
@@ -115,9 +123,26 @@ export function parseAssistantCardRef(value: unknown): AssistantCardRef | null {
     grader: asString(raw.grader),
     grade: asString(raw.grade),
     quantityOwned: asInt(raw.quantity_owned),
+    collections: parseAssistantCardCollections(raw.collections),
     appUrl: asString(raw.app_url),
     sparkline: parseAssistantCardSparkline(raw.sparkline),
   };
+}
+
+/** Each needs an id and a name; quantity defaults to 0. Missing or malformed = []. */
+export function parseAssistantCardCollections(value: unknown): AssistantCardCollection[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item) => {
+    const raw = asRecord(item);
+    const id = raw ? asString(raw.id) : null;
+    const name = raw ? asString(raw.name)?.trim() : null;
+    if (!raw || !id || !name) {
+      return [];
+    }
+    return [{ id, name, quantity: Math.max(0, asInt(raw.quantity) ?? 0) }];
+  });
 }
 
 const ASSISTANT_MAX_SPARKLINE_POINTS = 30;
@@ -360,6 +385,21 @@ export function parseAssistantAction(value: unknown): AssistantProposedAction | 
       }
       return { ...base, type: 'remove_tray_card', params: { row: asInt(params.row) ?? 0, rowRef, cardId } };
     }
+    case 'add_batch':
+    case 'remove_batch': {
+      const target = params.target === 'collection' || params.target === 'watchlist' ? params.target : null;
+      if (!target) {
+        return null;
+      }
+      const cardIds = Array.isArray(params.card_ids)
+        ? params.card_ids.map(asString).filter((cardId): cardId is string => cardId != null)
+        : [];
+      return {
+        ...base,
+        type: raw.type,
+        params: { target, cardIds, count: Math.max(cardIds.length, asInt(params.count) ?? 0) },
+      };
+    }
     default:
       return null;
   }
@@ -482,6 +522,7 @@ export function parseAssistantMessage(value: unknown): AssistantMessage | null {
     return null;
   }
   const role = raw.role === 'user' ? 'user' : 'assistant';
+  const photoCardCount = role === 'user' ? asInt(raw.photo_card_count) ?? 0 : 0;
   return {
     id,
     threadId: asString(raw.thread_id) ?? '',
@@ -500,6 +541,7 @@ export function parseAssistantMessage(value: unknown): AssistantMessage | null {
     choice: role === 'assistant' ? parseAssistantPrintingChoice(raw.choice) : null,
     feedback: role === 'assistant' ? parseAssistantFeedback(raw.feedback) : null,
     verdicts: role === 'assistant' ? parseList(raw.verdicts, parseAssistantVerdict).slice(0, ASSISTANT_MAX_VERDICTS) : [],
+    ...(photoCardCount > 0 ? { photoCardCount } : {}),
   };
 }
 
@@ -657,7 +699,16 @@ export function parseAssistantVerdict(value: unknown): AssistantVerdict | null {
     }
     case 'grading_list': {
       const cards = parseList(raw.cards, parseGradingListCard);
-      return cards.length > 0 ? { kind: 'grading_list', count: Math.max(cards.length, asInt(raw.count) ?? 0), cards } : null;
+      const locked = asRecord(raw.locked);
+      const lockedCount = locked ? asInt(locked.count) ?? 0 : 0;
+      return cards.length > 0
+        ? {
+          kind: 'grading_list',
+          count: Math.max(cards.length, asInt(raw.count) ?? 0),
+          cards,
+          locked: lockedCount > 0 ? { count: lockedCount, gainVsRawUsd: asNumber(locked?.gain_vs_raw_usd) } : null,
+        }
+        : null;
     }
     default:
       return null;
@@ -782,8 +833,9 @@ export function buildAssistantSendBody(payload: AssistantSendPayload): Record<st
     thread_id: payload.threadId ?? null,
     client_message_id: payload.clientMessageId,
     text: payload.text,
-    // Tells the server this build renders executed adds with Undo (direct add).
-    capabilities: ['direct_add'],
+    // Tells the server this build renders executed adds with Undo (direct add) and
+    // batch results (bulk_actions: adds run in the turn, removals ask "Type okay").
+    capabilities: ['direct_add', 'bulk_actions'],
   };
   const context: AssistantContext | null | undefined = payload.context;
   if (context) {
@@ -793,8 +845,10 @@ export function buildAssistantSendBody(payload: AssistantSendPayload): Record<st
       source: context.source,
       // Contract cap: ≤20 tray card ids, deduped.
       ...(cardIds.length > 0 ? { card_ids: Array.from(new Set(cardIds)).slice(0, 20) } : {}),
-      // Contract cap: ≤5 attached card ids per message, deduped.
-      ...(attachedCardIds.length > 0 ? { attached_card_ids: Array.from(new Set(attachedCardIds)).slice(0, 5) } : {}),
+      // Contract cap: ≤30 attached card ids per message (a full binder page), deduped.
+      ...(attachedCardIds.length > 0
+        ? { attached_card_ids: Array.from(new Set(attachedCardIds)).slice(0, MAX_ATTACHED_CARD_IDS) }
+        : {}),
       ...(context.game && CARD_GAMES.includes(context.game) ? { game: context.game } : {}),
       ...(context.page ? { page: buildAssistantPageWire(context.page) } : {}),
       ...(context.trayRows?.length ? { tray_rows: buildAssistantTrayRowsWire(context.trayRows) } : {}),
@@ -814,6 +868,8 @@ export class AssistantRequestError extends Error {
     readonly code: AssistantErrorCode,
     readonly status?: number,
     readonly usage: AssistantUsage | null = null,
+    /** Ekalight Pro: the limit is the free tier's, so the app offers the paywall. */
+    readonly paywall: boolean = false,
   ) {
     super(message);
     this.name = 'AssistantRequestError';
@@ -852,7 +908,8 @@ export function assistantErrorFromResponse(status: number, body: unknown): Assis
     code = 'unknown';
   }
   const usage = raw ? parseAssistantUsage(raw.usage) : null;
-  return new AssistantRequestError(errorField ?? `Assistant request failed (${status})`, code, status, usage);
+  const paywall = raw?.paywall === true;
+  return new AssistantRequestError(errorField ?? `Assistant request failed (${status})`, code, status, usage, paywall);
 }
 
 /** RFC-4122 v4 id for `client_message_id` (same scheme the repository uses for labeling ids). */

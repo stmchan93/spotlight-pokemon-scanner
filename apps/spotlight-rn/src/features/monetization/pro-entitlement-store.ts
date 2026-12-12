@@ -1,0 +1,146 @@
+/**
+ * Ekalight Pro entitlement, per session owner (docs/ekalight-pro-revenuecat-plan-2026-11-29.md).
+ *
+ * Pro = the server's entitlement (RevenueCat webhook / grant) OR RevenueCat's
+ * own CustomerInfo, which lands the instant a purchase completes, before the
+ * webhook. Owner-scoped like every persisted account read: one owner's Pro
+ * can never show under another session.
+ *
+ * Nothing here can grant Pro by default: no server read and no RevenueCat
+ * means free, and a failed read means "paywall off" (today's behaviour).
+ */
+import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
+
+/** Re-read on app open/foreground once this old. */
+export const PRO_ENTITLEMENT_STALE_MS = 60_000;
+
+export type ProEntitlementEntry = {
+  server: ProEntitlements | null;
+  loadedAt: number | null;
+  loading: boolean;
+  /** RevenueCat's `pro` for this owner (null = no answer yet / unavailable). */
+  revenueCatPro: boolean | null;
+};
+
+const EMPTY_ENTRY: ProEntitlementEntry = { server: null, loadedAt: null, loading: false, revenueCatPro: null };
+
+const entries = new Map<string, ProEntitlementEntry>();
+const inflight = new Map<string, Promise<ProEntitlements | null>>();
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function patch(ownerKey: string, next: Partial<ProEntitlementEntry>) {
+  entries.set(ownerKey, { ...(entries.get(ownerKey) ?? EMPTY_ENTRY), ...next });
+  notify();
+}
+
+export function subscribeProEntitlements(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getProEntitlementEntry(ownerKey: string): ProEntitlementEntry {
+  return entries.get(ownerKey) ?? EMPTY_ENTRY;
+}
+
+/** One read per owner at a time; a fresh entry is reused unless `force`. */
+export function loadProEntitlements(
+  repository: SpotlightRepository,
+  ownerKey: string,
+  options: { force?: boolean; staleAfterMs?: number } = {},
+): Promise<ProEntitlements | null> {
+  const current = getProEntitlementEntry(ownerKey);
+  const fresh = current.loadedAt != null
+    && Date.now() - current.loadedAt < (options.staleAfterMs ?? PRO_ENTITLEMENT_STALE_MS);
+  if (!options.force && fresh) {
+    return Promise.resolve(current.server);
+  }
+  const running = inflight.get(ownerKey);
+  if (running) {
+    return running;
+  }
+  patch(ownerKey, { loading: true });
+  // Deferred, so a repository without the method (older test doubles) is just "no answer".
+  const request = Promise.resolve()
+    .then(() => repository.getEntitlements())
+    .catch(() => null)
+    .then((server) => {
+      inflight.delete(ownerKey);
+      // A failed read keeps the last good answer rather than flipping gates.
+      const previous = getProEntitlementEntry(ownerKey).server;
+      patch(ownerKey, { server: server ?? previous, loadedAt: Date.now(), loading: false });
+      return server ?? previous;
+    });
+  inflight.set(ownerKey, request);
+  return request;
+}
+
+/**
+ * After a purchase/restore RevenueCat says Pro before the webhook lands: ask
+ * the server to re-check RevenueCat now (throttled server-side). A failure
+ * keeps the last answer; RevenueCat's own `pro` still unlocks meanwhile.
+ */
+export async function recheckProEntitlements(
+  repository: SpotlightRepository,
+  ownerKey: string,
+): Promise<ProEntitlements | null> {
+  const server = await Promise.resolve()
+    .then(() => repository.refreshEntitlements())
+    .catch(() => null);
+  if (server) {
+    patch(ownerKey, { server, loadedAt: Date.now() });
+  }
+  return server ?? getProEntitlementEntry(ownerKey).server;
+}
+
+export function setRevenueCatPro(ownerKey: string, active: boolean | null) {
+  if (getProEntitlementEntry(ownerKey).revenueCatPro === active) {
+    return;
+  }
+  patch(ownerKey, { revenueCatPro: active });
+}
+
+/** Sign-out: drop what this owner had. */
+export function clearProEntitlements(ownerKey: string) {
+  if (entries.delete(ownerKey)) {
+    notify();
+  }
+}
+
+export type ProEntitlementState = {
+  /** Server ∪ RevenueCat. False for guests and whenever nothing has answered. */
+  isPro: boolean;
+  /** Server flag; false until the server says otherwise (or when it can't be read). */
+  paywallEnabled: boolean;
+  /** paywallEnabled && !isPro: the one switch every paywall moment reads. */
+  gateActive: boolean;
+  limits: ProEntitlements['limits'] | null;
+  usage: ProEntitlements['usage'] | null;
+  loading: boolean;
+};
+
+export function resolveProEntitlementState(entry: ProEntitlementEntry, isGuest: boolean): ProEntitlementState {
+  const isPro = !isGuest && (entry.server?.pro === true || entry.revenueCatPro === true);
+  const paywallEnabled = entry.server?.paywallEnabled === true;
+  return {
+    isPro,
+    paywallEnabled,
+    gateActive: paywallEnabled && !isPro,
+    limits: entry.server?.limits ?? null,
+    usage: entry.server?.usage ?? null,
+    loading: entry.loading,
+  };
+}
+
+export function __resetProEntitlementsForTests() {
+  entries.clear();
+  inflight.clear();
+  notify();
+}

@@ -2,7 +2,7 @@ import { ArrowUp, Plus } from 'iconoir-react-native';
 import { forwardRef, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { MAX_FONT_SIZE_MULTIPLIER, radii, spacing, textStyles, useSpotlightTheme } from '@spotlight/design-system';
+import { MAX_FONT_SIZE_MULTIPLIER, Text, radii, spacing, textStyles, useSpotlightTheme } from '@spotlight/design-system';
 
 import type { AssistantPhotoSource } from '@/features/assistant/assistant-photo-scan';
 import { AssistantPhotoMenu } from '@/features/assistant/components/assistant-photo-attachment';
@@ -42,6 +42,8 @@ type AssistantComposerProps = {
   attachment?: ReactNode;
   /** Text alone can't send yet (e.g. the photo is still being identified). */
   sendBlocked?: boolean;
+  /** Send works with an empty field (a photo is attached and ready). */
+  sendWithoutText?: boolean;
   placeholder?: string;
 };
 
@@ -52,7 +54,7 @@ type AssistantComposerProps = {
  */
 export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(function AssistantComposer(
   {
-    value, onChangeText, onSend, isSending, maxLength, onFocus, onAttachPhoto, attachment, sendBlocked = false,
+    value, onChangeText, onSend, isSending, maxLength, onFocus, onAttachPhoto, attachment, sendBlocked = false, sendWithoutText = false,
     placeholder = 'Chat with Ekalight',
   },
   ref,
@@ -66,6 +68,16 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
   // text that wraps narrow but fits wide flip row<->stacked every frame
   // (owner, 2026-11-22: pasting flickers the screen).
   const [wrapLength, setWrapLength] = useState<number | null>(null);
+  // The one-row field's width, for the hidden copy of the text below that
+  // measures wrapping. On iOS a multiline input capped at one line reports a
+  // one-line content height, so wrapped text stayed hidden on a single line
+  // (owner, 2026-12-07: "i only see the 'my wishlist' part").
+  const [rowInputWidth, setRowInputWidth] = useState(0);
+  const noteRowWraps = (rowWraps: boolean) => {
+    if (rowWraps) {
+      setWrapLength(latestText.current.length);
+    }
+  };
   const latestText = useRef(value);
   latestText.current = value;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -74,7 +86,7 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
   // the stacked layout in the same render, with no tall one-row frame first.
   const wraps = value.includes('\n') || (wrapLength !== null && value.length >= wrapLength);
   const expanded = (hasText && wraps) || hasAttachment;
-  const canSend = value.trim().length > 0 && !isSending && !sendBlocked;
+  const canSend = (value.trim().length > 0 || sendWithoutText) && !isSending && !sendBlocked;
   const sendSize = hasText ? FILLED_SEND_SIZE : EMPTY_SEND_SIZE;
   const glyphSize = hasText ? FILLED_GLYPH_SIZE : EMPTY_GLYPH_SIZE;
   const isDark = canSend || isSending;
@@ -140,8 +152,12 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
           if (expanded) {
             return;
           }
-          const rowWraps = event.nativeEvent.contentSize.height > LINE_HEIGHT * 1.5;
-          setWrapLength(rowWraps ? latestText.current.length : null);
+          noteRowWraps(event.nativeEvent.contentSize.height > LINE_HEIGHT * 1.5);
+        }}
+        onLayout={(event) => {
+          if (!expanded) {
+            setRowInputWidth(event.nativeEvent.layout.width);
+          }
         }}
         onFocus={onFocus}
         // Figma 6607:11726 (owner, 2026-11-21).
@@ -157,6 +173,20 @@ export const AssistantComposer = forwardRef<TextInput, AssistantComposerProps>(f
         testID="assistant-input"
         value={value}
       />
+      {!expanded && hasText && rowInputWidth > 0 ? (
+        // Invisible, same font and width as the one-row field: its height says
+        // whether the text wraps, whatever the input itself reports.
+        <Text
+          aria-hidden
+          maxFontSizeMultiplier={MAX_FONT_SIZE_MULTIPLIER}
+          onLayout={(event) => noteRowWraps(event.nativeEvent.layout.height > LINE_HEIGHT * 1.5)}
+          pointerEvents="none"
+          style={[theme.typography.chatBody, styles.measure, { width: rowInputWidth }]}
+          testID="assistant-input-measure"
+        >
+          {value}
+        </Text>
+      ) : null}
       <View style={expanded ? [styles.sendRow, attachButton ? styles.sendRowSplit : null] : null}>
         {expanded ? attachButton : null}
         <Pressable
@@ -232,6 +262,12 @@ const styles = StyleSheet.create({
   inputFilled: {
     marginHorizontal: spacing.xs - FILLED_ROW_INSET,
     minHeight: LINE_HEIGHT,
+  },
+  measure: {
+    left: 0,
+    opacity: 0,
+    position: 'absolute',
+    top: 0,
   },
   sendRow: {
     alignItems: 'flex-end',

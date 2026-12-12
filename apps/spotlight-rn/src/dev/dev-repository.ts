@@ -24,6 +24,7 @@ import {
   type CardPricePositionQuery,
   type MarketAnalyticsQuery,
   type MarketHeatmapSetQuery,
+  type MarketSetCardsQuery,
   type MarketSetPerformanceQuery,
   type MarketSetSearchQuery,
 } from '@spotlight/api-client';
@@ -32,6 +33,7 @@ import {
   buildDevCardPricePosition,
   buildDevMarketAnalytics,
   buildDevMarketHeatmapSet,
+  buildDevMarketSetCards,
   buildDevMarketSetPerformance,
   buildDevMarketSetSearch,
 } from './dev-market-analytics';
@@ -1037,6 +1039,10 @@ function withLocalImages(
         return async (query: MarketSetPerformanceQuery) =>
           rewriteImageUrls(buildDevMarketSetPerformance(query.game ?? 'pokemon', query.setId, query.window));
       }
+      if (property === 'getMarketSetCards') {
+        return async (query: MarketSetCardsQuery) =>
+          rewriteImageUrls(buildDevMarketSetCards(query.game ?? 'pokemon', query.setId, query.window));
+      }
       if (property === 'searchMarketSets') {
         return async (query: MarketSetSearchQuery) =>
           rewriteImageUrls(buildDevMarketSetSearch(query.query, query.window, query.game));
@@ -1210,12 +1216,15 @@ export async function createDevRepository(
     rawPricingMatrices,
     seedFavorites = true,
     grading = false,
+    proGate = false,
   }: {
     /** Printings served by card id ahead of the mock (scanner dev screens). */
     rawPricingMatrices?: Readonly<Record<string, RawPricingMatrix>>;
     seedFavorites?: boolean;
     /** Grading agent on (grading-* screens only). */
     grading?: boolean;
+    /** Ekalight Pro paywall flag ON for a free user (the *-pro-locked screens). */
+    proGate?: boolean;
   } = {},
 ): Promise<SpotlightRepository> {
   const mock = new MockSpotlightRepository();
@@ -1229,6 +1238,16 @@ export async function createDevRepository(
   }
   if (grading) {
     mock.gradingAgentEnabled = true;
+  }
+  if (proGate) {
+    mock.proEntitlements = {
+      pro: false,
+      source: null,
+      expiresAt: null,
+      paywallEnabled: true,
+      limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+      usage: { chatToday: 0, priceAlertCards: 0 },
+    };
   }
   return withLocalImages(mock, rawPricingMatrices);
 }

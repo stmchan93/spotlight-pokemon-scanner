@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -50,16 +50,23 @@ export function SecondaryField({
   const showLabel = (value ?? '').length > 0;
   const labelText = (label ?? placeholder ?? '').toUpperCase();
   const { onChangeText, placeholderStyle } = usePlaceholderTypography({ ...inputProps, value });
+  const inputRef = useRef<TextInput>(null);
 
   return (
-    <View style={[styles.fieldShell, { borderBottomColor: theme.colors.gray300 }]}>
+    // The whole 48pt row focuses the field, not just the 21pt text line.
+    <Pressable
+      accessible={false}
+      onPress={() => inputRef.current?.focus()}
+      style={[styles.fieldShell, { borderBottomColor: theme.colors.gray300 }]}
+    >
       <View style={styles.fieldColumn}>
         {showLabel && labelText ? (
           <Text style={[styles.fieldLabel, { color: theme.colors.gray500 }]}>{labelText}</Text>
         ) : null}
         <TextInput
+          ref={inputRef}
           placeholder={placeholder}
-          placeholderTextColor={theme.colors.gray400}
+          placeholderTextColor={theme.colors.gray600}
           style={[styles.input, placeholderStyle, { color: theme.colors.gray900 }]}
           testID={testID}
           value={value}
@@ -68,7 +75,7 @@ export function SecondaryField({
         />
       </View>
       {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
-    </View>
+    </Pressable>
   );
 }
 
@@ -507,7 +514,7 @@ const styles = StyleSheet.create({
     ...textStyles.body,
   },
   headingTitle: {
-    ...textStyles.titleMedium,
+    ...textStyles.titleXlarge,
   },
   // Body per the Figma input spec (2161:1636) MINUS its lineHeight: on iOS a
   // lineHeight near the fontSize clips the custom font's descenders inside

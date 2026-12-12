@@ -181,7 +181,8 @@ class SearchAndCardTests(McpToolsCase):
         owned = self.call("search_cards", card_filter={"scene": ["beach"]}, owned="owned")
         self.assertEqual(sorted(self.ids(owned["results"])), ["jp-1", "ssp-1", "ssp-3"])
         not_owned = self.call("search_cards", USER_B, card_filter={"scene": ["beach"]}, owned="not_owned")
-        self.assertEqual(sorted(self.ids(not_owned["results"])), ["jp-1", "ssp-1"])
+        # jp-1 is ssp-1's art group twin: not_owned lists one card per artwork (English first).
+        self.assertEqual(self.ids(not_owned["results"]), ["ssp-1"])
 
     def test_search_pagination_and_caps(self) -> None:
         first = self.call("search_cards", card_filter={"set": "Surging Sparks"}, sort="price_asc", limit=2)
@@ -223,7 +224,7 @@ class SearchAndCardTests(McpToolsCase):
 
     def test_list_facets_only_filterable(self) -> None:
         facets = self.call("list_facets")
-        self.assertEqual(set(facets["facets"]), {"scene", "weather_time", "activity", "mood", "art_style", "palette"})
+        self.assertEqual(set(facets["facets"]), {"scene", "weather_time", "activity", "objects", "mood", "art_style", "palette"})
         self.assertIn({"value": "beach", "count": 2}, facets["facets"]["scene"])
         self.assertTrue(facets["themes"])
 
@@ -324,6 +325,29 @@ class StructuredFilterTests(McpToolsCase):
         self.card("other-1", "Other Artist Card", set_name="Modern", set_code="MOD", artist="Ken Sugimori")
         self.price("other-1", 2.0)
         self.conn.commit()
+
+    def test_name_with_price_bound_finds_the_rare_expensive_card(self) -> None:
+        # "pikachu over $1000" (owner, 2026-12-07): the relevance pool (200 by text
+        # score) never reached the 3 Pikachu over $1,000 among thousands. A name
+        # plus a price is answered from SQL; sealed only when the words ask for it.
+        for i in range(30):
+            self.card(f"pk-{i}", "Pikachu", number=str(i), set_name="Common Set", set_code="CS")
+            self.main_price(f"pk-{i}", 1.0 + i)
+        self.card("pk-star", "Pikachu ☆", number="104", set_name="Holon Phantoms", set_code="HP")
+        self.main_price("pk-star", 3200.0)
+        self.card("tcgp-sealed-1", "Pikachu GX & Eevee GX Special Collection", set_name="Sealed Set", set_code="SEA")
+        self.conn.execute("UPDATE cards SET supertype = 'Sealed' WHERE id = 'tcgp-sealed-1'")
+        self.main_price("tcgp-sealed-1", 1500.0)
+        self.conn.commit()
+        with mock.patch.object(tools_module, "SEARCH_POOL_SIZE", 5), \
+                mock.patch.object(tools_module, "CATALOG_SEARCH_MAX_RESULTS", 5):
+            over = self.call("search_cards", card_filter={"text": "pikachu", "price_min_usd": 1000})
+            priciest = self.call("search_cards", card_filter={"text": "pikachu"}, sort="price_desc", limit=3)
+            boxes = self.call("search_cards", card_filter={"text": "pikachu collection", "price_min_usd": 1000})
+        self.assertEqual(self.ids(over["results"]), ["pk-star"])
+        self.assertEqual(self.ids(priciest["results"])[0], "pk-star")
+        self.assertNotIn("tcgp-sealed-1", self.ids(priciest["results"]))
+        self.assertEqual(self.ids(boxes["results"]), ["tcgp-sealed-1"])
 
     def test_artist_with_price_max_finds_cheap_cards_among_many_expensive(self) -> None:
         self.seed_prolific_artist()
@@ -470,7 +494,10 @@ class RankingCorrectnessTests(McpToolsCase):
             self.conn, card_id=card_id, name=name, set_name=set_name, number="1", rarity=rarity, variant="Raw",
             language=language, source_provider="scrydex", source_record_id=card_id, set_id=set_code.lower(),
             set_ptcgo_code=set_code, set_release_date="2022-12-02", artist=None, supertype=supertype,
-            national_pokedex_numbers=[], image_url=None, source_payload={"id": card_id}, game=game,
+            national_pokedex_numbers=[],
+            # Sealed rows are only listed with a photo (sealed_products._sealed_where).
+            image_url=f"https://img.example/{card_id}.jpg" if supertype == "Sealed" else None,
+            source_payload={"id": card_id}, game=game,
         )
 
     def graded_cell(self, card_id, grader, grade, market, *, days_ago=0, currency="USD", signed=0):
@@ -535,20 +562,25 @@ class RankingCorrectnessTests(McpToolsCase):
             normalize_card_filter({"game": "magic"})
         with self.assertRaises(ToolInputError):
             normalize_card_filter({"product": "boxes"})
+        # Art filters are game-scoped now; sealed products carry no art tags.
+        self.assertEqual(self.call("search_cards", card_filter={"scene": ["beach"], "game": "onepiece"})["results"], [])
         with self.assertRaises(ToolInputError):
-            self.call("search_cards", card_filter={"scene": ["beach"], "game": "onepiece"})
+            self.call("search_cards", card_filter={"scene": ["beach"], "product": "sealed"})
 
     # --- product -------------------------------------------------------------
 
-    def test_product_default_any_single_and_sealed(self) -> None:
-        both = self.call("search_cards", card_filter={}, sort="price_desc", limit=3)
+    def test_product_default_single_any_and_sealed(self) -> None:
+        # No product = singles (owner, 2026-12-07); explicit "any" = both.
+        default = self.call("search_cards", card_filter={}, sort="price_desc", limit=50)
+        self.assertNotIn("tcgp-sealed-513409", self.ids(default["results"]))
+        both = self.call("search_cards", card_filter={"product": "any"}, sort="price_desc", limit=3)
         self.assertEqual(self.ids(both["results"])[0], "tcgp-sealed-513409")
         singles = self.call("search_cards", card_filter={"product": "single"}, sort="price_desc", limit=50)
         self.assertNotIn("tcgp-sealed-513409", self.ids(singles["results"]))
         self.assertEqual(self.ids(singles["results"])[0], "ssp-1")
         sealed = self.call("search_cards", card_filter={"product": "sealed"}, sort="price_desc")
         self.assertEqual(self.ids(sealed["results"]), ["tcgp-sealed-513409"])
-        # Text search: sealed product joins card hits unless product=single.
+        # Text search: sealed product joins card hits when the words name it, unless product=single.
         text_any = self.call("search_cards", card_filter={"text": "booster bundle"})
         self.assertIn("tcgp-sealed-513409", self.ids(text_any["results"]))
         text_single = self.call("search_cards", card_filter={"text": "booster bundle", "product": "single"})
@@ -570,6 +602,10 @@ class RankingCorrectnessTests(McpToolsCase):
         self.assertEqual(self.ids(japanese["results"])[0], "jp-tcg")  # TCGplayer price ranks
         self.assertEqual(by_id["jp-tcg"]["price_usd"], 300.0)
         self.assertIsNone(by_id["jp-entei"]["price_usd"])  # Scrydex anchor: no fake number
+        # Priciest-first for a NAMED card keeps a TCGplayer-priced Japanese printing (Ooyama's
+        # Pikachu, owner 2026-12-07) but never a Scrydex anchor.
+        named = self.ids(self.call("search_cards", card_filter={"text": "lugia"}, sort="price_desc")["results"])
+        self.assertIn("jp-tcg", named)
         # Relevance search keeps Japanese cards (no ranking), and find_missing nulls the anchor.
         self.assertIn("jp-entei", self.ids(self.call("search_cards", card_filter={"text": "entei"})["results"]))
         missing = self.call("find_missing", card_filter={"set": "Unseen Forces JP"})

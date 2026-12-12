@@ -21,6 +21,7 @@ import {
   StateCard,
   Toast,
   colors,
+  spacing,
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
@@ -39,6 +40,7 @@ import { useSealedSearchPreview } from '@/features/catalog/hooks/use-sealed-sear
 import { useGameExpansions } from '@/features/catalog/hooks/use-game-expansions';
 import { useAssistantPageContext } from '@/features/assistant/page-context/assistant-page-context';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 /*
   CARDS ONLY. This screen used to carry a second "People" lane behind a
@@ -82,6 +84,8 @@ export function CatalogSearchScreen({
 }: CatalogSearchScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
+  // Game tiles carry their own 8pt cell padding below the label.
+  const gameGridBottomPadding = usePageBottomPadding({ trailingSpace: spacing.xxs });
 
   // One active chip at a time — Sealed or a rarity; tap again to clear. A chip
   // alone is a valid search (browse with no text).
@@ -333,7 +337,7 @@ export function CatalogSearchScreen({
 
     return (
       <FlatList
-        contentContainerStyle={styles.expansionListContent}
+        contentContainerStyle={[styles.expansionListContent, { paddingBottom: gameGridBottomPadding }]}
         data={browsableGames}
         key="browse-games"
         keyExtractor={(item) => item}
@@ -447,7 +451,6 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   expansionListContent: {
-    paddingBottom: 48,
     paddingHorizontal: 8,
     // The filter row above pays the whole 16 gap; anything here makes it 20.
     paddingTop: 0,

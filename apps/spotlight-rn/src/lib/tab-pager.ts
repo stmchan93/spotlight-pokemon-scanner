@@ -1,49 +1,69 @@
+import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
+
 /**
  * The pure half of the bottom-tab pager (`@/components/tab-pager`): page order,
  * the route <-> page mapping, the inner -> outer hand-off rule, and the settle
  * maths. Everything a gesture worklet calls is marked `'worklet'` so the same
  * function runs on the UI thread in the app and in plain JS under jest.
  *
- *   Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, …, Events]
+ * Two orders, picked once at module load by the `new_tab_layout` switch:
  *
- * Order per Figma "Tab Bar - iPhone" (6775:16938). Settings is not a page: it is
- * Home's gear bubble, pushing the `/settings` stack route. The Watchlist page's
- * route keeps its internal name, `wishlist`. Events is a page of Social;
- * `/events` survives as a redirect route, not a page.
+ *   today: Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, …, Events]
+ *   new:   Home [For you, Card shows] | Chat | Scan | Watchlist [Watchlist, Market Analytics] | Profile [Collection, …]
+ *
+ * Today's order per Figma "Tab Bar - iPhone" (6775:16938), the new one per
+ * 6977:15963 plus WATCHLIST as a tab, with SCAN in the middle (owner,
+ * 2026-12-10). Settings is not a page. Routes that are not pages in the active
+ * order (`/events`, `/wishlist`, … ) are redirect routes.
  */
 
-/** Bottom-tab route names in strip order, left -> right. The one place it is defined. */
-export const TAB_PAGER_ORDER = ['index', 'search', 'scan', 'wishlist', 'social'] as const;
+export const LEGACY_TAB_PAGER_ORDER = ['index', 'search', 'scan', 'wishlist', 'social'] as const;
+export const NEW_TAB_PAGER_ORDER = ['index', 'chat', 'scan', 'wishlist', 'profile'] as const;
 
-export type PagerTab = (typeof TAB_PAGER_ORDER)[number];
+export type PagerTab = (typeof LEGACY_TAB_PAGER_ORDER)[number] | (typeof NEW_TAB_PAGER_ORDER)[number];
+
+/** The switch, read once: the strip's length and order can't change under a running pager. */
+export const NEW_TAB_LAYOUT = isNewTabLayoutEnabled();
+
+/** Bottom-tab route names in strip order, left -> right. The one place it is chosen. */
+export const TAB_PAGER_ORDER: readonly PagerTab[] = NEW_TAB_LAYOUT ? NEW_TAB_PAGER_ORDER : LEGACY_TAB_PAGER_ORDER;
 
 export const TAB_PAGE_COUNT = TAB_PAGER_ORDER.length;
 
 export const SCAN_PAGE_INDEX = TAB_PAGER_ORDER.indexOf('scan');
 
 /**
- * The tabs a GUEST can open: Scan, Search and Social (it shows a guest its
- * Events page). Home and Watchlist need an account — tapping one opens sign-in and stays put.
- * Guests can't swipe the strip at all; they tap. The Settings button beside the
- * bar is open to guests too (its gated rows open sign-in).
+ * The tabs a GUEST can open. Today: Scan and Social (it shows a guest its
+ * Events page); Home, Search and Watchlist need an account (Search: owner,
+ * 2026-12-02). New layout: Scan and Home (which shows a guest only its Events
+ * tab); Watchlist, Chat and Profile need an account. Tapping a gated tab opens sign-in and
+ * stays put. Guests can't swipe the strip at all; they tap.
  */
-export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(['scan', 'search', 'social']);
+export const GUEST_OPEN_TABS: ReadonlySet<PagerTab> = new Set<PagerTab>(
+  NEW_TAB_LAYOUT ? ['scan', 'index'] : ['scan', 'social'],
+);
 
 /** Per page, whether a guest is kept off it. Plain array so a worklet can read it. */
 export function guestBlockedPages(isGuest: boolean): boolean[] {
   return TAB_PAGER_ORDER.map((tab) => isGuest && !GUEST_OPEN_TABS.has(tab));
 }
 
+/**
+ * Per page, whether a guest who LAUNCHES onto it is moved to Scan. Guests land
+ * on the Scanner: in the new layout Home is open to them but is still not
+ * where the app starts them.
+ */
+export function guestLaunchBlockedPages(isGuest: boolean): boolean[] {
+  return TAB_PAGER_ORDER.map((tab) => isGuest && (!GUEST_OPEN_TABS.has(tab) || (NEW_TAB_LAYOUT && tab === 'index')));
+}
+
 /** `next` = the page to the RIGHT, reached by a right-to-left finger drag. */
 export type SwipeDirection = 'next' | 'previous';
-
-/** Which inner page a tab should show when it slides in: the near edge. */
-export type LandingEdge = 'first' | 'last';
 
 /** Where a page's own inner pager is. `null` for pages without one. */
 export type InnerPagePosition = { count: number; index: number };
 
-/** Strip index of a route, or -1 for routes that are not pages (`/you`, `/portfolio`, `/events` redirects). */
+/** Strip index of a route, or -1 for routes that are not pages in the active order (redirect routes). */
 export function pageIndexForRoute(routeName: string | undefined): number {
   return TAB_PAGER_ORDER.indexOf(routeName as PagerTab);
 }
@@ -99,16 +119,6 @@ export function resolveOuterSwipe(
     return { owner: 'outer', target: null };
   }
   return { owner: 'outer', target };
-}
-
-/** Arriving by `direction`, a page with inner pages shows its NEAR edge. */
-export function landingEdgeForDirection(direction: SwipeDirection): LandingEdge {
-  return direction === 'next' ? 'first' : 'last';
-}
-
-/** Maps a landing edge onto a concrete inner page of an ordered list. */
-export function innerPageForLanding<V>(order: readonly V[], edge: LandingEdge): V | undefined {
-  return edge === 'first' ? order[0] : order[order.length - 1];
 }
 
 /** Release past this fraction of a page commits the move… */
@@ -192,7 +202,7 @@ export function scanProximity(position: number): number {
   return Math.max(0, 1 - Math.abs(position - SCAN_PAGE_INDEX));
 }
 
-/** How selected bar item `page` is, 0..1, for its icon/label blend. */
+/** How selected bar item `page` is, 0..1, for its icon blend. */
 export function pageSelectedness(position: number, page: number): number {
   'worklet';
   return Math.max(0, 1 - Math.abs(position - page));
@@ -216,40 +226,4 @@ export function isPageLive({
   settledPage: number;
 }): boolean {
   return parentFocused && focusedPage === page && settledPage === page;
-}
-
-// ─── Cross-page "land on" signal ────────────────────────────────────────────
-// Module scope: the pager knows a neighbour is about to slide in, and the
-// neighbour's screen (which may not even be mounted yet) needs to pick its near
-// inner page before it is seen. A one-shot, per-process hint with no user data.
-
-type LandingListener = (tab: PagerTab) => void;
-
-const pendingLandings = new Map<PagerTab, LandingEdge>();
-const landingListeners = new Set<LandingListener>();
-
-/** Ask `tab` to show its `edge` inner page the next time it is revealed. */
-export function requestTabLanding(tab: PagerTab, edge: LandingEdge) {
-  pendingLandings.set(tab, edge);
-  landingListeners.forEach((listener) => listener(tab));
-}
-
-/** Take (and clear) the pending landing for `tab`, if any. */
-export function consumeTabLanding(tab: PagerTab): LandingEdge | null {
-  const edge = pendingLandings.get(tab) ?? null;
-  pendingLandings.delete(tab);
-  return edge;
-}
-
-export function subscribeTabLanding(listener: LandingListener): () => void {
-  landingListeners.add(listener);
-  return () => {
-    landingListeners.delete(listener);
-  };
-}
-
-/** Test-only reset. */
-export function resetTabLandingsForTests() {
-  pendingLandings.clear();
-  landingListeners.clear();
 }

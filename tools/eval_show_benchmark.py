@@ -74,6 +74,24 @@ def main() -> int:
                     help="Whether to project the index through the adapter. 'auto' (default) skips "
                          "projection when the index manifest carries adapterCheckpointPath (i.e. the "
                          "npz is already projected); 'always'/'never' force either behavior.")
+    ap.add_argument("--encoder-backend", choices=["torch", "onnx"], default=None,
+                    help="Encoder backend (default: SPOTLIGHT_VISUAL_ENCODER_BACKEND env, else torch). "
+                         "Production runs 'onnx'; use it to match prod preprocessing/forward exactly.")
+    ap.add_argument("--onnx-path", default=None,
+                    help="ONNX encoder artifact (default: backend/data/visual-models/<slug>_vision_fp32.onnx).")
+    ap.add_argument("--index-adapter", default=None,
+                    help="Adapter the (pre-projected) index was built in. When set, the gallery is mapped "
+                         "from that adapter's space into each scored adapter's space via "
+                         "normalize(E @ inv(W_index.T) @ W_cand.T) (bias-free linear adapters), so a candidate "
+                         "is scored against the SAME rows prod serves. Identity for the index's own adapter.")
+    ap.add_argument("--tags", default=None,
+                    help="Optional TSV with columns fixture (holdout dir name) or scan_id, tag, and optionally "
+                         "game. Adds a per-tag top-k breakdown (e.g. corrected vs confirmed_top1).")
+    ap.add_argument("--games", nargs="+", default=None,
+                    help="With --tags: score only fixtures whose tags-file game is in this list "
+                         "(e.g. pokemon for the Pokemon index).")
+    ap.add_argument("--per-scan-out", default=None,
+                    help="Optional JSONL path: one row per (adapter, fixture) with truth, tag and top-10 ids.")
     args = ap.parse_args()
 
     benchmark_root = Path(args.benchmark_root)
@@ -111,14 +129,39 @@ def main() -> int:
         print(f"index is pre-projected (adapter: {baked_adapter or 'assumed'}); gallery used as-stored — "
               f"per-adapter comparison applies to queries only")
 
+    tag_rows: dict[str, dict[str, str]] = {}
+    if args.tags:
+        import csv
+        with open(args.tags, newline="") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                for k in (r.get("fixture"), r.get("scan_id")):
+                    if k:
+                        tag_rows[k] = r
+    elif args.games:
+        print("ERROR: --games needs --tags (game comes from the tags file)", file=sys.stderr)
+        return 2
+    games = set(args.games or [])
+
     fixtures = []  # (normalized_path, truth_provider_card_id)
+    fixture_tags = []
+    fixture_names = []
+    skipped_games: dict[str, int] = {}
     for d in sorted(glob.glob(str(benchmark_root / "*") + os.sep)):
         tp = os.path.join(d, "truth.json"); npath = os.path.join(d, "runtime_normalized.jpg")
         if not (os.path.exists(tp) and os.path.exists(npath)):
             continue
         pm = truthmap.get(fixture_truth_key(load_json(Path(tp))))
         if pm and pm.get("providerCardId"):
+            name = Path(d).name
+            tr = tag_rows.get(name) or tag_rows.get(name[-36:]) or {}
+            if args.tags and games and tr.get("game") not in games:
+                skipped_games[tr.get("game") or "untagged"] = skipped_games.get(tr.get("game") or "untagged", 0) + 1
+                continue
             fixtures.append((npath, str(pm["providerCardId"])))
+            fixture_tags.append(tr.get("tag") or "untagged")
+            fixture_names.append(name)
+    if skipped_games:
+        print(f"skipped (game not in {sorted(games)}): {dict(sorted(skipped_games.items()))}")
     n = len(fixtures)
     if not n:
         print("ERROR: no scorable fixtures (need truth.json + runtime_normalized.jpg + truthmap hit)", file=sys.stderr)
@@ -126,21 +169,49 @@ def main() -> int:
     print(f"show benchmark: {n} held-out scans | index cards: {len(row_ids)}\n")
 
     device = resolve_torch_device(args.device)
-    enc = RawVisualFrozenEncoder(model_id=args.model_id, device=args.device)
+    enc = RawVisualFrozenEncoder(model_id=args.model_id, device=args.device,
+                                 backend=args.encoder_backend, onnx_path=args.onnx_path)
+    print(f"encoder: backend={enc.backend} precision={enc.precision} onnx={getattr(enc, '_onnx_path', None)}")
+    index_w = None
+    if args.index_adapter:
+        if project_index:
+            print("ERROR: --index-adapter needs a pre-projected index (do not combine with reprojection)", file=sys.stderr)
+            return 2
+        from reproject_visual_index_adapter import adapter_weight, normalize_rows
+        index_w = adapter_weight(Path(args.index_adapter))
+        index_base = normalize_rows(base_matrix.astype(np.float64) @ np.linalg.inv(index_w.T))
     base_q = enc.embed_image_paths([f[0] for f in fixtures], batch_size=32)
 
+    per_scan_fh = open(args.per_scan_out, "w") if args.per_scan_out else None
     labels = args.labels or [Path(a).stem.replace("raw_visual_adapter_", "") for a in args.adapter]
     print(f"{'adapter':32} {'top-1':>12} {'top-5':>12} {'top-10':>12}")
     for label, ckpt in zip(labels, args.adapter):
         adapter = load_projection_adapter(Path(ckpt), embedding_dim=enc.embedding_dim, device=device)
         pidx = (project_embeddings_numpy(adapter, base_matrix, device=device, batch_size=512)
                 if project_index else base_matrix)
+        if index_w is not None:
+            cand_w = adapter_weight(Path(ckpt))
+            if not np.array_equal(cand_w, index_w):
+                pidx = normalize_rows(index_base @ cand_w.T).astype(np.float32)
         pq = project_embeddings_numpy(adapter, base_q, device=device, batch_size=512)
         t1 = t5 = t10 = 0
+        per_tag: dict[str, list[int]] = {}
         for i, (_, truth_id) in enumerate(fixtures):
             ids = [row_ids[ri] for ri, _ in search_topk(pq[i], pidx, 10)]
-            t1 += ids[:1] == [truth_id]; t5 += truth_id in ids[:5]; t10 += truth_id in ids[:10]
+            h1, h5, h10 = ids[:1] == [truth_id], truth_id in ids[:5], truth_id in ids[:10]
+            t1 += h1; t5 += h5; t10 += h10
+            if per_scan_fh:
+                import json
+                per_scan_fh.write(json.dumps({"adapter": label, "fixture": fixture_names[i], "tag": fixture_tags[i],
+                                              "truth": truth_id, "top10": ids}) + "\n")
+            c = per_tag.setdefault(fixture_tags[i], [0, 0, 0, 0])
+            c[0] += 1; c[1] += h1; c[2] += h5; c[3] += h10
         print(f"{label[:32]:32} {f'{t1}/{n} ({100*t1//n}%)':>12} {f'{t5}/{n} ({100*t5//n}%)':>12} {f'{t10}/{n} ({100*t10//n}%)':>12}")
+        if args.tags:
+            for tag, (m, a, b, c10) in sorted(per_tag.items()):
+                print(f"  {('[' + tag + ']')[:30]:30} {f'{a}/{m} ({100*a/m:.1f}%)':>12} {f'{b}/{m} ({100*b/m:.1f}%)':>12} {f'{c10}/{m} ({100*c10/m:.1f}%)':>12}")
+    if per_scan_fh:
+        per_scan_fh.close()
     return 0
 
 

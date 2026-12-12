@@ -23,7 +23,7 @@ export type AssistantPendingQuestion = {
   errorCode: AssistantErrorCode | null;
   /** Cards this question is about (a tapped printing choice); kept for Retry. */
   cardIds?: string[];
-  /** A chat photo the scanner identified; its card goes as context.attachedCardIds. Kept for Retry. */
+  /** A chat photo the scanner identified; its cards go as context.attachedCardIds. Kept for Retry. */
   attachment?: AssistantPhotoAttachment;
 };
 
@@ -83,13 +83,17 @@ export function useAssistantChat({
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [pending, setPending] = useState<AssistantPendingQuestion | null>(null);
   const [usage, setUsage] = useState<AssistantUsage | null>(null);
+  // Ekalight Pro: the server marked the daily limit as the free tier's.
+  const [limitPaywall, setLimitPaywall] = useState(false);
   const [isLoadingThread, setIsLoadingThread] = useState(Boolean(initialThreadId));
   const [threadError, setThreadError] = useState(false);
   // The reply that just arrived live (animates in, gets scrolled to). Never set
   // for a loaded history.
   const [lastReplyId, setLastReplyId] = useState<string | null>(null);
   // Chat photos by the user message they rode with. Local only (the photo is
-  // never uploaded to the assistant), so a reopened thread shows none.
+  // never uploaded to the assistant), so kept across thread switches while
+  // this screen lives; a thread reloaded after that draws a placeholder
+  // from message.photoCardCount.
   const [attachments, setAttachments] = useState<Record<string, AssistantPhotoAttachment>>({});
   // Tray context goes with the FIRST question of a thread only; follow-ups ride
   // the thread's own history. Source and game go every time (the server keeps
@@ -118,7 +122,6 @@ export function useAssistantChat({
     setPending(null);
     setThreadError(false);
     setLastReplyId(null);
-    setAttachments({});
     contextSentRef.current = nextThreadId != null;
     if (!nextThreadId) {
       setIsLoadingThread(false);
@@ -176,7 +179,7 @@ export function useAssistantChat({
         text: question.text,
         // A photo's card rides beside (never instead of) the tray context.
         context: question.attachment
-          ? { ...turnContext, attachedCardIds: [question.attachment.cardId] }
+          ? { ...turnContext, attachedCardIds: question.attachment.cardIds }
           : turnContext,
       });
       if (generation !== loadGenerationRef.current) {
@@ -200,6 +203,7 @@ export function useAssistantChat({
       const code = isAssistantRequestError(error) ? error.code : 'unknown';
       if (code === 'daily_limit') {
         setPending(null);
+        setLimitPaywall(isAssistantRequestError(error) && error.paywall);
         if (isAssistantRequestError(error) && error.usage) {
           setUsage(error.usage);
         } else {
@@ -291,6 +295,7 @@ export function useAssistantChat({
     pending,
     usage,
     isLimitReached,
+    limitPaywall,
     isLoadingThread,
     threadError,
     lastReplyId,

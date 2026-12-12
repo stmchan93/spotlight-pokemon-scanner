@@ -42,6 +42,12 @@ NIGHTLY_MAX="${SPOTLIGHT_SCRYDEX_BACKFILL_NIGHTLY_MAX:-2000}"
 CYCLE_BUDGET="${SPOTLIGHT_SCRYDEX_BACKFILL_CYCLE_BUDGET:-30000}"
 CYCLE_DAY="${SPOTLIGHT_SCRYDEX_BILLING_CYCLE_DAY:-7}"
 MAX_TIER="${SPOTLIGHT_SCRYDEX_BACKFILL_MAX_TIER:-2}"
+PLAN_CREDITS="${SPOTLIGHT_SCRYDEX_PLAN_CREDITS:-50000}"
+SYNC_RESERVE_PER_DAY="${SPOTLIGHT_SCRYDEX_SYNC_RESERVE_PER_DAY:-1200}"
+# One-off grant (e.g. Scrydex's +10k for the 2026-12-07 outage); applies only
+# in the cycle that starts on BONUS_CYCLE_START.
+BONUS_CREDITS="${SPOTLIGHT_SCRYDEX_BONUS_CREDITS:-0}"
+BONUS_CYCLE_START="${SPOTLIGHT_SCRYDEX_BONUS_CYCLE_START:-}"
 
 if ! "$PYTHON_BIN" "$SCRIPT_DIR/vm_sync_schedule.py" --cron "$BACKFILL_CRON" --timezone "$CRON_TIMEZONE" --should-run-now; then
   exit 0
@@ -56,6 +62,10 @@ if ! flock -n "$SYNC_LOCK_FILE" "$PYTHON_BIN" "$SCRIPT_DIR/backfill_scrydex_hist
   --max-requests "$NIGHTLY_MAX" \
   --cycle-budget "$CYCLE_BUDGET" \
   --cycle-day "$CYCLE_DAY" \
-  --max-tier "$MAX_TIER" >> "$LOG_FILE" 2>&1; then
+  --max-tier "$MAX_TIER" \
+  --plan-credits "$PLAN_CREDITS" \
+  --sync-reserve-per-day "$SYNC_RESERVE_PER_DAY" \
+  --bonus-credits "$BONUS_CREDITS" \
+  --bonus-cycle-start "$BONUS_CYCLE_START" >> "$LOG_FILE" 2>&1; then
   printf '[scrydex-backfill] %s ended nonzero (sync lock held or job failed)\n' "$(date -u +%FT%TZ)" >> "$LOG_FILE"
 fi

@@ -2,6 +2,8 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { layout } from '@spotlight/design-system';
+
 
 /*
   ───────────────────────────────────────────────────────────────────────────────
@@ -39,7 +41,7 @@ import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-
 export const floatingAffordanceGap = 28;
 
 /** Gap between the last card of a tab's list and the tab bar, at full scroll. */
-export const LAST_CARD_TO_TAB_BAR_GAP = 16;
+export const LAST_CARD_TO_TAB_BAR_GAP = layout.pageBottomPadding;
 
 /**
  * Height of the white fade a tab screen draws over its content at the bottom
@@ -57,24 +59,10 @@ export const LAST_CARD_TO_TAB_BAR_GAP = 16;
  * visible portion, so the two platforms show the same fade above the bar.
  */
 /**
- * Pages never draw their own fade under the bar: the pager draws Figma
- * 5938:16991 (blur + white wash) for every tab page — `TabBarBackdrop`.
- * Kept for Android-only callers that still read it.
+ * Nothing draws a fade under the bar any more: pages show through clear
+ * (owner 2026-12-06). Kept for Android-only callers that still read it.
  */
 export const tabBarBottomFadeVisible = Platform.OS === 'android';
-
-/**
- * expo-blur strength for Figma 5938:16991's 4px backdrop blur: a light blur
- * (intensity is a 0-100 fraction of the system material, not a radius).
- */
-export const TAB_BAR_BACKDROP_BLUR_INTENSITY = 12;
-
-export const TAB_BAR_BOTTOM_FADE_DESIGN_HEIGHT = 95;
-const IOS_HOME_INDICATOR_INSET_IN_MOCK = 34;
-export const tabBarBottomFadeHeight =
-  Platform.OS === 'android'
-    ? TAB_BAR_BOTTOM_FADE_DESIGN_HEIGHT - IOS_HOME_INDICATOR_INSET_IN_MOCK
-    : TAB_BAR_BOTTOM_FADE_DESIGN_HEIGHT;
 
 /**
  * True on a tab page of the pager (Home, Watchlist, Events, Social).
@@ -183,4 +171,54 @@ export function useAutomaticInsetListBottomPadding(gap: number = LAST_CARD_TO_TA
     // the whole bar. Same source the bar itself is sized from.
     windowBottomInset: initialWindowMetrics?.insets.bottom ?? 0,
   });
+}
+
+type PageBottomPaddingOptions = {
+  /**
+   * The scroll view runs `contentInsetAdjustmentBehavior="automatic"`, so on
+   * iOS UIKit already adds the window's home-indicator inset to it.
+   */
+  automaticInset?: boolean;
+  /**
+   * Space the list's own last element already draws below its content (e.g.
+   * a grid row's bottom gap), subtracted so the visible gap stays exact.
+   */
+  trailingSpace?: number;
+};
+
+/**
+ * THE bottom `paddingBottom` for every scrollable page's content container:
+ * at full scroll the last content ends exactly `layout.pageBottomPadding` (16)
+ * above the visible area's bottom — the tab bar's top on a tab page, the home
+ * indicator / safe area on a stack, modal or sheet screen. Never add
+ * `insets.bottom` or another gap on top of it.
+ */
+export function usePageBottomPadding({
+  automaticInset = false,
+  trailingSpace = 0,
+}: PageBottomPaddingOptions = {}): number {
+  const insets = useSafeAreaInsets();
+  const isTabScreen = useContext(TabScreenContext);
+  const gap = layout.pageBottomPadding - trailingSpace;
+  const args = { os: Platform.OS, safeAreaBottom: insets.bottom, isTabScreen, gap };
+
+  return Math.max(
+    automaticInset
+      ? resolveAutomaticInsetListBottomPadding({
+          ...args,
+          windowBottomInset: initialWindowMetrics?.insets.bottom ?? 0,
+        })
+      : resolveFloatingAffordanceBottom(args),
+    0,
+  );
+}
+
+/**
+ * Bottom inset UIKit itself adds to a `contentInsetAdjustmentBehavior="automatic"`
+ * scroll view: the window's home-indicator safe area on iOS (the JS tab bar is
+ * not a UIKit bar, so it is not part of it); 0 on Android, where the prop is a
+ * no-op. The same figure `usePageBottomPadding({ automaticInset: true })` nets out.
+ */
+export function getAutomaticScrollInsetBottom(os: typeof Platform.OS = Platform.OS): number {
+  return os === 'ios' ? Math.max(initialWindowMetrics?.insets.bottom ?? 0, 0) : 0;
 }

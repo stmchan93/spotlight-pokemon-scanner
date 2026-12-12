@@ -166,4 +166,73 @@ describe('card detail for a TCGplayer-only card', () => {
     });
     expect(router.replace).toHaveBeenCalledTimes(1);
   });
+
+  // Staging 2026-12-01: onepiece~tcgplayer-735500 (Monkey.D.Luffy EB06-001,
+  // "Extra Booster: East Blue", releases 2027/01/29) is listed on TCGplayer
+  // with no image and no price yet. Every PDP call 200s with empty data; the
+  // page rendered a blank gray hero and no price section at all.
+  describe('pre-release card with no image and no prices', () => {
+    const emptyTrends = jest.fn(async (query: { mode: string }) => ({
+      mode: query.mode as 'raw' | 'graded',
+      provider: 'tcgplayer' as const,
+      rows: [],
+    }));
+
+    function renderUnpriced(releaseDate: string) {
+      return renderWithProviders(
+        <CardDetailScreen cardId="onepiece~tcgplayer-735500" onBack={jest.fn()} />,
+        {
+          spotlightRepository: createTestSpotlightRepository({
+            getCardDetail: detailWith({
+              catalogSource: 'tcgplayer',
+              game: 'onepiece',
+              name: 'Monkey.D.Luffy',
+              cardNumber: 'EB06-001',
+              setName: 'Extra Booster: East Blue',
+              releaseDate,
+              imageUrl: '',
+              largeImageUrl: null,
+              marketPrice: null,
+              priceStatus: null,
+              marketHistory: undefined,
+            }),
+            getCardPriceTrends: emptyTrends,
+          }),
+        },
+      );
+    }
+
+    it('keeps identity, outlines the missing art, and says there is no price yet', async () => {
+      renderUnpriced('2099/01/29');
+
+      const caption = await screen.findByTestId('detail-no-price-data');
+      expect(within(caption).getByText('No price data yet. Releases Jan 29, 2099.')).toBeTruthy();
+      expect(screen.getByTestId('detail-hero-card-placeholder')).toBeTruthy();
+      expect(screen.getByText('No image yet')).toBeTruthy();
+      expect(screen.getByTestId('detail-name').props.children).toBe('Monkey.D.Luffy');
+    });
+
+    it('drops the release note once the date has passed', async () => {
+      renderUnpriced('2020/01/29');
+
+      const caption = await screen.findByTestId('detail-no-price-data');
+      expect(within(caption).getByText('No price data yet.')).toBeTruthy();
+    });
+
+    it('shows neither when the card has art and prices', async () => {
+      renderWithProviders(
+        <CardDetailScreen cardId="tcgplayer-600001" onBack={jest.fn()} />,
+        {
+          spotlightRepository: createTestSpotlightRepository({
+            getCardDetail: detailWith({ catalogSource: 'tcgplayer' }),
+            getCardPriceTrends: priceTrends,
+          }),
+        },
+      );
+
+      expect(await screen.findByTestId('detail-price-trends')).toBeTruthy();
+      expect(screen.queryByTestId('detail-no-price-data')).toBeNull();
+      expect(screen.queryByTestId('detail-hero-card-placeholder')).toBeNull();
+    });
+  });
 });

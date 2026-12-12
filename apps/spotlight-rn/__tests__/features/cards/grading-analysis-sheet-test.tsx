@@ -7,7 +7,6 @@ import {
   type CardGradingAnalysis,
   type SpotlightRepository,
 } from '@spotlight/api-client';
-import { CardConfigurator } from '@/features/cards/components/card-configurator';
 import {
   GRADING_REVEAL_MS,
   GradingAnalysisSheet,
@@ -199,44 +198,14 @@ describe('GradingAnalysisSheet', () => {
   });
 });
 
-describe('CardConfigurator aiAction', () => {
-  const base = {
-    graders: ['Raw', 'PSA'],
-    onSelectGrader: jest.fn(),
-    onSelectLanguage: jest.fn(),
-    onSelectVariant: jest.fn(),
-    selectedGrader: 'Raw',
-    selectedLanguage: 'EN',
-    selectedVariant: null,
-    testID: 'configurator',
-    variants: [],
-  };
-
-  it('sits on the language row beside the chips', () => {
+describe('WorthGradingButton', () => {
+  it('reads "Grade" and fires onPress', () => {
     const onPress = jest.fn();
-    renderWithProviders(
-      <CardConfigurator {...base} aiAction={<WorthGradingButton onPress={onPress} />} languages={['EN', 'JP']} />,
-    );
+    renderWithProviders(<WorthGradingButton onPress={onPress} />);
 
-    expect(screen.queryByTestId('configurator-ai-row')).toBeNull();
     const button = screen.getByTestId('worth-grading-button');
-    expect(within(button).getByText('Worth grading?')).toBeTruthy();
+    expect(within(button).getByText('Grade')).toBeTruthy();
     fireEvent.press(button);
     expect(onPress).toHaveBeenCalled();
-  });
-
-  it('gets its own right-aligned row when there is no language row', () => {
-    renderWithProviders(
-      <CardConfigurator {...base} aiAction={<WorthGradingButton onPress={jest.fn()} />} languages={[]} />,
-    );
-
-    expect(within(screen.getByTestId('configurator-ai-row')).getByTestId('worth-grading-button')).toBeTruthy();
-  });
-
-  it('renders nothing extra without an aiAction', () => {
-    renderWithProviders(<CardConfigurator {...base} languages={[]} />);
-
-    expect(screen.queryByTestId('configurator-ai-row')).toBeNull();
-    expect(screen.queryByTestId('worth-grading-button')).toBeNull();
   });
 });
