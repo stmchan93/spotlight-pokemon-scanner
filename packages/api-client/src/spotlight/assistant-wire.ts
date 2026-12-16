@@ -907,7 +907,7 @@ export function buildAssistantSendBody(payload: AssistantSendPayload): Record<st
     text: payload.text,
     // Tells the server this build renders executed adds with Undo (direct add) and
     // batch results (bulk_actions: adds run in the turn, removals ask "Type okay").
-    capabilities: ['direct_add', 'bulk_actions'],
+    capabilities: ['direct_add', 'bulk_actions', 'link_actions'],
     ...(payload.origin ? { origin: payload.origin } : {}),
   };
   const context: AssistantContext | null | undefined = payload.context;

@@ -1748,7 +1748,9 @@ class AssistantToolbox:
                         self, name, dict(arguments or {}), owner_user_id, turn, ToolOutcome, ToolInputError
                     )
                 if name in help_actions.TOOLS:
-                    return self._help(name, dict(arguments or {}), owner_user_id)
+                    return self._help(
+                        name, dict(arguments or {}), owner_user_id, buttons=bool(turn is not None and turn.link_actions)
+                    )
                 if name == "propose_watch_card":
                     return self._propose_watch(dict(arguments or {}), owner_user_id)
                 if name in VERDICT_TOOLS:
@@ -1921,12 +1923,14 @@ class AssistantToolbox:
 
     # --- button answers (help_actions.py) -----------------------------------
 
-    def _help(self, name: str, args: dict[str, Any], owner_user_id: str) -> ToolOutcome:
+    def _help(self, name: str, args: dict[str, Any], owner_user_id: str, *, buttons: bool = False) -> ToolOutcome:
         if name == help_actions.SELL_TOOL:
-            return help_actions.sell_my_cards(self, args, owner_user_id, ToolOutcome)
+            return help_actions.sell_my_cards(self, args, owner_user_id, ToolOutcome, buttons=buttons)
         if name == help_actions.CAMERA_TOOL:
-            return help_actions.camera_settings_help(ToolOutcome)
-        return help_actions.share_collection_link(owner_user_id, ToolOutcome, lookup=self.handle_lookup)
+            return help_actions.camera_settings_help(ToolOutcome, buttons=buttons)
+        return help_actions.share_collection_link(
+            owner_user_id, ToolOutcome, lookup=self.handle_lookup, buttons=buttons
+        )
 
     # Tests swap in a fake; None = Supabase user_profiles (help_actions.fetch_handle).
     handle_lookup = None

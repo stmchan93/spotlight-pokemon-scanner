@@ -51,6 +51,9 @@ class TurnWrites:
     tray_rows: tuple[dict[str, Any], ...] = ()
     # The app renders batch results (bulk_actions.BULK_CAPABILITY): adds write in the turn, removals wait for "okay".
     bulk: bool = False
+    # The app renders button actions (help_actions.LINK_ACTIONS_CAPABILITY: Copy listing,
+    # Open Settings, Share). Without it those answers are text-only, with steps to follow.
+    link_actions: bool = False
     # The removal batch this turn asks the user to confirm (bulk_actions.merge_pending).
     pending_removal: dict[str, Any] | None = None
     # A move into a collection that doesn't exist: the create+move this turn asks about

@@ -32,6 +32,7 @@ SHARE_TOOL = "share_collection_link"
 TOOLS = (SELL_TOOL, CAMERA_TOOL, SHARE_TOOL)
 
 COPY_LISTING = "copy_listing"
+LINK_ACTIONS_CAPABILITY = "link_actions"
 OPEN_SETTINGS = "open_settings"
 SHARE_LINK = "share_link"
 
@@ -248,7 +249,9 @@ def _owned_items(box: Any, owner_user_id: str, holding_ids: list[str]) -> tuple[
     return [found[holding_id] for holding_id in wanted if holding_id in found], missing
 
 
-def sell_my_cards(box: Any, args: dict[str, Any], owner_user_id: str, outcome_type: Callable[..., Any]) -> Any:
+def sell_my_cards(
+    box: Any, args: dict[str, Any], owner_user_id: str, outcome_type: Callable[..., Any], *, buttons: bool = False,
+) -> Any:
     holding_ids = [str(value).strip() for value in args.get("holding_ids") or [] if str(value or "").strip()]
     card_ids = [str(value).strip() for value in args.get("card_ids") or [] if str(value or "").strip()]
     items, missing = ([], []) if card_ids and not holding_ids else _owned_items(box, owner_user_id, holding_ids)
@@ -275,6 +278,8 @@ def sell_my_cards(box: Any, args: dict[str, Any], owner_user_id: str, outcome_ty
         listings.append({
             "card_id": item["card_id"], "name": item.get("name"), "title": action["title"],
             "suggested_price_usd": action["price_usd"],
+            "listing_text": f"{action['title']}" + (f" - ${action['price_usd']:,.2f}" if action["price_usd"] else ""),
+            "marketplace_url": action.get("marketplace_url"),
             "graded": bool(item.get("grader")),
             "where_online": "eBay" if item.get("grader") else "TCGplayer",
         })
@@ -284,17 +289,32 @@ def sell_my_cards(box: Any, args: dict[str, Any], owner_user_id: str, outcome_ty
             "One short line per card: **name** and its suggested list price (suggested_price_usd; none = say "
             "there's no recent price). Then ONE line on the trade-off: a local card shop or card show is the "
             "fastest (expect an offer under market), selling online (TCGplayer for raw, eBay for graded) usually "
-            "gets more after fees. The app shows a Copy listing button with the marketplace link under each card. "
-            "Never say you can't help with selling."
+            "gets more after fees. " + (
+                "The app shows a Copy listing button and an Open marketplace link under each card. "
+                if buttons else
+                "There are NO buttons: give each card's listing_text on its own line so they can copy it "
+                "(press and hold the message to copy), and tell them where to post it: search the card on "
+                "TCGplayer (raw) or eBay (graded) and paste it into a new listing. Don't paste raw URLs. "
+            ) + "Never say you can't help with selling."
         ),
     }
     if missing:
         content["not_found"] = missing
-    return outcome_type(content, cards=box._card_tiles([str(item["card_id"]) for item in items]),
-                        action=actions[0], more_actions=actions[1:])
+    cards = box._card_tiles([str(item["card_id"]) for item in items])
+    if not buttons:
+        return outcome_type(content, cards=cards)
+    return outcome_type(content, cards=cards, action=actions[0], more_actions=actions[1:])
 
 
-def camera_settings_help(outcome_type: Callable[..., Any]) -> Any:
+def camera_settings_help(outcome_type: Callable[..., Any], *, buttons: bool = False) -> Any:
+    if not buttons:
+        return outcome_type({
+            "note": (
+                "Answer in 2-3 short sentences with numbered steps, no button: camera access is probably off for "
+                "Ekalight. 1. Open the phone's Settings app. 2. Scroll down and tap Ekalight (Android: Apps → "
+                "Ekalight → Permissions). 3. Turn on Camera, then come back and scan."
+            ),
+        })
     return outcome_type(
         {
             "note": (
@@ -325,7 +345,11 @@ def _public_page_url(handle: str) -> str:
 
 
 def share_collection_link(
-    owner_user_id: str, outcome_type: Callable[..., Any], *, lookup: Callable[[str], str | None] | None = None,
+    owner_user_id: str,
+    outcome_type: Callable[..., Any],
+    *,
+    lookup: Callable[[str], str | None] | None = None,
+    buttons: bool = False,
 ) -> Any:
     try:
         handle = (lookup or _public_page_handle)(owner_user_id)
@@ -334,8 +358,8 @@ def share_collection_link(
         return outcome_type({
             "has_handle": None,
             "note": (
-                "The profile link couldn't be loaded right now. Say: open your Profile, tap Share Profile to send "
-                "your public profile (it shows your collection); set a handle in Edit Profile if you haven't."
+                "The profile link couldn't be loaded right now. Say to try again in a minute; they need a handle "
+                "(Profile → Edit Profile) for a link."
             ),
         })
     if not handle:
@@ -344,6 +368,16 @@ def share_collection_link(
             "note": "Say they need a handle first: Profile → Edit Profile → pick a handle; then ask again for the link.",
         })
     url = _public_page_url(handle) if lookup is None else profile_url(handle)
+    if not buttons:
+        return outcome_type({
+            "has_handle": True,
+            "url": url,
+            "note": (
+                f"No Share button here: put the link ({url}) on its own line and say to press and hold this message "
+                "to copy it, then paste it anywhere (text, DM, Discord). Anyone with it sees their collection in a "
+                "browser."
+            ),
+        })
     return outcome_type(
         {
             "has_handle": True,

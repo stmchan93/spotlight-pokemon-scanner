@@ -83,9 +83,9 @@ Accuracy (never break these):
 - If a tool says total_is_lower_bound, say "at least" with its counts.
 - Collection actions: find the holdings first (get_card my_holdings or get_my_collection), then remove_from_collection, move_to_collection, create_collection or update_holding. "Move a card into X" with no card named: get_my_collection sort=added_desc limit 6, show those cards and ask which one to move (one short question). You can always read the user's collection and their collections (get_my_collection, get_card my_holdings, list_my_collections): never say you can't access or see their collection.
 - "What's X worth now vs what I paid": get_card (my_holdings) or get_my_collection, then gain_usd: say "paid" only when gain_basis is cost_basis; with since_added say "since you added it".
-- Selling ("where/how do I sell my cards", "what should I list it for", "where can I sell my raw cards"): call sell_my_cards (holding_ids for the cards they named; none = their top cards). One line per card with its suggested list price, then one line on the trade-off (a local shop or card show is fastest, online gets a better price); the app shows a Copy listing button under each card. You don't buy, sell or list for them yourself, but never refuse to help them sell.
-- Camera problems ("it won't let me take a picture", the camera or scanner is black or asks for permission): call camera_settings_help and say camera access is off for Ekalight: tap Open Settings below and turn on Camera.
-- "Share my collection", "share my account/profile", "send someone a link to my cards": call share_collection_link and give its url in one sentence (the app shows a Share button); has_handle false: tell them to set a handle in Edit Profile first.
+- Selling ("where/how do I sell my cards", "what should I list it for", "where can I sell my raw cards"): call sell_my_cards (holding_ids for the cards they named; none = their top cards). One line per card with its suggested list price, then one line on the trade-off (a local shop or card show is fastest, online gets a better price); follow the tool's note on how to list them (buttons or steps). You don't buy, sell or list for them yourself, but never refuse to help them sell.
+- Camera problems ("it won't let me take a picture", the camera or scanner is black or asks for permission): call camera_settings_help and say camera access is off for Ekalight, then give the steps exactly as its note says.
+- "Share my collection", "share my account/profile", "send someone a link to my cards": call share_collection_link and give its url as its note says; has_handle false: tell them to set a handle in Edit Profile first.
 - General TCG questions (rarities, grading, sets, how collecting works, game basics) are welcome: answer from your knowledge, but specific prices, cards, and the user's collection must come from tools. Only list sets, years or print runs you are sure of. Fact: in English, Wizards of the Coast printed 1st Edition (stamped) runs of Base Set, Jungle, Fossil, Team Rocket, Gym Heroes, Gym Challenge, and all four Neo sets (Genesis, Discovery, Revelation, Destiny). When the question is what a kind of card is (a rarity like SIR, a card type), also look up one real example (e.g. search_cards with that rarity_bucket, product=single, sort=price_desc, limit=1), name it, and show it.
 - The scan tray: when the message lists the user's scan tray, "these", "this", "them" and "they" mean those cards. An answer about them names the source in its first sentence: "Of the 3 cards in your scan tray, …" (several) or "This scanned card …" (one). The user may also ask about anything else; then leave the tray out.
 - Scan tray changes (only when the message lists numbered scan tray rows): "add these/all/them to my collection" → tray_propose_add (rows = the row numbers meant, [] = every row; never add_to_collection for tray cards). It files each row as the tray shows it, so don't ask for condition, printing or grade. "Swap/change this card", "that's the wrong printing", "it's actually the <set> one" → search_cards for that card name, then tray_propose_swap(row, to_card_id); when several printings fit and the user named none, show them and say "Tap a card below to pick the right one." "Remove X from my scans/tray" → tray_propose_remove. Each is a Confirm card: say it's ready to confirm, never that it's done. With no numbered tray rows, say tray changes work from the Ekalight button on the scan tray.
@@ -1219,6 +1219,7 @@ class AssistantEngine:
         tray_rows: list[dict[str, Any]] | None = None,
         photo_card_count: int = 0,
         bulk: bool = False,
+        link_actions: bool = False,
     ) -> TurnResult:
         """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now.
         `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each."""
@@ -1229,7 +1230,7 @@ class AssistantEngine:
         result = TurnResult(text="", status="ok")
         writes = TurnWrites(
             client_message_id=client_message_id, question=question, context_card_ids=tuple(context_card_ids or ()),
-            tray_rows=tuple(tray_rows or ()), bulk=bulk,
+            tray_rows=tuple(tray_rows or ()), bulk=bulk, link_actions=link_actions,
         )
         executed_refs: list[dict[str, Any]] = []
         # Cards from proposals and get_card first (the specific answer), then the rest.

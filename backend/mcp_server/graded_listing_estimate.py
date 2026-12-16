@@ -41,7 +41,6 @@ from market_movers import _is_japanese
 
 logger = logging.getLogger(__name__)
 
-ENABLED_ENV = "SPOTLIGHT_CHAT_PSA_LISTING_ESTIMATE"
 PRICE_BASIS = "ebay_active_listings"
 ESTIMATE_GRADES = ("10", "9")
 MIN_LISTINGS = 3
@@ -206,9 +205,9 @@ def _store(conn: Any, card_id: str, grade: str, estimate: dict[str, Any] | None)
 
 
 def enabled() -> bool:
-    """Kill switch, default OFF: set SPOTLIGHT_CHAT_PSA_LISTING_ESTIMATE=1 per env (staging on
-    2026-12-15). Off also keeps local test runs (backend/.env has real eBay creds) off the network."""
-    return os.environ.get(ENABLED_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    """Always on (owner 2026-12-15: no flag). eBay itself stays behind ebay_comps'
+    SPOTLIGHT_EBAY_BROWSE_ENABLED + credentials (browse_ready), which the test gate turns off."""
+    return True
 
 
 def browse_ready() -> bool:

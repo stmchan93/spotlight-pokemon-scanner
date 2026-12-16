@@ -31,7 +31,7 @@ if HAVE_DEPS:
     from mcp_server.assistant.config import AssistantConfig
     from mcp_server.assistant.engine import SYSTEM_PROMPT
 
-CAPABLE = ["direct_add", "bulk_actions"]
+CAPABLE = ["direct_add", "bulk_actions", "link_actions"]
 
 
 class CollectionNameTests(unittest.TestCase):
@@ -240,7 +240,7 @@ class AppPromptOriginTests(ChatCase):
 
 class ButtonAnswerTests(ChatCase):
     def test_sell_lists_top_raw_cards_with_copy_listing_actions(self) -> None:
-        outcome = self.assistant.toolbox.run("sell_my_cards", {}, owner_user_id=USER_A)
+        outcome = self.assistant.toolbox._help("sell_my_cards", {}, USER_A, buttons=True)
         self.assertFalse(outcome.is_error, outcome.content)
         actions = [outcome.action, *outcome.more_actions]
         self.assertEqual([a["type"] for a in actions], ["copy_listing", "copy_listing"])
@@ -255,7 +255,7 @@ class ButtonAnswerTests(ChatCase):
         self.assertEqual(outcome.content["listings"][0]["suggested_price_usd"], 120.0)
 
     def test_graded_listing_links_to_ebay_sold(self) -> None:
-        outcome = self.assistant.toolbox.run("sell_my_cards", {"holding_ids": ["a-slab"]}, owner_user_id=USER_A)
+        outcome = self.assistant.toolbox._help("sell_my_cards", {"holding_ids": ["a-slab"]}, USER_A, buttons=True)
         action = outcome.action
         self.assertEqual(action["title"], "Charizard ex Surging Sparks 2 PSA 10")
         self.assertIn("Graded PSA 10", action["description"])
@@ -284,18 +284,40 @@ class ButtonAnswerTests(ChatCase):
     def test_share_link_uses_the_handle_and_environment_host(self) -> None:
         self.assistant.toolbox.handle_lookup = lambda user_id: "ash" if user_id == USER_A else None
         with mock.patch.dict("os.environ", {"ASSISTANT_ANALYTICS_ENV": "staging"}):
-            outcome = self.assistant.toolbox.run("share_collection_link", {}, owner_user_id=USER_A)
+            outcome = self.assistant.toolbox._help("share_collection_link", {}, USER_A, buttons=True)
         self.assertEqual({k: outcome.action[k] for k in ("type", "state", "url", "label")},
                          {"type": "share_link", "state": "ready", "url": "https://staging-api.ekalight.com/u/ash",
                           "label": "Share"})
         with mock.patch.dict("os.environ", {"ASSISTANT_ANALYTICS_ENV": "production"}):
-            outcome = self.assistant.toolbox.run("share_collection_link", {}, owner_user_id=USER_A)
+            outcome = self.assistant.toolbox._help("share_collection_link", {}, USER_A, buttons=True)
         self.assertEqual(outcome.action["url"], "https://api.ekalight.com/u/ash")
         self.assistant.toolbox.handle_lookup = lambda user_id: None
-        outcome = self.assistant.toolbox.run("share_collection_link", {}, owner_user_id=USER_A)
+        outcome = self.assistant.toolbox._help("share_collection_link", {}, USER_A, buttons=True)
         self.assertIsNone(outcome.action)
         self.assertFalse(outcome.content["has_handle"])
         self.assertIn("Edit Profile", outcome.content["note"])
+
+    def test_older_app_gets_text_only_steps_and_no_buttons(self) -> None:
+        # 1.5.0 and older can't render these buttons: no actions, and the note gives the steps.
+        self.client.queue(
+            message([tool_use("camera_settings_help", {})], "tool_use"),
+            message([text("Camera access is off. Open Settings, tap Ekalight, turn on Camera.")]),
+        )
+        reply = self.post("It won't let me take a picture", cmid="cm-cam-old",
+                          capabilities=["direct_add", "bulk_actions"]).json()["message"]
+        self.assertEqual(reply["actions"], [])
+        sell = self.assistant.toolbox._help("sell_my_cards", {}, USER_A)
+        self.assertIsNone(sell.action)
+        self.assertEqual(sell.more_actions, [])
+        self.assertIn("NO buttons", sell.content["note"])
+        self.assertEqual(sell.content["listings"][0]["listing_text"], "Pikachu ex Surging Sparks 238 Near Mint - $120.00")
+        camera = self.assistant.toolbox._help("camera_settings_help", {}, USER_A)
+        self.assertIsNone(camera.action)
+        self.assertIn("Settings app", camera.content["note"])
+        self.assistant.toolbox.handle_lookup = lambda user_id: "ash"
+        share = self.assistant.toolbox._help("share_collection_link", {}, USER_A)
+        self.assertIsNone(share.action)
+        self.assertIn("press and hold", share.content["note"])
 
     def test_handle_lookup_without_supabase_config_degrades(self) -> None:
         blank = {key: "" for key in ("SUPABASE_URL", "EXPO_PUBLIC_SPOTLIGHT_SUPABASE_URL", "SPOTLIGHT_SUPABASE_URL",

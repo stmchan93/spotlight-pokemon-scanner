@@ -12,6 +12,7 @@ from typing import Any
 
 from mcp_server.assistant.analytics import EVENT_FEEDBACK, TurnAnalytics
 from mcp_server.assistant.config import AssistantConfig
+from mcp_server.assistant import help_actions
 from mcp_server.assistant.direct_add import UndoUnavailable, undo_expired
 from mcp_server.assistant import shared_answers
 from mcp_server.assistant.engine import (
@@ -238,6 +239,8 @@ class AssistantService:
             and DIRECT_ADD_CAPABILITY in capabilities,
             # Builds that render batch results: adds write in the turn, removals ask "Type okay".
             "bulk": isinstance(capabilities, list) and bulk_actions.BULK_CAPABILITY in capabilities,
+            # Builds that render Copy listing / Open Settings / Share buttons (1.5.0 and older don't).
+            "link_actions": isinstance(capabilities, list) and help_actions.LINK_ACTIONS_CAPABILITY in capabilities,
         }, None
 
     async def send(self, caller: Caller, body: Any) -> tuple[int, dict[str, Any]]:
@@ -418,6 +421,7 @@ class AssistantService:
                         request["client_message_id"] if request["direct_add"] or request.get("bulk") else None
                     ),
                     bulk=bool(request.get("bulk")),
+                    link_actions=bool(request.get("link_actions")),
                     game_scope=scope,
                     deadline=deadline,
                     thread_refs=thread_refs,

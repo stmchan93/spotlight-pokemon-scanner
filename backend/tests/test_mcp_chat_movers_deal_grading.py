@@ -195,8 +195,7 @@ class FakeEbay:
         return {"itemSummaries": self.items_by_grade.get(grade, [])}
 
 
-EBAY_ENV = {"SPOTLIGHT_EBAY_BROWSE_ENABLED": "1", "EBAY_CLIENT_ID": "id", "EBAY_CLIENT_SECRET": "secret",
-            gle.ENABLED_ENV: "1"}
+EBAY_ENV = {"SPOTLIGHT_EBAY_BROWSE_ENABLED": "1", "EBAY_CLIENT_ID": "id", "EBAY_CLIENT_SECRET": "secret"}
 
 
 class GradedListingEstimateTests(VerdictToolCase):
@@ -295,9 +294,9 @@ class GradedListingEstimateTests(VerdictToolCase):
         self.assertLess(time.monotonic() - started, 1.2)
         self.assertEqual(found, {})
 
-    def test_flag_off_makes_no_call(self) -> None:
+    def test_browse_disabled_makes_no_call(self) -> None:
         fake = FakeEbay(self.items())
-        with mock.patch.dict(os.environ, {gle.ENABLED_ENV: "0"}), mock.patch.object(ebay_comps, "_request_json", fake):
+        with mock.patch.dict(os.environ, {"SPOTLIGHT_EBAY_BROWSE_ENABLED": "0"}), mock.patch.object(ebay_comps, "_request_json", fake):
             outcome = self.toolbox().run("grading_upside", {"card_ids": ["jp-pika"]}, owner_user_id=USER_A)
         self.assertTrue(outcome.content["cards"][0]["comp_missing"])
         self.assertEqual(fake.searches, [])

@@ -100,6 +100,10 @@ TEST_MODULES=(
   backend.tests.test_seed_condition_history_from_snapshots
 )
 
+# No live eBay calls from tests: backend/.env (loaded with override=False) may hold real
+# eBay creds; tests that need Browse patch it on themselves.
+export SPOTLIGHT_EBAY_BROWSE_ENABLED=0
+
 run_targeted_tests() {
   "$PYTHON_BIN" -m unittest -v "${TEST_MODULES[@]}"
 }
