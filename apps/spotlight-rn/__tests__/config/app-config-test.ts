@@ -307,11 +307,17 @@ describe('app config local overrides bridge', () => {
     expect(buildExpoConfigForEnv({ ...baseEnv }).name).toBe('Ekalight');
   });
 
+  it('leaves universal links out unless SPOTLIGHT_UNIVERSAL_LINKS=1 (keeps the OTA fingerprint)', () => {
+    const config = buildExpoConfigForEnv({ EXPO_NO_DOTENV: '1', SPOTLIGHT_APP_ENV: 'staging' });
+    expect(config.ios.associatedDomains ?? []).not.toContain('applinks:staging-api.ekalight.com');
+  });
+
   it('claims only its own environment\'s public-page host for universal / app links', () => {
     const linksFor = (appEnv: string) => {
       const config = buildExpoConfigForEnv({
         EXPO_NO_DOTENV: '1',
         SPOTLIGHT_APP_ENV: appEnv,
+        SPOTLIGHT_UNIVERSAL_LINKS: '1',
       });
       return {
         domains: config.ios.associatedDomains,

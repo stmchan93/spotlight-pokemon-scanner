@@ -1,67 +1,82 @@
 /* global __dirname */
 
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require("node:fs");
+const path = require("node:path");
 
-const { expo: baseExpoConfig } = require('./app.json');
+const { expo: baseExpoConfig } = require("./app.json");
 
 const LOCAL_OVERRIDES_PATH = path.resolve(
   __dirname,
-  '..',
-  '..',
-  'Spotlight',
-  'Config',
-  'LocalOverrides.xcconfig',
+  "..",
+  "..",
+  "Spotlight",
+  "Config",
+  "LocalOverrides.xcconfig",
 );
 
 const EXPO_EXTRA_ENV_MAPPINGS = [
-  ['EXPO_PUBLIC_SPOTLIGHT_API_BASE_URL', 'spotlightApiBaseUrl'],
-  ['EXPO_PUBLIC_SPOTLIGHT_SUPABASE_URL', 'spotlightSupabaseUrl'],
-  ['EXPO_PUBLIC_SPOTLIGHT_SUPABASE_ANON_KEY', 'spotlightSupabaseAnonKey'],
-  ['EXPO_PUBLIC_SPOTLIGHT_AUTH_REDIRECT_HOST', 'spotlightAuthRedirectHost'],
-  ['EXPO_PUBLIC_SPOTLIGHT_AUTH_REDIRECT_URL', 'spotlightAuthRedirectUrl'],
-  ['EXPO_PUBLIC_SPOTLIGHT_AUTH_ISOLATED_REDIRECT_URL', 'spotlightAuthIsolatedRedirectUrl'],
-  ['EXPO_PUBLIC_SPOTLIGHT_AUTH_SCHEME', 'spotlightAuthScheme'],
-  ['EXPO_PUBLIC_SPOTLIGHT_STAGING_SMOKE_ENABLED', 'spotlightStagingSmokeEnabled'],
-  ['EXPO_PUBLIC_SPOTLIGHT_SCANNER_SMOKE_ENABLED', 'spotlightScannerSmokeEnabled'],
+  ["EXPO_PUBLIC_SPOTLIGHT_API_BASE_URL", "spotlightApiBaseUrl"],
+  ["EXPO_PUBLIC_SPOTLIGHT_SUPABASE_URL", "spotlightSupabaseUrl"],
+  ["EXPO_PUBLIC_SPOTLIGHT_SUPABASE_ANON_KEY", "spotlightSupabaseAnonKey"],
+  ["EXPO_PUBLIC_SPOTLIGHT_AUTH_REDIRECT_HOST", "spotlightAuthRedirectHost"],
+  ["EXPO_PUBLIC_SPOTLIGHT_AUTH_REDIRECT_URL", "spotlightAuthRedirectUrl"],
+  [
+    "EXPO_PUBLIC_SPOTLIGHT_AUTH_ISOLATED_REDIRECT_URL",
+    "spotlightAuthIsolatedRedirectUrl",
+  ],
+  ["EXPO_PUBLIC_SPOTLIGHT_AUTH_SCHEME", "spotlightAuthScheme"],
+  [
+    "EXPO_PUBLIC_SPOTLIGHT_STAGING_SMOKE_ENABLED",
+    "spotlightStagingSmokeEnabled",
+  ],
+  [
+    "EXPO_PUBLIC_SPOTLIGHT_SCANNER_SMOKE_ENABLED",
+    "spotlightScannerSmokeEnabled",
+  ],
   // Collector-number footer OCR (tiebreak experiment). Dynamic process.env[key]
   // reads are NOT inlined by Metro, so every runtime flag must ride expoConfig
   // extra via this table — omitting this line made the flag silently false in
   // every staging OTA (all scans logged outcome=not_started, 2026-08-31).
-  ['EXPO_PUBLIC_SPOTLIGHT_RAW_COLLECTOR_NUMBER_OCR_ENABLED', 'spotlightRawCollectorNumberOcrEnabled'],
+  [
+    "EXPO_PUBLIC_SPOTLIGHT_RAW_COLLECTOR_NUMBER_OCR_ENABLED",
+    "spotlightRawCollectorNumberOcrEnabled",
+  ],
   // Scanner shows the matched art version's TCGplayer image. Default on; "0"
   // switches it off.
-  ['EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE', 'spotlightShowMatchedVariantImage'],
+  [
+    "EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE",
+    "spotlightShowMatchedVariantImage",
+  ],
   // Social feed market/news sections (Meta pulse, Hot, Coming up, Set
   // spotlight, Card news). Default on; production sets "0" to hide them.
-  ['EXPO_PUBLIC_SPOTLIGHT_FEED_MARKET_BLOCKS', 'spotlightFeedMarketBlocks'],
-  ['EXPO_PUBLIC_SPOTLIGHT_POSTHOG_API_KEY', 'spotlightPosthogApiKey'],
-  ['EXPO_PUBLIC_SPOTLIGHT_POSTHOG_HOST', 'spotlightPosthogHost'],
-  ['EXPO_PUBLIC_SPOTLIGHT_POSTHOG_ENABLED', 'spotlightPosthogEnabled'],
+  ["EXPO_PUBLIC_SPOTLIGHT_FEED_MARKET_BLOCKS", "spotlightFeedMarketBlocks"],
+  ["EXPO_PUBLIC_SPOTLIGHT_POSTHOG_API_KEY", "spotlightPosthogApiKey"],
+  ["EXPO_PUBLIC_SPOTLIGHT_POSTHOG_HOST", "spotlightPosthogHost"],
+  ["EXPO_PUBLIC_SPOTLIGHT_POSTHOG_ENABLED", "spotlightPosthogEnabled"],
   // Guest mode mints its Supabase anonymous user on the first scan, not on app
   // open (each one is a billable MAU). Defaults ON in code — set this to 0 only
   // as an emergency rollback to the eager mint.
-  ['EXPO_PUBLIC_SPOTLIGHT_DEFER_GUEST_SESSION', 'spotlightDeferGuestSession'],
+  ["EXPO_PUBLIC_SPOTLIGHT_DEFER_GUEST_SESSION", "spotlightDeferGuestSession"],
   // Cloudflare Turnstile site key for Supabase Auth captcha. Only production
   // Supabase enforces captcha; when absent (or the TBD placeholder) the app
   // sends auth requests tokenless, which is correct for staging/dev.
-  ['EXPO_PUBLIC_TURNSTILE_SITE_KEY', 'turnstileSiteKey'],
+  ["EXPO_PUBLIC_TURNSTILE_SITE_KEY", "turnstileSiteKey"],
   // eBay Partner Network. Absent campaign id = eBay links ship untagged,
   // byte-identical to before — so omitting these is silent, not loud.
-  ['EXPO_PUBLIC_EBAY_EPN_CAMPAIGN_ID', 'ebayEpnCampaignId'],
-  ['EXPO_PUBLIC_EBAY_EPN_ROTATION_ID', 'ebayEpnRotationId'],
+  ["EXPO_PUBLIC_EBAY_EPN_CAMPAIGN_ID", "ebayEpnCampaignId"],
+  ["EXPO_PUBLIC_EBAY_EPN_ROTATION_ID", "ebayEpnRotationId"],
   // TCGplayer affiliate (Impact) tracking-link base. Absent = untagged links.
-  ['EXPO_PUBLIC_TCGPLAYER_AFFILIATE_BASE_URL', 'tcgPlayerAffiliateBaseUrl'],
+  ["EXPO_PUBLIC_TCGPLAYER_AFFILIATE_BASE_URL", "tcgPlayerAffiliateBaseUrl"],
 ];
 
 const PLACEHOLDER_ENV_VALUES = new Set([
-  'https://api.example.com',
-  'https://your-project-ref.supabase.co',
-  'your-supabase-anon-or-publishable-key',
-  'com.yourcompany.spotlight',
-  'your-expo-account',
-  '00000000-0000-0000-0000-000000000000',
-  'TURNSTILE_SITE_KEY_TBD',
+  "https://api.example.com",
+  "https://your-project-ref.supabase.co",
+  "your-supabase-anon-or-publishable-key",
+  "com.yourcompany.spotlight",
+  "your-expo-account",
+  "00000000-0000-0000-0000-000000000000",
+  "TURNSTILE_SITE_KEY_TBD",
 ]);
 
 function parseDotenvEntries(source) {
@@ -69,12 +84,14 @@ function parseDotenvEntries(source) {
 
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
+    if (!line || line.startsWith("#")) {
       continue;
     }
 
-    const normalizedLine = line.startsWith('export ') ? line.slice('export '.length).trim() : line;
-    const separatorIndex = normalizedLine.indexOf('=');
+    const normalizedLine = line.startsWith("export ")
+      ? line.slice("export ".length).trim()
+      : line;
+    const separatorIndex = normalizedLine.indexOf("=");
     if (separatorIndex === -1) {
       continue;
     }
@@ -96,7 +113,11 @@ function parseDotenvEntries(source) {
 }
 
 function lenLikeQuoted(value) {
-  return value.length >= 2 && value[0] === value[value.length - 1] && ['"', "'"].includes(value[0]);
+  return (
+    value.length >= 2 &&
+    value[0] === value[value.length - 1] &&
+    ['"', "'"].includes(value[0])
+  );
 }
 
 function resolveSpotlightEnvFilePath(env = process.env) {
@@ -107,7 +128,7 @@ function resolveSpotlightEnvFilePath(env = process.env) {
 
   const appEnv = trimEnvValue(env.SPOTLIGHT_APP_ENV);
   if (!appEnv) {
-    return '';
+    return "";
   }
 
   return path.resolve(__dirname, `.env.${appEnv}`);
@@ -119,7 +140,7 @@ function loadSpotlightEnvFileValues(env = process.env) {
     return {};
   }
 
-  return parseDotenvEntries(fs.readFileSync(envFilePath, 'utf8'));
+  return parseDotenvEntries(fs.readFileSync(envFilePath, "utf8"));
 }
 
 function resolveSpotlightConfigEnv(env = process.env) {
@@ -136,15 +157,17 @@ function loadSpotlightReleaseOverridesFromEnv(env = process.env) {
     expoOwner: trimEnvValue(env.SPOTLIGHT_EXPO_OWNER),
     iosBundleIdentifier: trimEnvValue(env.SPOTLIGHT_IOS_BUNDLE_IDENTIFIER),
     scheme: trimEnvValue(env.SPOTLIGHT_APP_SCHEME),
-    updateChannel: trimEnvValue(env.SPOTLIGHT_EAS_UPDATE_CHANNEL) || trimEnvValue(env.SPOTLIGHT_APP_ENV),
+    updateChannel:
+      trimEnvValue(env.SPOTLIGHT_EAS_UPDATE_CHANNEL) ||
+      trimEnvValue(env.SPOTLIGHT_APP_ENV),
   };
 }
 
 function normalizeXcconfigValue(value) {
   return value
     .trim()
-    .replace(/^"(.*)"$/, '$1')
-    .replace(':/$()/', '://');
+    .replace(/^"(.*)"$/, "$1")
+    .replace(":/$()/", "://");
 }
 
 function parseXcconfigEntries(source) {
@@ -152,11 +175,11 @@ function parseXcconfigEntries(source) {
 
   for (const rawLine of source.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('//')) {
+    if (!line || line.startsWith("//")) {
       continue;
     }
 
-    const separatorIndex = line.indexOf('=');
+    const separatorIndex = line.indexOf("=");
     if (separatorIndex === -1) {
       continue;
     }
@@ -174,16 +197,16 @@ function parseXcconfigEntries(source) {
 }
 
 function trimEnvValue(value) {
-  if (typeof value !== 'string') {
-    return '';
+  if (typeof value !== "string") {
+    return "";
   }
 
   const trimmed = value.trim();
   if (!trimmed) {
-    return '';
+    return "";
   }
 
-  return PLACEHOLDER_ENV_VALUES.has(trimmed) ? '' : trimmed;
+  return PLACEHOLDER_ENV_VALUES.has(trimmed) ? "" : trimmed;
 }
 
 function loadSpotlightExpoExtraFromEnv(env = process.env) {
@@ -199,16 +222,21 @@ function loadSpotlightExpoExtraFromEnv(env = process.env) {
   return extra;
 }
 
-function loadSpotlightExpoExtraFromXcconfig(overridesPath = LOCAL_OVERRIDES_PATH) {
+function loadSpotlightExpoExtraFromXcconfig(
+  overridesPath = LOCAL_OVERRIDES_PATH,
+) {
   if (!fs.existsSync(overridesPath)) {
     return {};
   }
 
-  const localOverrides = parseXcconfigEntries(fs.readFileSync(overridesPath, 'utf8'));
+  const localOverrides = parseXcconfigEntries(
+    fs.readFileSync(overridesPath, "utf8"),
+  );
   const extra = {};
 
   if (localOverrides.SPOTLIGHT_LOCAL_DEVICE_API_BASE_URL) {
-    extra.spotlightApiBaseUrl = localOverrides.SPOTLIGHT_LOCAL_DEVICE_API_BASE_URL;
+    extra.spotlightApiBaseUrl =
+      localOverrides.SPOTLIGHT_LOCAL_DEVICE_API_BASE_URL;
   }
 
   if (localOverrides.SPOTLIGHT_SUPABASE_URL) {
@@ -220,13 +248,17 @@ function loadSpotlightExpoExtraFromXcconfig(overridesPath = LOCAL_OVERRIDES_PATH
   }
 
   if (localOverrides.SPOTLIGHT_AUTH_REDIRECT_HOST) {
-    extra.spotlightAuthRedirectHost = localOverrides.SPOTLIGHT_AUTH_REDIRECT_HOST;
+    extra.spotlightAuthRedirectHost =
+      localOverrides.SPOTLIGHT_AUTH_REDIRECT_HOST;
   }
 
   return extra;
 }
 
-function loadSpotlightExpoExtra(overridesPath = LOCAL_OVERRIDES_PATH, env = process.env) {
+function loadSpotlightExpoExtra(
+  overridesPath = LOCAL_OVERRIDES_PATH,
+  env = process.env,
+) {
   return {
     ...loadSpotlightExpoExtraFromXcconfig(overridesPath),
     ...loadSpotlightExpoExtraFromEnv(env),
@@ -235,7 +267,7 @@ function loadSpotlightExpoExtra(overridesPath = LOCAL_OVERRIDES_PATH, env = proc
 
 // `123-abc.apps.googleusercontent.com` -> `com.googleusercontent.apps.123-abc`
 function reverseGoogleClientId(clientId) {
-  return clientId.split('.').reverse().join('.');
+  return clientId.split(".").reverse().join(".");
 }
 
 function getPluginIdentifier(pluginEntry) {
@@ -245,7 +277,9 @@ function getPluginIdentifier(pluginEntry) {
 function withPlugin(existingPlugins, pluginEntry) {
   const nextPlugins = [...existingPlugins];
   const pluginIdentifier = getPluginIdentifier(pluginEntry);
-  const existingIndex = nextPlugins.findIndex((entry) => getPluginIdentifier(entry) === pluginIdentifier);
+  const existingIndex = nextPlugins.findIndex(
+    (entry) => getPluginIdentifier(entry) === pluginIdentifier,
+  );
 
   if (existingIndex >= 0) {
     nextPlugins[existingIndex] = pluginEntry;
@@ -287,12 +321,16 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-11-30: production 1.3.3 -> 1.3.5 (store version 1.3.5) picks up react-native-purchases + native Google sign-in.
 // 2026-12-08: production 1.3.5 -> 1.5.0 (store version 1.5.0; iOS already shipped 1.4.0): Dec 1-8 work.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
-  production: '1.5.0',
+  production: "1.5.0",
 };
 
-function resolveSpotlightRuntimeVersionForEnv(resolvedAppEnv, baseConfig = baseExpoConfig) {
+function resolveSpotlightRuntimeVersionForEnv(
+  resolvedAppEnv,
+  baseConfig = baseExpoConfig,
+) {
   const baseRuntimeVersion =
-    typeof baseConfig.runtimeVersion === 'string' && baseConfig.runtimeVersion.trim().length > 0
+    typeof baseConfig.runtimeVersion === "string" &&
+    baseConfig.runtimeVersion.trim().length > 0
       ? baseConfig.runtimeVersion.trim()
       : baseConfig.version;
   const key = trimEnvValue(resolvedAppEnv);
@@ -300,41 +338,53 @@ function resolveSpotlightRuntimeVersionForEnv(resolvedAppEnv, baseConfig = baseE
 }
 
 const SPOTLIGHT_DISPLAY_NAME_SUFFIX_BY_ENV = {
-  production: '',
-  staging: ' β', // "Ekalight β"
-  development: ' Dev', // "Ekalight Dev"
+  production: "",
+  staging: " β", // "Ekalight β"
+  development: " Dev", // "Ekalight Dev"
 };
 
 function resolveSpotlightDisplayNameForEnv(resolvedAppEnv, baseName) {
-  const name = typeof baseName === 'string' && baseName.length > 0 ? baseName : 'Ekalight';
+  const name =
+    typeof baseName === "string" && baseName.length > 0 ? baseName : "Ekalight";
   const key = trimEnvValue(resolvedAppEnv);
-  const suffix = SPOTLIGHT_DISPLAY_NAME_SUFFIX_BY_ENV[key] ?? '';
+  const suffix = SPOTLIGHT_DISPLAY_NAME_SUFFIX_BY_ENV[key] ?? "";
   return `${name}${suffix}`;
 }
 
 // Host of the public collection page per environment (see the universal-link
 // block in buildExpoConfigForEnv). Dev builds talk to staging, so they claim it too.
 const SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV = {
-  production: 'api.ekalight.com',
-  staging: 'staging-api.ekalight.com',
-  development: 'staging-api.ekalight.com',
+  production: "api.ekalight.com",
+  staging: "staging-api.ekalight.com",
+  development: "staging-api.ekalight.com",
 };
 
 function resolveSpotlightPublicLinkHostForEnv(resolvedAppEnv) {
   const key = trimEnvValue(resolvedAppEnv);
-  return SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV[key] ?? SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV.staging;
+  return (
+    SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV[key] ??
+    SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV.staging
+  );
 }
 
-function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDES_PATH) {
+function buildExpoConfigForEnv(
+  env = process.env,
+  overridesPath = LOCAL_OVERRIDES_PATH,
+) {
   const resolvedEnv = resolveSpotlightConfigEnv(env);
   const releaseOverrides = loadSpotlightReleaseOverridesFromEnv(resolvedEnv);
   const resolvedAppEnv = trimEnvValue(resolvedEnv.SPOTLIGHT_APP_ENV);
   const resolvedScheme = releaseOverrides.scheme || baseExpoConfig.scheme;
   // SPOTLIGHT_APP_SCHEME may list several (comma-separated); the first stays primary.
-  const resolvedSchemes = (Array.isArray(resolvedScheme) ? resolvedScheme : String(resolvedScheme ?? '').split(','))
+  const resolvedSchemes = (
+    Array.isArray(resolvedScheme)
+      ? resolvedScheme
+      : String(resolvedScheme ?? "").split(",")
+  )
     .map((value) => String(value).trim())
     .filter(Boolean);
-  const resolvedRuntimeVersion = resolveSpotlightRuntimeVersionForEnv(resolvedAppEnv);
+  const resolvedRuntimeVersion =
+    resolveSpotlightRuntimeVersionForEnv(resolvedAppEnv);
   const extra = {
     ...(baseExpoConfig.extra ?? {}),
     ...loadSpotlightExpoExtra(overridesPath, resolvedEnv),
@@ -373,8 +423,9 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
     exception would be dead config the moment the host moves off sslip.io, and
     there is nothing left to except.
   */
-  if (trimEnvValue(resolvedAppEnv) === 'production') {
-    const { NSAppTransportSecurity: _ats, ...productionInfoPlist } = ios.infoPlist ?? {};
+  if (trimEnvValue(resolvedAppEnv) === "production") {
+    const { NSAppTransportSecurity: _ats, ...productionInfoPlist } =
+      ios.infoPlist ?? {};
     ios.infoPlist = productionInfoPlist;
   }
   // Extra schemes (after the primary) exist so sign-in can return on a link no
@@ -387,7 +438,10 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
     ios.infoPlist = {
       ...(ios.infoPlist ?? {}),
       LSApplicationQueriesSchemes: [
-        ...new Set([...(ios.infoPlist?.LSApplicationQueriesSchemes ?? []), ...extraSchemes]),
+        ...new Set([
+          ...(ios.infoPlist?.LSApplicationQueriesSchemes ?? []),
+          ...extraSchemes,
+        ]),
       ],
     };
   }
@@ -400,7 +454,9 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
   // lacks the scheme (GoogleSignIn crashes without it).
   const googleIosClientId = trimEnvValue(resolvedEnv.GOOGLE_IOS_CLIENT_ID);
   const googleWebClientId = trimEnvValue(resolvedEnv.GOOGLE_WEB_CLIENT_ID);
-  const googleIosUrlScheme = googleIosClientId ? reverseGoogleClientId(googleIosClientId) : '';
+  const googleIosUrlScheme = googleIosClientId
+    ? reverseGoogleClientId(googleIosClientId)
+    : "";
   if (googleWebClientId) {
     extra.googleWebClientId = googleWebClientId;
   }
@@ -409,7 +465,10 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
     ios.infoPlist = {
       ...(ios.infoPlist ?? {}),
       LSApplicationQueriesSchemes: [
-        ...new Set([...(ios.infoPlist?.LSApplicationQueriesSchemes ?? []), googleIosUrlScheme]),
+        ...new Set([
+          ...(ios.infoPlist?.LSApplicationQueriesSchemes ?? []),
+          googleIosUrlScheme,
+        ]),
       ],
     };
   }
@@ -437,21 +496,30 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
   // claims ONLY its own environment's host, so a staging link never opens the
   // production app or vice versa. Expo Router maps the incoming /u/<handle>
   // path straight onto app/(stack)/u/[handle].tsx.
-  const publicLinkHost = resolveSpotlightPublicLinkHostForEnv(resolvedAppEnv);
-  ios.associatedDomains = [
-    ...new Set([...(ios.associatedDomains ?? []), `applinks:${publicLinkHost}`]),
-  ];
-  android.intentFilters = [
-    ...(android.intentFilters ?? []).filter(
-      (filter) => !(filter?.data ?? []).some((entry) => entry?.pathPrefix === '/u/'),
-    ),
-    {
-      action: 'VIEW',
-      autoVerify: true,
-      category: ['BROWSABLE', 'DEFAULT'],
-      data: [{ scheme: 'https', host: publicLinkHost, pathPrefix: '/u/' }],
-    },
-  ];
+  // OFF until the next native build: turning it on changes the native
+  // fingerprint, which blocks OTAs to the current runtime. Set
+  // SPOTLIGHT_UNIVERSAL_LINKS=1 for the build that should ship it (then keep it on).
+  if (trimEnvValue(env.SPOTLIGHT_UNIVERSAL_LINKS) === "1") {
+    const publicLinkHost = resolveSpotlightPublicLinkHostForEnv(resolvedAppEnv);
+    ios.associatedDomains = [
+      ...new Set([
+        ...(ios.associatedDomains ?? []),
+        `applinks:${publicLinkHost}`,
+      ]),
+    ];
+    android.intentFilters = [
+      ...(android.intentFilters ?? []).filter(
+        (filter) =>
+          !(filter?.data ?? []).some((entry) => entry?.pathPrefix === "/u/"),
+      ),
+      {
+        action: "VIEW",
+        autoVerify: true,
+        category: ["BROWSABLE", "DEFAULT"],
+        data: [{ scheme: "https", host: publicLinkHost, pathPrefix: "/u/" }],
+      },
+    ];
+  }
 
   const updates = {
     ...(baseExpoConfig.updates ?? {}),
@@ -459,16 +527,19 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
   if (releaseOverrides.updateChannel) {
     updates.requestHeaders = {
       ...(updates.requestHeaders ?? {}),
-      'expo-channel-name': releaseOverrides.updateChannel,
+      "expo-channel-name": releaseOverrides.updateChannel,
     };
   }
 
-  let resolvedPlugins = withPlugin([...(baseExpoConfig.plugins ?? [])], 'expo-localization');
+  let resolvedPlugins = withPlugin(
+    [...(baseExpoConfig.plugins ?? [])],
+    "expo-localization",
+  );
   resolvedPlugins = withPlugin(resolvedPlugins, [
-    'expo-build-properties',
+    "expo-build-properties",
     {
       ios: {
-        deploymentTarget: '15.5',
+        deploymentTarget: "15.5",
       },
       android: {
         // R8 shrink + obfuscate release builds (Play flagged 1.3.4 for low
@@ -483,13 +554,13 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
         extraMavenRepos: [
           `file://${path.resolve(
             __dirname,
-            '..',
-            '..',
-            'node_modules',
-            '@react-native-async-storage',
-            'async-storage',
-            'android',
-            'local_repo',
+            "..",
+            "..",
+            "node_modules",
+            "@react-native-async-storage",
+            "async-storage",
+            "android",
+            "local_repo",
           )}`,
         ],
       },
@@ -498,13 +569,15 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
 
   // iOS Notification Service Extension (targets/notification-service/): lets a
   // push carry card art (Expo `richContent.image`). Android needs nothing.
-  resolvedPlugins = withPlugin(resolvedPlugins, '@bacons/apple-targets');
+  resolvedPlugins = withPlugin(resolvedPlugins, "@bacons/apple-targets");
 
   // react-native-maps: iOS uses Apple Maps (no key); Android's Google Maps needs
   // GOOGLE_MAPS_ANDROID_API_KEY at build time. The package's own config plugin
   // is auto-applied by prebuild and REMOVES the manifest key when it has no
   // props, so the key must be passed to the plugin, not only via googleMaps.
-  const googleMapsAndroidApiKey = trimEnvValue(resolvedEnv.GOOGLE_MAPS_ANDROID_API_KEY);
+  const googleMapsAndroidApiKey = trimEnvValue(
+    resolvedEnv.GOOGLE_MAPS_ANDROID_API_KEY,
+  );
   if (googleMapsAndroidApiKey) {
     android.config = {
       ...(android.config ?? {}),
@@ -514,13 +587,16 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
   resolvedPlugins = withPlugin(
     resolvedPlugins,
     googleMapsAndroidApiKey
-      ? ['react-native-maps', { androidGoogleMapsApiKey: googleMapsAndroidApiKey }]
-      : 'react-native-maps',
+      ? [
+          "react-native-maps",
+          { androidGoogleMapsApiKey: googleMapsAndroidApiKey },
+        ]
+      : "react-native-maps",
   );
 
   if (googleIosUrlScheme) {
     resolvedPlugins = withPlugin(resolvedPlugins, [
-      '@react-native-google-signin/google-signin',
+      "@react-native-google-signin/google-signin",
       { iosUrlScheme: googleIosUrlScheme },
     ]);
   }
@@ -528,8 +604,10 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
   // Per-environment display name (home-screen / App Store label). Prod keeps the
   // clean brand name; non-prod builds are suffixed so testers can tell which app
   // they have installed when several coexist on one device.
-  const resolvedName =
-    resolveSpotlightDisplayNameForEnv(resolvedAppEnv, baseExpoConfig.name);
+  const resolvedName = resolveSpotlightDisplayNameForEnv(
+    resolvedAppEnv,
+    baseExpoConfig.name,
+  );
 
   const expoConfig = {
     ...baseExpoConfig,
@@ -538,7 +616,10 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
     ios,
     plugins: resolvedPlugins,
     runtimeVersion: resolvedRuntimeVersion,
-    scheme: resolvedSchemes.length > 1 ? resolvedSchemes : resolvedSchemes[0] || undefined,
+    scheme:
+      resolvedSchemes.length > 1
+        ? resolvedSchemes
+        : resolvedSchemes[0] || undefined,
     updates,
     extra,
   };
@@ -566,12 +647,17 @@ module.exports.resolveSpotlightConfigEnv = resolveSpotlightConfigEnv;
 module.exports.normalizeXcconfigValue = normalizeXcconfigValue;
 module.exports.parseXcconfigEntries = parseXcconfigEntries;
 module.exports.loadSpotlightExpoExtraFromEnv = loadSpotlightExpoExtraFromEnv;
-module.exports.loadSpotlightExpoExtraFromXcconfig = loadSpotlightExpoExtraFromXcconfig;
+module.exports.loadSpotlightExpoExtraFromXcconfig =
+  loadSpotlightExpoExtraFromXcconfig;
 module.exports.loadSpotlightExpoExtra = loadSpotlightExpoExtra;
-module.exports.loadSpotlightReleaseOverridesFromEnv = loadSpotlightReleaseOverridesFromEnv;
+module.exports.loadSpotlightReleaseOverridesFromEnv =
+  loadSpotlightReleaseOverridesFromEnv;
 module.exports.getPluginIdentifier = getPluginIdentifier;
-module.exports.resolveSpotlightDisplayNameForEnv = resolveSpotlightDisplayNameForEnv;
-module.exports.resolveSpotlightRuntimeVersionForEnv = resolveSpotlightRuntimeVersionForEnv;
-module.exports.resolveSpotlightPublicLinkHostForEnv = resolveSpotlightPublicLinkHostForEnv;
+module.exports.resolveSpotlightDisplayNameForEnv =
+  resolveSpotlightDisplayNameForEnv;
+module.exports.resolveSpotlightRuntimeVersionForEnv =
+  resolveSpotlightRuntimeVersionForEnv;
+module.exports.resolveSpotlightPublicLinkHostForEnv =
+  resolveSpotlightPublicLinkHostForEnv;
 module.exports.withPlugin = withPlugin;
 module.exports.reverseGoogleClientId = reverseGoogleClientId;
