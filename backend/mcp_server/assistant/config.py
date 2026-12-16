@@ -53,8 +53,12 @@ def _env_effort() -> str:
 class AssistantConfig:
     enabled: bool = False
     model: str = DEFAULT_MODEL
-    daily_limit: int = 3
-    guest_daily_limit: int = 1
+    # Typed questions per local day (owner 2026-12-15: 10 signed-in, 3 guest).
+    daily_limit: int = 10
+    guest_daily_limit: int = 3
+    # Questions the app writes for the user (grading button, suggestion chips; request
+    # origin "app_prompt") don't use the daily limit above; this separate cap stops abuse.
+    app_prompt_daily_limit: int = 30
     # Ekalight Pro's fair-use ceiling (only read while the pro_paywall_enabled flag is on);
     # None = unlimited.
     pro_daily_limit: int | None = 100
@@ -87,8 +91,9 @@ class AssistantConfig:
         return cls(
             enabled=_env_flag("ASSISTANT_ENABLED"),
             model=(os.environ.get("ASSISTANT_MODEL") or DEFAULT_MODEL).strip(),
-            daily_limit=max(0, _env_int("ASSISTANT_DAILY_LIMIT", 3)),
-            guest_daily_limit=max(0, _env_int("ASSISTANT_GUEST_DAILY_LIMIT", 1)),
+            daily_limit=max(0, _env_int("ASSISTANT_DAILY_LIMIT", 10)),
+            guest_daily_limit=max(0, _env_int("ASSISTANT_GUEST_DAILY_LIMIT", 3)),
+            app_prompt_daily_limit=max(0, _env_int("ASSISTANT_APP_PROMPT_DAILY_LIMIT", 30)),
             # 0 or below = no ceiling for Pro.
             pro_daily_limit=_env_int("ASSISTANT_PRO_DAILY_LIMIT", 100) if _env_int("ASSISTANT_PRO_DAILY_LIMIT", 100) > 0 else None,
             unlimited_user_ids=_env_ids("ASSISTANT_UNLIMITED_USER_IDS"),
@@ -113,6 +118,12 @@ class AssistantConfig:
         if self.unlimited_all or user_id in self.unlimited_user_ids:
             return None
         return self.search_daily_limit
+
+    def app_prompt_limit_for(self, user_id: str) -> int | None:
+        """App-written questions (origin app_prompt) per day; None = unlimited."""
+        if self.unlimited_all or user_id in self.unlimited_user_ids:
+            return None
+        return self.app_prompt_daily_limit
 
     def limit_for(self, user_id: str, *, is_guest: bool) -> int | None:
         """Questions per UTC day; None = unlimited."""

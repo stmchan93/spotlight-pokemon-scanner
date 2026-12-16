@@ -1,8 +1,8 @@
 """Tools the assistant model sees: the CollectionTools reads (owner = the
-request user, DB-only), propose_* tools that validate and return a
-ProposedAction without changing anything (updates, moves, new collections),
-and the bulk add/remove tools (bulk_actions.py): adds write in the turn,
-removals wait for the user's "okay". add_to_collection_now / propose_add_to_collection /
+request user, DB-only), the collection writes that run in the turn (moves, new
+collections, holding edits: collection_moves.py; the button answers in
+help_actions.py), and the bulk add/remove tools (bulk_actions.py): adds write in
+the turn, removals wait for the user's "okay". add_to_collection_now / propose_add_to_collection /
 propose_watch_card / propose_remove_holding are no longer offered to the model but
 still run (older replays, tests) and back the older-app fallback.
 
@@ -43,7 +43,7 @@ from mcp_server.assistant.direct_add import (
     resolve_variant,
 )
 from mcp_server.assistant.store import new_id
-from mcp_server.assistant import bulk_actions, tray_actions
+from mcp_server.assistant import bulk_actions, collection_moves, help_actions, tray_actions
 from mcp_server.assistant.verdicts import VerdictTools, deal_card, grading_card, trade_card
 from mcp_server.tools import (
     DECK_CONDITION_CODES,
@@ -218,7 +218,7 @@ DEAL_ITEM_SCHEMA = _obj(
     [*TRADE_ITEM_SCHEMA["required"], "asking_price_usd"],
 )
 VERDICT_TOOLS = ("check_deal", "compare_trade")
-COLLECTION_ACTION_TOOLS = ("propose_remove_holding", "propose_move_holding", "propose_create_collection")
+COLLECTION_ACTION_TOOLS = ("propose_remove_holding", *collection_moves.TOOLS)
 MAX_CREATE_MOVES = 20
 
 
@@ -495,28 +495,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "strict": True,
     },
     {
-        "name": "propose_update_holding",
-        "description": (
-            "Propose changing the quantity (at least 1) and/or condition of one holding (holding_id from "
-            "get_my_collection or get_card my_holdings). quantity is the NEW TOTAL copies: 'I have 3 now' -> 3; "
-            "'add 2 more' to a holding of 1 -> 3. To remove copies use propose_remove_holding. Nothing changes "
-            "until the user confirms."
-        ),
-        "input_schema": _obj(
-            {
-                "holding_id": {"type": "string"},
-                "quantity": {"type": "integer", "description": "New total number of copies (at least 1)."},
-                "condition": {"type": "string", "enum": list(CONDITIONS)},
-            },
-            ["holding_id"],
-        ),
-        "strict": True,
-    },
-    {
         "name": "check_deal",
         "description": (
             "Is a price a good deal: the asking (or offered) price vs each card's market price, with a finished "
-            "verdict. Use it whenever the user gives a price for specific cards ('they want $250 for this', 'is $40 "
+            "verdict; with no price (asking_total_usd null, no per-card asking price) it returns mode='analysis' "
+            "(price history, near low/high, good-buy level, then ask the price). Use it for 'is this a good buy' "
+            "about specific cards, and whenever the user gives a price for specific cards ('they want $250 for this', 'is $40 "
             "fair for these 3', 'a vendor offered me $300 for my Charizard'). cards: the scanned card ids (or ids "
             "from search), or a name when there is no id; each with quantity, condition (default NM, not stated = "
             "condition_assumed), grader + grade for a slab, variant (printing), and asking_price_usd only when the user "
@@ -565,38 +549,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "input_schema": _obj({}, []),
         "strict": True,
     },
-    {
-        "name": "propose_move_holding",
-        "description": (
-            "Propose moving one holding (holding_id) into another of the user's collections (collection_id from "
-            "list_my_collections). quantity = copies to move; null = all. Nothing changes until the user confirms. "
-            "For a collection that doesn't exist yet, use propose_create_collection with the holding ids."
-        ),
-        "input_schema": _obj(
-            {
-                "holding_id": {"type": "string"},
-                "collection_id": {"type": "string"},
-                "quantity": {"type": ["integer", "null"], "description": "Copies to move; null = all."},
-            },
-            ["holding_id", "collection_id", "quantity"],
-        ),
-        "strict": True,
-    },
-    {
-        "name": "propose_create_collection",
-        "description": (
-            "Propose creating a new named collection, optionally moving whole holdings (holding_ids) into it once "
-            "created. Nothing changes until the user confirms."
-        ),
-        "input_schema": _obj(
-            {
-                "name": {"type": "string", "description": "The collection name the user gave."},
-                "holding_ids": {"type": "array", "items": {"type": "string"}, "description": "[] = just create it."},
-            },
-            ["name", "holding_ids"],
-        ),
-        "strict": True,
-    },
+    # Moves / creates / holding edits run in the turn (owner 2026-12-15): no Confirm card.
+    *collection_moves.TOOL_DEFINITIONS,
+    # Button answers: copy_listing / open_settings / share_link actions.
+    *help_actions.TOOL_DEFINITIONS,
     *bulk_actions.BULK_TOOL_DEFINITIONS,
     *tray_actions.TRAY_TOOL_DEFINITIONS,
     {
@@ -1787,8 +1743,12 @@ class AssistantToolbox:
                     return self._propose_add(dict(arguments or {}), owner_user_id)
                 if name == ADD_NOW_TOOL:
                     return self._add_now(dict(arguments or {}), owner_user_id, turn)
-                if name == "propose_update_holding":
-                    return self._propose_update(dict(arguments or {}), owner_user_id)
+                if name in collection_moves.TOOLS or name in collection_moves.LEGACY_NAMES:
+                    return collection_moves.run(
+                        self, name, dict(arguments or {}), owner_user_id, turn, ToolOutcome, ToolInputError
+                    )
+                if name in help_actions.TOOLS:
+                    return self._help(name, dict(arguments or {}), owner_user_id)
                 if name == "propose_watch_card":
                     return self._propose_watch(dict(arguments or {}), owner_user_id)
                 if name in VERDICT_TOOLS:
@@ -1797,10 +1757,6 @@ class AssistantToolbox:
                     return ToolOutcome(self.list_my_collections(owner_user_id))
                 if name == "propose_remove_holding":
                     return self._propose_remove(dict(arguments or {}), owner_user_id)
-                if name == "propose_move_holding":
-                    return self._propose_move(dict(arguments or {}), owner_user_id)
-                if name == "propose_create_collection":
-                    return self._propose_create_collection(dict(arguments or {}), owner_user_id)
                 if name in tray_actions.TRAY_TOOLS:
                     return self._propose_tray(name, dict(arguments or {}), turn)
                 if name in bulk_actions.BULK_TOOLS:
@@ -1962,6 +1918,18 @@ class AssistantToolbox:
             # Ambiguous names: the candidates are the tiles to pick from; no card verdict.
             return ToolOutcome(strip_for_model(result), cards=card_refs(candidates) + refs)
         return ToolOutcome(strip_for_model(result), cards=refs, verdict=card)
+
+    # --- button answers (help_actions.py) -----------------------------------
+
+    def _help(self, name: str, args: dict[str, Any], owner_user_id: str) -> ToolOutcome:
+        if name == help_actions.SELL_TOOL:
+            return help_actions.sell_my_cards(self, args, owner_user_id, ToolOutcome)
+        if name == help_actions.CAMERA_TOOL:
+            return help_actions.camera_settings_help(ToolOutcome)
+        return help_actions.share_collection_link(owner_user_id, ToolOutcome, lookup=self.handle_lookup)
+
+    # Tests swap in a fake; None = Supabase user_profiles (help_actions.fetch_handle).
+    handle_lookup = None
 
     # --- collections -----------------------------------------------------------
 

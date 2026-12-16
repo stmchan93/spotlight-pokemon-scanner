@@ -111,7 +111,7 @@ describe('AssistantScreen', () => {
     // The tile keeps its name and USD price under the art.
     expect(within(screen.getByTestId('assistant-card-xyp-111')).getByText('Celebi')).toBeTruthy();
     expect(screen.getByText('$37.54')).toBeTruthy();
-    expect(mockCapture).toHaveBeenCalledWith('assistant_question_sent', { source: 'home' });
+    expect(mockCapture).toHaveBeenCalledWith('assistant_question_sent', { source: 'home', origin: 'typed' });
 
     fireEvent.press(screen.getByTestId('assistant-card-xyp-111'));
     expect(onOpenCard).toHaveBeenCalledWith('xyp-111');

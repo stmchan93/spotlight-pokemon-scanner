@@ -155,7 +155,9 @@ class AssistantCase(unittest.TestCase):
         self.tempdir.cleanup()
 
     def build(self, **overrides: Any) -> None:
-        values = dict(enabled=True, unlimited_user_ids=frozenset({FOUNDER}), daily_spend_cap_usd=5.0, max_tool_rounds=4)
+        # Limits pinned at the pre-2026-12-15 defaults (3 / 1) that these tests were written against.
+        values = dict(enabled=True, unlimited_user_ids=frozenset({FOUNDER}), daily_spend_cap_usd=5.0, max_tool_rounds=4,
+                      daily_limit=3, guest_daily_limit=1)
         values.update(overrides)
         self.config = AssistantConfig(**values)
         server = mcp_app.build_server(
@@ -567,13 +569,15 @@ class ToolLoopTests(AssistantCase):
         self.assertEqual(call["system"][-1]["cache_control"], {"type": "ephemeral"})
         self.assertEqual(call["tools"][-1]["cache_control"], {"type": "ephemeral"})
         names = [tool["name"] for tool in call["tools"]]
-        self.assertEqual(len(names), 29)
+        self.assertEqual(len(names), 32)
         for name in ("check_deal", "compare_trade", "list_my_collections", "remove_from_collection",
                      "remove_from_watchlist", "add_to_collection", "add_to_watchlist",
-                     "propose_move_holding", "propose_create_collection"):
+                     "move_to_collection", "create_collection", "update_holding", "sell_my_cards",
+                     "camera_settings_help", "share_collection_link"):
             self.assertIn(name, names)
         for retired in ("add_to_collection_now", "propose_add_to_collection", "propose_watch_card",
-                        "propose_remove_holding"):
+                        "propose_remove_holding", "propose_move_holding", "propose_create_collection",
+                        "propose_update_holding"):
             self.assertNotIn(retired, names)
         self.assertIn("show_cards", names)
         self.assertIn("grading_upside", names)
@@ -595,7 +599,7 @@ class ToolLoopTests(AssistantCase):
         self.assertIn("find_new_highs", system)
         self.assertIn("Likely to go up", system)
         self.assertIn("get_market_trends", call["system"][-1]["text"])
-        self.assertTrue({"add_to_collection", "propose_update_holding", "add_to_watchlist"} <= set(names))
+        self.assertTrue({"add_to_collection", "update_holding", "add_to_watchlist"} <= set(names))
         strict = [tool for tool in call["tools"] if tool.get("strict")]
         # The API caps strict schemas at 24 optional params per request.
         optional = sum(len(set(t["input_schema"]["properties"]) - set(t["input_schema"]["required"])) for t in strict)
@@ -768,7 +772,7 @@ class ProposeTests(AssistantCase):
         tools = {tool["name"]: tool for tool in TOOL_DEFINITIONS}
         self.assertIn("quantity", tools["add_to_collection"]["description"])
         self.assertIn("ONE call", tools["add_to_watchlist"]["description"])
-        self.assertIn("NEW TOTAL", tools["propose_update_holding"]["description"])
+        self.assertIn("NEW TOTAL", tools["update_holding"]["description"])
         self.assertIn("wishlist", tools["get_my_watchlist"]["description"])
         self.assertIn("at least", tools["find_missing"]["description"])
         self.assertIn("always pass quantity", SYSTEM_PROMPT)

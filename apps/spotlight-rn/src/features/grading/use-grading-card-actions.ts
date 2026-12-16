@@ -40,7 +40,7 @@ export function useGradingCardActions(
       },
     };
     beforeNavigate?.();
-    router.push(assistantHref('home', [], labels.game ?? null, page, prompt));
+    router.push(assistantHref('home', [], labels.game ?? null, page, prompt, 'app_prompt'));
   }, [beforeNavigate, labels.cardName, labels.cardNumber, labels.game, labels.setName, plan, router]);
 
   return { askWhy };

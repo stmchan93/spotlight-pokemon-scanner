@@ -8,6 +8,7 @@ import {
   type AssistantFeedback,
   type AssistantFeedbackInput,
   type AssistantMessage,
+  type AssistantMessageOrigin,
   type AssistantTrayRow,
   type AssistantUsage,
   type SpotlightRepository,
@@ -25,6 +26,8 @@ export type AssistantPendingQuestion = {
   cardIds?: string[];
   /** A chat photo the scanner identified; its cards go as context.attachedCardIds. Kept for Retry. */
   attachment?: AssistantPhotoAttachment;
+  /** Who wrote the text (typed vs an app-written prompt). Kept for Retry. */
+  origin?: AssistantMessageOrigin;
 };
 
 export type AssistantSendOptions = {
@@ -32,6 +35,8 @@ export type AssistantSendOptions = {
   cardIds?: string[];
   /** A confirmed chat photo: sent as context.attachedCardIds on THIS turn (any turn). */
   attachment?: AssistantPhotoAttachment;
+  /** `app_prompt` when the app wrote the question (chips, the grading button); default `typed`. */
+  origin?: AssistantMessageOrigin;
 };
 
 export type AssistantSendOutcome = 'sent' | 'failed' | 'limit' | 'ignored';
@@ -177,6 +182,7 @@ export function useAssistantChat({
         threadId,
         clientMessageId: question.clientMessageId,
         text: question.text,
+        origin: question.origin ?? 'typed',
         // A photo's card rides beside (never instead of) the tray context.
         context: question.attachment
           ? { ...turnContext, attachedCardIds: question.attachment.cardIds }
@@ -228,6 +234,7 @@ export function useAssistantChat({
       errorCode: null,
       ...(options?.cardIds?.length ? { cardIds: options.cardIds } : {}),
       ...(options?.attachment ? { attachment: options.attachment } : {}),
+      origin: options?.origin ?? 'typed',
     });
   }, [pending, submit]);
 

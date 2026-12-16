@@ -92,6 +92,18 @@ export function heroFor(analysis: CardGradingAnalysis) {
   return { best, caption, catchLine };
 }
 
+/**
+ * Whether the card has PSA prices to talk about: a PSA 9 or PSA 10 with a real
+ * price in today's analysis. Gates the sheet's "Ask Ekalight" (the chat's PSA
+ * tier question has nothing to work from otherwise). One place to widen when
+ * the server adds another source (e.g. an eBay listings estimate).
+ */
+export function hasPsaGradingPrices(analysis: CardGradingAnalysis | null | undefined): boolean {
+  return (analysis?.outcomes ?? []).some(
+    (outcome) => (Number(outcome.grade) === 9 || Number(outcome.grade) === 10) && outcome.priceUsd > 0,
+  );
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function shortDate(iso: string | null): string | null {
@@ -336,7 +348,7 @@ export function GradingAnalysisSheet({
     };
     // Close first: a presented Modal would sit over the pushed chat.
     onClose();
-    router.push(assistantHref('home', [], game ?? null, page, prompt));
+    router.push(assistantHref('home', [], game ?? null, page, prompt, 'app_prompt'));
   }, [cardId, cardName, cardNumber, game, onClose, router, setName, variant]);
 
   if (!visible) {
@@ -465,7 +477,7 @@ export function GradingAnalysisSheet({
         <SheetHeader style={styles.header} title={plan ? '✦ Should I grade this?' : '✦ Worth grading?'} />
         <ScrollView contentContainerStyle={styles.body}>
           {renderBody()}
-          {plan ? null : (
+          {plan || !(state.kind === 'result' && hasPsaGradingPrices(state.analysis)) ? null : (
           <Button
             label="Ask Ekalight"
             labelStyleVariant="label"

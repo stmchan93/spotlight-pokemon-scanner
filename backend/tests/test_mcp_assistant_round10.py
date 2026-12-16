@@ -118,8 +118,11 @@ class PortfolioWindowTests(McpToolsCase):
         self.assertEqual((gainer["card_id"], gainer["from_usd"], gainer["to_usd"], gainer["change_usd"]),
                          ("old-up", 50.0, 60.0, 20.0))
         self.assertEqual(gainer["window_label"], "past 90 days")
-        # Added 10 days ago: its move is real but the window isn't covered -> "recently".
-        self.assertEqual(payload["top_loser_by_usd"]["window_label"], "recently")
+        # Added 10 days ago, but the move is the card's MARKET move over the whole window
+        # (owner 2026-12-15), so the window is covered; since-added rides along after 7 days.
+        loser = payload["top_loser_by_usd"]
+        self.assertEqual(loser["window_label"], "past 90 days")
+        self.assertEqual((loser["change_usd"], loser["since_added_change_usd"]), (-20.0, -20.0))
         for item in payload["top_gainers"] + payload["top_losers"]:
             self.assertNotIn("baseline_date", item)
             self.assertNotIn("baseline_price_usd", item)

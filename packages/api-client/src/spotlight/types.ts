@@ -3426,6 +3426,32 @@ export type AssistantBatchParams = {
   count: number;
 };
 
+/**
+ * Link actions (chat support answers): nothing to confirm or undo, the app just
+ * renders a button. The wire's `state` is "ready"; it parses as `proposed`.
+ */
+export type AssistantOpenSettingsParams = {
+  /** Button label ("Open Settings"). */
+  label: string;
+};
+
+/** A ready-to-paste marketplace listing ("where do I sell my raw card?"). USD. */
+export type AssistantCopyListingParams = {
+  cardId: string | null;
+  title: string;
+  description: string;
+  priceUsd: number | null;
+  marketplaceUrl: string | null;
+};
+
+/** A public link to share (e.g. the user's collection page). */
+export type AssistantShareLinkParams = {
+  url: string;
+  label: string;
+};
+
+export type AssistantLinkActionType = 'open_settings' | 'copy_listing' | 'share_link';
+
 type AssistantProposedActionBase = {
   id: string;
   /** Server-built, shown on the confirm card. */
@@ -3444,7 +3470,10 @@ export type AssistantProposedAction =
   | (AssistantProposedActionBase & { type: 'add_tray_to_collection'; params: AssistantTrayAddParams })
   | (AssistantProposedActionBase & { type: 'swap_tray_card'; params: AssistantSwapTrayCardParams })
   | (AssistantProposedActionBase & { type: 'remove_tray_card'; params: AssistantRemoveTrayCardParams })
-  | (AssistantProposedActionBase & { type: 'add_batch' | 'remove_batch'; params: AssistantBatchParams });
+  | (AssistantProposedActionBase & { type: 'add_batch' | 'remove_batch'; params: AssistantBatchParams })
+  | (AssistantProposedActionBase & { type: 'open_settings'; params: AssistantOpenSettingsParams })
+  | (AssistantProposedActionBase & { type: 'copy_listing'; params: AssistantCopyListingParams })
+  | (AssistantProposedActionBase & { type: 'share_link'; params: AssistantShareLinkParams });
 
 /** One card in a deal or trade verdict card. All prices USD. */
 export type AssistantVerdictItem = {
@@ -3681,7 +3710,15 @@ export type AssistantSendPayload = {
   clientMessageId: string;
   text: string;
   context?: AssistantContext | null;
+  /**
+   * Who wrote `text`: `typed` = the user, `app_prompt` = the app (a starter or
+   * follow-up chip, the card page's grading button). Analytics only; older
+   * servers ignore it.
+   */
+  origin?: AssistantMessageOrigin;
 };
+
+export type AssistantMessageOrigin = 'typed' | 'app_prompt';
 
 export type AssistantSendResult = {
   threadId: string;

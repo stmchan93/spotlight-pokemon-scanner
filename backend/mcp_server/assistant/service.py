@@ -26,7 +26,7 @@ from mcp_server.assistant.engine import (
     picked_cards_context,
 )
 from mcp_server.assistant.flags import flag_turn
-from mcp_server.assistant import bulk_actions, game_scope, page_context, tray_actions
+from mcp_server.assistant import bulk_actions, collection_moves, game_scope, page_context, tray_actions
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
     FEEDBACK_RATINGS,
@@ -50,6 +50,10 @@ MAX_CONTEXT_CARDS = 20
 MAX_ATTACHED_CARDS = 30
 MAX_CLIENT_ID_CHARS = 100
 SOURCES = ("home", "scanner")
+# Who wrote the question (owner 2026-12-15): "typed" by the user (the daily limit) or
+# "app_prompt" (the grading button, suggestion chips: their own cap, never the limit).
+ORIGINS = ("typed", "app_prompt")
+APP_PROMPT = "app_prompt"
 DIRECT_ADD_CAPABILITY = "direct_add"
 # PostHog review table: enough text to judge an answer without opening the DB.
 ANALYTICS_QUESTION_CHARS = 200
@@ -144,12 +148,17 @@ class AssistantService:
     def _usage_sync(self, caller: Caller) -> dict[str, Any]:
         limit, _ = self._limit_sync(caller)
         used, _ = self.store.usage_row(caller.user_id, caller.day)
+        app_limit = self.config.app_prompt_limit_for(caller.user_id)
+        app_used = self.store.app_prompts_today(caller.user_id, caller.day)
         return {
             "limit": limit,
             "used_today": used,
             "remaining_today": None if limit is None else max(0, limit - used),
             "resets_at": user_resets_at(caller.timezone),
             "is_guest": caller.is_guest,
+            # App-written questions (origin app_prompt): their own cap, not counted above.
+            "app_prompt_limit": app_limit,
+            "app_prompts_used_today": app_used,
         }
 
     async def usage(self, caller: Caller) -> tuple[int, dict[str, Any]]:
@@ -207,7 +216,11 @@ class AssistantService:
         tray_rows, tray_error = tray_actions.parse_tray_rows(context.get("tray_rows"))
         if tray_error:
             return None, _bad(tray_error)
+        origin = body.get("origin")
+        if origin is not None and origin not in ORIGINS:
+            return None, _bad("origin must be typed or app_prompt")
         return {
+            "origin": origin or "typed",
             "thread_id": thread_id.strip() if thread_id else None,
             "client_message_id": client_message_id.strip(),
             "text": text,
@@ -277,10 +290,18 @@ class AssistantService:
             return NOT_FOUND
 
         # A removal this thread asked about: "okay" runs it (no model call); anything else cancels it.
+        # A create+move ask (collection_moves.py): yes runs it, no drops it (neither calls the model).
         removal_note = None
         if thread_id is not None:
             pending = await asyncio.to_thread(lambda: bulk_actions.load_pending(self.store.conn, user_id, thread_id))
-            if pending is not None:
+            if pending is not None and pending.get("kind") == collection_moves.PENDING_KIND:
+                if collection_moves.is_yes(request["text"], pending):
+                    return await self._confirm_create(caller, request, thread_id, pending)
+                await asyncio.to_thread(lambda: bulk_actions.clear_pending(self.store.conn, user_id, thread_id))
+                if collection_moves.is_no(request["text"]):
+                    return await self._decline_create(caller, request, thread_id)
+                removal_note = collection_moves.CANCELLED_NOTE
+            elif pending is not None:
                 if bulk_actions.is_confirmation(request["text"]):
                     return await self._confirm_removal(caller, request, thread_id, pending)
                 await asyncio.to_thread(lambda: bulk_actions.clear_pending(self.store.conn, user_id, thread_id))
@@ -290,7 +311,12 @@ class AssistantService:
         day = caller.day
         scope = await asyncio.to_thread(self._resolve_game_sync, caller, request)
         usage = await asyncio.to_thread(self._usage_sync, caller)
-        if usage["limit"] is not None and usage["used_today"] >= usage["limit"]:
+        if request.get("origin") == APP_PROMPT:
+            # A question the app wrote never uses the daily limit; its own cap stops abuse.
+            app_limit = usage["app_prompt_limit"]
+            if app_limit is not None and usage["app_prompts_used_today"] >= app_limit:
+                return 429, {"error": "daily_limit", "usage": usage, "origin": APP_PROMPT}
+        elif usage["limit"] is not None and usage["used_today"] >= usage["limit"]:
             _, paywalled = await asyncio.to_thread(self._limit_sync, caller)
             # `paywall: true` = the free cap of Ekalight Pro (the app shows the paywall).
             return 429, {"error": "daily_limit", "usage": usage, **({"paywall": True} if paywalled else {})}
@@ -447,7 +473,7 @@ class AssistantService:
             "tool_calls": turn.tool_calls,
         }
         try:
-            if turn.choice is not None or getattr(turn, "pending_removal", None):
+            if turn.choice is not None or getattr(turn, "pending_removal", None) or getattr(turn, "pending_create", None):
                 pass  # a pick-a-printing reply or a removal ask belongs to this user's write, never shared
             elif knowledge_key and shared_answers.knowledge_cacheable(request["text"], turn, flags):
                 await asyncio.to_thread(
@@ -473,10 +499,15 @@ class AssistantService:
             day=day,
             game=scope.remembered or turn.scoped_game,
             context_cards=context_cards,
+            app_prompt=request.get("origin") == APP_PROMPT,
         )
         if getattr(turn, "pending_removal", None) and turn.status == "ok":
             await asyncio.to_thread(
                 lambda: bulk_actions.save_pending(self.store.conn, user_id, thread_id, turn.pending_removal)
+            )
+        elif getattr(turn, "pending_create", None) and turn.status == "ok":
+            await asyncio.to_thread(
+                lambda: bulk_actions.save_pending(self.store.conn, user_id, thread_id, turn.pending_create)
             )
         logger.info(
             "assistant_turn user=%s source=%s game=%s game_from=%s status=%s stop=%s rounds=%d tools=%s in=%d "
@@ -513,6 +544,7 @@ class AssistantService:
                 "latency_ms": turn.latency_ms,
                 "source": request["source"],
                 "page_kind": (page or {}).get("kind"),
+                "origin": request.get("origin") or "typed",
                 "game": turn.scoped_game,
                 "game_source": scope.source,
                 "is_guest": caller.is_guest,
@@ -555,6 +587,7 @@ class AssistantService:
             counted=True,
             day=day,
             game=scope.remembered or scoped_game,
+            app_prompt=request.get("origin") == APP_PROMPT,
         )
         await asyncio.to_thread(self.store.mark_cached, user_id, message["id"])
         logger.info(
@@ -682,6 +715,53 @@ class AssistantService:
         self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
     ) -> tuple[int, dict[str, Any]]:
         payload = await asyncio.to_thread(self._confirm_removal_sync, caller, request, thread_id, pending)
+        payload["usage"] = await asyncio.to_thread(self._usage_sync, caller)
+        return 200, payload
+
+    def _no_model_turn_sync(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, text: str, actions: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Saves a reply the server wrote itself (no model call, not counted)."""
+        reply = {
+            "flags": [], "text": text, "cards": [], "cards_label": None, "cards_view_all": None, "actions": actions,
+            "suggestions": [], "charts": [], "sets": [], "choice": None, "verdicts": [], "status": "ok",
+            "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0,
+            "tools_used": [], "tool_calls": [],
+        }
+        thread_id, question, message = self.store.save_turn(
+            caller.user_id, thread_id=thread_id, client_message_id=request["client_message_id"],
+            question=request["text"], reply=reply, counted=False, day=caller.day,
+        )
+        return {"thread_id": thread_id, "user_message": question, "message": message}
+
+    def _confirm_create_sync(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The user's yes to "Want me to create it and add X?": create + move, no model call."""
+        user_id = caller.user_id
+        identity = RequestIdentity(user_id=user_id, auth_source="assistant")
+        with self.toolbox.tools.service.request_identity_context(identity):
+            text, actions, _ = collection_moves.execute_create_move(
+                self.toolbox, user_id, pending, request["client_message_id"]
+            )
+        payload = self._no_model_turn_sync(caller, request, thread_id, text, actions)
+        bulk_actions.clear_pending(self.store.conn, user_id, thread_id)
+        logger.info("assistant_create_move_confirmed user=%s actions=%d", user_id, len(actions))
+        return payload
+
+    async def _confirm_create(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        payload = await asyncio.to_thread(self._confirm_create_sync, caller, request, thread_id, pending)
+        payload["usage"] = await asyncio.to_thread(self._usage_sync, caller)
+        return 200, payload
+
+    async def _decline_create(
+        self, caller: Caller, request: dict[str, Any], thread_id: str
+    ) -> tuple[int, dict[str, Any]]:
+        payload = await asyncio.to_thread(
+            self._no_model_turn_sync, caller, request, thread_id, collection_moves.DECLINED_TEXT, []
+        )
         payload["usage"] = await asyncio.to_thread(self._usage_sync, caller)
         return 200, payload
 

@@ -307,6 +307,39 @@ describe('app config local overrides bridge', () => {
     expect(buildExpoConfigForEnv({ ...baseEnv }).name).toBe('Ekalight');
   });
 
+  it('claims only its own environment\'s public-page host for universal / app links', () => {
+    const linksFor = (appEnv: string) => {
+      const config = buildExpoConfigForEnv({
+        EXPO_NO_DOTENV: '1',
+        SPOTLIGHT_APP_ENV: appEnv,
+      });
+      return {
+        domains: config.ios.associatedDomains,
+        filters: config.android.intentFilters,
+        runtimeVersion: config.runtimeVersion,
+      };
+    };
+
+    const production = linksFor('production');
+    expect(production.domains).toEqual(['applinks:api.ekalight.com']);
+    expect(production.filters).toEqual([
+      {
+        action: 'VIEW',
+        autoVerify: true,
+        category: ['BROWSABLE', 'DEFAULT'],
+        data: [{ scheme: 'https', host: 'api.ekalight.com', pathPrefix: '/u/' }],
+      },
+    ]);
+    // Universal links do not move the OTA runtime.
+    expect(production.runtimeVersion).toBe('1.5.0');
+
+    for (const appEnv of ['staging', 'development']) {
+      const links = linksFor(appEnv);
+      expect(links.domains).toEqual(['applinks:staging-api.ekalight.com']);
+      expect(links.filters[0].data[0].host).toBe('staging-api.ekalight.com');
+    }
+  });
+
   it('builds Expo config from an environment-specific env file', () => {
     const fs = require('node:fs');
     const existsSpy = jest.spyOn(fs, 'existsSync').mockReturnValue(true);

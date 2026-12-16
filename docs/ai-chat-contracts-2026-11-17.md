@@ -297,3 +297,71 @@ App endpoints for the toggle (main backend, `server.py`):
 App-side PostHog (existing client): `assistant_opened{source}`, `assistant_question_sent{source}`, `assistant_limit_hit{is_guest}`, `assistant_action_confirmed{type}`, `assistant_action_dismissed{type}`, `assistant_feedback_tapped{rating, reason}` (UI only; the server's `assistant_feedback` event is the count of record). Server logs per message: tools used, rounds, tokens, cost_usd, latency_ms (stored on the message row).
 
 Quality flags (2026-11-19): `mcp_server/assistant/flags.py` tags every answer with deterministic review flags (`assistant_messages.flags_json`, `flags` on AssistantMessage; app ignores it). The server `assistant_turn_cost` event carries `flags`, `flag_count`, `question` (≤200), `answer_preview` (≤300), `thread_id`, `message_id`. Review: `python3 backend/tools/assistant_review.py --db <db> --since 7d [--flag code] [--limit N] [--sample N]`.
+
+## 2026-12-15: direct collection writes, app-prompt origin, button actions (owner)
+
+Additive; older apps keep working (they never send `origin` and, without the `direct_add` /
+`bulk_actions` capability, still get Confirm-card proposals for moves/creates/edits).
+
+### Request field `origin` on `POST /api/v1/assistant/messages`
+
+`"origin": "typed" | "app_prompt"` (optional; default `"typed"`; any other value = 400).
+- `typed`: the user wrote it. Counts toward the daily limit (`assistant_usage.questions`).
+- `app_prompt`: the app wrote it for the user (grading button, suggestion chips). Never counts toward
+  the daily limit; counted in `assistant_usage.app_prompts` against its own cap
+  (`ASSISTANT_APP_PROMPT_DAILY_LIMIT`, default 30/day; unlimited users exempt). Past that cap:
+  `429 {"error":"daily_limit","usage":{...},"origin":"app_prompt"}`.
+- `usage` (every reply + `GET /usage`) gains `app_prompt_limit` (int | null) and `app_prompts_used_today` (int).
+
+Limit defaults (`config.py`): `ASSISTANT_DAILY_LIMIT` 3 → 10, `ASSISTANT_GUEST_DAILY_LIMIT` 1 → 3
+(`grading_daily_caps.py` mirrors them). Env files override these.
+
+### Moves / creates / holding edits: no Confirm card
+
+Model tools `move_to_collection(holding_ids, collection, quantity)`, `create_collection(name, holding_ids)`,
+`update_holding(holding_id, quantity, condition)` replace `propose_move_holding` / `propose_create_collection` /
+`propose_update_holding` (old names still run). For apps sending `direct_add` or `bulk_actions`, the write runs
+in the turn through `CollectionWriteTools` with the `mcp_write_requests` ledger (keyed by client_message_id), and
+the reply carries the executed actions with `state: "done"` (refresh the collection; no Confirm, no Undo):
+
+```json
+{"id":"act_…","type":"move_holding","state":"done","summary":"Moved Pikachu ex to Extras",
+ "params":{"holding_id":"…","card_id":"…","collection_id":"…","collection_name":"Extras","quantity":1,"move_all":true}}
+{"id":"act_…","type":"create_collection","state":"done","summary":"Created collection “extras”",
+ "params":{"name":"extras","collection_id":"collection:…","holding_ids":["…"]}}
+{"id":"act_…","type":"update_holding","state":"done","summary":"Updated Charizard ex … · ×3 → ×5",
+ "params":{"holding_id":"<new id>","previous_holding_id":"…","quantity":5,"condition":null}}
+```
+
+The collection is matched by name (case, "my …"/"… collection" and plural forgiving) or id. A collection the user
+doesn't have: nothing is written; the reply text is
+`You don't have an “extras” collection. Want me to create it and add Pikachu ex?` with suggestions `["Yes","No"]`
+and one pending create+move is stored for the thread (`assistant_pending_removals`, payload `kind: "create_move"`,
+10 min). The next message on that thread: a short yes → created + moved with no model call and not counted
+(`create_collection` + `move_holding` actions, state done); a short no → `Okay, I didn't create it. Nothing changed.`
+(no model call, not counted); anything else drops it and goes to the model. Removals are unchanged (text ask,
+"okay" runs them).
+
+### Button actions (state `"ready"`; nothing was written)
+
+Fields sit at the top level of the action (plus `id` and `summary`):
+
+```json
+{"id":"act_…","type":"copy_listing","state":"ready","card_id":"sv3pt5-199",
+ "title":"Charizard ex 151 199/165 Near Mint",
+ "description":"Charizard ex from 151 #199/165.\nRaw (ungraded), Near Mint, Holofoil.",
+ "price_usd":287.93,"marketplace_url":"https://www.tcgplayer.com/…","summary":"Copy listing · …"}
+{"id":"act_…","type":"open_settings","state":"ready","label":"Open Settings","summary":"Open Settings"}
+{"id":"act_…","type":"share_link","state":"ready","url":"https://api.ekalight.com/u/<handle>","label":"Share",
+ "summary":"Share your collection"}
+```
+
+- `copy_listing` (tool `sell_my_cards`): up to 3 cards (named holdings, else the top raw cards by price). Title
+  `<Name> <Set> <Number> <Condition or "PSA 10">`; `price_usd` = the holding's market price (graded = its slab price;
+  null when unpriced). `marketplace_url`: raw = TCGplayer product page when the product id is known, else TCGplayer
+  search (condition + printing filters); graded = eBay sold search. Built by `mcp_server/marketplace_links.py`, the
+  port of the app's `marketplace-urls.ts`.
+- `open_settings` (tool `camera_settings_help`): camera permission questions.
+- `share_link` (tool `share_collection_link`): `https://<host>/u/<handle>`; host = `api.ekalight.com` when
+  `ASSISTANT_ANALYTICS_ENV=production`, else `staging-api.ekalight.com`. The handle is read from Supabase
+  `user_profiles.handle` (service role, PostgREST). No handle → no action; the text says to set one in Edit Profile.

@@ -46,10 +46,10 @@ from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, message, text, 
 TOOLS = frozenset(
     {"search_cards", "get_my_collection", "find_missing", "list_facets", "get_card", "get_my_watchlist",
      "get_portfolio_summary", "get_price_history", "find_price_lows", "find_new_highs", "find_movers", "get_market_trends",
-     "find_top_graded", "grading_upside", "worth_grading", "add_to_collection", "propose_update_holding", "add_to_watchlist", "show_cards",
+     "find_top_graded", "grading_upside", "worth_grading", "add_to_collection", "update_holding", "add_to_watchlist", "show_cards",
      "remove_from_collection", "check_deal", "compare_trade", "list_my_collections", "remove_from_watchlist",
-     "propose_move_holding", "propose_create_collection", "tray_propose_add", "tray_propose_swap",
-     "tray_propose_remove"}
+     "move_to_collection", "create_collection", "sell_my_cards", "camera_settings_help", "share_collection_link",
+     "tray_propose_add", "tray_propose_swap", "tray_propose_remove"}
 )
 
 DEFAULTS = {
@@ -1160,7 +1160,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(set(needing), {
             "complete_151_cost", "worth_grading", "add_quantity_2",
             "grade_this_scenarios", "deal_no_price", "collection_move_holding", "collection_remove_one",
-            "collection_worth_vs_paid",
+            "collection_worth_vs_paid", "collection_move_missing_asks_create",
         })
         # Columns from the real schema, so a fixture can't name one that doesn't exist.
         from catalog_tools import apply_schema, connect

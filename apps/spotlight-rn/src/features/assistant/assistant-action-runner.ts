@@ -4,6 +4,7 @@ import {
   isAssistantRequestError,
   type AssistantCardRef,
   type AssistantConditionCode,
+  type AssistantLinkActionType,
   type AssistantProposedAction,
   type DeckConditionCode,
   type InventoryCardEntry,
@@ -336,6 +337,11 @@ export async function runAssistantAction(
       case 'remove_batch':
         // The server already ran the batch; there is nothing to confirm.
         break;
+      case 'open_settings':
+      case 'copy_listing':
+      case 'share_link':
+        // Buttons, not writes (AssistantLinkActionRow); never confirmed.
+        break;
     }
     return { status: 'done' };
   } catch (error) {
@@ -346,22 +352,60 @@ export async function runAssistantAction(
   }
 }
 
-/** An add the server already made (direct add): rendered with Undo, never Confirm. */
-export function isExecutedAssistantAction(action: AssistantProposedAction): boolean {
-  return action.state === 'done' || action.state === 'undone';
+/** A link action (Open Settings, Copy listing, Share): a button, never a confirm card. */
+export function isAssistantLinkAction(
+  action: AssistantProposedAction,
+): action is Extract<AssistantProposedAction, { type: AssistantLinkActionType }> {
+  return action.type === 'open_settings' || action.type === 'copy_listing' || action.type === 'share_link';
 }
 
 /**
- * After a server-side write (a direct add, a batch add or removal) or its undo: the cache
- * work the Confirm path does after its write. A Watchlist batch marks the Watchlist stale
- * so its next focus re-reads it.
+ * A write the server already made (direct add, batch, and now moves, new collections and
+ * holding updates): never Confirm. Link actions are never writes.
+ */
+export function isExecutedAssistantAction(action: AssistantProposedAction): boolean {
+  return !isAssistantLinkAction(action) && (action.state === 'done' || action.state === 'undone');
+}
+
+/**
+ * After a server-side write (a direct add, a batch add or removal, a move, a new
+ * collection, a holding update) or its undo: the cache work the Confirm path does after
+ * its write. A Watchlist batch marks the Watchlist stale so its next focus re-reads it.
+ * `refreshData` also covers the collection pickers: they re-read the collections list
+ * each time they open, so a collection the chat created shows up there.
  */
 export function refreshAfterExecutedAdd(
   action: AssistantProposedAction,
-  deps: Pick<AssistantActionDeps, 'refreshData'> & { watchlistStore?: Pick<WatchlistStore, 'markStale'> },
+  deps: Pick<AssistantActionDeps, 'refreshData'> & {
+    watchlistStore?: Pick<WatchlistStore, 'markStale'>;
+    /** Maps a holding id to its card for the card-page cache; optional. */
+    inventoryEntriesCache?: InventoryCardEntry[] | null;
+  },
 ) {
+  if (isAssistantLinkAction(action)) {
+    return;
+  }
+  const invalidateHolding = (holdingId: string) => {
+    const entry = deps.inventoryEntriesCache?.find((candidate) => candidate.id === holdingId);
+    if (entry) {
+      invalidateCardDetailCache(entry.cardId);
+    }
+  };
   if (action.type === 'add_to_collection') {
     invalidateCardDetailCache(action.params.cardId);
+  }
+  if (action.type === 'move_holding') {
+    if (action.params.cardId) {
+      invalidateCardDetailCache(action.params.cardId);
+    } else {
+      invalidateHolding(action.params.holdingId);
+    }
+  }
+  if (action.type === 'update_holding') {
+    invalidateHolding(action.params.holdingId);
+  }
+  if (action.type === 'create_collection') {
+    action.params.holdingIds.forEach(invalidateHolding);
   }
   if (action.type === 'add_batch' || action.type === 'remove_batch') {
     action.params.cardIds.forEach((cardId) => invalidateCardDetailCache(cardId));

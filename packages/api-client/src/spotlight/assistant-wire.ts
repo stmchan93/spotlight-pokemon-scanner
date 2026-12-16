@@ -229,10 +229,82 @@ export function parseAssistantPrintingChoice(value: unknown): AssistantPrintingC
   };
 }
 
+function isHttpUrl(value: string | null): value is string {
+  return value != null && /^https?:\/\//i.test(value);
+}
+
+/**
+ * Link actions (open_settings / copy_listing / share_link) are buttons, not writes:
+ * their fields may sit at the top level or under `params`, and an id is optional
+ * (one is derived so the row has a stable key). Null for any other type.
+ */
+function parseAssistantLinkAction(raw: Raw): AssistantProposedAction | null {
+  const type = raw.type;
+  if (type !== 'open_settings' && type !== 'copy_listing' && type !== 'share_link') {
+    return null;
+  }
+  const fields: Raw = { ...raw, ...(asRecord(raw.params) ?? {}) };
+  const summary = asString(raw.summary) ?? '';
+  const state = asActionState(raw.state);
+  switch (type) {
+    case 'open_settings': {
+      return {
+        id: asString(raw.id) ?? 'open_settings',
+        summary,
+        state,
+        type,
+        params: { label: asString(fields.label) ?? 'Open Settings' },
+      };
+    }
+    case 'copy_listing': {
+      const title = asString(fields.title);
+      if (!title) {
+        return null;
+      }
+      const cardId = asString(fields.card_id);
+      const price = asNumber(fields.price_usd);
+      const marketplaceUrl = asString(fields.marketplace_url);
+      return {
+        id: asString(raw.id) ?? `copy_listing:${cardId ?? title}`,
+        summary,
+        state,
+        type,
+        params: {
+          cardId,
+          title,
+          description: asString(fields.description) ?? '',
+          priceUsd: price != null && price > 0 ? price : null,
+          marketplaceUrl: isHttpUrl(marketplaceUrl) ? marketplaceUrl : null,
+        },
+      };
+    }
+    case 'share_link': {
+      const url = asString(fields.url);
+      if (!isHttpUrl(url)) {
+        return null;
+      }
+      return {
+        id: asString(raw.id) ?? `share_link:${url}`,
+        summary,
+        state,
+        type,
+        params: { url, label: asString(fields.label) ?? 'Share' },
+      };
+    }
+  }
+}
+
 export function parseAssistantAction(value: unknown): AssistantProposedAction | null {
   const raw = asRecord(value);
-  const id = raw ? asString(raw.id) : null;
-  if (!raw || !id) {
+  if (!raw) {
+    return null;
+  }
+  const linkAction = parseAssistantLinkAction(raw);
+  if (linkAction) {
+    return linkAction;
+  }
+  const id = asString(raw.id);
+  if (!id) {
     return null;
   }
   const params = asRecord(raw.params) ?? {};
@@ -836,6 +908,7 @@ export function buildAssistantSendBody(payload: AssistantSendPayload): Record<st
     // Tells the server this build renders executed adds with Undo (direct add) and
     // batch results (bulk_actions: adds run in the turn, removals ask "Type okay").
     capabilities: ['direct_add', 'bulk_actions'],
+    ...(payload.origin ? { origin: payload.origin } : {}),
   };
   const context: AssistantContext | null | undefined = payload.context;
   if (context) {

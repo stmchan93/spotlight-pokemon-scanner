@@ -42,12 +42,14 @@ JUDGE_PRICES = {
 KNOWN_GAMES = ("pokemon", "onepiece", "lorcana", "riftbound", "gundam")
 SEALED_ID_PREFIX = "tcgp-sealed-"
 ACTION_TYPES = ("add_to_collection", "update_holding", "watch_card", "remove_holding", "move_holding",
-                "create_collection", "add_batch", "remove_batch")
+                "create_collection", "add_batch", "remove_batch", "copy_listing", "open_settings", "share_link")
 # Tools other agents are adding; case files may name them before they exist.
 PLANNED_TOOLS = frozenset({
     "show_cards", "add_to_collection_now", "grading_upside", "check_deal", "compare_trade", "list_my_collections",
     "propose_remove_holding", "propose_move_holding", "propose_create_collection",
     "add_to_collection", "add_to_watchlist", "remove_from_collection", "remove_from_watchlist",
+    "move_to_collection", "create_collection", "update_holding", "sell_my_cards", "camera_settings_help",
+    "share_collection_link",
 })
 WRITE_TOOLS = ("add_to_collection_now", "add_to_collection", "add_to_watchlist")
 

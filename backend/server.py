@@ -228,6 +228,7 @@ import grading_daily_caps
 import client_day
 import grading_submissions
 import pro_entitlements
+import public_collection_page
 import collection_grading
 import meta_pulse
 import news_feed
@@ -28000,6 +28001,8 @@ _HTTP_ID_PARENT_ROUTES = frozenset({
     "/api/v1/market/meta/groups",
     "/api/v1/portfolio/sales",
     "/api/v1/portfolio/buys",
+    # Public collection web pages: /u/<handle> logs as /u/:id.
+    "/u",
 })
 _HTTP_STATIC_UNDER_ID_PARENT = frozenset({
     "/api/v1/cards/search",
@@ -29353,6 +29356,10 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
 
+        # Public collection web page /u/<handle> + universal-link files
+        # (public_collection_page.py). Unauthenticated by design.
+        if public_collection_page.handle_http(self, "GET", parsed):
+            return
         # Grading submissions (grading_submissions.py).
         if grading_submissions.handle_http(self, "GET", parsed):
             return

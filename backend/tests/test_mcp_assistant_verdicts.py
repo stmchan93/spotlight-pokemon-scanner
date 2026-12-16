@@ -199,8 +199,13 @@ class CheckDealTests(VerdictToolCase):
         self.assertIsNone(outcome.verdict)
         self.assertEqual({ref["card_id"] for ref in outcome.cards}, {"char-a", "char-b"})
 
-    def test_needs_a_price(self) -> None:
-        self.assertTrue(self.deal(cards=[{"card_id": "xy5-54"}]).is_error)
+    def test_no_price_is_an_analysis_not_an_error(self) -> None:
+        # Owner 2026-12-15: "is this a good buy?" with no price still analyses the card.
+        outcome = self.deal(cards=[{"card_id": "xy5-54"}])
+        self.assertFalse(outcome.is_error)
+        self.assertEqual(outcome.content["mode"], "analysis")
+        self.assertEqual(outcome.content["good_buy_up_to_usd"], 90.0)
+        self.assertIsNone(outcome.verdict)
 
 
 class CompareTradeTests(VerdictToolCase):

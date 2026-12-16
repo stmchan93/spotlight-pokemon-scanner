@@ -15,9 +15,9 @@ import { WATCHLIST_HREF } from '@/lib/watchlist-tab';
 export default function AssistantRoute() {
   const router = useRouter();
   const params = useLocalSearchParams<{
-    source?: string; cardIds?: string; threadId?: string; game?: string; page?: string; prompt?: string;
+    source?: string; cardIds?: string; threadId?: string; game?: string; page?: string; prompt?: string; promptOrigin?: string;
   }>();
-  const { source, cardIds, threadId, game, page, prompt } = parseAssistantRouteParams(params);
+  const { source, cardIds, threadId, game, page, prompt, promptOrigin } = parseAssistantRouteParams(params);
   // A push after a modal joins the pushed stack UNDER it (react-native-screens),
   // so a card opened from the chat would land behind the sheet: close it first.
   const leaveTo = useCallback(
@@ -49,6 +49,7 @@ export default function AssistantRoute() {
       cardIds={cardIds}
       game={game}
       initialPrompt={prompt}
+      initialPromptOrigin={promptOrigin}
       initialThreadId={threadId}
       onBack={() => router.back()}
       onOpenCard={openCard}

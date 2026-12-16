@@ -1,4 +1,9 @@
-import { buildProfileShareMessage } from '@/features/profile/profile-share';
+import {
+  buildProfileShareContent,
+  buildProfileShareMessage,
+  buildPublicProfileUrl,
+  resolvePublicProfileOrigin,
+} from '@/features/profile/profile-share';
 
 /**
  * The text that accompanies a shared profile.
@@ -67,5 +72,57 @@ describe('buildProfileShareMessage', () => {
   it('returns null when there is no identity at all', () => {
     expect(buildProfileShareMessage({})).toBeNull();
     expect(buildProfileShareMessage({ displayName: null, handle: null })).toBeNull();
+  });
+});
+
+describe('public profile link', () => {
+  it('uses the API host for staging and production', () => {
+    expect(resolvePublicProfileOrigin({ apiBaseUrl: 'https://api.ekalight.com', appEnv: 'production' })).toBe(
+      'https://api.ekalight.com',
+    );
+    expect(
+      resolvePublicProfileOrigin({ apiBaseUrl: 'https://staging-api.ekalight.com/', appEnv: 'staging' }),
+    ).toBe('https://staging-api.ekalight.com');
+  });
+
+  it('falls back by environment when the API base is not an ekalight.com https host', () => {
+    expect(
+      resolvePublicProfileOrigin({ apiBaseUrl: 'https://looty.34.59.188.129.sslip.io', appEnv: 'production' }),
+    ).toBe('https://api.ekalight.com');
+    expect(resolvePublicProfileOrigin({ apiBaseUrl: 'http://127.0.0.1:8788', appEnv: 'development' })).toBe(
+      'https://staging-api.ekalight.com',
+    );
+    // Not fooled by a lookalike host.
+    expect(
+      resolvePublicProfileOrigin({ apiBaseUrl: 'https://ekalight.com.evil.example', appEnv: 'staging' }),
+    ).toBe('https://staging-api.ekalight.com');
+  });
+
+  it('builds /u/<handle> only for a valid handle', () => {
+    const origin = 'https://api.ekalight.com';
+    expect(buildPublicProfileUrl('ash', origin)).toBe('https://api.ekalight.com/u/ash');
+    expect(buildPublicProfileUrl('@Ash_K', origin)).toBe('https://api.ekalight.com/u/ash_k');
+    for (const handle of [undefined, null, '', 'a', 'has space', '../etc']) {
+      expect(buildPublicProfileUrl(handle, origin)).toBeNull();
+    }
+  });
+
+  it('shares { message, url } on iOS and folds the link into the message on Android', () => {
+    const origin = 'https://staging-api.ekalight.com';
+    const identity = { displayName: 'Ash Ketchum', handle: 'ash' };
+    expect(buildProfileShareContent(identity, { origin, platform: 'ios' })).toEqual({
+      message: "Check out Ash Ketchum's collection",
+      url: 'https://staging-api.ekalight.com/u/ash',
+    });
+    expect(buildProfileShareContent(identity, { origin, platform: 'android' })).toEqual({
+      message: "Check out Ash Ketchum's collection\nhttps://staging-api.ekalight.com/u/ash",
+    });
+  });
+
+  it('stays text-only without a handle, and silent without an identity', () => {
+    expect(buildProfileShareContent({ displayName: 'Ash Ketchum' }, { origin: 'https://api.ekalight.com' })).toEqual({
+      message: "Check out Ash Ketchum's collection",
+    });
+    expect(buildProfileShareContent({})).toBeNull();
   });
 });

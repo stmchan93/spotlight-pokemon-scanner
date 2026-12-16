@@ -53,6 +53,9 @@ class TurnWrites:
     bulk: bool = False
     # The removal batch this turn asks the user to confirm (bulk_actions.merge_pending).
     pending_removal: dict[str, Any] | None = None
+    # A move into a collection that doesn't exist: the create+move this turn asks about
+    # (collection_moves.py); the user's yes on the next message runs it.
+    pending_create: dict[str, Any] | None = None
 
     def plan_round(self, tool_names: list[str]) -> None:
         # Several adds in one round = a batch ("add the cards in my tray").

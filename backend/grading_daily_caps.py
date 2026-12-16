@@ -44,8 +44,8 @@ COLLECTION_LIMIT_ERROR = "collection_plan_daily_limit"
 CARD_LIMIT_MESSAGE = "You've used today's {limit} grading checks and questions. Try again tomorrow."
 COLLECTION_LIMIT_MESSAGE = "You can plan your collection once a day. Try again tomorrow."
 
-DEFAULT_QUESTION_LIMIT = 3  # mirrors AssistantConfig.daily_limit
-DEFAULT_GUEST_QUESTION_LIMIT = 1
+DEFAULT_QUESTION_LIMIT = 10  # mirrors AssistantConfig.daily_limit
+DEFAULT_GUEST_QUESTION_LIMIT = 3
 DEFAULT_PRO_QUESTION_LIMIT = 100
 DEFAULT_COLLECTION_LIMIT = 1
 # grading_collection_runs row that counts the day's runs across every mode; the per-mode

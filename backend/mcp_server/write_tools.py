@@ -233,6 +233,31 @@ class CollectionWriteTools:
         holding_id: str,
         quantity: int | None = None,
         condition: str | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """request_id (optional; the in-app chat passes one) = idempotent: a retried condition
+        change finds the stored result instead of failing on the replaced holding id."""
+        request_id = str(request_id or "").strip() or None
+        if request_id is None:
+            return self._update_holding(owner_user_id, holding_id=holding_id, quantity=quantity, condition=condition)
+        stored = self._claim_request(owner_user_id, request_id, "update_holding")
+        if stored is not None:
+            return stored
+        try:
+            result = self._update_holding(owner_user_id, holding_id=holding_id, quantity=quantity, condition=condition)
+        except BaseException:
+            self._finish_request(owner_user_id, request_id, None)
+            raise
+        self._finish_request(owner_user_id, request_id, result)
+        return result
+
+    def _update_holding(
+        self,
+        owner_user_id: str,
+        *,
+        holding_id: str,
+        quantity: int | None = None,
+        condition: str | None = None,
     ) -> dict[str, Any]:
         holding_id = str(holding_id or "").strip()
         if quantity is None and condition is None:
@@ -303,15 +328,36 @@ class CollectionWriteTools:
         }
 
     def move_holding(
-        self, owner_user_id: str, *, holding_id: str, collection_id: str, quantity: int | None = None
+        self,
+        owner_user_id: str,
+        *,
+        holding_id: str,
+        collection_id: str,
+        quantity: int | None = None,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
+        """request_id (optional; the in-app chat passes one) = idempotent: a retry returns the
+        stored result instead of moving copies again."""
         holding_id = str(holding_id or "").strip()
-        if self._holding(owner_user_id, holding_id) is None:
-            raise WriteToolInputError("Holding not found. Use get_my_collection to find the holding_id.")
-        result = self.service.move_deck_entry(
-            {"deckEntryID": holding_id, "collectionID": str(collection_id or "").strip(), "quantity": quantity}
-        )
-        return {"moved_quantity": result["movedQuantity"], **self._holding_payload(owner_user_id, result["deckEntryID"])}
+        request_id = str(request_id or "").strip() or None
+        if request_id is not None:
+            stored = self._claim_request(owner_user_id, request_id, "move_holding")
+            if stored is not None:
+                return stored
+        try:
+            if self._holding(owner_user_id, holding_id) is None:
+                raise WriteToolInputError("Holding not found. Use get_my_collection to find the holding_id.")
+            moved = self.service.move_deck_entry(
+                {"deckEntryID": holding_id, "collectionID": str(collection_id or "").strip(), "quantity": quantity}
+            )
+            result = {"moved_quantity": moved["movedQuantity"], **self._holding_payload(owner_user_id, moved["deckEntryID"])}
+        except BaseException:
+            if request_id is not None:
+                self._finish_request(owner_user_id, request_id, None)
+            raise
+        if request_id is not None:
+            self._finish_request(owner_user_id, request_id, result)
+        return result
 
     def create_collection(self, owner_user_id: str, *, name: str, request_id: str) -> dict[str, Any]:
         name = " ".join(str(name or "").split())

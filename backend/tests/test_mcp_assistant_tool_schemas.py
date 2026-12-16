@@ -70,5 +70,9 @@ class StrictToolBudgetTests(unittest.TestCase):
         strict = sorted(tool["name"] for tool in TOOLS_PAYLOAD if tool.get("strict"))
         self.assertTrue(strict)
         for name in strict:
-            self.assertTrue(name.startswith("propose_") or name == "add_to_collection_now", name)
+            self.assertTrue(
+                name.startswith("propose_") or name == "add_to_collection_now"
+                or name in ("move_to_collection", "create_collection", "update_holding"),
+                name,
+            )
         self.assertLessEqual(len(strict), 10)

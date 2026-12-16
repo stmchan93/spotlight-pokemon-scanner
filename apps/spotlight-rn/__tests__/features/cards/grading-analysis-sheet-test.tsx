@@ -11,6 +11,7 @@ import {
   GRADING_REVEAL_MS,
   GradingAnalysisSheet,
   clearGradingAnalysisCache,
+  hasPsaGradingPrices,
 } from '@/features/cards/components/grading-analysis-sheet';
 import { WorthGradingButton } from '@/features/cards/components/worth-grading-button';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -151,6 +152,25 @@ describe('GradingAnalysisSheet', () => {
       .toHaveTextContent('Not enough PSA sales to judge this card yet.');
   });
 
+  it('hides Ask Ekalight when the card has no PSA sales to talk about', async () => {
+    renderSheet(async () => null);
+    await screen.findByTestId('grading-analysis-sheet-empty');
+    expect(screen.queryByTestId('grading-analysis-sheet-ask')).not.toBeOnTheScreen();
+  });
+
+  it('hides Ask Ekalight when no PSA 9 or 10 has a price', async () => {
+    renderSheet(async () => withVerdict('not_worth_it', [{ grade: '8', priceUsd: 40, netUsd: 10, gainVsRawUsd: -5, worthIt: false }]));
+    await screen.findByTestId('grading-analysis-sheet-result');
+    expect(screen.queryByTestId('grading-analysis-sheet-ask')).not.toBeOnTheScreen();
+  });
+
+  it('hasPsaGradingPrices needs a priced PSA 9 or 10', () => {
+    expect(hasPsaGradingPrices(null)).toBe(false);
+    expect(hasPsaGradingPrices(mockCardGradingAnalysis)).toBe(true);
+    expect(hasPsaGradingPrices(withVerdict('worth_it', [{ grade: '10', priceUsd: 0, netUsd: 0, gainVsRawUsd: 0, worthIt: false }]))).toBe(false);
+    expect(hasPsaGradingPrices(withVerdict('worth_it', [{ grade: '9', priceUsd: 120, netUsd: 80, gainVsRawUsd: 20, worthIt: true }]))).toBe(true);
+  });
+
   it('offers a retry after a failure', async () => {
     const fetcher = jest.fn()
       .mockRejectedValueOnce(new Error('offline'))
@@ -190,6 +210,8 @@ describe('GradingAnalysisSheet', () => {
     expect(href.params.prompt).toBe(
       'Is my Charizard ex (Paldea Evolved 232/193) worth grading with PSA? Help me pick a tier.',
     );
+    // The app wrote this question, so the chat sends it with origin app_prompt.
+    expect(href.params.promptOrigin).toBe('app_prompt');
     expect(JSON.parse(href.params.page)).toEqual({
       kind: 'card',
       label: 'Charizard ex · Paldea Evolved',

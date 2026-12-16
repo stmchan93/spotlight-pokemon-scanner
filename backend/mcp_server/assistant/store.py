@@ -101,6 +101,9 @@ COLUMN_PATCHES = (
     ("assistant_messages", "context_cards_json", "TEXT"),
     # The game this thread last named or ranked (game_scope.py); older threads have none.
     ("assistant_threads", "game", "TEXT"),
+    # Questions the app wrote for the user (origin app_prompt): their own daily cap, never
+    # the typed-question limit (owner 2026-12-15).
+    ("assistant_usage", "app_prompts", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 
@@ -283,6 +286,13 @@ class AssistantStore:
         ).fetchone()
         return (int(row["questions"]), float(row["cost_usd"])) if row else (0, 0.0)
 
+    def app_prompts_today(self, owner_user_id: str, day: str) -> int:
+        row = self.conn.execute(
+            "SELECT COALESCE(app_prompts, 0) FROM assistant_usage WHERE owner_user_id = ? AND day = ?",
+            (owner_user_id, day),
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
+
     def spend_today(self, day: str) -> float:
         """Server-wide spend on UTC ``day``: the UTC ledger, or the per-user rows keyed by
         that date when larger (rows written before the ledger existed; afterwards a close,
@@ -291,15 +301,18 @@ class AssistantStore:
         rows = self.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM assistant_usage WHERE day = ?", (day,)).fetchone()
         return max(float(ledger[0] or 0.0) if ledger else 0.0, float(rows[0] or 0.0))
 
-    def _add_usage(self, owner_user_id: str, day: str, *, questions: int, cost: float) -> None:
+    def _add_usage(
+        self, owner_user_id: str, day: str, *, questions: int, cost: float, app_prompts: int = 0
+    ) -> None:
         self.conn.execute(
             """
-            INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, ?, ?)
+            INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd, app_prompts) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(owner_user_id, day) DO UPDATE SET
                 questions = questions + excluded.questions,
-                cost_usd = cost_usd + excluded.cost_usd
+                cost_usd = cost_usd + excluded.cost_usd,
+                app_prompts = COALESCE(app_prompts, 0) + excluded.app_prompts
             """,
-            (owner_user_id, day, questions, cost),
+            (owner_user_id, day, questions, cost, app_prompts),
         )
         if cost > 0:
             self.conn.execute(
@@ -514,6 +527,7 @@ class AssistantStore:
         day: str,
         game: str | None = None,
         context_cards: dict[str, list[str]] | None = None,
+        app_prompt: bool = False,
     ) -> tuple[str, dict[str, Any], dict[str, Any]]:
         """Thread (created if new) + both messages + usage, one transaction. `game` (when
         given) becomes the thread's remembered game; `context_cards` ({attached, scanned} card
@@ -580,7 +594,11 @@ class AssistantStore:
                 "UPDATE assistant_threads SET updated_at = ?, game = COALESCE(?, game) WHERE id = ? AND owner_user_id = ?",
                 (reply_created, game, thread_id, owner_user_id),
             )
-            self._add_usage(owner_user_id, day, questions=1 if counted else 0, cost=float(reply.get("cost_usd") or 0.0))
+            # A question the app wrote (origin app_prompt) counts on its own cap, not the daily limit.
+            self._add_usage(
+                owner_user_id, day, questions=1 if counted and not app_prompt else 0,
+                cost=float(reply.get("cost_usd") or 0.0), app_prompts=1 if counted and app_prompt else 0,
+            )
             conn.commit()
         except Exception:
             conn.rollback()

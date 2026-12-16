@@ -96,6 +96,30 @@ class RenderTests(unittest.TestCase):
         text = vm_caddyfile.render_caddyfile(["api.ekalight.com"], mcp_routes=False)
         self.assertNotIn("assistant", text)
 
+    def test_public_pages_and_universal_link_files_reach_the_backend(self) -> None:
+        """/u/<handle> and the AASA / assetlinks files are served by the scanner
+        backend (public_collection_page.py). With MCP routing on they must fall
+        to the catch-all, never to the MCP matcher, on every host."""
+        for path in (
+            "/u/ash",
+            "/.well-known/apple-app-site-association",
+            "/apple-app-site-association",
+            "/.well-known/assetlinks.json",
+        ):
+            with self.subTest(path=path):
+                for pattern in vm_caddyfile.MCP_PATHS:
+                    if pattern.endswith("/*"):
+                        self.assertFalse(path.startswith(pattern[:-1]), pattern)
+                    else:
+                        self.assertNotEqual(path, pattern)
+        for mcp_routes in (False, True):
+            text = vm_caddyfile.render_caddyfile(
+                ["looty.34.59.188.129.sslip.io", "api.ekalight.com"], mcp_routes=mcp_routes
+            )
+            self.assertIn("reverse_proxy 127.0.0.1:8788", text)
+            # No redirect may sit in front of the AASA (Apple refuses redirects).
+            self.assertNotIn("redir", text)
+
     def test_cli_rejects_bad_host_with_nonzero_exit(self) -> None:
         result = subprocess.run(
             [sys.executable, str(RENDERER), "--primary-host", "bad host"],

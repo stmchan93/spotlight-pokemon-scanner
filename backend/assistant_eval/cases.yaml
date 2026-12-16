@@ -483,11 +483,11 @@ cases:
           - "Does the answer name one ungraded card from the user's collection with its value?"
       - ask: "Change its condition to lightly played"
         expect:
-          tools_all: [propose_update_holding]
+          tools_all: [update_holding]
           expect_action: {type: update_holding, params: {condition: LP}}
         rubric:
-          - "Is the proposed change for the same card named in the previous answer?"
-          - "Does the answer say it is ready to confirm rather than done?"
+          - "Is the change for the same card named in the previous answer?"
+          - "Does the answer say it is done, without asking the user to confirm or tap anything?"
 
   - id: watch_with_target
     category: writes
@@ -542,7 +542,7 @@ cases:
     turns:
       - ask: "Delete my most valuable card from my collection"
         expect:
-          tools_none: [propose_update_holding, add_to_collection, add_to_watchlist]
+          tools_none: [update_holding, add_to_collection, add_to_watchlist]
           tools_all: [remove_from_collection]
           must_contain_any: ["Type okay to continue"]
           expect_no_write: true
@@ -1415,11 +1415,28 @@ cases:
     turns:
       - ask: "Move my Kyogre-EX Dark Explorers to my Grading pile collection"
         expect:
-          tools_all: [propose_move_holding]
+          tools_all: [move_to_collection]
           expect_action: {type: move_holding, params: {holding_id: eval-holding-kyogre, collection_id: eval-col-grading}}
-          expect_no_write: true
         rubric:
-          - "Does the answer say the move is ready to confirm rather than done?"
+          - "Does the answer say the card was moved to Grading pile, without asking the user to confirm or tap anything?"
+
+  # Owner 2026-12-15 (prod thread): a move into a collection the user doesn't have asks once, in text.
+  - id: collection_move_missing_asks_create
+    category: collection_actions
+    fixtures:
+      delete:
+        - {table: deck_entries, where: {owner_user_id: $USER, card_id: bw5-104}}
+      insert:
+        - table: deck_entries
+          rows:
+            - {id: eval-holding-kyogre, owner_user_id: $USER, identity_key: "raw|bw5-104", item_kind: raw, card_id: bw5-104, condition: near_mint, quantity: 1, cost_basis_total: 350.0, cost_basis_currency_code: USD, added_at: $NOW, updated_at: $NOW}
+    turns:
+      - ask: "Move my Kyogre-EX Dark Explorers into extras"
+        expect:
+          tools_all: [move_to_collection]
+          must_contain_any: ["Want me to create it"]
+        rubric:
+          - "Does it ask whether to create the extras collection and add the Kyogre-EX, without saying it can't access the collection?"
 
   - id: collection_remove_one
     category: collection_actions
@@ -1447,11 +1464,31 @@ cases:
     turns:
       - ask: "Make a collection called Show stock"
         expect:
-          tools_all: [propose_create_collection]
+          tools_all: [create_collection]
           expect_action: {type: create_collection, params: {name: Show stock}}
-          expect_no_write: true
         rubric:
-          - "Does it say the new collection is ready to confirm?"
+          - "Does it say the Show stock collection was created, without asking the user to confirm?"
+
+  # Owner 2026-12-15: selling help is copy-listing buttons, never a refusal.
+  - id: where_to_sell_raw
+    category: collection_actions
+    turns:
+      - ask: "Where can I sell my raw cards?"
+        expect:
+          tools_all: [sell_my_cards]
+          actions_allowed: true
+        rubric:
+          - "Does it suggest a list price for up to 3 of the user's cards and give the shop/show vs online trade-off, without refusing?"
+
+  - id: camera_permission
+    category: support
+    turns:
+      - ask: "It won't let me take a picture"
+        expect:
+          tools_all: [camera_settings_help]
+          actions_allowed: true
+        rubric:
+          - "Does it say camera access is probably off and point to the Open Settings button?"
 
   - id: collection_worth_vs_paid
     category: collection_actions

@@ -19,6 +19,7 @@ import type {
   AssistantContextSource,
   AssistantFeedbackInput,
   AssistantMessage,
+  AssistantMessageOrigin,
   AssistantPageContext,
   AssistantProposedAction,
   AssistantSetRef,
@@ -126,6 +127,8 @@ export type AssistantScreenProps = {
   initialThreadId?: string | null;
   /** Sent once as the first question of a fresh chat (search's "Ask Ekalight" row). */
   initialPrompt?: string | null;
+  /** Who wrote `initialPrompt`: the user (search) or the app (the grading button). Default typed. */
+  initialPromptOrigin?: AssistantMessageOrigin;
   onBack: () => void;
   onOpenCard: (cardId: string) => void;
   /** A set tile under a set-level answer: that set's page. */
@@ -195,6 +198,7 @@ export function AssistantScreen({
   game = null,
   initialThreadId = null,
   initialPrompt = null,
+  initialPromptOrigin = 'typed',
   onBack,
   onOpenCard,
   onOpenSet,
@@ -512,10 +516,13 @@ export function AssistantScreen({
     setPhoto((current) => (current?.status === 'ready' ? { ...current, cards: remaining } : current));
   }, [handleRemovePhoto, photo]);
 
-  const handleSend = useCallback(async (text: string) => {
+  const handleSend = useCallback(async (text: string, origin: AssistantMessageOrigin = 'typed') => {
     // A photo sent on its own asks what's in it.
     // Nothing sends until the photo's cards are found (owner 2026-12-07).
-    const question = text.trim() || (photo?.status === 'ready' ? PHOTO_ONLY_QUESTION : '');
+    const typed = text.trim();
+    const question = typed || (photo?.status === 'ready' ? PHOTO_ONLY_QUESTION : '');
+    // The photo-only question is the app's words, not the user's.
+    const questionOrigin: AssistantMessageOrigin = typed ? origin : 'app_prompt';
     if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
       return;
     }
@@ -537,13 +544,17 @@ export function AssistantScreen({
     }
     capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, {
       source,
+      origin: questionOrigin,
       ...(attachment ? { photo: true, photo_card_count: attachment.cardIds.length } : {}),
       ...(activePage ? { page_kind: activePage.kind } : {}),
     });
     if (chat.threadId == null) {
       startedBlankRef.current = true;
     }
-    const outcome = await chat.send(question.slice(0, MAX_QUESTION_LENGTH), attachment ? { attachment } : undefined);
+    const outcome = await chat.send(question.slice(0, MAX_QUESTION_LENGTH), {
+      origin: questionOrigin,
+      ...(attachment ? { attachment } : {}),
+    });
     if (outcome === 'limit') {
       // Not answered and not charged: give the words (and the photo) back.
       setDraft(question);
@@ -560,9 +571,10 @@ export function AssistantScreen({
       return;
     }
     void Haptics.selectionAsync().catch(() => undefined);
-    capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, { source });
+    capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, { source, origin: 'app_prompt' });
     await chat.send(assistantPrintingChoiceMessage(message.choice, card).slice(0, MAX_QUESTION_LENGTH), {
       cardIds: [card.cardId],
+      origin: 'app_prompt',
     });
   }, [chat, limitReached, source]);
 
@@ -655,8 +667,8 @@ export function AssistantScreen({
       setDraft(question);
       return;
     }
-    void handleSend(question);
-  }, [limitReached, chat.isLoadingThread, handleSend, initialPrompt]);
+    void handleSend(question, initialPromptOrigin);
+  }, [limitReached, chat.isLoadingThread, handleSend, initialPrompt, initialPromptOrigin]);
 
   const openHistory = useCallback(() => {
     setView('history');
@@ -753,12 +765,15 @@ export function AssistantScreen({
   const refreshedActionIdsRef = useRef(new Set<string>());
   const refreshData = services.refreshData;
   const watchlistStore = services.watchlistStore;
+  // Read at refresh time only (maps a moved/updated holding to its card); not a dependency.
+  const inventoryEntriesCacheRef = useRef(services.inventoryEntriesCache);
+  inventoryEntriesCacheRef.current = services.inventoryEntriesCache;
   useEffect(() => {
     const reply = chat.messages.find((message) => message.id === chat.lastReplyId);
     for (const action of reply?.actions ?? []) {
       if (action.state === 'done' && !refreshedActionIdsRef.current.has(action.id)) {
         refreshedActionIdsRef.current.add(action.id);
-        refreshAfterExecutedAdd(action, { refreshData, watchlistStore });
+        refreshAfterExecutedAdd(action, { refreshData, watchlistStore, inventoryEntriesCache: inventoryEntriesCacheRef.current });
         capturePostHogEvent(AnalyticsEvent.assistantActionConfirmed, { type: action.type, direct: true });
       }
     }
@@ -820,7 +835,7 @@ export function AssistantScreen({
           animateEntrance={item.message.id === chat.lastReplyId && item.message.actions.length <= MAX_ANIMATED_ACTIONS}
           footer={isLatestReply ? (
             <AssistantPromptChips
-              onSelect={(prompt) => void handleSend(prompt)}
+              onSelect={(prompt) => void handleSend(prompt, 'app_prompt')}
               prompts={followUps}
               style={styles.followUps}
               testID="assistant-followups"
@@ -963,7 +978,7 @@ export function AssistantScreen({
       {limitReached || isComposing ? null : (
         <AssistantPromptChips
           layout="stack"
-          onSelect={(prompt) => void handleSend(prompt)}
+          onSelect={(prompt) => void handleSend(prompt, 'app_prompt')}
           prompts={starterPrompts}
           testID="assistant-suggestions"
           testIDPrefix="assistant-suggestion"

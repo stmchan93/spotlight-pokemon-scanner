@@ -10,6 +10,7 @@ Each tool also returns a `verdict` payload for the chat's verdict/trade card
 from __future__ import annotations
 
 import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from catalog_tools import GAMES, card_by_id
@@ -41,6 +42,16 @@ MAX_ITEM_QUANTITY = 999
 MAX_ASKING_USD = 10_000_000
 MAX_CANDIDATES = 3
 CONDITIONS = ("NM", "LP", "MP", "HP", "DMG")
+# Price-history context on check_deal items (owner 2026-12-15: "is this a good buy?" with or
+# without a price looks at the card's history). Bands live here; owner can change them.
+HISTORY_CONTEXT_MAX_ITEMS = 5
+HISTORY_COVER_SLACK_DAYS = 7  # a window counts as covered when history starts within this of its start
+SPIKE_MIN_PCT = 15.0  # a 7-day move at least this big...
+SPIKE_SHARE_OF_30D = 0.6  # ...that is most of the 30-day move reads as a spike, not a steady move
+FLAT_MAX_PCT = 5.0
+NEAR_EDGE_PCT = 5.0  # within this % of the window low/high = "near its low/high"
+WINDOW_PHRASES = {90: "past 90 days", 365: "past year"}
+NEUTRAL_WINDOW = "recently"
 
 DEAL_LABELS = {
     "good_buy": "Good buy", "fair": "Fair price", "above_market": "Above market",
@@ -94,6 +105,98 @@ def _money(value: float | None) -> float | None:
 def _clean_text(value: Any, limit: int = 120) -> str | None:
     text = " ".join(str(value or "").split())
     return text[:limit] if text and text.casefold() not in ("null", "none") else None
+
+
+def _pct(start: float, end: float) -> float | None:
+    return round((end - start) / start * 100, 1) if start > 0 else None
+
+
+def _window_change(points: list[dict[str, Any]], days: int, today: date) -> float | None:
+    """% move over the last ``days``: from the last point on/before the window start (or the
+    first point when history starts within the slack) to the newest point. None = not covered."""
+    start_day = (today - timedelta(days=days)).isoformat()
+    before = [p for p in points if p["date"] <= start_day]
+    if before:
+        start = before[-1]
+    elif points and points[0]["date"] <= (today - timedelta(days=days - HISTORY_COVER_SLACK_DAYS)).isoformat():
+        start = points[0]
+    else:
+        return None
+    return _pct(float(start["usd"]), float(points[-1]["usd"]))
+
+
+def _window_range(points: list[dict[str, Any]], days: int, today: date) -> dict[str, Any] | None:
+    start_day = (today - timedelta(days=days)).isoformat()
+    window = [p for p in points if p["date"] >= start_day]
+    if not window:
+        return None
+    covered = points[0]["date"] <= (today - timedelta(days=days - HISTORY_COVER_SLACK_DAYS)).isoformat()
+    low = min(window, key=lambda p: (p["usd"], p["date"]))
+    high = max(window, key=lambda p: (p["usd"], p["date"]))
+    return {
+        "window_label": WINDOW_PHRASES[days] if covered else NEUTRAL_WINDOW,
+        "covered": covered,
+        "low_usd": round(float(low["usd"]), 2),
+        "low_date": low["date"],
+        "high_usd": round(float(high["usd"]), 2),
+        "high_date": high["date"],
+    }
+
+
+def history_context(points: list[dict[str, Any]], *, today: date | None = None) -> dict[str, Any] | None:
+    """Where a card's price sits in its own history, from daily [{date, usd}] (oldest first):
+    7/30/90-day % moves (only windows the history covers), the 90-day low/high (labelled
+    "recently" when history is shorter), the 1-year low/high when covered, its position
+    (near_low / near_high / middle) and the recent move's shape (spike_up / sharp_drop /
+    steady_rise / steady_decline / flat). Descriptive only, never a forecast."""
+    points = sorted(
+        ({"date": str(p["date"])[:10], "usd": float(p["usd"])} for p in points or []
+         if isinstance(p, dict) and isinstance(p.get("usd"), (int, float)) and p["usd"] > 0 and p.get("date")),
+        key=lambda p: p["date"],
+    )
+    if len(points) < 2:
+        return None
+    today = today or datetime.now(timezone.utc).date()
+    last = float(points[-1]["usd"])
+    change_7d = _window_change(points, 7, today)
+    change_30d = _window_change(points, 30, today)
+    change_90d = _window_change(points, 90, today)
+    range_90 = _window_range(points, 90, today)
+    range_1y = _window_range(points, 365, today)
+    out: dict[str, Any] = {
+        "last_usd": round(last, 2),
+        "change_7d_pct": change_7d,
+        "change_30d_pct": change_30d,
+        "change_90d_pct": change_90d,
+    }
+    if range_90:
+        out["range_90d"] = {k: v for k, v in range_90.items() if k != "covered"}
+    if range_1y and range_1y["covered"]:
+        out["range_1y"] = {k: v for k, v in range_1y.items() if k != "covered"}
+    ref = out.get("range_1y") or out.get("range_90d")
+    if ref:
+        low, high = ref["low_usd"], ref["high_usd"]
+        out["pct_above_low"] = _pct(low, last)
+        out["pct_below_high"] = round((high - last) / high * 100, 1) if high > 0 else None
+        if high > low and last <= low * (1 + NEAR_EDGE_PCT / 100):
+            out["position"] = "near_low"
+        elif high > low and last >= high * (1 - NEAR_EDGE_PCT / 100):
+            out["position"] = "near_high"
+        else:
+            out["position"] = "middle"
+        out["position_window_label"] = ref["window_label"]
+    shape = None
+    if change_7d is not None and abs(change_7d) >= SPIKE_MIN_PCT and (
+        change_30d is None or (change_30d * change_7d > 0 and abs(change_7d) >= SPIKE_SHARE_OF_30D * abs(change_30d))
+    ):
+        shape = "spike_up" if change_7d > 0 else "sharp_drop"
+    elif change_30d is not None:
+        if abs(change_30d) < FLAT_MAX_PCT:
+            shape = "flat"
+        else:
+            shape = "steady_rise" if change_30d > 0 else "steady_decline"
+    out["recent_move"] = shape
+    return out
 
 
 class VerdictTools:
@@ -275,6 +378,21 @@ class VerdictTools:
             out["price_note"] = f"No current {item['condition']} price for this printing."
         return out
 
+    def _history(self, card: dict[str, Any], item: dict[str, Any]) -> dict[str, Any] | None:
+        """history_context() for the item's printing/condition or slab line, over the past year.
+        None when the card has no usable USD line (or only a distrusted JP Scrydex line)."""
+        points: list[dict[str, Any]] = []
+        try:
+            history, _ = self.tools._price_history(
+                card["id"], range_key="1y", condition=item.get("condition") or "NM", grader=item.get("grader"),
+                grade=item.get("grade"), variant=item.get("variant"), full_points_out=points,
+            )
+        except ToolInputError:
+            return None
+        if is_japanese_card(card["id"], card.get("language")) and history.get("source") != "tcgplayer":
+            return None
+        return history_context(points)
+
     def _priced_items(
         self, owner_user_id: str, raw_items: list[Any], *, with_asking: bool, limit: int
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -290,6 +408,10 @@ class VerdictTools:
                 continue
             assert card is not None
             priced = self._price(card, item)
+            if priced["price_usd"] is not None and len(items) < HISTORY_CONTEXT_MAX_ITEMS:
+                context = self._history(card, {**item, "variant": priced.get("variant") or item["variant"]})
+                if context is not None:
+                    priced["history"] = context
             if with_asking:
                 priced["asking_price_usd"] = item["asking_price_usd"]
             priced["market_total_usd"] = (
@@ -317,7 +439,7 @@ class VerdictTools:
         if total_ask is None and items and all(value is not None for value in per_item):
             total_ask = _money(sum(float(value) * item["quantity"] for value, item in zip(per_item, items)))
         if total_ask is None:
-            raise ToolInputError("Give the asking price: asking_total_usd for the lot, or asking_price_usd per card.")
+            return self._deal_analysis(items, problems, side), refs
 
         market_total = sum(item["market_total_usd"] or 0.0 for item in items)
         unpriced = [item for item in items if item["price_usd"] is None]
@@ -362,6 +484,49 @@ class VerdictTools:
             )
         _add_problems(result, problems)
         return result, refs
+
+    def _deal_analysis(
+        self, items: list[dict[str, Any]], problems: list[dict[str, Any]], side: str
+    ) -> dict[str, Any]:
+        """check_deal with no price: each card's market price, its history context and the
+        price levels that would make it a good buy (or a strong offer), then ask the price."""
+        market_total = sum(item["market_total_usd"] or 0.0 for item in items)
+        unpriced = [item for item in items if item["price_usd"] is None]
+        complete = bool(items) and not unpriced and not problems
+        for item in items:
+            total = item["market_total_usd"]
+            item.pop("asking_price_usd", None)
+            if total is None:
+                continue
+            if side == "buying":
+                item["good_buy_up_to_usd"] = _money(total * DEAL_GOOD_BUY_MAX_PCT / 100)
+                item["fair_up_to_usd"] = _money(total * DEAL_FAIR_MAX_PCT / 100)
+            else:
+                item["strong_offer_from_usd"] = _money(total * SELL_STRONG_MIN_PCT / 100)
+        result: dict[str, Any] = {
+            "mode": "analysis",
+            "asking_usd": None,
+            "side": side,
+            "market_usd": _money(market_total) if complete else None,
+            "good_buy_up_to_usd": _money(market_total * DEAL_GOOD_BUY_MAX_PCT / 100)
+            if complete and side == "buying" else None,
+            "fair_up_to_usd": _money(market_total * DEAL_FAIR_MAX_PCT / 100) if complete and side == "buying" else None,
+            "strong_offer_from_usd": _money(market_total * SELL_STRONG_MIN_PCT / 100)
+            if complete and side == "selling" else None,
+            "bands": deal_bands(side),
+            "card_count": sum(item["quantity"] for item in items),
+            "items": items,
+            "ask_price": "What price are they asking?" if side == "buying" else "How much are they offering?",
+            "note": (
+                "No price given: describe each card's market price and history (items[].history), give the "
+                "good-buy level, then ask the price (ask_price). No verdict without a price; not a prediction."
+            ),
+        }
+        if unpriced:
+            result["unpriced"] = [item["name"] for item in unpriced]
+            result["note"] += " Cards in unpriced have no current USD price: say so; never estimate one."
+        _add_problems(result, problems)
+        return result
 
     # --- compare_trade -----------------------------------------------------------
 
@@ -520,7 +685,9 @@ def _wire_item(item: dict[str, Any]) -> dict[str, Any]:
     return {key: item.get(key) for key in _ITEM_WIRE_KEYS if key in item}
 
 
-def deal_card(result: dict[str, Any]) -> dict[str, Any]:
+def deal_card(result: dict[str, Any]) -> dict[str, Any] | None:
+    if result.get("mode") == "analysis":
+        return None  # no price yet: no verdict card; the answer asks for the price
     return {
         "kind": "deal",
         "verdict": result["verdict"],

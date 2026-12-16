@@ -13,7 +13,20 @@ describe('assistant route game param', () => {
       game: 'onepiece',
       page: null,
       prompt: null,
+      promptOrigin: 'typed',
     });
+  });
+
+  it('marks an app-written prompt (the grading button) as app_prompt', () => {
+    const href = assistantHref('home', [], 'pokemon', null, 'Is my Umbreon worth grading with PSA?', 'app_prompt') as unknown as {
+      params: Record<string, string>;
+    };
+    expect(href.params.promptOrigin).toBe('app_prompt');
+    expect(parseAssistantRouteParams(href.params).promptOrigin).toBe('app_prompt');
+    // A typed (search) prompt adds no param and parses as typed.
+    const typed = assistantHref('home', [], 'pokemon', null, 'umbreon') as unknown as { params: Record<string, string> };
+    expect(typed.params.promptOrigin).toBeUndefined();
+    expect(parseAssistantRouteParams(typed.params).promptOrigin).toBe('typed');
   });
 
   it('carries a prompt to send as the first question', () => {

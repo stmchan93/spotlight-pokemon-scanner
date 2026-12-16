@@ -124,6 +124,7 @@ import {
   ProfileTabRail,
 } from '@/features/profile/components/profile-header';
 import { FOR_SALE_TAB_ENABLED } from '@/features/profile/for-sale-tab';
+import { ProfileShareBubble } from '@/features/profile/components/profile-share-bubble';
 import { getResolvedDisplayName, getUserInitials } from '@/features/auth/auth-models';
 import { watchlistCardBasicsFromInventoryEntry } from '@/features/wishlist/watchlist-store';
 import { MasterSetPage } from '@/features/portfolio/components/master-set-page';
@@ -1627,7 +1628,19 @@ export function PortfolioScreen({
       onOpenSettings={handleOpenSettings}
       belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID="portfolio-live-show-pill" /> : null}
       belowRowGap={LIVE_SHOW_PILL_GAP}
-      trailingAccessory={<LiveShowChip pill={liveShowPill} testID="portfolio-live-show-chip" />}
+      trailingAccessory={
+        <>
+          <LiveShowChip pill={liveShowPill} testID="portfolio-live-show-chip" />
+          {/* Share your public collection link (PROFILE tab only; hidden until you have a @handle). */}
+          {newTabLayout ? (
+            <ProfileShareBubble
+              displayName={profileName}
+              handle={currentUser?.handle}
+              testID="portfolio-header-share"
+            />
+          ) : null}
+        </>
+      }
       onOverCoverChange={setIsBarOverCover}
       floating
       /*

@@ -51,11 +51,15 @@ EBAY_CONSUMER_PDP_LOWEST_LISTED = "pdp_lowest_listed"
 EBAY_CONSUMER_SOLD_COMP_ENRICHMENT = "sold_comp_enrichment"
 EBAY_CONSUMER_WATCH_SCAN = "watch_scan"
 EBAY_CONSUMER_OAUTH = "oauth"
+# Chat "worth grading?" PSA estimate from active listings when we have no PSA price
+# (mcp_server/graded_listing_estimate.py; 24h cache per card+grade).
+EBAY_CONSUMER_CHAT_GRADED_ESTIMATE = "chat_graded_estimate"
 EBAY_CONSUMERS: tuple[str, ...] = (
     EBAY_CONSUMER_PDP_LOWEST_LISTED,
     EBAY_CONSUMER_SOLD_COMP_ENRICHMENT,
     EBAY_CONSUMER_WATCH_SCAN,
     EBAY_CONSUMER_OAUTH,
+    EBAY_CONSUMER_CHAT_GRADED_ESTIMATE,
 )
 # Unlabelled callers land on the panel that has always owned the quota.
 DEFAULT_EBAY_CONSUMER = EBAY_CONSUMER_PDP_LOWEST_LISTED

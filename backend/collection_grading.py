@@ -7,17 +7,36 @@ No AI summary per card: a collection-wide answer is numbers only. SQLite only.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import grading_analysis
 import grading_plan
 from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, card_by_id
+from mcp_server import graded_listing_estimate
+
+logger = logging.getLogger(__name__)
 
 # Enough for a real binder; each card is a couple of indexed reads.
 MAX_COLLECTION_CARDS = 150
 MAX_RETURNED = 10
 # The AI reads only the top few; the app gets the full list (no extra tokens).
 MODEL_TOP = 5
+
+
+def psa_grade_prices(service: Any, card_id: str, variant: str | None = None) -> dict[str, float]:
+    """{grade: USD} from the card's PSA rows, as the card page's sheet reads them."""
+    graded_trends = service.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant, grader="PSA") or {}
+    grade_prices: dict[str, float] = {}
+    for row in graded_trends.get("rows") or []:
+        parts = str((row or {}).get("key") or "").split()
+        if len(parts) != 2 or parts[0].upper() != "PSA":
+            continue
+        grade = grading_analysis.normalize_grade(parts[1])
+        price = service._usd_trend_price({"rows": [row]}, row.get("key"))
+        if grade is not None and price is not None:
+            grade_prices[grade] = price
+    return grade_prices
 
 
 def psa_analysis(service: Any, card_id: str, variant: str | None = None) -> dict[str, Any] | None:
@@ -122,10 +141,82 @@ def collection_candidates(service: Any, conn: Any, owner_user_id: str) -> dict[s
     }
 
 
+def listing_estimate_candidate(
+    service: Any, card: dict[str, Any], estimates: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
+    """A chat line from active-eBay-listing PSA estimates (graded_listing_estimate), for a card
+    with no PSA prices: the same fields as candidate(), flagged grade_price_basis =
+    'ebay_active_listings'. Without a raw price there is no gain/verdict, just the listed prices."""
+    prices = {grade: estimate["price_usd"] for grade, estimate in estimates.items() if estimate.get("price_usd")}
+    if not prices:
+        return None
+    card_id = str(card.get("id"))
+    raw_price = service._usd_trend_price(
+        service.card_price_trends(card_id, mode="raw", variant=None) or {}, DEFAULT_RAW_CONDITION
+    )
+    listed = {
+        "grade_price_basis": graded_listing_estimate.PRICE_BASIS,
+        "price_basis": graded_listing_estimate.PRICE_BASIS,
+        "listed_prices_usd": {f"PSA {grade}": price for grade, price in prices.items()},
+        "listing_counts": {f"PSA {grade}": estimates[grade]["listing_count"] for grade in prices},
+    }
+    try:
+        analysis = grading_analysis.build_analysis(
+            card_id=card_id, variant=None, raw_price_usd=raw_price, grade_prices_usd=prices, prices_as_of=None
+        )
+    except grading_analysis.NoGradingData:
+        analysis = None
+    if analysis is None or not analysis.get("outcomes"):
+        return {
+            **_card_fields(card), "variant": None, "price_usd": raw_price, "raw_price_usd": raw_price,
+            "best_grade": None, "best_grade_price_usd": None, "gain_vs_raw_usd": None, "next_grade": None,
+            "next_grade_gain_vs_raw_usd": None, "grading_cost_usd": None, "verdict": None, **listed,
+        }
+    outcomes = analysis["outcomes"]
+    best = max(outcomes, key=lambda outcome: outcome["gainVsRawUsd"])
+    below = next(
+        (outcome for outcome in outcomes if _grade_number(outcome["grade"]) == _grade_number(best["grade"]) - 1),
+        None,
+    )
+    return {
+        **_card_fields(card),
+        "variant": None,
+        "price_usd": analysis["rawPriceUsd"],
+        "raw_price_usd": analysis["rawPriceUsd"],
+        "best_grade": f"PSA {best['grade']}",
+        "best_grade_price_usd": best["priceUsd"],
+        "gain_vs_raw_usd": best["gainVsRawUsd"],
+        "next_grade": f"PSA {below['grade']}" if below else None,
+        "next_grade_gain_vs_raw_usd": below["gainVsRawUsd"] if below else None,
+        "grading_cost_usd": analysis["totalCostUsd"],
+        "verdict": analysis["verdict"],
+        **listed,
+    }
+
+
 def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, Any]:
-    """The same line for named cards (a scanned card, the scan tray)."""
-    lines = [line for card_id in dict.fromkeys(card_ids) if (line := candidate(service, conn, card_id, None))]
-    return {"cards": lines[:MAX_RETURNED], "no_psa_prices": [cid for cid in card_ids if cid not in {l["card_id"] for l in lines}]}
+    """The same line for named cards (a scanned card, the scan tray). Cards with no PSA
+    prices fall back to active-eBay-listing estimates (asking prices, flagged as such)."""
+    ids = list(dict.fromkeys(card_ids))
+    by_id = {card_id: line for card_id in ids if (line := candidate(service, conn, card_id, None))}
+    # Only cards with NO PSA price at all: a real PSA price always wins over asking prices.
+    missing = [
+        card for card_id in ids
+        if card_id not in by_id and (card := card_by_id(conn, card_id)) is not None
+        and not psa_grade_prices(service, card_id)
+    ]
+    if missing:
+        try:
+            estimates = graded_listing_estimate.estimates_for_cards(conn, missing)
+        except Exception:  # noqa: BLE001 - the fallback never breaks the PSA answer
+            logger.exception("graded listing estimate failed")
+            estimates = {}
+        for card in missing:
+            found = estimates.get(str(card["id"]))
+            if found and (line := listing_estimate_candidate(service, card, found)):
+                by_id[str(card["id"])] = line
+    lines = [by_id[card_id] for card_id in ids if card_id in by_id]
+    return {"cards": lines[:MAX_RETURNED], "no_psa_prices": [cid for cid in card_ids if cid not in by_id]}
 
 
 def list_card(result: dict[str, Any]) -> dict[str, Any] | None:

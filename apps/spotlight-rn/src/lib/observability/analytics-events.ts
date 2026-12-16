@@ -123,6 +123,11 @@ export const AnalyticsEvent = {
   assistantActionConfirmed: 'assistant_action_confirmed',
   assistantActionDismissed: 'assistant_action_dismissed',
   assistantActionUndone: 'assistant_action_undone',
+  // Chat link buttons (support / sell answers): `{ card_id? }` where a card is named.
+  assistantOpenSettingsTapped: 'assistant_open_settings_tapped',
+  assistantListingCopied: 'assistant_listing_copied',
+  assistantMarketplaceOpened: 'assistant_marketplace_opened',
+  assistantShareLinkTapped: 'assistant_share_link_tapped',
   // UI tap only (`rating`, `reason`); the server's `assistant_feedback` is the count of record.
   assistantFeedbackTapped: 'assistant_feedback_tapped',
   // Composer "+" photo sent to the scanner (`photo_source`: camera | library).

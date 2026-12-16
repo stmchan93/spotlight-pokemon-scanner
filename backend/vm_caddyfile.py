@@ -18,6 +18,10 @@ MCP_UPSTREAM = "127.0.0.1:8790"
 # Paths owned by the separate MCP process (spotlight-mcp.service), incl. the
 # in-app assistant API. `handle @mcp` wins over the matcher-less catch-all
 # `handle` (Caddy sorts handles by matcher specificity; only one runs).
+# Everything else — including the public collection pages `/u/*` and the
+# universal-link files `/.well-known/apple-app-site-association` and
+# `/.well-known/assetlinks.json` — goes to the backend, so keep this list
+# narrow: never add a bare `/.well-known/*` or `/u/*` here.
 MCP_PATHS = (
     "/mcp",
     "/mcp/*",

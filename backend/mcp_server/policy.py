@@ -99,6 +99,10 @@ USER_CARD_FIELDS = frozenset(
         "baseline_price_usd",
         "from_usd",
         "to_usd",
+        "added_on",
+        "since_added_from_usd",
+        "since_added_change_usd",
+        "since_added_pct",
         # identify_card (0-1 visual match score)
         "confidence",
         # get_my_watchlist
@@ -147,6 +151,7 @@ USER_CARD_FIELDS = frozenset(
         "comp_sale_count",
         "comp_as_of",
         "comp_variant",
+        "comp_listing_count",
         "comp_missing",
         "gross_premium_usd",
         "gross_premium_pct",

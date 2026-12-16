@@ -3,6 +3,7 @@ import type { Href } from 'expo-router';
 import {
   CARD_GAMES,
   type AssistantContextSource,
+  type AssistantMessageOrigin,
   type AssistantPageContext,
   type AssistantPageKind,
   type CardGame,
@@ -25,6 +26,8 @@ export function assistantHref(
   game?: CardGame | null,
   page?: AssistantPageContext | null,
   prompt?: string | null,
+  /** Who wrote `prompt`: `app_prompt` for app-built questions (the grading button); default typed. */
+  promptOrigin: AssistantMessageOrigin = 'typed',
 ): Href {
   const unique = Array.from(new Set(cardIds.filter(Boolean))).slice(0, ASSISTANT_MAX_CONTEXT_CARDS);
   const params: Record<string, string> = { source };
@@ -43,6 +46,9 @@ export function assistantHref(
   if (question) {
     // Sent as the first question of a fresh chat (search's "Ask Ekalight" row).
     params.prompt = question;
+    if (promptOrigin === 'app_prompt') {
+      params.promptOrigin = promptOrigin;
+    }
   }
   return { pathname: '/assistant', params } as unknown as Href;
 }
@@ -58,6 +64,7 @@ export function parseAssistantRouteParams(params: {
   game?: string | string[];
   page?: string | string[];
   prompt?: string | string[];
+  promptOrigin?: string | string[];
 }): {
   source: AssistantContextSource;
   cardIds: string[];
@@ -65,6 +72,7 @@ export function parseAssistantRouteParams(params: {
   game: CardGame | null;
   page: AssistantPageContext | null;
   prompt: string | null;
+  promptOrigin: AssistantMessageOrigin;
 } {
   const source = first(params.source) === 'scanner' ? 'scanner' : 'home';
   const cardIds = first(params.cardIds)
@@ -76,7 +84,13 @@ export function parseAssistantRouteParams(params: {
   const game = CARD_GAMES.find((candidate) => candidate === rawGame) ?? null;
   const prompt = first(params.prompt).trim().slice(0, ASSISTANT_MAX_PROMPT_CHARS) || null;
   return {
-    source, cardIds, threadId: first(params.threadId) || null, game, page: parsePageParam(first(params.page)), prompt,
+    source,
+    cardIds,
+    threadId: first(params.threadId) || null,
+    game,
+    page: parsePageParam(first(params.page)),
+    prompt,
+    promptOrigin: first(params.promptOrigin) === 'app_prompt' ? 'app_prompt' : 'typed',
   };
 }
 

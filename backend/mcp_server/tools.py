@@ -64,6 +64,7 @@ from .filters import (
     normalize_card_filter,
     uses_art_filters,
 )
+from . import graded_listing_estimate
 from .grading_fees import load_fee_table
 from .marketplace_links import buy_links
 
@@ -182,6 +183,11 @@ COLLECTION_SORTS = ("value_desc", "price_desc", "gain_desc", "added_desc")
 HOLDING_TYPES = ("any", "raw", "graded")
 TOP_HOLDINGS = 8
 PORTFOLIO_RANGES = {"7d": 7, "30d": 30, "90d": 90, "1y": 365}
+# A holding's "since you added it" move rides along with its market move only once
+# the user has owned it this long (owner 2026-12-15); newer holdings show the market move only.
+SINCE_ADDED_MIN_DAYS = 7
+SINCE_ADDED_KEY_SUFFIX = "#since_added"
+SINCE_ADDED_FIELDS = ("added_on", "since_added_from_usd", "since_added_change_usd", "since_added_pct")
 HISTORY_RANGES = {"30d": 30, "90d": 90, "1y": 365}
 # History starting within this many days of the range start counts as covering it.
 HISTORY_FULL_RANGE_SLACK_DAYS = 7
@@ -1935,7 +1941,8 @@ class CollectionTools:
     def get_portfolio_summary(self, owner_user_id: str, *, range_key: str = "30d") -> dict[str, Any]:
         if range_key not in PORTFOLIO_RANGES:
             raise ToolInputError(f"range must be one of {', '.join(PORTFOLIO_RANGES)}.")
-        start_date = (datetime.now(timezone.utc).date() - timedelta(days=PORTFOLIO_RANGES[range_key])).isoformat()
+        today = datetime.now(timezone.utc).date()
+        start_date = (today - timedelta(days=PORTFOLIO_RANGES[range_key])).isoformat()
         pairs, _, truncated = self._owner_holdings(owner_user_id, collection_id=None)
 
         holdings: list[dict[str, Any]] = []
@@ -1954,21 +1961,29 @@ class CollectionTools:
             slab = entry.get("slabContext") or {}
             is_graded = bool(slab.get("grader") or slab.get("grade"))
             added = str(entry.get("addedAt") or "")[:10]
-            requests.append(
-                {
-                    "key": str(entry["id"]),
-                    "card_id": card["id"],
-                    "pricing_mode": PSA_GRADE_PRICING_MODE if is_graded else RAW_PRICING_MODE,
-                    "variant": entry.get("variantName") or (str(pricing.get("variant") or "").strip() or None),
-                    "condition": None if is_graded else entry.get("condition"),
-                    "grader": slab.get("grader") if is_graded else None,
-                    "grade": slab.get("grade") if is_graded else None,
-                    # Cards added mid-range are measured from their add day.
-                    "since": max(start_date, added) if added else start_date,
-                    "printing_points": None,
-                }
-            )
+            request = {
+                "key": str(entry["id"]),
+                "card_id": card["id"],
+                "pricing_mode": PSA_GRADE_PRICING_MODE if is_graded else RAW_PRICING_MODE,
+                "variant": entry.get("variantName") or (str(pricing.get("variant") or "").strip() or None),
+                "condition": None if is_graded else entry.get("condition"),
+                "grader": slab.get("grader") if is_graded else None,
+                "grade": slab.get("grade") if is_graded else None,
+                # The card's MARKET move over the range, whatever day the user added it
+                # (owner 2026-12-15): a card added today still has a 30-day move.
+                "since": start_date,
+                "printing_points": None,
+            }
+            requests.append(request)
             holding["_key"] = str(entry["id"])
+            try:
+                held_days = (today - date.fromisoformat(added)).days if added else None
+            except ValueError:
+                held_days = None
+            if held_days is not None and held_days >= SINCE_ADDED_MIN_DAYS:
+                # Secondary "since you added it" line, read in the same batched history call.
+                requests.append({**request, "key": f"{entry['id']}{SINCE_ADDED_KEY_SUFFIX}", "since": added})
+                holding["_added_on"] = added
 
         series = self.service._since_baseline_points_for_requests(requests, lane_scoped=True) if requests else {}
         graded_keys = {req["key"] for req in requests if req["pricing_mode"] == PSA_GRADE_PRICING_MODE}
@@ -1978,6 +1993,7 @@ class CollectionTools:
         start_total = 0.0
         for holding in holdings:
             key = holding.pop("_key", None) or ""
+            added_on = holding.pop("_added_on", None)
             # USD days only: JP cards' older days are Scrydex JPY cells.
             points = [p for p in series.get(key) or [] if p.get("currency") == "USD"]
             if len(points) < 2 or holding["price_usd"] is None:
@@ -2014,6 +2030,9 @@ class CollectionTools:
                     "change_pct": round(change / (start_unit * holding["quantity"]) * 100, 2)
                     if start_unit > 0 and holding["quantity"] > 0
                     else None,
+                    **self._since_added_move(
+                        holding, series.get(f"{key}{SINCE_ADDED_KEY_SUFFIX}"), added_on, graded=key in graded_keys
+                    ),
                 }
             )
         value = sum(holding["value_usd"] for holding in holdings if holding["value_usd"] is not None)
@@ -2065,7 +2084,10 @@ class CollectionTools:
                 f"top_gainers_pct/top_losers_pct rank single cards priced at least ${floor:.0f} (start and now) "
                 "by change_pct. top_gainer_by_usd/top_gainer_by_pct/top_loser_by_usd/top_loser_by_pct are the "
                 "leaders of those rankings: name a leader only from these fields. from_usd -> to_usd is one "
-                "copy's price at the start and now; change_usd is the holding's total (x quantity)."
+                "copy's price at the start and now; change_usd is the holding's total (x quantity). Each is the "
+                "card's MARKET move over the range, even for cards added during it. since_added_change_usd / "
+                "since_added_pct (from since_added_from_usd on added_on) appear only on holdings owned at least "
+                f"{SINCE_ADDED_MIN_DAYS} days: the move since the user added it."
             ),
             "holdings_count": len(holdings),
             "unpriced_count": sum(
@@ -2083,7 +2105,8 @@ class CollectionTools:
                 )[:TOP_HOLDINGS]
             ],
             "change_basis": (
-                "Market move of cards currently held (from each card's add day if added in range); excludes "
+                "Market move of cards currently held over the whole range, from each card's own price history "
+                "(also for cards added during the range: not the user's gain since adding them); excludes "
                 "buys/sells. change_usd sums the change_covers_holdings holdings with price history; change_pct = "
                 "change_usd / start_value_usd, where start_value_usd = value_usd - change_usd (holdings without "
                 "history count as unchanged). covered_change_pct is the same move relative to only the covered "
@@ -2096,7 +2119,40 @@ class CollectionTools:
     def _pct_mover(mover: dict[str, Any]) -> dict[str, Any]:
         keys = ("card_id", "name", "set", "number", "language", "grader", "grade", "variant", "baseline_date",
                 "from_usd", "to_usd", "change_usd", "change_pct")
-        return {key: mover.get(key) for key in keys}
+        out = {key: mover.get(key) for key in keys}
+        out.update({key: mover[key] for key in SINCE_ADDED_FIELDS if key in mover})
+        return out
+
+    def _since_added_move(
+        self, holding: dict[str, Any], points: list[dict[str, Any]] | None, added_on: str | None, *, graded: bool
+    ) -> dict[str, Any]:
+        """The holding's move since the user added it ({} unless owned SINCE_ADDED_MIN_DAYS+ days
+        and the add-day line has a trusted USD start point)."""
+        if not added_on or not points:
+            return {}
+        usd = [p for p in points if p.get("currency") == "USD"]
+        price = holding.get("price_usd")
+        quantity = holding.get("quantity") or 0
+        if len(usd) < 2 or price is None or quantity <= 0:
+            return {}
+        try:
+            gap = (date.fromisoformat(str(usd[0]["date"])[:10]) - date.fromisoformat(added_on)).days
+        except ValueError:
+            return {}
+        if gap > HISTORY_FULL_RANGE_SLACK_DAYS:
+            # No price near the add day (history starts later, or the add day is past the
+            # 1-year read window): no honest "since you added it" number.
+            return {}
+        start = float(usd[0]["value"])
+        if not self._trusted_baseline(holding["card_id"], usd[0]["date"], start, current=price, graded=graded):
+            return {}
+        change = (price - start) * quantity
+        return {
+            "added_on": added_on,
+            "since_added_from_usd": round(start, 2),
+            "since_added_change_usd": round(change, 2),
+            "since_added_pct": round((price - start) / start * 100, 2) if start > 0 else None,
+        }
 
     # A start price more than this many times off today's is a bad history point
     # (JP Scrydex yen stamped USD, broken JP anchors) unless TCGplayer printed it.
@@ -2849,6 +2905,28 @@ class CollectionTools:
         scenario_graders = normalize_graders(graders)
         fees = load_fee_table()
         comp_memo: dict[str, Any] = {}
+        # No PSA 10 or 9 price at all (common for Japanese cards): estimate from active eBay
+        # listings (asking prices, flagged comp_source='ebay_active_listings'). Never when a
+        # real PSA price exists.
+        no_psa = [
+            cards[card_id] for card_id in present
+            if GAMES[str(cards[card_id].get("game") or GAME)].has_graded_pricing
+            and all(
+                self._graded_comp(cards[card_id], "PSA", grade, peers.get(card_id, []), None, comp_memo) is None
+                for grade in graded_listing_estimate.ESTIMATE_GRADES
+            )
+        ]
+        listing_comps: dict[str, dict[str, dict[str, Any]]] = {}
+        if no_psa:
+            try:
+                found = graded_listing_estimate.estimates_for_cards(self.conn, no_psa)
+            except Exception:  # noqa: BLE001 - the fallback never breaks the answer
+                logger.exception("graded listing estimate failed")
+                found = {}
+            listing_comps = {
+                card_id: {grade: self._listing_comp(estimate) for grade, estimate in by_grade.items()}
+                for card_id, by_grade in found.items()
+            }
         out = []
         for card_id in present:
             card = cards[card_id]
@@ -2863,6 +2941,8 @@ class CollectionTools:
             comp = None
             if GAMES[str(card.get("game") or GAME)].has_graded_pricing:
                 comp = self._graded_comp(card, grader_code, grade_code, peers.get(card_id, []), raw, comp_memo)
+                if comp is None and grader_code == "PSA":
+                    comp = listing_comps.get(card_id, {}).get(grade_code)
             item = {
                 **summary,
                 "owned": card_id in owned,
@@ -2874,6 +2954,7 @@ class CollectionTools:
                 "comp_sale_count": comp["sale_count"] if comp else None,
                 "comp_as_of": comp["as_of"] if comp else None,
                 "comp_variant": comp["variant"] if comp else None,
+                **({"comp_listing_count": comp["listing_count"]} if comp and comp.get("listing_count") else {}),
                 "comp_missing": comp is None,
                 "gross_premium_usd": None,
                 "gross_premium_pct": None,
@@ -2883,7 +2964,10 @@ class CollectionTools:
                 item["gross_premium_pct"] = round((comp["price"] - raw) / raw * 100, 1)
             if GAMES[str(card.get("game") or GAME)].has_graded_pricing:
                 item.update(
-                    self._grading_scenarios(card, scenario_graders, peers.get(card_id, []), raw, fees, memo=comp_memo)
+                    self._grading_scenarios(
+                        card, scenario_graders, peers.get(card_id, []), raw, fees, memo=comp_memo,
+                        listing_comps=listing_comps.get(card_id),
+                    )
                 )
             else:
                 item.update({"scenarios": [], "break_even": {}, "recommendation": "no_comps"})
@@ -2899,7 +2983,9 @@ class CollectionTools:
                 "gross_premium = comp price - raw market price (no grading fees or shipping). comp_source "
                 "'scrydex_market' = the card's own graded market estimate, not a sale; 'ebay_sold' = last verified "
                 "sale whose title names the card's set and number (comp_sale_count such sales on file). "
-                "comp_missing = no usable comp: say so for that card."
+                "comp_missing = no usable comp: say so for that card. 'ebay_active_listings' = no PSA price on "
+                "file, so the median ASKING price of comp_listing_count active eBay listings of this card at that "
+                "grade: say 'listed around', never 'sells for'."
             ),
         }
         not_found = [card_id for card_id in ids if card_id not in cards]
@@ -2907,18 +2993,34 @@ class CollectionTools:
             result["not_found"] = not_found
         return result
 
+    @staticmethod
+    def _listing_comp(estimate: dict[str, Any]) -> dict[str, Any]:
+        """A graded_listing_estimate result in _graded_comp's shape."""
+        return {
+            "price": estimate["price_usd"],
+            "source": graded_listing_estimate.PRICE_BASIS,
+            "sale_count": None,
+            "listing_count": estimate.get("listing_count"),
+            "as_of": datetime.now(timezone.utc).date().isoformat(),
+            "variant": None,
+        }
+
     def _grading_scenarios(
         self, card: dict[str, Any], graders: tuple[str, ...], peers: list[dict[str, Any]], raw: float | None,
         fees: Any, *, memo: dict[str, Any] | None = None,
+        listing_comps: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Per grader + grade: comp, fee (tier by the comp's value), shipping and net =
-        comp - raw - fee - shipping. BGS/CGC rows only where a comp exists."""
+        comp - raw - fee - shipping. BGS/CGC rows only where a comp exists. ``listing_comps``
+        ({grade: comp}) fills PSA rows that have no comp from active eBay listings."""
         scenarios: list[dict[str, Any]] = []
         break_even: dict[str, str | None] = {}
         for grader_code in graders:
             positive: list[str] = []
             for grade_code in GRADING_SCENARIO_GRADES[grader_code]:
                 comp = self._graded_comp(card, grader_code, grade_code, peers, raw, memo)
+                if comp is None and grader_code == "PSA" and listing_comps:
+                    comp = listing_comps.get(grade_code)
                 if comp is None and grader_code != "PSA":
                     continue
                 value = comp["price"] if comp else raw
@@ -2937,6 +3039,7 @@ class CollectionTools:
                     "comp_source": comp["source"] if comp else None,
                     "comp_sale_count": comp["sale_count"] if comp else None,
                     "comp_as_of": comp["as_of"] if comp else None,
+                    **({"comp_listing_count": comp["listing_count"]} if comp and comp.get("listing_count") else {}),
                     "comp_missing": comp is None,
                     "fee_usd": fee,
                     "fee_tier": tier.name if tier else None,
@@ -3633,9 +3736,12 @@ class CollectionTools:
         grader: str | None = None,
         grade: str | None = None,
         variant: str | None = None,
+        full_points_out: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], str | None]:
         """(result, basis): basis says how the printing was picked: 'requested',
-        'quoted' (the printing the app prices), 'most_data', or None (no line)."""
+        'quoted' (the printing the app prices), 'most_data', or None (no line).
+        ``full_points_out`` (optional) receives every daily point, before the
+        MAX_HISTORY_POINTS thinning, for callers that need the exact low/high."""
         if range_key not in HISTORY_RANGES:
             raise ToolInputError(f"range must be one of {', '.join(HISTORY_RANGES)}.")
         # MCP clients sometimes send the word instead of omitting the argument (L015).
@@ -3776,6 +3882,8 @@ class CollectionTools:
             if source_days:
                 sources.append({"source": name, "from": source_days[0], "through": source_days[-1]})
         points = [{"date": day, "usd": round(merged[day][0], 2)} for day in days]
+        if full_points_out is not None:
+            full_points_out.extend(points)
         if len(points) > MAX_HISTORY_POINTS:
             step = (len(points) - 1) / (MAX_HISTORY_POINTS - 1)
             points = [points[round(i * step)] for i in range(MAX_HISTORY_POINTS)]

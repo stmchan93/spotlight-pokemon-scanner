@@ -312,6 +312,19 @@ function resolveSpotlightDisplayNameForEnv(resolvedAppEnv, baseName) {
   return `${name}${suffix}`;
 }
 
+// Host of the public collection page per environment (see the universal-link
+// block in buildExpoConfigForEnv). Dev builds talk to staging, so they claim it too.
+const SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV = {
+  production: 'api.ekalight.com',
+  staging: 'staging-api.ekalight.com',
+  development: 'staging-api.ekalight.com',
+};
+
+function resolveSpotlightPublicLinkHostForEnv(resolvedAppEnv) {
+  const key = trimEnvValue(resolvedAppEnv);
+  return SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV[key] ?? SPOTLIGHT_PUBLIC_LINK_HOST_BY_ENV.staging;
+}
+
 function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDES_PATH) {
   const resolvedEnv = resolveSpotlightConfigEnv(env);
   const releaseOverrides = loadSpotlightReleaseOverridesFromEnv(resolvedEnv);
@@ -415,6 +428,30 @@ function buildExpoConfigForEnv(env = process.env, overridesPath = LOCAL_OVERRIDE
   if (releaseOverrides.androidPackage) {
     android.package = releaseOverrides.androidPackage;
   }
+
+  // Universal links / Android app links for the public collection page
+  // (`https://<api host>/u/<handle>`, served by backend public_collection_page.py
+  // together with its apple-app-site-association / assetlinks.json). A NATIVE
+  // config change: only builds made after this line open those links in-app;
+  // older builds (and people without the app) get the web page. Each build
+  // claims ONLY its own environment's host, so a staging link never opens the
+  // production app or vice versa. Expo Router maps the incoming /u/<handle>
+  // path straight onto app/(stack)/u/[handle].tsx.
+  const publicLinkHost = resolveSpotlightPublicLinkHostForEnv(resolvedAppEnv);
+  ios.associatedDomains = [
+    ...new Set([...(ios.associatedDomains ?? []), `applinks:${publicLinkHost}`]),
+  ];
+  android.intentFilters = [
+    ...(android.intentFilters ?? []).filter(
+      (filter) => !(filter?.data ?? []).some((entry) => entry?.pathPrefix === '/u/'),
+    ),
+    {
+      action: 'VIEW',
+      autoVerify: true,
+      category: ['BROWSABLE', 'DEFAULT'],
+      data: [{ scheme: 'https', host: publicLinkHost, pathPrefix: '/u/' }],
+    },
+  ];
 
   const updates = {
     ...(baseExpoConfig.updates ?? {}),
@@ -535,5 +572,6 @@ module.exports.loadSpotlightReleaseOverridesFromEnv = loadSpotlightReleaseOverri
 module.exports.getPluginIdentifier = getPluginIdentifier;
 module.exports.resolveSpotlightDisplayNameForEnv = resolveSpotlightDisplayNameForEnv;
 module.exports.resolveSpotlightRuntimeVersionForEnv = resolveSpotlightRuntimeVersionForEnv;
+module.exports.resolveSpotlightPublicLinkHostForEnv = resolveSpotlightPublicLinkHostForEnv;
 module.exports.withPlugin = withPlugin;
 module.exports.reverseGoogleClientId = reverseGoogleClientId;

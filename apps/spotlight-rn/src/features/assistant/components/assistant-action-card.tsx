@@ -4,7 +4,8 @@ import { StyleSheet, View } from 'react-native';
 import type { AssistantProposedAction } from '@spotlight/api-client';
 import { Button, Text, radii, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
-import { isExecutedAssistantAction } from '@/features/assistant/assistant-action-runner';
+import { isAssistantLinkAction, isExecutedAssistantAction } from '@/features/assistant/assistant-action-runner';
+import { AssistantLinkAction } from '@/features/assistant/components/assistant-link-action';
 
 export type AssistantActionUiState =
   | { status: 'proposed' }
@@ -52,6 +53,11 @@ function doneCopy(action: AssistantProposedAction): string {
       return action.params.target === 'watchlist' ? 'Added to your Watchlist' : 'Added to your collection';
     case 'remove_batch':
       return action.params.target === 'watchlist' ? 'Removed from your Watchlist' : 'Removed from your collection';
+    case 'open_settings':
+    case 'copy_listing':
+    case 'share_link':
+      // Link actions render as buttons (AssistantLinkAction), never as a resolved card.
+      return '';
   }
 }
 
@@ -72,8 +78,14 @@ export function AssistantActionCard({ action, state, onConfirm, onDismiss, onUnd
   const theme = useSpotlightTheme();
   const testID = `assistant-action-${action.id}`;
 
-  // A write the server already made (adds, bulk removals): the chat reply says what
-  // happened, so no result card (owner 2026-12-07; ask the chat to undo).
+  // A button the phone runs (Open Settings, Copy listing, Share): nothing to confirm.
+  if (isAssistantLinkAction(action)) {
+    return <AssistantLinkAction action={action} />;
+  }
+
+  // A write the server already made (adds, bulk removals, moves, new collections,
+  // holding updates): the chat reply says what happened, so no result card and never
+  // a Confirm (owner 2026-12-07; ask the chat to undo).
   if (isExecutedAssistantAction(action)) {
     return null;
   }
