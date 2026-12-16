@@ -1,8 +1,12 @@
 import type { HotCard, InventoryCardEntry } from '@spotlight/api-client';
 
-import { hotCardQuality, ownedQuantityByCard, sealedCountLabel, upcomingShows } from '@/features/home/overview-model';
-
-import { makeEvent, pastFeatured } from '../events/event-fixtures';
+import {
+  hotCardQuality,
+  ownedQuantityByCard,
+  sealedCountLabel,
+  todaysMoverPriceChange,
+  todaysMovers,
+} from '@/features/home/overview-model';
 
 function hot(overrides: Partial<HotCard> = {}): HotCard {
   return {
@@ -42,11 +46,39 @@ describe('sealedCountLabel', () => {
   });
 });
 
-describe('upcomingShows', () => {
-  it('drops past shows and sorts soonest first', () => {
-    const later = makeEvent({ id: 'later', startDate: '2099-05-01', endDate: '2099-05-02' });
-    const sooner = makeEvent({ id: 'sooner', startDate: '2099-03-01', endDate: '2099-03-02' });
-    expect(upcomingShows([later, pastFeatured, sooner]).map((event) => event.id)).toEqual(['sooner', 'later']);
+describe('todaysMovers', () => {
+  const entry = (id: string, dayChangeAmount: number | null, quantity = 1, overrides: Partial<InventoryCardEntry> = {}) => ({
+    id, cardId: id, quantity, dayChangeAmount, dayChangePercent: 10, hasMarketPrice: true, currencyCode: 'USD', marketPrice: 100,
+    ...overrides,
+  }) as InventoryCardEntry;
+
+  it('ranks holdings by dollar impact (change × copies), gains and drops alike', () => {
+    const movers = todaysMovers([entry('small', 5), entry('triple', 40, 3), entry('drop', -90), entry('big', 100)]);
+    expect(movers.map((m) => [m.entry.id, m.contribution])).toEqual([
+      ['triple', 120], ['big', 100], ['drop', -90], ['small', 5],
+    ]);
+  });
+
+  it('skips no snapshot, sub-cent moves, withheld prices, non-USD and zero copies', () => {
+    expect(todaysMovers([
+      entry('none', null),
+      entry('tiny', 0.004),
+      entry('withheld', 50, 1, { hasMarketPrice: false }),
+      entry('yen', 50, 1, { currencyCode: 'JPY' }),
+      entry('gone', 50, 0),
+    ])).toEqual([]);
+    expect(todaysMovers(null)).toEqual([]);
+  });
+
+  it('caps at the limit', () => {
+    expect(todaysMovers(Array.from({ length: 9 }, (_, i) => entry(`c${i}`, i + 1)), 6)).toHaveLength(6);
+  });
+
+  it('labels the impact with the per-copy percent and TODAY', () => {
+    const [up] = todaysMovers([entry('a', 70.8, 3, { dayChangePercent: 8.1 })]);
+    expect(todaysMoverPriceChange(up)).toEqual({ amountLabel: '$212.40', direction: 'up', percentLabel: '8.1%', sinceLabel: 'today' });
+    const [down] = todaysMovers([entry('b', -12, 1, { dayChangePercent: null })]);
+    expect(todaysMoverPriceChange(down)).toMatchObject({ amountLabel: '$12.00', direction: 'down', percentLabel: null });
   });
 });
 

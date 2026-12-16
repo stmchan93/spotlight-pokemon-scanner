@@ -6,7 +6,6 @@ import {
   DEFAULT_CARD_GAME,
   type CardGame,
   type CatalogSearchResult,
-  type SpotlightEvent,
 } from '@spotlight/api-client';
 import {
   InventoryCardTile,
@@ -27,22 +26,24 @@ import { useGameExpansions } from '@/features/catalog/hooks/use-game-expansions'
 import { useSinglesRail } from '@/features/catalog/hooks/use-search-landing-previews';
 import { singlesSourceSets } from '@/features/catalog/search-landing';
 import { sortNewestFirst } from '@/features/catalog/set-progress';
-import { EventListCard } from '@/features/events/components/event-list-card';
-import { useEventSave } from '@/features/events/hooks/use-event-save';
-import { useSpotlightEvents } from '@/features/events/hooks/use-spotlight-events';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { OverviewCollectionCard } from '@/features/home/components/overview-collection-card';
-import { OVERVIEW_TILE_COUNT, hotCardQuality, ownedQuantityByCard, upcomingShows } from '@/features/home/overview-model';
+import {
+  OVERVIEW_TILE_COUNT,
+  hotCardQuality,
+  ownedQuantityByCard,
+  todaysMoverPriceChange,
+  todaysMovers,
+} from '@/features/home/overview-model';
 import { trackTrendingCardOpened, trackTrendingViewAllTapped } from '@/features/market/trending-analytics';
 import { displayableTrendingCards, trendingPriceChange } from '@/features/market/trending-model';
 import { useTrendingCards } from '@/features/market/use-trending-cards';
 import { useHotCards } from '@/features/meta-feed/hooks/use-meta-feed';
 import { formatCurrency } from '@/features/portfolio/components/portfolio-formatting';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
+import { getCardImageUrl } from '@/lib/card-images';
 import { useAppServices } from '@/providers/app-providers';
 
-/** Figma 6977:8003: the rail's show card is 316 wide. */
-const EVENT_CARD_WIDTH = 316;
 /** Grid tile height for the loading placeholders (art + three lines + price). */
 const TILE_SKELETON_HEIGHT = 240;
 const OVERVIEW_TRENDING_QUERY = {
@@ -58,21 +59,20 @@ export type OverviewPageProps = {
   onOpenCollection?: () => void;
   /** TRENDING VIEW ALL. Default: the Trending screen. */
   onViewAllCards?: () => void;
-  /** UPCOMING SHOWS VIEW ALL. Default: `/events` (redirects to Home → Events). */
-  onViewAllShows?: () => void;
 };
 
 /**
  * Home → OVERVIEW (Figma 7251:4321): the selected collection's card on a
- * gray-50 band, then TRENDING CARDS and UPCOMING SHOWS, nothing else (owner:
- * follow Figma exactly). The Home container owns the header, search pill and tabs.
+ * gray-50 band, then TODAY'S MOVERS (the owned cards behind the balance's daily
+ * move) and TRENDING CARDS. UPCOMING SHOWS was dropped for the movers (owner,
+ * 2026-12-16); shows live on Home → Events. The Home container owns the header,
+ * search pill and tabs.
  */
 // Memo: Home re-renders on focus/badge updates; its props are stable callbacks.
 export const OverviewPage = memo(function OverviewPage({
   testID = 'home-overview',
   onOpenCollection,
   onViewAllCards,
-  onViewAllShows,
 }: OverviewPageProps) {
   const theme = useSpotlightTheme();
   const router = useRouter();
@@ -129,8 +129,12 @@ export const OverviewPage = memo(function OverviewPage({
     const owned = ownedByCard.get(cardId) ?? 0;
     return { quantity: owned, quantityPlacement: 'qualityLine' as const, showQuantity: owned > 0 };
   };
-  const { events, refresh: refreshEvents } = useSpotlightEvents();
-  const shows = useMemo(() => upcomingShows(events), [events]);
+  // What moved the balance today: owned cards ranked by dollar impact
+  // (per-copy day change × copies), from the same inventory read as QTY above.
+  const movers = useMemo(
+    () => (isGuest ? [] : todaysMovers(inventoryEntriesCache ?? portfolioDashboardCache?.inventoryItems)),
+    [inventoryEntriesCache, isGuest, portfolioDashboardCache],
+  );
 
   const openCardId = useCallback(
     (cardId: string, imageUrl: string | null) => {
@@ -149,11 +153,6 @@ export const OverviewPage = memo(function OverviewPage({
     },
     [router, spotlightRepository],
   );
-  const { isSaved: isEventSaved, toggleSave: toggleEventSave } = useEventSave();
-  const openEvent = useCallback(
-    (event: SpotlightEvent) => router.push({ pathname: '/events/[eventId]', params: { eventId: event.id } } as never),
-    [router],
-  );
   // TODO(new-tab-layout): point these at Profile → Collection and Search RESULTS once those routes exist.
   const openCollection = onOpenCollection ?? (() => router.push('/portfolio' as never));
   const viewAllCards = () => {
@@ -164,7 +163,6 @@ export const OverviewPage = memo(function OverviewPage({
       router.push('/trending' as never);
     }
   };
-  const viewAllShows = onViewAllShows ?? (() => router.push('/events' as never));
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -172,10 +170,9 @@ export const OverviewPage = memo(function OverviewPage({
       collectionRefreshRef.current?.(),
       trendingRead.refresh(),
       hot.refresh(),
-      refreshEvents(),
     ]);
     setRefreshing(false);
-  }, [hot, refreshEvents, trendingRead]);
+  }, [hot, trendingRead]);
 
   const renderCardGrid = <T,>(items: readonly T[], key: (item: T) => string, tile: (item: T) => ReactNode) => (
     <CardTileGrid items={items} keyExtractor={key} renderTile={(item) => tile(item)} />
@@ -308,6 +305,49 @@ export const OverviewPage = memo(function OverviewPage({
         />
 
         <View style={styles.sections}>
+          {/* Nothing moved (or no yesterday snapshot yet): the section hides. */}
+          {movers.length > 0 ? (
+            <View style={styles.section} testID={`${testID}-movers`}>
+              <View style={styles.gutter}>
+                <SearchSectionHeader
+                  onViewAll={openCollection}
+                  testID={`${testID}-movers-header`}
+                  title="TODAY'S MOVERS"
+                  variant="home"
+                />
+              </View>
+              {renderCardGrid(movers, (mover) => mover.entry.id, (mover) => {
+                const { entry } = mover;
+                const tileKind = entry.kind === 'graded' ? 'slab' : 'raw';
+                return (
+                  <InventoryCardTile
+                    artAspect="grid"
+                    bordered={false}
+                    cardNumber={entry.cardNumber ?? null}
+                    conditionLabel={tileKind === 'raw' ? entry.conditionLabel ?? null : null}
+                    gradeLabel={tileKind === 'slab' ? entry.slabContext?.grade ?? null : null}
+                    graderLabel={tileKind === 'slab' ? entry.slabContext?.grader ?? null : null}
+                    imageUrl={getCardImageUrl(entry, 'small')}
+                    isFavorite={false}
+                    kind={tileKind}
+                    name={entry.name}
+                    onPress={() => openCardId(entry.cardId, getCardImageUrl(entry, 'small'))}
+                    // The holding's dollar impact on the balance (change × QTY).
+                    priceChange={todaysMoverPriceChange(mover)}
+                    priceLabel={formatCurrency(entry.marketPrice, 'USD')}
+                    quantity={entry.quantity}
+                    quantityPlacement="qualityLine"
+                    setName={entry.setName ?? ''}
+                    showFavorite={false}
+                    showQuantity
+                    testID={`${testID}-mover-${entry.id}`}
+                    textPreset="home"
+                  />
+                );
+              })}
+            </View>
+          ) : null}
+
           {trending || cardsLoading ? (
             <View style={styles.section} testID={`${testID}-trending`}>
               <View style={styles.gutter}>
@@ -322,37 +362,6 @@ export const OverviewPage = memo(function OverviewPage({
             </View>
           ) : null}
 
-          {/* No upcoming shows: the section hides. */}
-          {shows.length > 0 ? (
-            <View style={styles.section} testID={`${testID}-shows`}>
-              <View style={styles.gutter}>
-                <SearchSectionHeader
-                  onViewAll={viewAllShows}
-                  testID={`${testID}-shows-header`}
-                  title="UPCOMING SHOWS"
-                  variant="home"
-                />
-              </View>
-              <ScrollView
-                contentContainerStyle={styles.eventRail}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                testID={`${testID}-shows-rail`}
-              >
-                {shows.map((event) => (
-                  <View key={event.id} style={{ width: EVENT_CARD_WIDTH }}>
-                    <EventListCard
-                      event={event}
-                      onPress={() => openEvent(event)}
-                      onToggleSave={() => toggleEventSave(event.id, 'rail')}
-                      saved={isEventSaved(event.id)}
-                      variant="homeRail"
-                    />
-                  </View>
-                ))}
-              </ScrollView>
-            </View>
-          ) : null}
         </View>
       </ScrollView>
     </View>
@@ -365,10 +374,6 @@ const styles = StyleSheet.create({
   },
   root: {
     flex: 1,
-  },
-  eventRail: {
-    gap: spacing.xs,
-    paddingHorizontal: layout.pageGutter,
   },
   gutter: {
     paddingHorizontal: layout.pageGutter,

@@ -237,13 +237,15 @@ describe('OverviewPage', () => {
     expect(screen.queryByTestId('home-overview-trend-t3-quality')).toBeNull();
   });
 
-  it('only TRENDING CARDS and UPCOMING SHOWS: no FOR YOU, FINISH YOUR SETS or SEALED, and no For You fetch', async () => {
+  it('only TODAY\'S MOVERS and TRENDING CARDS: no UPCOMING SHOWS, FOR YOU, FINISH YOUR SETS or SEALED', async () => {
     const { trending, forYou, searchPage } = mockFeeds();
     trending.mockResolvedValue({ computedAt: '', window: '7d', direction: 'rising', game: 'pokemon', items: [trendingCard('t1', 18.4)] });
     renderWithProviders(<OverviewPage />);
 
     expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
-    expect(await screen.findByTestId('event-card-future-show', {}, WAIT)).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-shows')).toBeNull();
+    expect(screen.queryByText('UPCOMING SHOWS')).toBeNull();
+    expect(screen.queryByTestId('event-card-future-show')).toBeNull();
     expect(screen.queryByText('CARDS FOR YOU')).toBeNull();
     expect(screen.queryByText('FINISH YOUR SETS')).toBeNull();
     expect(screen.queryByText('SEALED')).toBeNull();
@@ -296,20 +298,33 @@ describe('OverviewPage', () => {
     expect(screen.queryByTestId('home-overview-card-sv8-238-price-change')).toBeNull();
   });
 
-  it('UPCOMING SHOWS: a rail of upcoming shows only; hidden when there are none', async () => {
-    mockFeeds();
-    const { unmount } = renderWithProviders(<OverviewPage />);
-    expect(await screen.findByTestId('event-card-future-show', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByTestId(`event-card-${pastFeatured.id}`)).toBeNull();
-    // Save shows from anywhere: the rail card carries the bookmark.
-    expect(screen.getByTestId('event-card-future-show-save')).toBeTruthy();
-    fireEvent.press(screen.getByTestId('event-card-future-show'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'future-show' } });
-    unmount();
-
-    mockFeeds({ events: [pastFeatured] });
+  it('TODAY\'S MOVERS: owned cards by dollar impact on the balance, above TRENDING CARDS', async () => {
+    const { trending } = mockFeeds();
+    trending.mockResolvedValue({ computedAt: '', window: '7d', direction: 'rising', game: 'pokemon', items: [trendingCard('t1', 18.4)] });
+    const original = MockSpotlightRepository.prototype.loadInventoryEntries;
+    jest.spyOn(MockSpotlightRepository.prototype, 'loadInventoryEntries').mockImplementation(async function (
+      this: MockSpotlightRepository,
+      query,
+    ) {
+      const seeded = await original.call(this, query);
+      const template = { ...seeded.data![0], hasMarketPrice: true, currencyCode: 'USD', marketPrice: 300 };
+      const data = [
+        { ...template, id: 'flat', cardId: 'flat', quantity: 1, dayChangeAmount: 0, dayChangePercent: 0 },
+        { ...template, id: 'small', cardId: 'small', quantity: 1, dayChangeAmount: 4, dayChangePercent: 2 },
+        { ...template, id: 'pair', cardId: 'pair', quantity: 2, dayChangeAmount: 90, dayChangePercent: 30 },
+      ];
+      return { ...seeded, state: 'success', data } as never;
+    });
     renderWithProviders(<OverviewPage />);
-    expect(await screen.findByTestId('home-overview-hot-a', {}, WAIT)).toBeTruthy();
-    expect(screen.queryByTestId('home-overview-shows')).toBeNull();
+
+    expect(await screen.findByTestId('home-overview-mover-pair', {}, WAIT)).toBeTruthy();
+    expect(screen.getByText('TODAY\'S MOVERS')).toBeTruthy();
+    expect(screen.getByTestId('home-overview-mover-pair-price-change')).toHaveTextContent(/\$180\.00/);
+    expect(screen.getByTestId('home-overview-mover-small')).toBeTruthy();
+    expect(screen.queryByTestId('home-overview-mover-flat')).toBeNull();
+    // Movers sit above trending.
+    expect(await screen.findByTestId('home-overview-trend-t1', {}, WAIT)).toBeTruthy();
+    expect(screen.getAllByTestId(/^home-overview-(movers|trending)$/).map((node) => node.props.testID))
+      .toEqual(['home-overview-movers', 'home-overview-trending']);
   });
 });
