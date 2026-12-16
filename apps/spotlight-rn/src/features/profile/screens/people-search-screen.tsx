@@ -46,7 +46,7 @@ export function PeopleSearchScreen({ testID = 'people-search' }: { testID?: stri
     suggestions,
     suggestionsStatus,
     trimmedQuery,
-  } = usePeopleSearch(query, { viewerId });
+  } = usePeopleSearch(query, { analyticsSurface: 'find_people', viewerId });
 
   /*
     Focus AFTER the push transition, not `autoFocus`: an input focused mid push

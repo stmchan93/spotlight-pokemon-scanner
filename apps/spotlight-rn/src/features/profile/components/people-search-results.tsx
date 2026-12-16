@@ -49,7 +49,11 @@ export function PeopleSearchResults({
 }: PeopleSearchResultsProps) {
   const bottomPadding = usePageBottomPadding();
   const isAll = relation === 'all';
-  const people = usePeopleSearch(query, { enabled: enabled && isAll, viewerId });
+  const people = usePeopleSearch(query, {
+    analyticsSurface: 'search_people_tab',
+    enabled: enabled && isAll,
+    viewerId,
+  });
   const follows = useFollowPeople(relation, query, { enabled, viewerId });
   const list = isAll ? (people.isSearching ? people.results : people.suggestions) : follows.profiles;
   const userIds = useMemo(() => list.map((profile) => profile.userID), [list]);
