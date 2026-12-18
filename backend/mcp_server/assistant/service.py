@@ -27,7 +27,7 @@ from mcp_server.assistant.engine import (
     picked_cards_context,
 )
 from mcp_server.assistant.flags import flag_turn
-from mcp_server.assistant import bulk_actions, collection_moves, game_scope, page_context, tray_actions
+from mcp_server.assistant import bulk_actions, collection_moves, followups, game_scope, page_context, tray_actions
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
     FEEDBACK_RATINGS,
@@ -394,12 +394,18 @@ class AssistantService:
             if attached_ids else None
         )
         shown_ids = {str(card["card_id"]) for item in history for card in item.get("cards") or []}
+        # A scanned, tapped or photographed card is the subject already; only typed text needs tying back.
+        typed_only = not (request["card_ids"] or attached_ids or tray_rows or removal_note)
+        followup = followups.followup_note(history, request["text"]) if typed_only else None
+        if followup and followups.is_fragment(request["text"]):
+            thread_refs = []  # "ex" extends the last question; older cards only invite a wrong match
         memory = (
             await asyncio.to_thread(self.toolbox.thread_memory_context, thread_refs, shown_ids) if thread_refs else None
         )
         context = "\n\n".join(
-            part for part in (game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, removal_note)
-            if part
+            part for part in (
+                game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, removal_note, followup
+            ) if part
         )
         context_card_ids = list(dict.fromkeys(
             [*request["card_ids"], *page_ids, *attached_ids, *(row["card_id"] for row in tray_rows)]

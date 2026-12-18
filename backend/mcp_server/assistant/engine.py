@@ -23,7 +23,7 @@ from mcp_server.assistant import holding_labels
 from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
-from mcp_server.assistant import length_guard
+from mcp_server.assistant import followups, length_guard
 from mcp_server.assistant.shared_answers import tool_record
 from mcp_server.assistant.compact import model_payload
 from mcp_server.assistant.game_scope import GameScope, enforce_game
@@ -1489,6 +1489,7 @@ class AssistantEngine:
                 text = length_guard.bullet_prose_cards(
                     text, [str(ref["name"]) for ref in primary_refs + other_refs if ref.get("name")]
                 )
+            text = followups.order_price_ranked_bullets(text)
             text = ensure_choice_question(length_guard.bold_bullet_figures(text), ask_which)
             # Rewrites can echo markup too: nothing tag-shaped reaches the app.
             result.text = strip_internal_tags(text) + ("…" if result.stop_reason == "max_tokens" else "")

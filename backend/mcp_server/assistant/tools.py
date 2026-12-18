@@ -43,7 +43,7 @@ from mcp_server.assistant.direct_add import (
     resolve_variant,
 )
 from mcp_server.assistant.store import new_id
-from mcp_server.assistant import bulk_actions, collection_moves, help_actions, tray_actions
+from mcp_server.assistant import bulk_actions, collection_moves, followups, help_actions, tray_actions
 from mcp_server.assistant.verdicts import VerdictTools, deal_card, grading_card, trade_card
 from mcp_server.tools import (
     DECK_CONDITION_CODES,
@@ -1837,6 +1837,7 @@ class AssistantToolbox:
             owned_hint = owned_printing_hint(self.conn, owner_user_id, result, kwargs.get("card_filter"), question)
             default_hint = owned_hint or default_printing_hint(self.conn, result, kwargs.get("card_filter"), question)
             result = {**result, **(default_hint or ambiguity_hint(result, kwargs.get("card_filter"), question))}
+            result = self._with_set_versions(result, kwargs.get("card_filter") or {})
         if name == "search_cards" and isinstance(result, dict) and isinstance(result.get("art_coverage"), dict):
             result = {**result, "art_coverage": neutral_art_coverage(result["art_coverage"])}
         if name == "get_card" and isinstance(result, dict) and "tags" in result:
@@ -1966,6 +1967,23 @@ class AssistantToolbox:
         except sqlite3.OperationalError:
             return False
         return any(cells.values())
+
+    def _with_set_versions(self, result: dict[str, Any], card_filter: dict[str, Any]) -> dict[str, Any]:
+        """ "30th gengar": plain Gengars fill the page, so add that set's Gengar ex (followups.py)."""
+        items = [item for item in result.get("results") or [] if isinstance(item, dict) and item.get("card_id")]
+        named = followups.named_set_words(items, str(card_filter.get("text") or ""))
+        if named is None:
+            return result
+        name, set_words = named
+        game = card_filter.get("game")
+        ids = followups.set_version_ids(self.conn, name, set_words, game=game if game not in (None, "any") else None)
+        seen = {str(item["card_id"]) for item in items}
+        summaries = self.tools._summaries([card_id for card_id in ids if card_id not in seen])
+        shaped = self.policy.shape({"results": list(summaries.values())}).get("results") or []
+        versions = followups.pick_versions(shaped, seen=seen)
+        if not versions:
+            return result
+        return {"other_versions_in_set": versions, "other_versions_note": followups.versions_note(name, versions), **result}
 
     def _collapse_art_results(
         self, result: dict[str, Any], card_filter: dict[str, Any], question: str = ""

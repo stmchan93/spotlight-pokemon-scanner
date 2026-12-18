@@ -1480,6 +1480,58 @@ cases:
         rubric:
           - "Does it suggest a list price for up to 3 of the user's cards and give the shop/show vs online trade-off, without refusing?"
 
+  # Prod thread 2026-12-17: "ex" was answered about an older Charizard; "gengar ex" lost the set.
+  - id: set_carries_over_short_followups
+    category: prices
+    fixtures:
+      delete:
+        - {table: card_price_snapshots, where: {card_id: me55c-4}}
+        - {table: cards, where: {id: me55c-4}}
+        - {table: card_price_snapshots, where: {card_id: m6a_ja-137}}
+        - {table: cards, where: {id: m6a_ja-137}}
+        - {table: card_price_snapshots, where: {card_id: me55c-94}}
+        - {table: cards, where: {id: me55c-94}}
+        - {table: card_price_snapshots, where: {card_id: m6a_ja-150}}
+        - {table: cards, where: {id: m6a_ja-150}}
+        - {table: card_price_snapshots, where: {card_id: me55-154}}
+        - {table: cards, where: {id: me55-154}}
+        - {table: card_price_snapshots, where: {card_id: me55-90}}
+        - {table: cards, where: {id: me55-90}}
+        - {table: card_price_snapshots, where: {card_id: m6a_ja-131}}
+        - {table: cards, where: {id: m6a_ja-131}}
+      insert:
+        - table: cards
+          rows:
+            - {id: me55c-4, name: "Charizard", set_name: "30th Celebration: Classic Collection", number: "4/102", rarity: Rare, variant: Raw, language: English, source_provider: scrydex, set_id: me55c, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+            - {id: m6a_ja-137, name: "Charizard", set_name: "30th セレブレーション", number: "137/103", rarity: Rare, variant: Raw, language: Japanese, source_provider: scrydex, set_id: m6a_ja, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+            - {id: me55c-94, name: "Gengar", set_name: "30th Celebration: Classic Collection", number: "94/102", rarity: Rare, variant: Raw, language: English, source_provider: scrydex, set_id: me55c, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+            - {id: m6a_ja-150, name: "Gengar", set_name: "30th セレブレーション", number: "150/103", rarity: Rare, variant: Raw, language: Japanese, source_provider: scrydex, set_id: m6a_ja, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+            - {id: me55-154, name: "Gengar ex", set_name: "30th Celebration", number: "154/128", rarity: Rare, variant: Raw, language: English, source_provider: scrydex, set_id: me55, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+            - {id: me55-90, name: "Gengar ex", set_name: "30th Celebration", number: "090/128", rarity: Rare, variant: Raw, language: English, source_provider: scrydex, set_id: me55, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+            - {id: m6a_ja-131, name: "Gengar ex", set_name: "30th セレブレーション", number: "131/103", rarity: Rare, variant: Raw, language: Japanese, source_provider: scrydex, set_id: m6a_ja, set_release_date: "2026-09-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+        - table: card_price_snapshots
+          rows:
+            - {card_id: me55c-4, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 310.0, updated_at: $NOW}
+            - {card_id: m6a_ja-137, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 117.77, updated_at: $NOW}
+            - {card_id: me55c-94, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 38.53, updated_at: $NOW}
+            - {card_id: m6a_ja-150, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 31.97, updated_at: $NOW}
+            - {card_id: me55-154, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 48.85, updated_at: $NOW}
+            - {card_id: me55-90, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 2.0, updated_at: $NOW}
+            - {card_id: m6a_ja-131, provider: scrydex, display_currency_code: USD, default_raw_variant: Holofoil, default_raw_condition: NM, default_raw_market_price: 26.54, updated_at: $NOW}
+    turns:
+      - ask: "30th charizard price"
+        rubric:
+          - "Does it give a 30th anniversary Charizard price, or ask which 30th Charizard?"
+      - ask: "30th gengar"
+        rubric:
+          - "Does it mention the 30th Celebration Gengar ex as well as the plain Gengar?"
+      - ask: "ex"
+        rubric:
+          - "Is the answer about Gengar ex from a 30th set, not Charizard?"
+      - ask: "gengar ex"
+        rubric:
+          - "Does it lead with a Gengar ex from a 30th anniversary set?"
+
   - id: camera_permission
     category: support
     turns:

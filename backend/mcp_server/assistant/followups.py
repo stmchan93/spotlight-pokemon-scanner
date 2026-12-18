@@ -1,0 +1,196 @@
+"""Short follow-ups and set lookups (prod thread 2026-12-17: "30th gengar" → "ex" → "gengar ex").
+
+1. "ex" after "30th gengar" was answered about a Charizard from two days earlier, read off the
+   thread-memory note. A fragment now carries a note that it extends the last question, and the
+   older cards stay out of that turn.
+2. "gengar ex" after a run of 30th lookups dropped the set. A bare card name now carries the
+   recent lookups, so the set they have been naming is tried first.
+3. "30th gengar" never mentioned that set's Gengar ex: plain Gengars filled the search page.
+   `set_versions` finds the same Pokémon's ex / V / GX cards in the set the words named.
+4. A list introduced as "the most expensive" came out of price order.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+MAX_NAME_WORDS = 4
+MAX_RECENT_LOOKUPS = 3
+MAX_SET_VERSIONS = 3
+
+# Words that narrow a card but name none: "ex", "psa 10", "japanese", "full art".
+_FRAGMENT_WORDS = frozenset(
+    "ex gx v vmax vstar mega break lv.x star prime holo holofoil reverse foil raw graded slab slabs psa bgs cgc sgc "
+    "tag japanese jp english en full alt alternate art rare secret illustration special sir ir sar gold hyper rainbow "
+    "promo promos 1st first edition unlimited shadowless nm lp mp hp near mint 10 9.5 9 8 7 the one version".split()
+)
+# At least one of these: "the one" or "10" alone is a pick or a count, not a narrowing.
+_FRAGMENT_CORE = _FRAGMENT_WORDS - frozenset("the one version 10 9.5 9 8 7 first en v tag near mint art".split())
+_FRAGMENT_ALONE = frozenset({"v"})
+# Any of these makes the message a sentence, an answer or a pointer, not a bare card name.
+_NOT_A_NAME = frozenset(
+    "what what's whats which how why when where who is are was do does did can could should would will show tell "
+    "check find compare add remove delete move create make watch track sell buy trade share grade worth my mine me i "
+    "it its that this these those them they one ones same other another all both first second third last more "
+    "yes yeah yep no nope ok okay sure thanks thank please hi hello hey stop cancel undo confirm new set sets "
+    "trending movers gainers losers price prices value collection watchlist cards deck pack packs box boxes".split()
+)
+_WORD = re.compile(r"[^\s,;:!?()\[\]\"“”]+")
+_PICK_TEXT = re.compile(r"^\s*I mean\b", re.IGNORECASE)
+
+
+def _words(text: str) -> list[str]:
+    return [word.casefold().rstrip(".") for word in _WORD.findall(text or "")]
+
+
+def is_fragment(question: str) -> bool:
+    """ "ex", "psa 10", "japanese": only narrows a card named before."""
+    words = _words(question)
+    if not words or len(words) > MAX_NAME_WORDS or not all(word in _FRAGMENT_WORDS for word in words):
+        return False
+    return any(word in _FRAGMENT_CORE for word in words) or set(words) <= _FRAGMENT_ALONE
+
+
+def is_bare_name(question: str) -> bool:
+    """ "gengar ex": a few words that could only be a card name."""
+    words = _words(question)
+    if not words or len(words) > MAX_NAME_WORDS or is_fragment(question) or "?" in (question or ""):
+        return False
+    return not any(word in _NOT_A_NAME or "@" in word for word in words) and any(
+        any(ch.isalpha() for ch in word) for word in words
+    )
+
+
+def _asked(history: list[dict[str, Any]]) -> list[str]:
+    return [str(item.get("text") or "").strip() for item in history
+            if item.get("role") == "user" and str(item.get("text") or "").strip()]
+
+
+def followup_note(history: list[dict[str, Any]], question: str) -> str | None:
+    """Turn note that ties a fragment or a bare card name to what was just asked; None otherwise."""
+    asked = _asked(history)
+    if not asked:
+        return None
+    if is_fragment(question):
+        if is_bare_name(asked[-1]):
+            together = f"{asked[-1]} {question.strip()}"
+            return (
+                f"The user's message only narrows their last question. Read the two together as {_quote(together)}: "
+                "search for exactly that now, and answer for that version first, not the plain card and never an "
+                "older card."
+            )
+        return (
+            f"The user's message only narrows their last question ({_quote(asked[-1])}). Read the two together as one "
+            "request and answer it now, keeping the same Pokémon and set (look it up if your last answer didn't show that "
+            "version). It is about that question and your last answer, never an older card."
+        )
+    if is_bare_name(question):
+        recent = [text for text in asked if not _PICK_TEXT.match(text)][-MAX_RECENT_LOOKUPS:]
+        if not recent:
+            return None
+        return (
+            f"The user's last questions, oldest first: {'; '.join(_quote(text) for text in recent)}. This message is "
+            "a card name on its own. If it names no set and those questions kept naming one set or release, they "
+            "still mean that set: put its words in the search text and answer for that set's card first. If they "
+            "named no set, or this message names its own, ignore this note."
+        )
+    return None
+
+
+def _quote(text: str) -> str:
+    return '"' + " ".join(text.replace('"', "'").split())[:120] + '"'
+
+
+# --- the same Pokémon's other versions in a named set ------------------------
+
+_VERSION = r"(?:ex|gx|v|vmax|vstar|v-union|break|lv\.\s?x|star|☆|δ)"
+_HAS_VERSION = re.compile(rf"(?:^mega\s|[\s-]{_VERSION}$)", re.IGNORECASE)
+
+
+def _version_pattern(name: str) -> re.Pattern[str]:
+    return re.compile(rf"^(?:mega\s+)?{re.escape(name)}[\s-]{_VERSION}$", re.IGNORECASE)
+
+
+def named_set_words(items: list[dict[str, Any]], text: str) -> tuple[str, list[str]] | None:
+    """(card name, words naming the set) when the search text is a plain name plus words of the
+    top result's set: "gengar 30th" → ("Gengar", ["30th"]). None otherwise."""
+    if not items:
+        return None
+    name = str(items[0].get("name") or "").strip()
+    if not name or _HAS_VERSION.search(name):
+        return None
+    words, name_words = _words(text), _words(name)
+    if not name_words or not all(word in words for word in name_words):
+        return None
+    extra = [word for word in words if word not in name_words]
+    set_name = str(items[0].get("set") or "").casefold()
+    if not extra or not all(word in set_name for word in extra):
+        return None
+    return name, extra
+
+
+def set_version_ids(conn: Any, name: str, set_words: list[str], *, game: str | None = None) -> list[str]:
+    """Card ids of `name`'s ex / V / GX ... cards in sets whose name holds every word."""
+    sets = " AND ".join("instr(lower(set_name), ?) > 0" for _ in set_words)
+    rows = conn.execute(
+        f"SELECT id, name FROM cards WHERE (name LIKE ? OR name LIKE ?) AND {sets}"
+        + (" AND game = ?" if game else "") + " LIMIT 60",
+        (f"{name}%", f"Mega {name}%", *set_words, *((game,) if game else ())),
+    ).fetchall()
+    pattern = _version_pattern(name)
+    return [str(row[0]) for row in rows if pattern.match(str(row[1] or "").strip())]
+
+
+def pick_versions(items: list[dict[str, Any]], *, seen: set[str]) -> list[dict[str, Any]]:
+    """The priciest few not already in the results, English first."""
+    fresh = [item for item in items if str(item.get("card_id")) not in seen]
+    fresh.sort(key=lambda item: (
+        str(item.get("language") or "English").casefold() != "english", -float(item.get("price_usd") or 0),
+        str(item.get("card_id")),
+    ))
+    return fresh[:MAX_SET_VERSIONS]
+
+
+def versions_note(name: str, items: list[dict[str, Any]]) -> str:
+    return (
+        f"The set they named also has {', '.join(dict.fromkeys(str(item['name']) for item in items))}. They didn't say "
+        f"which version of {name}, so name the priciest one of these too, with its number and price, in one short "
+        "clause, and include it in show_cards."
+    )
+
+
+# --- "the most expensive ones are:" in price order ---------------------------
+
+_PRICE_RANKED = re.compile(r"\b(?:most expensive|priciest|most valuable|highest[- ]priced)\b", re.IGNORECASE)
+_BULLET = re.compile(r"^\s*[-•*]\s+")
+_PRICE = re.compile(r"\$(\d[\d,]*(?:\.\d+)?)")
+_GRADED = re.compile(r"\b(?:PSA|BGS|CGC|SGC|TAG)\s*\d", re.IGNORECASE)
+
+
+def order_price_ranked_bullets(text: str) -> str:
+    """A bullet list introduced as the priciest cards, highest price first. Left alone when a
+    bullet has no single price, or mixes raw and graded copies."""
+    lines = (text or "").split("\n")
+    out: list[str] = []
+    index = 0
+    while index < len(lines):
+        end = index
+        while end < len(lines) and _BULLET.match(lines[end]):
+            end += 1
+        block = lines[index:end]
+        if len(block) < 2:
+            out.append(lines[index])
+            index += 1
+            continue
+        intro = next((line for line in reversed(out) if line.strip()), "")
+        prices = [_PRICE.findall(line) for line in block]
+        if _PRICE_RANKED.search(intro) and all(len(found) == 1 for found in prices) and not any(
+            _GRADED.search(line) for line in block
+        ):
+            block = [line for _, line in sorted(
+                zip(prices, block), key=lambda pair: -float(pair[0][0].replace(",", ""))
+            )]
+        out.extend(block)
+        index = end
+    return "\n".join(out)
