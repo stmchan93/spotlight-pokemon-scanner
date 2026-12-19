@@ -110,3 +110,9 @@ The rules-based summary is used instead (`summarySource: "rules"`) when:
   `cacheHit`, `summarySource` and `elapsedMs`.
 - Cost: one small-model call per card, printing and day, made only when someone taps.
   Each call is about 600 input tokens and at most 220 output tokens, so a fraction of a cent.
+
+## Which prices count (owner rules, 2026-12-18)
+
+- **Single data point:** a grade whose low, market and high are the same number is one sale or listing. The collection's "N of your cards are worth grading" list ignores it; a named card keeps the number, flagged in chat (`single_sale_grades`).
+- **Minimum gain:** that list needs at least $20 over selling raw (`COLLECTION_MIN_GAIN_USD`).
+- **Cheap card, no PSA prices:** under $5 raw (`BULK_RAW_MAX_USD`), after the eBay listings check also finds nothing, the answer is "Probably not worth grading" with the PSA price needed to break even. Never a flat no and never "no PSA sales exist": our sales source is sparse. Staging, 2026-12-18: 43% of Pokémon cards under $5 have no PSA price, and about a third of those with a PSA 10 price clear the cost by $20+.

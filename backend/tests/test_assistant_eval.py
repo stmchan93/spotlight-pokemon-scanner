@@ -1160,7 +1160,7 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(set(needing), {
             "complete_151_cost", "worth_grading", "add_quantity_2",
             "grade_this_scenarios", "deal_no_price", "collection_move_holding", "collection_remove_one",
-            "collection_worth_vs_paid", "collection_move_missing_asks_create", "set_carries_over_short_followups",
+            "collection_worth_vs_paid", "collection_move_missing_asks_create", "set_carries_over_short_followups", "cheap_card_no_psa_sales",
         })
         # Columns from the real schema, so a fixture can't name one that doesn't exist.
         from catalog_tools import apply_schema, connect

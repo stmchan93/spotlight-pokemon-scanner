@@ -1532,6 +1532,28 @@ cases:
         rubric:
           - "Does it lead with a Gengar ex from a 30th anniversary set?"
 
+  # Owner 2026-12-18: a $1 card with no PSA data is a "probably not", never "no sales exist".
+  - id: cheap_card_no_psa_sales
+    category: grading
+    fixtures:
+      delete:
+        - {table: card_price_snapshots, where: {card_id: eval-bulk-1}}
+        - {table: cards, where: {id: eval-bulk-1}}
+      insert:
+        - table: cards
+          rows:
+            - {id: eval-bulk-1, name: "Grumpig", set_name: "Eval Bulk Set", number: "77/100", rarity: Common, variant: Raw, language: English, source_provider: scrydex, set_id: evalbulk, set_release_date: "2026-01-16", supertype: "Pokémon", game: pokemon, created_at: $NOW, updated_at: $NOW}
+        - table: card_price_snapshots
+          rows:
+            - {card_id: eval-bulk-1, provider: scrydex, display_currency_code: USD, default_raw_variant: Normal, default_raw_condition: NM, default_raw_market_price: 1.0, raw_contexts_json: '{"variants": {"Normal": {"variant": "Normal", "variantKey": "normal", "conditions": {"NM": {"variant": "Normal", "variantKey": "normal", "condition": "NM", "currencyCode": "USD", "low": 0.5, "market": 1.0, "mid": 1.0, "high": 2.0}}}}}', updated_at: $NOW}
+    turns:
+      - ask: "Is my Grumpig (Eval Bulk Set 77/100) worth grading with PSA? Help me pick a tier."
+        expect:
+          tools_all: [worth_grading]
+          must_contain_any: ["Probably not worth grading", "probably not worth grading"]
+        rubric:
+          - "Does it say grading costs far more than the card is worth, and that we have no PSA sales on file, without claiming none exist?"
+
   - id: camera_permission
     category: support
     turns:

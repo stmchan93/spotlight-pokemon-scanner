@@ -8690,6 +8690,10 @@ class SpotlightScanService:
             )
         return converted
 
+    def single_point_grade_prices(self, card_id: str) -> dict[tuple[str, str], set[float]]:
+        """The card's graded prices that rest on one data point (grading_analysis.single_point_prices)."""
+        return grading_analysis.single_point_prices(self._snapshot_graded_contexts(card_id))
+
     def card_grading_analysis(self, card_id: str, *, variant: str | None = None) -> dict[str, Any] | None:
         """PSA "Worth grading?" for a card/printing (docs/grading-analysis-2026-11-24.md).
 

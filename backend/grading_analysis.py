@@ -42,6 +42,14 @@ SUMMARY_MODEL_ENV = "GRADING_ANALYSIS_MODEL"
 SUMMARY_TIMEOUT_SECONDS = 8.0
 SUMMARY_MAX_TOKENS = 220
 
+# Owner rules 2026-12-18 (docs/grading-analysis-2026-11-24.md "Which prices count").
+# Under this raw price, a card we have no PSA prices for is "probably not worth grading".
+# Only probably: our sales source is sparse (43% of Pokémon cards under $5 have no PSA price,
+# and a third of those that do clear the cost at a 10), so missing data is never a flat no.
+BULK_RAW_MAX_USD = 5.0
+# The collection's "worth grading" list needs at least this much gain over selling raw.
+COLLECTION_MIN_GAIN_USD = 20.0
+
 CACHE_MAX_ENTRIES = 2000
 # A failed AI call falls back to rules; retry the AI after this instead of all day.
 FALLBACK_CACHE_TTL_SECONDS = 600.0
@@ -326,6 +334,48 @@ def normalize_grade(grade: Any) -> str | None:
         return None
     key = str(int(value))
     return key if key in ALL_GRADES else None
+
+
+def is_bulk_price(raw_price_usd: float | None) -> bool:
+    return raw_price_usd is not None and 0 < raw_price_usd < BULK_RAW_MAX_USD
+
+
+def single_point_prices(graded_contexts: Any) -> dict[tuple[str, str], set[float]]:
+    """{(grader, grade): prices} whose low, market and high are one number: a single sale or
+    listing, not a market (Phantasmal Flames Charmander's $699 PSA 10 next to an $18 PSA 9)."""
+    graders = graded_contexts.get("graders") if isinstance(graded_contexts, dict) else None
+    found: dict[tuple[str, str], set[float]] = {}
+    for grader, grades in (graders or {}).items() if isinstance(graders, dict) else ():
+        for grade, entries in grades.items() if isinstance(grades, dict) else ():
+            normalized = normalize_grade(grade)
+            if normalized is None:
+                continue
+            for entry in entries if isinstance(entries, list) else [entries]:
+                if not isinstance(entry, dict) or str(entry.get("currencyCode") or "USD").upper() != "USD":
+                    continue
+                low, market, high = (_number(entry.get(key)) for key in ("low", "market", "high"))
+                if market and low == market == high:
+                    found.setdefault((str(grader).upper(), normalized), set()).add(round(market, 2))
+    return found
+
+
+def is_single_point(
+    points: dict[tuple[str, str], set[float]], grader: str, grade: str, price_usd: float
+) -> bool:
+    """Compared by value: a price taken from recorded sales instead is never a single point."""
+    return round(float(price_usd), 2) in points.get((grader.upper(), grade), ())
+
+
+def trusted_grade_prices(
+    prices: dict[str, float], *, points: dict[tuple[str, str], set[float]], grader: str = "PSA"
+) -> dict[str, float]:
+    return {grade: price for grade, price in prices.items() if not is_single_point(points, grader, grade, price)}
+
+
+def cheapest_grading_cost(fees: PsaFees | None = None) -> float:
+    """The least one card costs to send to PSA (fee + shipping)."""
+    fees = fees or load_psa_fees()
+    return _money(select_tier(fees, 1.0)["feeUsd"] + shipping_usd(fees, 1.0))
 
 
 def _money(value: float) -> float:

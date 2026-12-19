@@ -115,6 +115,13 @@ function shortDate(iso: string | null): string | null {
   return month ? `${month} ${Number(match[3])}, ${match[1]}` : iso;
 }
 
+// Same cutoff as the server's grading_analysis.BULK_RAW_MAX_USD (owner, 2026-12-18).
+const BULK_RAW_MAX_USD = 5;
+// "Probably": our PSA sales are incomplete, so a missing price is not proof of no market.
+const BULK_NOT_WORTH_GRADING =
+  'Probably not worth grading. This card sells for under $5 raw, and grading costs far more than that. '
+  + 'We don’t have PSA sales for it, so check eBay sold prices before sending it in.';
+
 type SheetState =
   | { kind: 'loading' }
   | { kind: 'error' }
@@ -134,6 +141,8 @@ type GradingAnalysisSheetProps = {
   cardName: string;
   setName: string;
   cardNumber: string;
+  /** The raw Near Mint USD price on the card page; decides the copy when there are no PSA sales. */
+  rawPriceUsd?: number | null;
   testID?: string;
   /** The calculating beat + count-up. Off under Reduce Motion (and in tests). */
   animated?: boolean;
@@ -222,6 +231,7 @@ export function GradingAnalysisSheet({
   cardName,
   setName,
   cardNumber,
+  rawPriceUsd = null,
   testID = 'grading-analysis-sheet',
   animated = true,
 }: GradingAnalysisSheetProps) {
@@ -396,7 +406,9 @@ export function GradingAnalysisSheet({
       case 'empty':
         return (
           <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-empty`}>
-            Not enough PSA sales to judge this card yet.
+            {rawPriceUsd != null && rawPriceUsd > 0 && rawPriceUsd < BULK_RAW_MAX_USD
+              ? BULK_NOT_WORTH_GRADING
+              : 'Not enough PSA sales to judge this card yet.'}
           </Text>
         );
       case 'result': {

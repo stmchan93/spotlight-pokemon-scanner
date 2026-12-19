@@ -15,14 +15,18 @@ import grading_analysis  # noqa: E402
 class FakeService:
     """card_price_trends rows like the card page's: raw NM + PSA grades."""
 
-    def __init__(self, prices):
+    def __init__(self, prices, points=None):
         self.prices = prices
+        self.points = points or {}
 
     def card_price_trends(self, card_id, *, mode, variant=None, grader=None):
         raw, graded = self.prices.get(card_id, (None, {}))
         if mode == "raw":
             return {"rows": [{"key": "NM", "currencyCode": "USD", "currentPrice": raw}]} if raw else {}
         return {"rows": [{"key": f"PSA {g}", "currencyCode": "USD", "currentPrice": p} for g, p in graded.items()]}
+
+    def single_point_grade_prices(self, card_id):
+        return self.points.get(card_id, {})
 
     @staticmethod
     def _usd_trend_price(trends, key):
@@ -72,6 +76,57 @@ class CollectionGradingTests(unittest.TestCase):
             card_id="b", variant=None, raw_price_usd=50.0, grade_prices_usd={"10": 1000.0, "9": 300.0}, prices_as_of=None
         )
         self.assertEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"])
+
+    def test_collection_list_skips_single_point_prices_and_pocket_change(self):
+        service = FakeService({
+            "a": (0.25, {"10": 699.0, "9": 18.2}),  # the $699 is one listing
+            "b": (0.32, {"10": 74.86, "9": 19.57}),  # gains a few dollars at best
+            "c": (36.17, {"10": 685.98, "9": 84.06}),
+        }, {"a": {("PSA", "10"): {699.0}}})
+        result = collection_grading.collection_candidates(service, _db(), "u")
+        self.assertEqual([line["card_id"] for line in result["worth_grading"]], ["c"])
+        self.assertEqual((result["worth_grading_count"], result["checked_count"]), (1, 3))
+
+    def test_named_cheap_card_without_psa_data_is_a_probably_not(self):
+        service = FakeService({"a": (1.0, {}), "b": (40.0, {}), "c": (0.36, {"10": 414.98, "9": 17.49})})
+        with mock.patch.object(collection_grading.graded_listing_estimate, "estimates_for_cards", return_value={}) as search:
+            result = collection_grading.cards_candidates(service, None, ["a", "b", "c"])
+        search.assert_called_once()  # eBay is checked before saying so
+        line, = result["probably_not_worth_grading"]
+        self.assertEqual((line["card_id"], line["verdict"]), ("a", "probably_not_worth_it"))
+        self.assertAlmostEqual(line["break_even_psa_price_usd"], 1.0 + line["grading_cost_usd"])
+        self.assertEqual([card["card_id"] for card in result["cards"]], ["c"])  # cheap, but its PSA 10 sells
+        self.assertEqual(result["no_psa_prices"], ["b"])
+
+    def test_cheap_card_with_psa_listings_is_not_written_off(self):
+        service = FakeService({"a": (1.0, {})})
+        found = {"a": {"10": {"price_usd": 320.0, "listing_count": 4}}}
+        with mock.patch.object(collection_grading.graded_listing_estimate, "estimates_for_cards", return_value=found):
+            result = collection_grading.cards_candidates(service, None, ["a"])
+        self.assertNotIn("probably_not_worth_grading", result)
+        self.assertEqual(result["cards"][0]["best_grade_price_usd"], 320.0)
+
+    def test_named_cheap_card_keeps_its_single_sale_price_flagged(self):
+        service = FakeService({"a": (0.25, {"10": 699.0, "9": 18.2})}, {"a": {("PSA", "10"): {699.0}}})
+        line = collection_grading.cards_candidates(service, None, ["a"])["cards"][0]
+        self.assertEqual((line["best_grade_price_usd"], line["single_sale_grades"]), (699.0, ["PSA 10"]))
+
+    def test_named_pricier_card_keeps_a_single_point_price_and_says_so(self):
+        service = FakeService({"a": (100.0, {"10": 900.0, "9": 150.0})}, {"a": {("PSA", "10"): {900.0}}})
+        line = collection_grading.cards_candidates(service, None, ["a"])["cards"][0]
+        self.assertEqual((line["best_grade_price_usd"], line["single_sale_grades"]), (900.0, ["PSA 10"]))
+
+    def test_single_point_prices(self):
+        def entry(low, market, high, currency="USD"):
+            return {"low": low, "market": market, "high": high, "currencyCode": currency}
+        points = grading_analysis.single_point_prices({"graders": {"PSA": {
+            "10": [entry(699.0, 699.0, 699.0), entry(118.5, 143.11, 299.99)], "9": [entry(9.1, 18.2, 29.99)],
+            "8": [entry(5, 5, 5, "JPY")], "7": [entry(None, 20.0, None)]}}})
+        self.assertEqual(points, {("PSA", "10"): {699.0}})
+        self.assertEqual(grading_analysis.trusted_grade_prices({"10": 699.0, "9": 18.2}, points=points), {"9": 18.2})
+        # The reverse holo's price, or an average of recorded sales, is kept.
+        self.assertEqual(grading_analysis.trusted_grade_prices({"10": 143.11}, points=points), {"10": 143.11})
+        self.assertEqual(grading_analysis.single_point_prices({}), {})
 
     def test_app_gets_every_card_the_model_only_the_top_few(self):
         # Same PSA tier for all three (Value covers PSA 10 up to $500), so gain follows price.

@@ -152,6 +152,12 @@ describe('GradingAnalysisSheet', () => {
       .toHaveTextContent('Not enough PSA sales to judge this card yet.');
   });
 
+  it('says a cheap card with no PSA sales is probably not worth grading', async () => {
+    renderSheet(async () => null, { rawPriceUsd: 1 });
+
+    expect(await screen.findByTestId('grading-analysis-sheet-empty')).toHaveTextContent(/^Probably not worth grading\./);
+  });
+
   it('hides Ask Ekalight when the card has no PSA sales to talk about', async () => {
     renderSheet(async () => null);
     await screen.findByTestId('grading-analysis-sheet-empty');

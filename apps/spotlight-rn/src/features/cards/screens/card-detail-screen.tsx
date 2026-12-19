@@ -1895,6 +1895,9 @@ export function CardDetailScreen({
   const showWorthGrading = !isSealed
     && !isTcgplayerOnly
     && pricedGradersForCard(cardGame, catalogSource).includes('PSA');
+  // The selected printing's Near Mint row; unknown while the chart is on a graded lane.
+  const gradingRawRow = priceTrends?.mode === 'raw' ? priceTrends.rows.find((row) => row.key === 'NM') : undefined;
+  const gradingRawPriceUsd = gradingRawRow?.currencyCode === 'USD' ? gradingRawRow.currentPrice ?? null : null;
   const displayCardNumber = detail?.cardNumber ?? detailPreview?.cardNumber ?? '';
   const displaySetName = detail?.setName ?? detailPreview?.setName ?? '';
   // Card number + set name share one line, dot-separated ("052 · Scarlet &
@@ -3288,6 +3291,7 @@ export function CardDetailScreen({
             cardNumber={displayNumber(displayCardNumber) ?? ''}
             game={cardGame}
             onClose={() => setGradingSheetOpen(false)}
+            rawPriceUsd={gradingRawPriceUsd}
             setName={displaySetName}
             testID="detail-grading-sheet"
             variant={selectedVariantLabel}
