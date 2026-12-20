@@ -102,6 +102,7 @@ import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { ASSISTANT_TRAY_VIEW, getScanTrayAssistantBridge } from '@/features/scanner/scan-tray-assistant-bridge';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { useReportWhenFocused, useScreenOpened } from '@/lib/observability/use-focused-reports';
 import { useKeyboardVisible } from '@/lib/use-keyboard-visible';
 import { useSheetKeyboardInset } from '@/lib/use-sheet-keyboard-inset';
 import { useAppServices } from '@/providers/app-providers';
@@ -289,18 +290,17 @@ export function AssistantScreen({
   // top) and the jump to its end, so opening a chat never visibly scrolls.
   const [awaitingJump, setAwaitingJump] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
-  const limitReportedRef = useRef(false);
   const scrollIntentRef = useRef<ScrollIntent>('none');
   const viewportHeightRef = useRef(0);
   const rowOffsetsRef = useRef(new Map<string, { y: number; height: number }>());
 
-  useEffect(() => {
+  // On focus, not mount: the tab pager mounts this page before it is visited.
+  useScreenOpened(() => {
     // The Chat pill logs its own open (with the page kind).
     if (!page) {
       capturePostHogEvent(AnalyticsEvent.assistantOpened, { source });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per open
-  }, [source]);
+  });
 
   // Chat is sign-in only (owner, 2026-12-01: guests get 0 questions a day). A guest sees
   // the sign-in card on open, before any guest identity is minted; a server that still
@@ -320,22 +320,15 @@ export function AssistantScreen({
   } = useProGate();
   const proLimited = chat.isLimitReached && !isGuestLimited && paywallEnabled && (chat.limitPaywall || proGateActive);
   // Paywall off: the first question past the free daily count, once per screen.
-  const wouldHitReportedRef = useRef(false);
   const freeChatPerDay = proLimits?.chatPerDay ?? null;
   const usedToday = chat.usage?.usedToday ?? null;
-  useEffect(() => {
-    if (wouldHitReportedRef.current || freeChatPerDay == null || usedToday == null || usedToday <= freeChatPerDay) {
-      return;
-    }
-    wouldHitReportedRef.current = true;
-    noteWouldHit('chat_limit', { used_today: usedToday, free_per_day: freeChatPerDay });
-  }, [freeChatPerDay, noteWouldHit, usedToday]);
-  useEffect(() => {
-    if (chat.isLimitReached && !limitReportedRef.current) {
-      limitReportedRef.current = true;
-      capturePostHogEvent(AnalyticsEvent.assistantLimitHit, { is_guest: chat.usage?.isGuest ?? isGuest });
-    }
-  }, [chat.isLimitReached, chat.usage, isGuest]);
+  useReportWhenFocused(
+    freeChatPerDay != null && usedToday != null && usedToday > freeChatPerDay,
+    () => noteWouldHit('chat_limit', { used_today: usedToday ?? 0, free_per_day: freeChatPerDay ?? 0 }),
+  );
+  useReportWhenFocused(chat.isLimitReached, () => {
+    capturePostHogEvent(AnalyticsEvent.assistantLimitHit, { is_guest: chat.usage?.isGuest ?? isGuest });
+  });
 
   // ---- Scroll: the newest exchange stays in view without fighting the reader.
   useEffect(() => {
