@@ -187,43 +187,25 @@ describe('PublicProfileScreen', () => {
       expect(screen.queryByTestId('public-profile-tabs-tab-events')).toBeNull();
     });
 
-    it('shows Collection · Post · Master Set · Card Shows with the switch on', async () => {
+    it('shows only Collection · Watchlist with the switch on', async () => {
       mockNewTabLayout = true;
       renderPublicProfile();
       await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
 
-      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
-      expect(screen.getByTestId('public-profile-tabs-tab-activity')).toHaveTextContent('POST');
-      expect(screen.getByTestId('public-profile-tabs-tab-masterset')).toHaveTextContent('MASTER SET');
-      expect(screen.getByTestId('public-profile-tabs-tab-events')).toHaveTextContent('CARD SHOWS');
-      expect(screen.queryByTestId('public-profile-tabs-tab-wishlist')).toBeNull();
+      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toHaveTextContent('COLLECTION');
+      expect(screen.getByTestId('public-profile-tabs-tab-wishlist')).toHaveTextContent('WATCHLIST');
+      expect(screen.queryByTestId('public-profile-tabs-tab-activity')).toBeNull();
       expect(screen.queryByTestId('public-profile-tabs-tab-forsale')).toBeNull();
     });
 
-    it('opens a ?tab=wishlist link on Collection with the switch on', async () => {
+    it('opens a ?tab=wishlist link on Watchlist with the switch on', async () => {
       mockNewTabLayout = true;
       renderPublicProfile({ initialTab: 'wishlist' });
       await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
 
-      expect(screen.getByTestId('public-profile-tabs-tab-collection').props.accessibilityState).toEqual(
+      expect(screen.getByTestId('public-profile-tabs-tab-wishlist').props.accessibilityState).toEqual(
         expect.objectContaining({ selected: true }),
       );
-    });
-
-    it('draws empty states for Master Set and Events, and their posts under Post', async () => {
-      mockNewTabLayout = true;
-      (fetchAuthorActivity as jest.Mock).mockResolvedValue(
-        authored(buildPost({ id: 'post-1', body: 'Pulled a Charizard' })),
-      );
-      renderPublicProfile();
-      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
-
-      expect(screen.getByTestId('public-profile-masterset-empty')).toBeTruthy();
-      expect(screen.getByText('No saved shows')).toBeTruthy();
-
-      fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
-      await waitFor(() => expect(screen.getByText('Pulled a Charizard')).toBeTruthy());
-      expect(fetchAuthorActivity).toHaveBeenCalledWith('user-1');
     });
   });
 

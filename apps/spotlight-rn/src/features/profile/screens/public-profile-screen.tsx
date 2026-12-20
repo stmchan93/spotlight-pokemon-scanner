@@ -81,7 +81,7 @@ const COLLECTION_PAGE_SIZE = 200;
 // Collection, Wishlist ("what they're hunting"), and Activity are live; For Sale
 // is still the gated "Coming soon" state. Wishlist is public by the same rule
 // Collection already follows — any signed-in visitor may read it.
-type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity' | 'masterset' | 'events';
+type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'wishlist', label: 'Watchlist' },
@@ -97,13 +97,12 @@ const PROFILE_TABS = ALL_PROFILE_TABS.filter(
 // Left→right order the horizontal page swipe walks. Derived from PROFILE_TABS so
 // the two can never disagree about which tab is "next".
 const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
-// New tab layout: same four tabs as your own Profile. POST is the Activity list.
+// New tab layout: someone else's profile shows only what they own and what
+// they're hunting (owner, 2026-12-20). Post / Master Set / Card Shows stay on
+// your own Profile; the visitor versions had no public data behind them.
 const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
-  { value: 'activity', label: 'Post' },
-  { value: 'masterset', label: 'Master Set' },
-  // Same label as your own Profile's rail (Figma 7373:15089).
-  { value: 'events', label: 'Card Shows' },
+  { value: 'wishlist', label: 'Watchlist' },
 ];
 const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
 
@@ -241,8 +240,6 @@ export function PublicProfileScreen({
   const wishlistScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
   const forSaleScrollRef = useRef<ScrollView>(null);
   const activityScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
-  const masterSetScrollRef = useRef<ScrollView>(null);
-  const eventsScrollRef = useRef<ScrollView>(null);
   const pageScrollRefs = useMemo<
     Partial<Record<ProfileTab, { readonly current: CollapsibleScrollTarget | null }>>
   >(
@@ -251,8 +248,6 @@ export function PublicProfileScreen({
       wishlist: wishlistScrollRef,
       forsale: forSaleScrollRef,
       activity: activityScrollRef,
-      masterset: masterSetScrollRef,
-      events: eventsScrollRef,
     }),
     [],
   );
@@ -1106,36 +1101,6 @@ export function PublicProfileScreen({
       );
     }
 
-    // New tab layout. No public source for someone's master sets or saved
-    // shows yet, so both are honest empty states.
-    if (tab === 'masterset' || tab === 'events') {
-      const isMasterSet = tab === 'masterset';
-      return (
-        <AnimatedScrollView
-          ref={isMasterSet ? masterSetScrollRef : eventsScrollRef}
-          contentContainerStyle={contentContainerStyle}
-          onScroll={page.onScroll}
-          scrollEventThrottle={page.scrollEventThrottle}
-          scrollToOverflowEnabled={page.scrollToOverflowEnabled}
-          testID={`${testID}-${tab}-page`}
-        >
-          <View style={[styles.newTabEmpty, { paddingHorizontal: theme.layout.pageGutter }]}>
-            <StateCard
-              message={
-                isMasterSet
-                  ? "This collector's master sets aren't shared yet."
-                  : "This collector's saved shows aren't shared yet."
-              }
-              style={styles.stateCard}
-              testID={`${testID}-${tab}-empty`}
-              title={isMasterSet ? 'No master sets' : 'No saved shows'}
-              variant="field"
-            />
-          </View>
-        </AnimatedScrollView>
-      );
-    }
-
     if (tab === 'wishlist') {
       return (
         <AnimatedFlatList
@@ -1327,9 +1292,6 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
   },
   // Same 24 below the tab bar as the Collection page's own header.
-  newTabEmpty: {
-    paddingTop: spacing.xs,
-  },
   messageToast: {
     position: 'absolute',
     zIndex: 5,
