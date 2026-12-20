@@ -497,20 +497,20 @@ Current API concepts:
 
 File: `src/components/state-card.tsx`
 
-Use for empty, retry, and unavailable states — outcomes the user reads or acts
-on. For a transient "still fetching" placeholder that content will replace,
-use `InlineLoader` instead: a bordered card reads as a result, not as progress.
+Use for loading, empty, retry, and unavailable states. **Chromeless** since
+2026-12-20 (owner: "super simple", no box): no border, fill, or shadow — centered
+text on the page, the same look as `InlineLoader`. `variant`, `centered` and
+`actionVariant` are accepted but no longer change anything.
 
 Current API concepts:
 
-- title
-- message
-- optional loading indicator
-- optional action button
-- optional secondary text action under the button (`secondaryActionLabel` +
+- title (Body Medium, primary)
+- message (Body, gray-600)
+- `loading`: spinner over the title only, in gray-600 (message dropped)
+- optional action, rendered as a brand-colored text link (no filled button)
+- optional secondary text action under it (`secondaryActionLabel` +
   `onSecondaryActionPress`), for a lower-emphasis way out such as Search's
   "Show name matches instead"
-- optional centered layout
 
 ### EmptyStatePrompt
 
@@ -522,8 +522,8 @@ than a reported outcome: centered art, one line of copy, and a low-emphasis
 title, no solid button.
 
 Pick `StateCard` instead when the state is a RESULT the user reads or retries
-(error, unavailable, "no cards match this filter") — that one wants a bordered
-surface, a title, and a real Button.
+(error, unavailable, "no cards match this filter") — that one carries a title
+and a retry link.
 
 Current API concepts:
 
