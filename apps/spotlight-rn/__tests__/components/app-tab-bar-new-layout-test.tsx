@@ -61,6 +61,10 @@ describe('AppTabBar (new tab layout)', () => {
     expect(glyphs[0]!.props.height).toBe(22);
     expect(screen.getByTestId('app-tab-chat')).toContainElement(glyphs[0]!);
     expect(screen.queryByTestId('ekalight-mark')).toBeNull();
+    // Selected: a solid black copy cross-fades in over the outline.
+    const filled = screen.getByTestId('app-tab-chat-glyph-filled');
+    expect(screen.getByTestId('app-tab-chat')).toContainElement(filled);
+    expect(filled.props.width).toBe(22);
     expect(screen.getByTestId('app-tab-profile')).toContainElement(screen.getByTestId('app-tab-bar-avatar-image'));
   });
 

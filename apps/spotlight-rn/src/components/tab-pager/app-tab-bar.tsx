@@ -257,21 +257,28 @@ const SPARKLE_STAR_PATH =
 const SPARKLE_FLARE_PATH =
   'M4 1.09521L3.10155 3.02046C3.05738 3.1151 2.98131 3.19117 2.88667 3.23534L0.961416 4.13379L2.88667 5.03224C2.98131 5.07641 3.05738 5.15248 3.10155 5.24712L4 7.17237L4.89845 5.24712C4.94262 5.15248 5.01869 5.07641 5.11333 5.03224L7.03858 4.13379L5.11333 3.23534C5.01869 3.19117 4.94262 3.1151 4.89845 3.02046L4 1.09521ZM3.59711 0.790374C3.75676 0.448261 4.24324 0.448261 4.40289 0.790374L5.33851 2.79528L7.34342 3.7309C7.68553 3.89055 7.68553 4.37703 7.34342 4.53668L5.33851 5.4723L4.40289 7.4772C4.24324 7.81932 3.75676 7.81932 3.59711 7.4772L2.66149 5.4723L0.656585 4.53668C0.314472 4.37703 0.314472 3.89055 0.656585 3.7309L2.66149 2.79528L3.59711 0.790374Z';
 
-/** CHAT: the outlined sparkles (Figma 7373:16526 star + 7373:16527 flare). */
-function ChatGlyph({ color }: { color: string }) {
+// The outer contour of each outline above: the same sparkles, solid.
+const SPARKLE_STAR_FILLED_PATH = SPARKLE_STAR_PATH.slice(SPARKLE_STAR_PATH.indexOf('ZM') + 1);
+const SPARKLE_FLARE_FILLED_PATH = SPARKLE_FLARE_PATH.slice(SPARKLE_FLARE_PATH.indexOf('ZM') + 1);
+
+/**
+ * CHAT: the outlined sparkles (Figma 7373:16526 star + 7373:16527 flare);
+ * `filled` is the selected tab's solid version (owner, 2026-12-20).
+ */
+function ChatGlyph({ color, filled = false }: { color: string; filled?: boolean }) {
   return (
     <Svg
       fill="none"
       height={CHAT_GLYPH_SIZE}
-      testID="app-tab-chat-glyph"
+      testID={filled ? 'app-tab-chat-glyph-filled' : 'app-tab-chat-glyph'}
       viewBox={`0 0 ${CHAT_GLYPH_SIZE} ${CHAT_GLYPH_SIZE}`}
       width={CHAT_GLYPH_SIZE}
     >
       <G transform="translate(0 3)">
-        <Path clipRule="evenodd" d={SPARKLE_STAR_PATH} fill={color} fillRule="evenodd" />
+        <Path clipRule="evenodd" d={filled ? SPARKLE_STAR_FILLED_PATH : SPARKLE_STAR_PATH} fill={color} fillRule="evenodd" />
       </G>
       <G transform="translate(14 0)">
-        <Path clipRule="evenodd" d={SPARKLE_FLARE_PATH} fill={color} fillRule="evenodd" />
+        <Path clipRule="evenodd" d={filled ? SPARKLE_FLARE_FILLED_PATH : SPARKLE_FLARE_PATH} fill={color} fillRule="evenodd" />
       </G>
     </Svg>
   );
@@ -295,6 +302,30 @@ function CrossfadeGlyph({
     <View style={styles.smallGlyphBox}>
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, lightStyle]}>{render(lightColor)}</Reanimated.View>
       <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, darkStyle]}>{render(darkColor)}</Reanimated.View>
+    </View>
+  );
+}
+
+/**
+ * CHAT's sparkles: outlined, cross-faded to solid black as the Chat page
+ * arrives (like the filled Home/Watchlist icons), and light -> dark over Scan.
+ */
+function ChatTabIcon({ page, position, scan }: { page: number; position: SharedValue<number>; scan: SharedValue<number> }) {
+  const filled = useAnimatedStyle(() => ({ opacity: pageSelectedness(position.value, page) }));
+  const outline = useAnimatedStyle(() => ({ opacity: 1 - pageSelectedness(position.value, page) }));
+  return (
+    <View style={styles.smallGlyphBox}>
+      <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, outline]}>
+        <CrossfadeGlyph
+          darkColor={DARK_UNSELECTED}
+          lightColor={LIGHT_UNSELECTED}
+          render={(color) => <ChatGlyph color={color} />}
+          scan={scan}
+        />
+      </Reanimated.View>
+      <Reanimated.View style={[StyleSheet.absoluteFill, styles.center, filled]}>
+        <ChatGlyph color={LIGHT_SELECTED} filled />
+      </Reanimated.View>
     </View>
   );
 }
@@ -561,14 +592,7 @@ export function AppTabBar({
               />
             );
           } else if (tab === 'chat') {
-            icon = (
-              <CrossfadeGlyph
-                darkColor={DARK_UNSELECTED}
-                lightColor={LIGHT_UNSELECTED}
-                render={(color) => <ChatGlyph color={color} />}
-                scan={scan}
-              />
-            );
+            icon = <ChatTabIcon page={page} position={position} scan={scan} />;
           } else {
             // SOCIAL today, PROFILE in the new layout: the account photo.
             icon = <SocialAvatar focused={isSelected} scan={scan} />;
