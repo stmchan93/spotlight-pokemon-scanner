@@ -376,7 +376,13 @@ def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, A
         },
         "break_even_grade": best["breakEvenGrade"],
         "raw_price_usd": card_eval["rawPriceUsd"],
-        "price_trend_90d_pct": card_eval["trend90dPct"],
+        # The GRADED price's ~3-month move (the verdict grader at trend grade, e.g. PSA 10),
+        # not the raw price: named so the answer never calls it "the price" (a Mewtwo ex
+        # answer said "down 53%" while its raw chart showed -67%).
+        "graded_price_trend_90d_pct": card_eval["trend90dPct"],
+        "graded_price_trend_label": (
+            f"{best['grader']} {card_eval['trendGrade']}" if card_eval.get("trendGrade") else None
+        ),
         "graders": [
             {
                 "grader": e["grader"],

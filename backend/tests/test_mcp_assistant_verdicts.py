@@ -63,8 +63,21 @@ class FeeTableTests(unittest.TestCase):
         self.assertEqual(table.fee_for("PSA", 900).fee_usd, 59.99)
         self.assertEqual(table.fee_for("PSA", 1450).name, "Priority")
         self.assertEqual(table.fee_for("CGC", 100).name, "Economy")  # bulk needs 25 cards
-        self.assertEqual(table.shipping_for("PSA", 900), 19.99)
+        # To PSA (shipping_usd) + PSA's return fee; CGC publishes none, so shipping_usd only.
+        self.assertEqual(table.shipping_for("PSA", 900), 39.99)
         self.assertEqual(table.shipping_for("CGC", 900), 20.0)
+
+    def test_shipping_matches_worth_grading(self) -> None:
+        """Grading upside and Worth grading must charge one card the same shipping."""
+        import grading_analysis
+
+        raw = json.loads(grading_fees.FEES_PATH.read_text()) if grading_fees.FEES_PATH.exists() else None
+        if raw is None:
+            self.skipTest("data/grading_fees.json not present")
+        table = grading_fees.parse_table(raw)
+        psa = grading_analysis.parse_psa_fees(raw)
+        for value in (50, 192.16, 450, 1800):
+            self.assertAlmostEqual(table.shipping_for("PSA", value), grading_analysis.shipping_usd(psa, value), places=2)
 
     def test_repo_fee_file_parses(self) -> None:
         if not grading_fees.FEES_PATH.exists():

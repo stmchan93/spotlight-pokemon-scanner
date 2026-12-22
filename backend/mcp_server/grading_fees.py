@@ -27,6 +27,8 @@ FEES_PATH = Path(__file__).resolve().parents[1] / "data" / "grading_fees.json"
 FEES_PATH_ENV = "SPOTLIGHT_GRADING_FEES_PATH"
 GRADERS = ("PSA", "BGS", "CGC")
 DEFAULT_SHIPPING_USD = 20.0
+# Same override grading_analysis.SHIPPING_ENV honours (whole shipping figure, USD).
+SHIPPING_OVERRIDE_ENV = "GRADING_SHIPPING_USD"
 
 # Clearly labelled placeholder until data/grading_fees.json lands. Not quoted as current fees.
 PLACEHOLDER_TABLE: dict[str, Any] = {
@@ -68,13 +70,24 @@ class FeeTable:
     return_shipping: dict[str, tuple[tuple[float | None, float], ...]] = field(default_factory=dict)
 
     def shipping_for(self, grader: str, value_usd: float | None) -> float:
-        """The grader's published return fee covering value_usd, else the default."""
+        """Shipping to the grader (the file's shipping_usd) + the grader's published return
+        fee covering value_usd; just shipping_usd when the grader publishes none. The same
+        figure as grading_analysis.shipping_usd (Worth grading / the card page): the return
+        fee alone made "grading upside" answers ~$8 rosier than "worth grading" for one card.
+        GRADING_SHIPPING_USD replaces the whole figure, as it does there."""
+        override = str(os.environ.get(SHIPPING_OVERRIDE_ENV) or "").strip()
+        if override:
+            try:
+                if float(override) >= 0:
+                    return float(override)
+            except ValueError:
+                pass
         rates = self.return_shipping.get(str(grader or "").strip().upper()) or ()
+        if not rates:
+            return self.shipping_usd
         value = float(value_usd or 0.0)
-        for cap, fee in rates:
-            if cap is None or value <= cap:
-                return fee
-        return rates[-1][1] if rates else self.shipping_usd
+        covering = [fee for cap, fee in rates if cap is None or value <= cap]
+        return round(self.shipping_usd + (covering[0] if covering else rates[-1][1]), 2)
 
     def fee_for(self, grader: str, value_usd: float | None) -> FeeTier | None:
         """Cheapest tier whose value cap covers value_usd; None = grader unknown."""
