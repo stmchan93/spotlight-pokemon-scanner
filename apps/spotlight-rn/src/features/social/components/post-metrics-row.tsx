@@ -1,7 +1,9 @@
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { ChatBubbleEmpty, Heart, Repeat, ShareIos } from 'iconoir-react-native';
+import { ChatBubbleEmpty, Repeat, ShareIos } from 'iconoir-react-native';
 
 import { spacing, Text, useSpotlightTheme } from '@spotlight/design-system';
+
+import { BouncyHeart } from '@/features/social/components/bouncy-heart';
 
 const ICON_SIZE = 20;
 // Figma 4299:94944: the repeat glyph is 24pt wide (the other three are 20) and
@@ -18,6 +20,8 @@ const COMMENT_COUNT_HIT_SLOP = { top: 12, bottom: 12, left: 2, right: 8 } as con
 
 export type PostMetricsRowProps = {
   liked: boolean;
+  /** Bump when the viewer likes, to bounce the heart. */
+  likeBounceKey: number;
   likeCount: number;
   commentCount: number;
   reposted: boolean;
@@ -41,6 +45,7 @@ export type PostMetricsRowProps = {
  */
 export function PostMetricsRow({
   liked,
+  likeBounceKey,
   likeCount,
   commentCount,
   reposted,
@@ -63,15 +68,13 @@ export function PostMetricsRow({
   const repostColor = reposted ? theme.colors.purple500 : primaryColor;
 
   const likeIcon = (
-    <Heart
+    <BouncyHeart
+      bounceKey={likeBounceKey}
       color={likeColor}
-      // The glyph's outline is a closed path, so filling it with the same
-      // color reads as a single solid shape.
-      fill={liked ? theme.colors.red500 : 'none'}
-      height={ICON_SIZE}
+      liked={liked}
+      size={ICON_SIZE}
       strokeWidth={ICON_STROKE}
       testID={`${testID}-like-icon`}
-      width={ICON_SIZE}
     />
   );
   const likeCountText = (

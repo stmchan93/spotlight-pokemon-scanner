@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SpotlightThemeProvider } from '@spotlight/design-system';
 
+import { BouncyHeart } from '@/features/social/components/bouncy-heart';
 import { PostCard, PostImage, postMediaUrl } from '@/features/social/components/post-card';
 import { fetchConversations, sendMessage } from '@/features/social/dm-service';
 import {
@@ -138,6 +139,7 @@ async function pressById(testID: string) {
 const likeCountText = () => screen.getByTestId('post-card-like-count').props.children;
 // The heart fills red when liked (gray900 unliked, red500 liked — see PostMetricsRow's `likeColor`).
 const likeIconColor = () => screen.getByTestId('post-card-like-icon').props.color;
+const likeBounceKey = () => screen.UNSAFE_getByType(BouncyHeart).props.bounceKey;
 const RED = '#D93025';
 const ACCENT = '#A54BFA';
 const GRAY900 = '#1A1A1A';
@@ -936,16 +938,22 @@ describe('PostCard photo double-tap', () => {
     await pressById('post-card-image-button-media-1');
     expect(likeCountText()).toBe(3);
     expect(likeIconColor()).toBe(RED);
+    // The metrics-row heart bounces; nothing pops over the photo.
+    expect(likeBounceKey()).toBe(1);
+    expect(screen.queryByTestId('post-card-image-button-media-1-heart')).toBeNull();
     await waitFor(() => expect(likePost as jest.Mock).toHaveBeenCalledWith('post-1'));
   });
 
-  it('a double tap on an already-liked post never unlikes it', async () => {
+  it('a double tap on an already-liked post bounces the heart but never unlikes it', async () => {
     (fetchLikedPostIds as jest.Mock).mockResolvedValue(new Set(['post-1']));
     await renderCard(mediaPost, { apiBaseUrl: 'https://api.test', accessToken: 'token' });
     await waitFor(() => expect(likeIconColor()).toBe(RED));
+    // Loading a saved like is not a like: no bounce.
+    expect(likeBounceKey()).toBe(0);
     await pressById('post-card-image-button-media-1');
     await pressById('post-card-image-button-media-1');
     expect(unlikePost as jest.Mock).not.toHaveBeenCalled();
     expect(likeIconColor()).toBe(RED);
+    expect(likeBounceKey()).toBe(1);
   });
 });

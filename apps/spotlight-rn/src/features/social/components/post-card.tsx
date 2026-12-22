@@ -475,6 +475,7 @@ export function PostCard({
   const [liked, setLiked] = useState(initialLiked ?? false);
   const [likeCount, setLikeCount] = useState(post.likeCount);
   const [likePending, setLikePending] = useState(false);
+  const [likeBounceKey, setLikeBounceKey] = useState(0);
   const [commentCount, setCommentCount] = useState(post.commentCount);
   // Repost is the same machinery as the like, deliberately: one row per user per
   // post, optimistic with rollback. What differs is what it MEANS — see the
@@ -532,6 +533,9 @@ export function PostCard({
     const nextLiked = !wasLiked;
 
     setLiked(nextLiked);
+    if (nextLiked) {
+      setLikeBounceKey((key) => key + 1);
+    }
     setLikeCount((count) => Math.max(0, count + (nextLiked ? 1 : -1)));
     setLikePending(true);
 
@@ -547,9 +551,12 @@ export function PostCard({
     })();
   }, [liked, likePending, post.id]);
 
-  // A double tap only ever likes, never unlikes (Instagram).
+  // A double tap only ever likes, never unlikes (Instagram). On an already-liked
+  // post the heart still bounces, so the tap is acknowledged.
   const handleDoubleTapLike = useCallback(() => {
-    if (!liked) {
+    if (liked) {
+      setLikeBounceKey((key) => key + 1);
+    } else {
       handleToggleLike();
     }
   }, [handleToggleLike, liked]);
@@ -851,6 +858,7 @@ export function PostCard({
   const renderMetrics = (prefix: string, onDark: boolean, flush = false) => (
     <PostMetricsRow
       commentCount={commentCount}
+      likeBounceKey={likeBounceKey}
       likeCount={likeCount}
       liked={liked}
       onDark={onDark}

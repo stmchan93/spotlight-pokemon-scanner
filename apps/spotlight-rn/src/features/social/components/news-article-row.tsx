@@ -71,6 +71,7 @@ export function NewsArticleRow({
   const { spotlightRepository } = useAppServices();
 
   const [liked, setLiked] = useState(seededLiked);
+  const [likeBounceKey, setLikeBounceKey] = useState(0);
   const [likeCount, setLikeCount] = useState(thread?.likeCount ?? 0);
   const [reposted, setReposted] = useState(seededReposted);
   const [repostCount, setRepostCount] = useState(thread?.repostCount ?? 0);
@@ -120,6 +121,9 @@ export function NewsArticleRow({
     likePending.current = true;
     const next = !liked;
     setLiked(next);
+    if (next) {
+      setLikeBounceKey((key) => key + 1);
+    }
     setLikeCount((count) => Math.max(0, count + (next ? 1 : -1)));
     void (async () => {
       const id = await ensureThread();
@@ -297,6 +301,7 @@ export function NewsArticleRow({
         {showMetrics ? (
           <PostMetricsRow
             commentCount={commentCount}
+            likeBounceKey={likeBounceKey}
             likeCount={likeCount}
             liked={liked}
             onOpenComments={handleOpenComments}
