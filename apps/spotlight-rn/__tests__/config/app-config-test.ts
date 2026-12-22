@@ -337,7 +337,7 @@ describe('app config local overrides bridge', () => {
       },
     ]);
     // Universal links do not move the OTA runtime.
-    expect(production.runtimeVersion).toBe('1.5.0');
+    expect(production.runtimeVersion).toBe('1.5.1');
 
     for (const appEnv of ['staging', 'development']) {
       const links = linksFor(appEnv);
@@ -372,7 +372,7 @@ describe('app config local overrides bridge', () => {
     // Production resolves its own runtime (see the per-env runtimeVersion test
     // below): prod's first binary starts a clean runtime so prod OTAs can never
     // land on staging-era 0.1.2 binaries.
-    expect(config.runtimeVersion).toBe('1.5.0');
+    expect(config.runtimeVersion).toBe('1.5.1');
 
     existsSpy.mockRestore();
     readSpy.mockRestore();
@@ -397,7 +397,7 @@ describe('app config local overrides bridge', () => {
     // Production's value TRACKS the App Store version (it was an unrelated
     // '0.2.0'); what this test actually guards is that it is never one of the
     // staging-lineage values below.
-    expect(runtimeFor('production')).toBe('1.5.0');
+    expect(runtimeFor('production')).toBe('1.5.1');
     expect(runtimeFor('staging')).toBe('0.1.7');
     expect(runtimeFor('development')).toBe('0.1.7');
     expect(runtimeFor()).toBe('0.1.7');

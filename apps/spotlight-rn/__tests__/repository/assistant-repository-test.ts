@@ -148,7 +148,7 @@ describe('assistant wire normalization', () => {
       thread_id: null,
       client_message_id: 'cid',
       text: 'hi',
-      capabilities: ['direct_add', 'bulk_actions'],
+      capabilities: ['direct_add', 'bulk_actions', 'link_actions'],
       context: { source: 'scanner', card_ids: Array.from({ length: 20 }, (_, index) => `card-${index}`) },
     });
   });
@@ -298,7 +298,7 @@ describe('HttpSpotlightRepository — assistant', () => {
       thread_id: null,
       client_message_id: 'client-1',
       text: "What's my collection worth?",
-      capabilities: ['direct_add', 'bulk_actions'],
+      capabilities: ['direct_add', 'bulk_actions', 'link_actions'],
       context: { source: 'home' },
     });
     expect(result.threadId).toBe('thr_1');

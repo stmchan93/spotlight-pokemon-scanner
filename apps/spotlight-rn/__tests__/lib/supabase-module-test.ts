@@ -23,6 +23,11 @@ describe('supabase module', () => {
     process.env = originalEnv;
     jest.resetModules();
     jest.clearAllMocks();
+    // A test may leave this throwing, and jest.setup's beforeEach loads modules that import it.
+    jest.doMock('@react-native-async-storage/async-storage', () => ({
+      __esModule: true,
+      default: { getItem: jest.fn(async () => null), removeItem: jest.fn(), setItem: jest.fn() },
+    }));
   });
 
   function loadSupabaseModule({
@@ -40,6 +45,8 @@ describe('supabase module', () => {
     asyncStorageAvailable?: boolean;
     asyncStorageStore?: Map<string, string>;
   } = {}) {
+    // jest.setup's beforeEach loads app modules, which would pin the last test's mocks.
+    jest.resetModules();
     const appStateListener = jest.fn();
     const addEventListener = jest.fn((_event, callback) => {
       appStateListener.mockImplementation(callback);
@@ -89,6 +96,7 @@ describe('supabase module', () => {
       },
       Platform: {
         OS: os,
+        select: (options: Record<string, unknown>) => options[os] ?? options.default,
       },
     }));
     jest.doMock('@supabase/supabase-js', () => ({
