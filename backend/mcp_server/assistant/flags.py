@@ -151,7 +151,8 @@ def flag_turn(question: str, turn: Any, request: dict[str, Any] | None = None) -
     if (status == "ok" and not _get(turn, "sets") and not _get(turn, "actions")
             and length_guard.unnamed_tiles(cards, text, question)):
         found.add("unnamed_tiles")
-    if len(text.split()) > LONG_ANSWER_WORDS:
+    # A 10-card movers list or a binder photo has its own, higher word limit.
+    if len(text.split()) > max(LONG_ANSWER_WORDS, int(_get(turn, "word_limit") or 0)):
         found.add("long_answer")
     if int(_get(turn, "latency_ms", 0) or 0) > SLOW_LATENCY_MS:
         found.add("slow")

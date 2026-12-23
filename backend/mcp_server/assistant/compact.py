@@ -31,7 +31,7 @@ HOIST_KEYS = ("language", "collection", "gain_basis", "window_label")
 HOIST_MIN_ITEMS = 3
 LIST_KEYS = (
     "results", "items", "cards", "missing", "rising_cards",
-    "top_holdings", "top_gainers", "top_losers", "top_gainers_pct", "top_losers_pct",
+    "top_holdings", "movers", "top_gainers", "top_losers", "top_gainers_pct", "top_losers_pct",
 )
 # Owner 2026-11-20: answers never reveal how much price history exists. The model gets
 # window_label (the honest phrase for the window) instead of coverage fields.
@@ -234,7 +234,7 @@ def _movers(result: dict[str, Any]) -> dict[str, Any]:
 PORTFOLIO_LEADER_KEYS = ("top_gainer_by_usd", "top_gainer_by_pct", "top_loser_by_usd", "top_loser_by_pct")
 PORTFOLIO_LEADER_FIELDS = ("card_id", "name", "grader", "grade", "from_usd", "to_usd", "change_usd", "change_pct",
                            "window_label", "added_on", "since_added_change_usd", "since_added_pct")
-PORTFOLIO_LIST_KEYS = ("top_gainers", "top_losers", "top_gainers_pct", "top_losers_pct")
+PORTFOLIO_LIST_KEYS = ("movers", "top_gainers", "top_losers", "top_gainers_pct", "top_losers_pct")
 
 
 def _portfolio_leaders(result: dict[str, Any]) -> dict[str, Any]:

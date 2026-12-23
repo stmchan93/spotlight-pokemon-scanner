@@ -146,6 +146,7 @@ def request_eligible(request: dict[str, Any]) -> bool:
     """First message of a new thread, no scanned cards, not about the asker's own things,
     and not opened from a page that makes the answer personal (a card, set, search, their
     collection/Watchlist…: the page note changes the answer)."""
+    from mcp_server.assistant.followups import is_playful
     from mcp_server.assistant.page_context import page_shareable
 
     return (
@@ -155,6 +156,7 @@ def request_eligible(request: dict[str, Any]) -> bool:
         and not request.get("tray_rows")
         and page_shareable(request.get("page"))
         and not personal_question(request.get("text") or "")
+        and not is_playful(request.get("text") or "")
     )
 
 

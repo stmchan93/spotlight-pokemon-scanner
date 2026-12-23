@@ -12,7 +12,7 @@ from typing import Any
 
 import grading_analysis
 import grading_plan
-from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, card_by_id
+from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, RAW_CONDITION_PRIORITY, card_by_id
 from mcp_server import graded_listing_estimate
 
 logger = logging.getLogger(__name__)
@@ -258,6 +258,174 @@ def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, 
         "cards": lines[:MAX_RETURNED],
         **({"probably_not_worth_grading": list(bulk.values())[:MAX_RETURNED]} if bulk else {}),
         "no_psa_prices": [cid for cid in card_ids if cid not in by_id and cid not in bulk],
+    }
+
+
+# --- "It's a 5": worth grading at the grade the user expects -----------------------------
+
+NEAREST_GRADES = 3
+# TCGplayer condition a worn copy of each PSA grade sells as, when the user only says "worn".
+_WORN_CONDITION_BY_GRADE = ((7.0, "LP"), (5.0, "MP"), (3.0, "HP"), (0.0, "DM"))
+_CONDITION_LABELS = {"DM": "DMG"}
+
+
+def normalize_expected_grade(value: Any) -> str | None:
+    """'PSA 5' / '5.0' / 5 -> '5', '8.5' -> '8.5'; None for anything PSA doesn't give (no 9.5)."""
+    text = str(value if value is not None else "").strip().upper().removeprefix("PSA").strip()
+    try:
+        grade = float(text)
+    except ValueError:
+        return None
+    if 1 <= grade <= 10 and grade.is_integer():
+        return str(int(grade))
+    return f"{grade:g}" if 1.5 <= grade <= 8.5 and (grade * 2).is_integer() else None
+
+
+def _psa_prices_with_halves(service: Any, card_id: str) -> dict[str, float]:
+    """psa_grade_prices plus half grades: the same trusted card-page rows, exact grades only."""
+    trends = service.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=None, grader="PSA") or {}
+    prices: dict[str, float] = {}
+    for row in trends.get("rows") or []:
+        parts = str((row or {}).get("key") or "").split()
+        if len(parts) != 2 or parts[0].upper() != "PSA":
+            continue
+        grade = normalize_expected_grade(parts[1])
+        price = service._usd_trend_price({"rows": [row]}, row.get("key"))
+        if grade is not None and price is not None:
+            prices[grade] = price
+    return prices
+
+
+def _raw_for_condition(service: Any, card_id: str, grade: str, raw_condition: str | None) -> tuple[float | None, str]:
+    """(USD, condition) to compare against: the worn condition the user described when it has a
+    price (else the closest other worn one), otherwise the normal Near Mint price."""
+    trends = service.card_price_trends(card_id, mode="raw", variant=None) or {}
+    near_mint = service._usd_trend_price(trends, DEFAULT_RAW_CONDITION)
+    wanted = str(raw_condition or "").strip().upper()
+    if wanted == "WORN":
+        wanted = next(code for floor, code in _WORN_CONDITION_BY_GRADE if float(grade) >= floor)
+    elif wanted == "DMG":
+        wanted = "DM"
+    worn = [code for code in RAW_CONDITION_PRIORITY if code != DEFAULT_RAW_CONDITION]
+    if wanted in worn:
+        for code in sorted(worn, key=lambda code: abs(worn.index(code) - worn.index(wanted))):
+            price = service._usd_trend_price(trends, code)
+            # A worn copy priced over Near Mint is a stale row, not a market.
+            if price is not None and (near_mint is None or price <= near_mint):
+                return price, _CONDITION_LABELS.get(code, code)
+    return near_mint, DEFAULT_RAW_CONDITION
+
+
+def _grading_cost_at(fees: grading_analysis.PsaFees, value_usd: float) -> tuple[str, float, float, float]:
+    """(tier name, fee, shipping, total) PSA charges for a card worth value_usd."""
+    tier = grading_analysis.select_tier(fees, value_usd)
+    fee = round(grading_analysis.tier_fee_usd(tier, value_usd), 2)
+    shipping = round(grading_analysis.shipping_usd(fees, value_usd), 2)
+    return tier["name"], fee, shipping, round(fee + shipping, 2)
+
+
+def _break_even_price(fees: grading_analysis.PsaFees, raw: float) -> tuple[float, float]:
+    """(graded price that only just matches selling raw, grading cost at that price)."""
+    price = raw
+    for _ in range(len(fees.tiers) + len(fees.return_fees) + 1):
+        needed = round(raw + _grading_cost_at(fees, price)[3], 2)
+        if needed <= price:
+            break
+        price = needed
+    return price, _grading_cost_at(fees, price)[3]
+
+
+def expected_grade_line(
+    service: Any, card: dict[str, Any], grade: str, *, raw_condition: str | None = None,
+    estimate: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One card's answer at the grade the user expects. Fee tier and shipping follow the value AT
+    THAT GRADE (never the PSA 10's). No price for the grade = said so, with the nearest grades we
+    do have as context; nothing is interpolated. ``estimate`` = an active-eBay-listing price,
+    used only when the card has no PSA price at all."""
+    card_id = str(card.get("id"))
+    fees = grading_analysis.load_psa_fees()
+    raw, condition = _raw_for_condition(service, card_id, grade, raw_condition)
+    prices = _psa_prices_with_halves(service, card_id)
+    price = prices.get(grade)
+    asking = price is None and not prices and bool((estimate or {}).get("price_usd"))
+    if asking:
+        price = float(estimate["price_usd"])
+    usd = grading_analysis._usd
+    label, name = f"PSA {grade}", str(card.get("name") or "this card")
+    raw_text = f"{usd(raw)} ({condition})" if raw is not None else None
+    line: dict[str, Any] = {
+        **_card_fields(card), "variant": None, "expected_grade": label,
+        "raw_price_usd": round(raw, 2) if raw is not None else None,
+        "raw_condition": condition if raw is not None else None,
+    }
+    if price is None:
+        nearest = sorted(prices, key=lambda g: (abs(float(g) - float(grade)), -float(g)))[:NEAREST_GRADES]
+        nearest.sort(key=float, reverse=True)
+        text = [f"There's no {label} price on file for {name}, so I can't say what it's worth at that grade."]
+        line["verdict"] = "no_price_at_grade"
+        if nearest:
+            line["nearest_grade_prices_usd"] = {f"PSA {g}": round(prices[g], 2) for g in nearest}
+            text.append("For context, the closest grades with a price: "
+                        + ", ".join(f"PSA {g} about {usd(prices[g])}" for g in nearest) + ".")
+        if raw is not None:
+            needed, cost = _break_even_price(fees, raw)
+            line.update(grading_cost_usd=cost, break_even_price_usd=needed)
+            text.append(f"Grading would cost at least {usd(cost)} with shipping, so a {label} has to sell for over "
+                        f"{usd(needed)} to beat selling it raw at {raw_text}.")
+        return {**line, "summary": " ".join(text)}
+    tier_name, fee, shipping, cost = _grading_cost_at(fees, price)
+    line.update(
+        expected_grade_price_usd=round(price, 2), psa_tier=tier_name, psa_fee_usd=fee,
+        shipping_usd=shipping, grading_cost_usd=cost,
+    )
+    worth = f"At a {label}, {name} is worth about {usd(price)}."
+    if asking:
+        line["grade_price_basis"] = graded_listing_estimate.PRICE_BASIS
+        worth = f"{label} copies of {name} are listed around {usd(price)} (asking prices, not sales)."
+    elif grading_analysis.is_single_point(service.single_point_grade_prices(card_id), "PSA", grade, price):
+        line["single_sale_grades"] = [label]
+        worth = f"At a {label}, {name} is worth about {usd(price)}, going by a single sale or listing."
+    if raw is None:
+        return {**line, "verdict": "no_raw_price", "summary": (
+            f"{worth} Grading would cost about {usd(cost)} with shipping. There's no raw price to compare against.")}
+    gain = round(round(price, 2) - cost - round(raw, 2), 2)
+    line.update(gain_vs_raw_usd=gain, verdict="worth_it" if gain > 0 else "not_worth_it")
+    if gain > 0:
+        end = f"so you'd come out about {usd(gain)} ahead of selling it raw at {raw_text}. Worth grading if it gets that {label}."
+    elif gain == 0:
+        end = f"so you'd only match selling it raw at {raw_text}. I'd keep it raw."
+    else:
+        end = f"so you'd lose about {usd(-gain)} versus selling it raw at {raw_text}. I'd keep it raw."
+    return {**line, "summary": f"{worth} Grading would cost about {usd(cost)} with shipping, {end}"}
+
+
+def expected_grade_answer(
+    service: Any, conn: Any, card_ids: list[str], grade: str, *, raw_condition: str | None = None
+) -> dict[str, Any]:
+    """worth_grading for named cards at the grade the user expects (numbers + a finished summary)."""
+    ids = list(dict.fromkeys(card_ids))[:MAX_RETURNED]
+    cards = [card for card_id in ids if (card := card_by_id(conn, card_id)) is not None]
+    estimates: dict[str, dict[str, Any]] = {}
+    if grade in graded_listing_estimate.ESTIMATE_GRADES:
+        unpriced = [card for card in cards if not _psa_prices_with_halves(service, str(card["id"]))]
+        if unpriced:
+            try:
+                estimates = graded_listing_estimate.estimates_for_cards(conn, unpriced, (grade,))
+            except Exception:  # noqa: BLE001 - the fallback never breaks the PSA answer
+                logger.exception("graded listing estimate failed")
+    found = {str(card["id"]) for card in cards}
+    missing = [card_id for card_id in ids if card_id not in found]
+    return {
+        "expected_grade": f"PSA {grade}",
+        "cards": [
+            expected_grade_line(
+                service, card, grade, raw_condition=raw_condition,
+                estimate=(estimates.get(str(card["id"])) or {}).get(grade),
+            )
+            for card in cards
+        ],
+        **({"not_found": missing} if missing else {}),
     }
 
 

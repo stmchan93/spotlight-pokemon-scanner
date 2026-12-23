@@ -25,6 +25,11 @@ Guardrails, all deliberate:
 - no single day-to-day step in the series may exceed ``MAX_STEP_MULTIPLE``
   (either direction): a real move climbs through intermediate prices, a bad
   data point teleports (Lucario ru1-12, 2026-11-09: $279.99 → $2997.81).
+- a big jump needs support (``is_unsupported_jump``): a price that more than
+  doubled or halved must have passed through ``BIG_MOVE_MIN_DISTINCT`` prices.
+- neither end may be one listing (``one_listing_card_ids``): low = market =
+  high to the cent is a single asking price, not a market (Gengar ex ex6-108,
+  2026-12-17: the last copy listed at $5,499.99 read as +292.9%).
 """
 
 from __future__ import annotations
@@ -56,6 +61,11 @@ DEFAULT_MIN_PRICE_USD = 5.0
 DEFAULT_MAX_CHANGE_PCT = 1000.0
 MIN_DISTINCT_PRICES = 3
 MAX_STEP_MULTIPLE = 3.0
+# A move past this multiple (either way) needs more distinct prices behind it, and a single step
+# up this large needs the new level to have been re-priced since (sales, not one new asking price).
+BIG_MOVE_MULTIPLE = 2.0
+BIG_MOVE_MIN_DISTINCT = 5
+MIN_DISTINCT_AFTER_JUMP = 3
 SPARKLINE_POINTS = 30
 # The series-based noise filter is applied in batches down the ranked list
 # until ``per_game`` survive: the very top of a raw ranking is dense with
@@ -312,6 +322,65 @@ def has_outlier_step(points: list[float], *, max_multiple: float = MAX_STEP_MULT
         if max(prev, cur) / min(prev, cur) > max_multiple:
             return True
     return False
+
+
+def is_unsupported_jump(points: list[float]) -> bool:
+    """A move of more than ``BIG_MOVE_MULTIPLE``x (up or down) that the days around it don't back:
+    fewer than ``BIG_MOVE_MIN_DISTINCT`` distinct prices in the whole window, or a single step UP that
+    large with fewer than ``MIN_DISTINCT_AFTER_JUMP`` distinct prices from the jump on. A traded card's
+    market price changes most days; a thin one sits still between new listings."""
+    if len(points) < 2 or points[0] <= 0 or points[-1] <= 0:
+        return False
+    if max(points[0], points[-1]) / min(points[0], points[-1]) <= BIG_MOVE_MULTIPLE:
+        return False
+    prices = [round(point, 2) for point in points]
+    if len(set(prices)) < BIG_MOVE_MIN_DISTINCT:
+        return True
+    return any(
+        cur / prev >= BIG_MOVE_MULTIPLE and len(set(prices[index + 1 :])) < MIN_DISTINCT_AFTER_JUMP
+        for index, (prev, cur) in enumerate(zip(prices, prices[1:]))
+        if prev > 0
+    )
+
+
+def _is_one_listing(low: Any, market: Any, high: Any, price: float) -> bool:
+    """low = market = high, for the row that carries ``price``. An unknown low or high proves nothing."""
+    values = [_as_float(value) for value in (low, market, high)]
+    return None not in values and {round(value, 2) for value in values} == {round(price, 2)}
+
+
+def one_listing_card_ids(
+    connection: sqlite3.Connection, ends: dict[str, list[tuple[str, float]]]
+) -> set[str]:
+    """Cards with a (date, USD price) in ``ends`` that a single listing set. Reads only those dates by
+    key: the TCGplayer cell of the day (it keeps low/high; the daily table has main-lane market only),
+    and the daily row's own low/market/high when it carries the same price."""
+    if not ends:
+        return set()
+    wanted = {(card_id, price_date): price for card_id, pairs in ends.items() for price_date, price in pairs}
+    has_cells = bool(_table_columns(connection, "card_price_history_cell"))
+    thin: set[str] = set()
+    ids = sorted(ends)
+    for offset in range(0, len(ids), 200):
+        chunk = ids[offset : offset + 200]
+        dates = sorted({price_date for card_id in chunk for price_date, _ in ends[card_id]})
+        where = f"card_id IN ({','.join('?' for _ in chunk)}) AND price_date IN ({','.join('?' for _ in dates)})"
+        rows = connection.execute(
+            "SELECT card_id, price_date, default_raw_low_price, default_raw_market_price, default_raw_high_price "
+            f"FROM card_price_history_daily WHERE {where} AND display_currency_code = 'USD'",
+            (*chunk, *dates),
+        ).fetchall()
+        if has_cells:
+            rows += connection.execute(
+                "SELECT card_id, price_date, low, market, high FROM card_price_history_cell "
+                f"WHERE {where} AND cell_key >= 'raw_main|' AND cell_key < 'raw_main}}'",
+                (*chunk, *dates),
+            ).fetchall()
+        for card_id, price_date, low, market, high in rows:
+            price = wanted.get((str(card_id), str(price_date)))
+            if price is not None and _is_one_listing(low, market, high, price):
+                thin.add(str(card_id))
+    return thin
 
 
 def outlier_step_card_ids(
@@ -589,11 +658,16 @@ def compute_top_movers(
                     has_main_variant_column=has_main_variant_column,
                 )
             )
+            one_listing = one_listing_card_ids(connection, {
+                c.card_id: [(c.then_date, c.price_then), (c.now_date, c.price_now)] for c in batch
+            })
             for candidate in batch:
+                if candidate.card_id in one_listing:
+                    continue
                 points = series.get(candidate.card_id) or []
                 if len({round(p, 2) for p in points}) < MIN_DISTINCT_PRICES:
                     continue
-                if has_outlier_step(points):
+                if has_outlier_step(points) or is_unsupported_jump(points):
                     continue
                 kept.append(candidate)
                 if len(kept) >= per_game:

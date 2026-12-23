@@ -26,7 +26,7 @@ CASE_KEYS = frozenset(
 )
 # reference: the owner's reference answer (judge guidance). retry: resend the previous
 # turn's exact request (same client_message_id), e.g. to prove a write is idempotent.
-TURN_KEYS = frozenset({"ask", "card_ids", "game", "expect", "rubric", "reference", "retry"})
+TURN_KEYS = frozenset({"ask", "card_ids", "attached_card_ids", "game", "expect", "rubric", "reference", "retry"})
 # context.game values a turn may send (the app's CARD_GAMES).
 CONTEXT_GAMES = ("pokemon", "onepiece", "lorcana", "riftbound", "gundam")
 _ID = re.compile(r"^[a-z0-9_]+$")
@@ -294,6 +294,12 @@ def validate_cases(data: Any, known_tools: frozenset[str] | None = None) -> list
                 or not all(isinstance(item, str) and item for item in card_ids)
             ):
                 errors.append(f"{spot}: card_ids must be 1..20 card id strings")
+            attached = turn.get("attached_card_ids")
+            if attached is not None and (
+                not isinstance(attached, list) or not 0 < len(attached) <= 30
+                or not all(isinstance(item, str) and item for item in attached)
+            ):
+                errors.append(f"{spot}: attached_card_ids must be 1..30 card id strings")
             if "game" in turn and turn["game"] not in CONTEXT_GAMES:
                 errors.append(f"{spot}: game must be one of {', '.join(CONTEXT_GAMES)}")
             if "reference" in turn and (not isinstance(turn["reference"], str) or not turn["reference"].strip()):

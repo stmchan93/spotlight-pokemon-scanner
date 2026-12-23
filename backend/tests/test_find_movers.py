@@ -190,6 +190,21 @@ class FindMoversToolTests(unittest.TestCase):
         for key in ("start_usd", "end_usd", "start_date", "end_date", "covers_full_window", "change_pct", "days_covered"):
             self.assertIn(key, shaped["cards"][0])
 
+    def test_single_listing_price_never_ranks_in_a_market_scope(self) -> None:
+        self.seed_set()
+        self.card("es-thin")
+        self.path("es-thin", 100.0, 40.0)  # -60%, but today's price is one listing
+        self.conn.execute(
+            "UPDATE card_price_history_daily SET default_raw_low_price = 40, default_raw_market_price = 40, "
+            "default_raw_high_price = 40 WHERE card_id = 'es-thin' AND price_date = ?", (_d(0),))
+        result = self.tools.find_movers("user-a", {"set": "Evolving Skies"}, direction="down")
+        self.assertEqual([c["card_id"] for c in result["cards"]], ["es-1", "es-2"])
+        self.assertEqual([c["card_id"] for c in result["top_by_usd"]], ["es-2", "es-1"])
+        # The user's own card still shows its move.
+        self.holding("user-a", "es-thin")
+        owned = self.tools.find_movers("user-a", owned="owned", direction="down")
+        self.assertEqual([c["card_id"] for c in owned["cards"]], ["es-thin"])
+
     def test_same_card_printings_collapse_outside_owned_scope(self) -> None:
         self.card("mep-107", name="Pikachu ex")
         self.path("mep-107", 100.0, 40.0)  # -60%

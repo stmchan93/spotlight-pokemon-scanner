@@ -30,6 +30,7 @@ from catalog_tools import (  # noqa: E402
 from market_movers import (  # noqa: E402
     compute_top_movers,
     downsample_series,
+    is_unsupported_jump,
     market_movers_version_token,
 )
 from server import SpotlightScanService, _apply_price_history_cells_schema_patch  # noqa: E402
@@ -200,6 +201,73 @@ class MarketMoversTests(unittest.TestCase):
             self._daily("climb", days_ago, main=price)
         items = self._items(self._compute())
         self.assertEqual([item["cardId"] for item in items], ["climb"])
+
+    def _cell(self, card_id: str, days_ago: int, low: float | None, market: float, high: float | None,
+              *, variant: str = "Holofoil") -> None:
+        self.connection.execute(
+            "INSERT INTO card_price_history_cell (card_id, provider, price_date, lane, cell_key, variant_key, "
+            "condition, currency_code, low, market, high, updated_at) "
+            "VALUES (?, 'tcgcsv', ?, 'raw_main', ?, ?, 'NM', 'USD', ?, ?, ?, ?)",
+            (card_id, _d(days_ago), f"raw_main|{variant}|NM", variant, low, market, high, utc_now()),
+        )
+
+    def test_last_listing_is_not_a_gain(self) -> None:
+        # Gengar ex ex6-108, prod 2026-12-22: 1539.99 -> 3519.99 -> 5499.99, the last copy's asking price.
+        self._card("gengar")
+        for days_ago in range(30, -1, -1):
+            price = 1539.99 if days_ago > 15 else 3519.99 if days_ago > 5 else 5499.99
+            self._daily("gengar", days_ago, main=price, main_variant="Holofoil")
+        self.assertEqual(self._items(self._compute()), [])
+
+    def test_one_listing_at_either_end_never_ranks(self) -> None:
+        # Smooth +50% climbs: only the listings behind the end prices differ.
+        for card_id in ("now-thin", "then-thin", "market", "no-high"):
+            self._card(card_id)
+            for i in range(6):
+                self._daily(card_id, 30 - i * 6, main=20.0 + 2 * i, main_variant="Holofoil")
+            self._cell(card_id, 30, 18.0, 20.0, 40.0)
+        self._cell("now-thin", 0, 30.0, 30.0, 30.0)
+        self.connection.execute(
+            "UPDATE card_price_history_cell SET low = 20.0, high = 20.0 WHERE card_id = 'then-thin'")
+        # A cheap card's low can equal its market while other copies are listed higher.
+        self._cell("market", 0, 30.0, 30.0, 45.0)
+        self._cell("no-high", 0, 30.0, 30.0, None)
+        # Another printing's single listing says nothing about this one.
+        self._cell("market", 0, 99.0, 99.0, 99.0, variant="Reverse Holofoil")
+        self.assertEqual([item["cardId"] for item in self._items(self._compute())], ["market", "no-high"])
+
+    def test_one_listing_on_the_daily_row(self) -> None:
+        # No TCGplayer cell: the daily row's own low/market/high decide, for either price source.
+        for card_id, main in (("scrydex", False), ("main", True), ("other-price", True)):
+            self._card(card_id)
+            self._series(card_id, 20.0, 30.0, main=main)
+        self.connection.execute(
+            "UPDATE card_price_history_daily SET default_raw_low_price = 30, default_raw_market_price = 30, "
+            "default_raw_high_price = 30 WHERE price_date = ? AND card_id IN ('scrydex', 'main')", (_d(0),))
+        self.connection.execute(
+            "UPDATE card_price_history_daily SET default_raw_low_price = 9, default_raw_market_price = 9, "
+            "default_raw_high_price = 9 WHERE price_date = ? AND card_id = 'other-price'", (_d(0),))
+        self.assertEqual([item["cardId"] for item in self._items(self._compute())], ["other-price"])
+
+    def test_thin_leaders_make_room_for_the_next_card(self) -> None:
+        for i in range(7):
+            self._card(f"p{i}")
+            self._series(f"p{i}", 10.0, 12.0 + i, main=True)
+        self._daily("p6", 0, default=18.0, main=18.0)
+        self.connection.execute(
+            "UPDATE card_price_history_daily SET default_raw_low_price = 18, default_raw_high_price = 18 "
+            "WHERE card_id = 'p6' AND price_date = ?", (_d(0),))
+        self.assertEqual([i["cardId"] for i in self._items(self._compute())], ["p5", "p4", "p3", "p2", "p1"])
+
+    def test_unsupported_jump(self) -> None:
+        self.assertTrue(is_unsupported_jump([5.0, 5.0, 14.0, 35.0]))  # +600% over three prices
+        self.assertTrue(is_unsupported_jump([10.0, 10.1, 10.2, 10.3, 10.2, 28.0, 28.0]))  # one step, then still
+        self.assertFalse(is_unsupported_jump([10.0, 10.1, 10.2, 25.0, 26.0, 24.5, 27.0]))  # re-priced since
+        self.assertFalse(is_unsupported_jump([10.0, 15.0, 22.0, 30.0, 40.0]))  # a climb
+        self.assertFalse(is_unsupported_jump([10.0, 15.0, 20.0]))  # exactly double: the older gates decide
+        self.assertTrue(is_unsupported_jump([100.0, 60.0, 30.0]))
+        self.assertFalse(is_unsupported_jump([100.0, 85.0, 70.0, 55.0, 40.0, 25.0, 10.0]))
+        self.assertFalse(is_unsupported_jump([]))
 
     def test_noise_filters(self) -> None:
         # Flat anchor that jumps once: only two distinct prices -> excluded.

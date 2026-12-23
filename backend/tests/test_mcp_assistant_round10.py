@@ -123,7 +123,8 @@ class PortfolioWindowTests(McpToolsCase):
         loser = payload["top_loser_by_usd"]
         self.assertEqual(loser["window_label"], "past 90 days")
         self.assertEqual((loser["change_usd"], loser["since_added_change_usd"]), (-20.0, -20.0))
-        for item in payload["top_gainers"] + payload["top_losers"]:
+        self.assertEqual({item["card_id"] for item in payload["movers"]} >= {"old-up", loser["card_id"]}, True)
+        for item in payload["movers"]:
             self.assertNotIn("baseline_date", item)
             self.assertNotIn("baseline_price_usd", item)
 

@@ -64,7 +64,7 @@ from .filters import (
     normalize_card_filter,
     uses_art_filters,
 )
-from . import graded_listing_estimate
+from . import graded_listing_estimate, portfolio_movers
 from .grading_fees import load_fee_table
 from .marketplace_links import buy_links
 
@@ -1938,7 +1938,11 @@ class CollectionTools:
             **({"truncated_at": MAX_WATCHLIST_READ} if truncated else {}),
         }
 
-    def get_portfolio_summary(self, owner_user_id: str, *, range_key: str = "30d") -> dict[str, Any]:
+    def get_portfolio_summary(
+        self, owner_user_id: str, *, range_key: str = "30d", movers_page: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """movers_page (the in-app chat): one page of the ranked movers list on top of the summary,
+        {direction, rank_by, singles_only, offset, count} (portfolio_movers.py)."""
         if range_key not in PORTFOLIO_RANGES:
             raise ToolInputError(f"range must be one of {', '.join(PORTFOLIO_RANGES)}.")
         today = datetime.now(timezone.utc).date()
@@ -2048,6 +2052,16 @@ class CollectionTools:
         ]
         pct_gainers = sorted((m for m in singles if m["change_usd"] > 0), key=lambda m: m["change_pct"], reverse=True)
         pct_losers = sorted((m for m in singles if m["change_usd"] < 0), key=lambda m: m["change_pct"])
+        ranked_page: dict[str, Any] = {}
+        if movers_page is not None:
+            direction, by = movers_page.get("direction") or "both", movers_page.get("rank_by") or "usd"
+            pool = [m for m in movers if m["card_id"] not in sealed_ids] if movers_page.get("singles_only") else movers
+            ranked_page = portfolio_movers.page(
+                portfolio_movers.rank(pool, direction=direction, by=by, min_price_usd=floor),
+                direction=direction, by=by, offset=int(movers_page.get("offset") or 0),
+                count=int(movers_page.get("count") or portfolio_movers.PAGE_SIZE),
+            )
+            ranked_page["movers_page"]["singles_only"] = bool(movers_page.get("singles_only"))
         has_history = bool(movers)
         # change_pct is relative to the whole collection's start value (today's
         # value minus the change; holdings without history count as flat), so
@@ -2056,6 +2070,7 @@ class CollectionTools:
         start_value = value - change_total
         return {
             "range": range_key,
+            **ranked_page,
             "value_usd": round(value, 2),
             "change_usd": round(change_total, 2) if has_history else None,
             "change_pct": round(change_total / start_value * 100, 2) if has_history and start_value > 0 else None,
@@ -3580,12 +3595,15 @@ class CollectionTools:
         moves = [move for move in moves if move.card_id in showable]
         alt_by = "usd" if rank_by == "pct" else "pct"
         distinct = owned != "owned"  # the user's own holdings are all listed
-        ranked = self._distinct_moves(
-            scoped_movers.rank_moves(moves, direction=direction, by=rank_by), limit, distinct=distinct
-        )
-        alt = self._distinct_moves(
-            scoped_movers.rank_moves(moves, direction=direction, by=alt_by), MOVERS_ALT_COUNT, distinct=distinct
-        )
+
+        def top(by: str, count: int) -> list[scoped_movers.Move]:
+            ordered = scoped_movers.rank_moves(moves, direction=direction, by=by)
+            if owned != "owned":
+                # Spare moves for printings that collapse into one below.
+                ordered = scoped_movers.trusted_moves(self.conn, ordered, needed=count * 10)
+            return self._distinct_moves(ordered, count, distinct=distinct)
+
+        ranked, alt = top(rank_by, limit), top(alt_by, MOVERS_ALT_COUNT)
         summaries = self._summaries([move.card_id for move in ranked + alt])
 
         def entry(move: scoped_movers.Move) -> dict[str, Any] | None:

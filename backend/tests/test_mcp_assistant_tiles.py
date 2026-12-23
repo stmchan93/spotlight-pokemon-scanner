@@ -704,10 +704,13 @@ class QuestionRuleTests(unittest.TestCase):
 
     def test_movers_only_drops_value_and_overall_change(self) -> None:
         summary = {"range": "30d", "value_usd": 100.0, "change_usd": -9.0, "change_pct": -9.0, "top_holdings": [{}],
-                   "top_gainers": [{"card_id": str(i)} for i in range(5)], "top_losers": [], "movers_basis": "x"}
+                   "top_gainers": [{"card_id": str(i)} for i in range(5)], "top_losers": [], "movers_basis": "x",
+                   "movers": [{"card_id": str(i)} for i in range(10)], "movers_page": {"direction": "down", "total": 12},
+                   "top_gainer_by_usd": {"card_id": "g"}, "top_loser_by_usd": {"card_id": "l"}}
         out = movers_only(summary)
-        self.assertEqual(set(out), {"range", "top_gainers", "top_losers", "movers_basis"})
-        self.assertEqual(len(out["top_gainers"]), 3)
+        # Only the asked side's leaders; the page is never cut (owner 2026-12-22: top 10, was 3).
+        self.assertEqual(set(out), {"range", "movers", "movers_page", "top_loser_by_usd", "movers_basis"})
+        self.assertEqual(len(out["movers"]), 10)
 
     def test_typed_tool_calls_are_stripped_from_the_answer(self) -> None:
         typed = ('Charizard ex is worth the most at $287.93.\n\n'

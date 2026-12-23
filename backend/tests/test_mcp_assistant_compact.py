@@ -197,7 +197,7 @@ class CompactPerToolTests(unittest.TestCase):
                 checked.add(word)
                 self.assertTrue(word in small, (item["tool"], word))
         for word in ("price_verified", "excluded_untrusted", "language_pair",
-                     "total_value_usd", "top_gainers_pct", "holding_id", "rarity_bucket", "ask_which",
+                     "total_value_usd", "holding_id", "rarity_bucket", "ask_which",
                      "graded_price_usd"):
             self.assertIn(word, checked)
 

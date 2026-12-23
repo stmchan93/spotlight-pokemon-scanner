@@ -229,6 +229,11 @@ async def run_case(
             }
             if turn.get("card_ids"):
                 body["context"] = {"source": "scanner", "card_ids": turn["card_ids"]}
+            if turn.get("attached_card_ids"):
+                # A chat photo: the app sends the scanner's top match for each card in it.
+                body["context"] = {
+                    "source": "home", **(body.get("context") or {}), "attached_card_ids": turn["attached_card_ids"],
+                }
             if turn.get("game"):
                 # The screen's game (Home market picker / scanner lane), as the app sends it.
                 body["context"] = {"source": "home", **(body.get("context") or {}), "game": turn["game"]}

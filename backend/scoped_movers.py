@@ -12,6 +12,8 @@ Same guardrails as ``market_movers`` / ``price_lows``, applied per card:
 - start AND end >= ``min_price_usd`` (penny cards make absurd %).
 - >= ``MIN_DISTINCT_PRICES`` distinct values, no day-to-day step above
   ``MAX_STEP_MULTIPLE``, and no change above ``MAX_CHANGE_PCT`` (glitches).
+- a price that more than doubled or halved needs support, and neither end may be
+  one listing (``trusted_moves``), as in ``market_movers``.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from market_movers import (
     _as_float,
     _is_japanese,
     has_outlier_step,
+    is_unsupported_jump,
+    one_listing_card_ids,
 )
 from catalog_tools import _table_columns
 
@@ -40,6 +44,7 @@ START_TOLERANCE_DAYS = {7: 2, 30: 7, 90: 14, 365: 30}
 MIN_PRICE_USD = 3.0
 MAX_SCANNED_CARDS = 2000
 SQL_CHUNK = 900
+TRUST_BATCH = 100
 
 
 @dataclass(frozen=True)
@@ -134,6 +139,8 @@ def card_move(
     values = [value for _, value in series]
     if len({round(v, 2) for v in values}) < MIN_DISTINCT_PRICES or has_outlier_step(values, max_multiple=MAX_STEP_MULTIPLE):
         return None
+    if is_unsupported_jump(values):
+        return None
     (start_day, start_usd), (end_day, end_usd) = series[0], series[-1]
     if start_usd < min_price_usd or end_usd < min_price_usd:
         return None
@@ -169,6 +176,21 @@ def compute_moves(
         if move is not None and round(move.change_usd, 2) != 0:
             moves.append(move)
     return moves
+
+
+def trusted_moves(connection: sqlite3.Connection, ranked: list[Move], *, needed: int) -> list[Move]:
+    """The first ``needed`` ranked moves with neither end set by a single listing. Walks down the
+    ranking in batches, so a big scope costs a few keyed reads, not one per card."""
+    out: list[Move] = []
+    for offset in range(0, len(ranked), TRUST_BATCH):
+        batch = ranked[offset : offset + TRUST_BATCH]
+        thin = one_listing_card_ids(connection, {
+            move.card_id: [(move.start_date, move.start_usd), (move.end_date, move.end_usd)] for move in batch
+        })
+        out += [move for move in batch if move.card_id not in thin]
+        if len(out) >= needed:
+            break
+    return out
 
 
 def rank_moves(moves: list[Move], *, direction: str, by: str = "pct") -> list[Move]:

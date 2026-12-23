@@ -27,7 +27,9 @@ from mcp_server.assistant.engine import (
     picked_cards_context,
 )
 from mcp_server.assistant.flags import flag_turn
-from mcp_server.assistant import bulk_actions, collection_moves, followups, game_scope, page_context, tray_actions
+from mcp_server.assistant import (
+    bulk_actions, collection_moves, followups, game_scope, page_context, photo_scan, tray_actions,
+)
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
     FEEDBACK_RATINGS,
@@ -389,10 +391,28 @@ class AssistantService:
         page_note = page_context.page_note(
             page, await asyncio.to_thread(self.toolbox.scanner_context, page_ids) if page_ids else None
         )
-        attached = (
-            attached_cards_context(await asyncio.to_thread(self.toolbox.scanner_context, attached_ids))
-            if attached_ids else None
+        # The app sends only the scanner's top match; how sure it was is in the asker's own recent scan.
+        earlier = [str(item.get("text") or "") for item in history if item.get("role") == "user"]
+        photo = (
+            await asyncio.to_thread(
+                lambda: photo_scan.photo_match(
+                    self.toolbox.conn, user_id, attached_ids, question=request["text"], earlier=earlier
+                )
+            )
+            if attached_ids else photo_scan.PhotoMatch()
         )
+        candidate_ids = [card["card_id"] for card in photo.candidates]
+        if photo.resolved_id:
+            attached_ids = [photo.resolved_id]
+        attached = None
+        if candidate_ids:
+            attached = photo_scan.unsure_context(
+                await asyncio.to_thread(self.toolbox.scanner_context, candidate_ids), earlier
+            )
+        elif attached_ids:
+            attached = attached_cards_context(await asyncio.to_thread(self.toolbox.scanner_context, attached_ids))
+            if attached and photo.unsure_ids:
+                attached += "\n" + photo_scan.hedge_note(photo.unsure_ids)
         shown_ids = {str(card["card_id"]) for item in history for card in item.get("cards") or []}
         # A scanned, tapped or photographed card is the subject already; only typed text needs tying back.
         typed_only = not (request["card_ids"] or attached_ids or tray_rows or removal_note)
@@ -408,7 +428,7 @@ class AssistantService:
             ) if part
         )
         context_card_ids = list(dict.fromkeys(
-            [*request["card_ids"], *page_ids, *attached_ids, *(row["card_id"] for row in tray_rows)]
+            [*request["card_ids"], *page_ids, *(candidate_ids or attached_ids), *(row["card_id"] for row in tray_rows)]
         ))
         context_cards = {
             "picked" if picked else "scanned": list(request["card_ids"]),
@@ -433,6 +453,7 @@ class AssistantService:
                     thread_refs=thread_refs,
                     tray_rows=tray_rows,
                     photo_card_count=len(attached_ids),
+                    **({"photo_candidate_ids": candidate_ids} if candidate_ids else {}),
                 ),
                 timeout=max(1.0, deadline + TURN_HARD_GRACE_SECONDS - time.monotonic()),
             )

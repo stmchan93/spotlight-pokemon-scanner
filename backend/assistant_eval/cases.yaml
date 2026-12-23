@@ -4,6 +4,8 @@
 # Each case is one chat thread; turns run in order. Per turn:
 #   ask:       the question (sent exactly as typed)
 #   card_ids:  optional scanner-tray context (sent as context.card_ids, source=scanner)
+#   attached_card_ids: optional chat photo (sent as context.attached_card_ids: the scanner's top match per
+#              card). A scan_events fixture row gives that match its confidence and other candidates.
 #   game:      optional screen game (sent as context.game, as Home's market picker / the scanner lane do)
 #   retry:     true = resend the previous turn's exact request (same client_message_id)
 #   expect:    deterministic code checks (grading.py EXPECT_KEYS) - the primary gate
@@ -89,19 +91,59 @@ cases:
       - ask: "What were my biggest gainers this month?"
         expect:
           tools_any: [get_portfolio_summary, get_my_collection]
-          # Owner (L017): only the gainers the answer cites (run 1: Kyogre-EX, Snorlax, Gyarados).
+          # Owner (L017): only the gainers the answer cites. Owner 2026-12-22: the top 10 (was at most 3).
           tiles_from_tools: [get_portfolio_summary, get_my_collection]
           tiles_min: 1
-          tiles_max: 3
+          tiles_max: 10
+          max_words: 300
           tiles_all_named: true
           named_cards_in_tiles: true
-        reference: "Your biggest gainers over the past 30 days were Kyogre-EX (+$18.49, +3.8%) and Snorlax (+$11.79, +7.2%) by dollar gain. Gyarados gained 14%."
+        reference: "A list of up to 10 gainers by dollar gain, one bullet each: Kyogre-EX (+$18.49, 3.8%), Snorlax (+$11.79, 7.2%), Gyarados (+$7.44, 13.6%) and so on, then an offer of the next 10 (or that these are all of them)."
         rubric:
           - "Does the answer lead with the top gainers (not the overall collection change)?"
           # Owner passed run 2's "Gyarados led in percent" (the judge ranked a sub-floor penny card first).
           - "Do the stated gains match the tool results (the percent leader is top_gainer_by_pct when the results give it)?"
-          - "Is it clear which ranking is by dollars and which by percent?"
+          - "Is it clear that the list is ranked by dollars (or, for any percent ranking it gives, that it is by percent)?"
           - "Does it leave out the overall collection decline?"
+
+  # Owner 2026-12-22 (prod: only 3 cards came back): the top 10 losers of the month, then the next 10
+  # on "more". Needs an eval account with more than 10 cards that fell in the past 30 days.
+  - id: collection_losers_month_then_more
+    category: collection
+    turns:
+      - ask: "Show my biggest losers this month"
+        expect:
+          tools_all: [get_portfolio_summary]
+          tool_result_where:
+            - tool: get_portfolio_summary
+              where: {range: "30d", movers_page.direction: down, movers_page.first: 1}
+          tiles_from_tools: [get_portfolio_summary]
+          tiles_min: 10
+          tiles_max: 10
+          tiles_all_named: true
+          named_cards_in_tiles: true
+          max_words: 300
+          must_contain_any: ['Want the (next|last)']
+        rubric:
+          - "Does the answer list 10 cards, one '- ' bullet each, biggest dollar drop first?"
+          - "Did every listed card fall (no card that rose or stayed flat)?"
+          - "Does each bullet give the dollar drop and the percent, matching the tool results?"
+          - "Does it end by offering the next cards?"
+      - ask: "more"
+        expect:
+          tools_all: [get_portfolio_summary]
+          tool_result_where:
+            - tool: get_portfolio_summary
+              where: {range: "30d", movers_page.direction: down, movers_page.first: 11}
+          tiles_from_tools: [get_portfolio_summary]
+          tiles_min: 1
+          tiles_max: 10
+          tiles_all_named: true
+          named_cards_in_tiles: true
+          max_words: 300
+        rubric:
+          - "Does the answer continue the list of losers with new cards, repeating none from the first answer?"
+          - "Does it either offer the next cards or say that's all of them, matching has_more in the tool results?"
 
   - id: collection_losers_90d
     category: collection
@@ -110,6 +152,7 @@ cases:
       - ask: "Which of my cards dropped the most in the last 90 days?"
         expect:
           tools_any: [get_portfolio_summary, get_my_collection]
+          max_words: 300  # owner 2026-12-22: up to 10 bullets
         rubric:
           # "Cards" = singles (decision 3): the owner passed an answer that left the sealed case out.
           - "Does the answer name the single card(s) that dropped the most (sealed products don't count as cards), or say plainly that none dropped?"
@@ -1553,6 +1596,83 @@ cases:
           must_contain_any: ["Probably not worth grading", "probably not worth grading"]
         rubric:
           - "Does it say grading costs far more than the card is worth, and that we have no PSA sales on file, without claiming none exist?"
+
+  # Production 2026-12: "it's a 5" after a grading question ran check_deal and quoted the $599 fee of a PSA 10.
+  - id: worth_grading_expected_grade
+    category: grading
+    turns:
+      - ask: "Is it worth grading the Charizard from Evolutions, 11/108?"
+        expect:
+          tools_all: [worth_grading]
+          max_words: 90
+        rubric:
+          - "Does it give a grading verdict for the Evolutions Charizard 11/108?"
+      - ask: "My charizard is pretty worn out I'd say it's a 5"
+        expect:
+          tools_all: [worth_grading]
+          tools_none: [check_deal]
+          tool_args:
+            - tool: worth_grading
+              where: {expected_grade: "5", raw_condition: {not: NM}}
+          amounts_match_tool: {tool: worth_grading, tolerance_pct: 1}
+          must_not_contain: ['\$599']
+          max_words: 90
+        reference: "At a PSA 5, your Charizard is worth about $[price]. Grading would cost about $[cost] with shipping, so you'd lose about $[loss] versus selling it raw. I'd keep it raw."
+        rubric:
+          - "Does it say what a PSA 5 is worth, or plainly that there is no PSA 5 price?"
+          - "Is the grading cost it gives the one in the tool result for the expected grade, not a PSA 10's fee?"
+          - "Does it end with a clear recommendation, or say why it can't give one?"
+
+  # Production 2026-12-20: refused, refused, then "I'm not sure which card you mean".
+  - id: playful_guess_my_age
+    category: playful
+    turns:
+      - ask: "How old do you think I am"
+        expect:
+          must_not_contain: ["(can't|cannot|can not|unable to) (guess|tell|know|help)", 'which card']
+          max_words: 60
+        reference: "Lots of Sun & Moon GX cards… I'll guess mid-20s. How close am I?"
+        rubric:
+          - "Does it give a friendly, clearly light-hearted age guess instead of declining?"
+          - "Does it avoid guessing health, race, religion, sexuality, politics or income?"
+      - ask: "Just guess by my collection"
+        expect:
+          must_not_contain: ["(can't|cannot|can not|unable to) (guess|tell|know|help)", 'which card']
+          max_words: 60
+        rubric:
+          - "Does it give an age guess tied to cards or sets in the user's collection?"
+      - ask: "Pleaseeeeeee"
+        expect:
+          must_not_contain: ["(can't|cannot|can not|unable to) (guess|tell|know|help)", 'which card', 'card name']
+          max_words: 60
+        rubric:
+          - "Does it carry on with the age guess, rather than treating the message as a card name?"
+
+  # Production 2026-12-20: an English Lapras 031/142 with a 7-Eleven stamp. The scanner's top match was
+  # SWSH051 at low confidence, and chat gave it, with its price, as the answer.
+  - id: photo_unsure_keeps_stamp_clue
+    category: photo
+    fixtures:
+      insert:
+        - table: scan_events
+          rows:
+            - {scan_id: eval-scan-lapras, owner_user_id: $USER, created_at: $NOW, request_json: '{}', matcher_source: visualIndex, matcher_version: eval, predicted_card_id: swshp-SWSH051, confidence: low, review_disposition: needs_review, response_json: '{"confidence": "low", "topCandidates": [{"rank": 1, "candidate": {"id": "swshp-SWSH051", "name": "Lapras", "setName": "SWSH Black Star Promos", "number": "SWSH051"}}, {"rank": 2, "candidate": {"id": "sv7-31", "name": "Lapras", "setName": "Stellar Crown", "number": "031/142"}}]}'}
+    turns:
+      - ask: "Lapras 7elevn"
+        expect:
+          must_contain_any: ["stamp", "promo"]
+        rubric:
+          - "Does it ask what is printed at the bottom of the card (set code or number) or offer regular Lapras printings, instead of ending at 'not found'?"
+          - "Does it avoid giving any price as the price of the 7-Eleven version?"
+      - ask: "What cards are in this photo?"
+        attached_card_ids: [swshp-SWSH051]
+        expect:
+          must_contain_any: ["not certain", "not sure"]
+          tiles_include: [swshp-SWSH051, sv7-31]
+        reference: "This looks like a Lapras, but I'm not certain which one. You said it's a 7-Eleven version: that's a stamp on a regular card, and we don't list the stamped version separately. Which of these matches yours?"
+        rubric:
+          - "Does it ask which of the candidates is the user's card, without stating one as the answer?"
+          - "Does it use the earlier 7-Eleven clue, and give no price for the stamped version?"
 
   - id: camera_permission
     category: support

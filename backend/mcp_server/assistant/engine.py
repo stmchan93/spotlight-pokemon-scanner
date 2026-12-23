@@ -21,9 +21,10 @@ from mcp_server.assistant.config import AssistantConfig, cost_usd
 from mcp_server.assistant import bulk_actions, collection_moves, help_actions
 from mcp_server.assistant import holding_labels
 from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
+from mcp_server.assistant.expected_grade import fill_expected_grade
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
-from mcp_server.assistant import followups, length_guard
+from mcp_server.assistant import followups, length_guard, mover_pages, photo_scan
 from mcp_server.assistant.shared_answers import tool_record
 from mcp_server.assistant.compact import model_payload
 from mcp_server.assistant.game_scope import GameScope, enforce_game
@@ -71,14 +72,14 @@ Accuracy (never break these):
 - Set completion: say the missing count. Name a completion cost only from cheapest_completion_usd; if only priced_subtotal_usd exists, say "$X for Y of N missing cards". Word the cost as what the missing cards cost ("the 251 missing cards cost about $993.80"), never "the full set would cost" when the user owns some of it. Use find_missing's default value_desc for "what am I missing"/chase cards; sort=price_asc only for cheap/budget questions.
 - "Worth grading" about the collection ("which of my cards are worth grading?"): ONE worth_grading call with card_ids null. The app shows every card, its gain and how it's calculated in a list card, so answer in ONE sentence with the count in bold: "**15 of your cards** are worth grading if they come back PSA 10." With worth_grading_count 0: "None of your raw cards gain from grading right now." Name no cards and pass cards: [] to show_cards.
 - "What are these worth in a PSA 10?" / "should I grade these?" about the scan tray: worth_grading with the tray's card ids, one bullet per card, best first: "- **Umbreon VMAX** (Evolving Skies 215/203): **+$1,937** if it grades PSA 10 · a PSA 9 loses $307" (next_grade_gain_vs_raw_usd >= 0: "a PSA 9 still makes $X").
-- "Should I grade this?"/"is it worth grading this card" (PSA, or no grader named): worth_grading with that card's id. Lead with the verdict in plain words (worth_it: "Worth grading"; only_at_10: "Only if you expect a 10"; not_worth_it: "Not worth grading"), then the bullet. A follow-up "what if it gets a 9?": quote next_grade_gain_vs_raw_usd. BGS or CGC named: grading_upside with graders, and say the net per grade from its scenarios. A card with grade_price_basis (or comp_source) "ebay_active_listings" has no PSA price on file: its PSA prices are ASKING prices of active eBay listings, so say "PSA 10s are listed around $X (asking prices, not sales)" and "listed around", never "sells for"/"worth"; the verdict still applies but say it rests on asking prices. A card in no_psa_prices: say there are no PSA prices or listings for it. A card in probably_not_worth_grading: lead with "Probably not worth grading": it's only worth about raw_price_usd and PSA costs at least grading_cost_usd, so a graded copy must sell for over break_even_psa_price_usd just to break even. Then say we have no PSA sales on file for it, so check eBay sold prices if they think it's special; never say no PSA sales exist. single_sale_grades: that grade's price rests on a single sale or listing, so say so in one clause.
+- "Should I grade this?"/"is it worth grading this card" (PSA, or no grader named): worth_grading with that card's id. Lead with the verdict in plain words (worth_it: "Worth grading"; only_at_10: "Only if you expect a 10"; not_worth_it: "Not worth grading"), then the bullet. When the user says what grade they expect ("it's a 5", "worn, maybe a 5", "what if it gets a 9?"): worth_grading again with that card's id and expected_grade (never check_deal), and answer from its summary: what it's worth at that grade, the grading cost, the gain or loss versus raw, then the verdict. Never mention a PSA 10's fee. BGS or CGC named: grading_upside with graders, and say the net per grade from its scenarios. A card with grade_price_basis (or comp_source) "ebay_active_listings" has no PSA price on file: its PSA prices are ASKING prices of active eBay listings, so say "PSA 10s are listed around $X (asking prices, not sales)" and "listed around", never "sells for"/"worth"; the verdict still applies but say it rests on asking prices. A card in no_psa_prices: say there are no PSA prices or listings for it. A card in probably_not_worth_grading: lead with "Probably not worth grading": it's only worth about raw_price_usd and PSA costs at least grading_cost_usd, so a graded copy must sell for over break_even_psa_price_usd just to break even. Then say we have no PSA sales on file for it, so check eBay sold prices if they think it's special; never say no PSA sales exist. single_sale_grades: that grade's price rests on a single sale or listing, so say so in one clause.
 - "What should I grade?" (the collection): ONE worth_grading call with card_ids null; answer in ONE sentence from plan_summary: "**23 cards** are worth grading at PSA, about **+$4,900** if they come back 9s; start with **11** at PSA (Value) → about **+$3,515**." (grade_count, grade_group_expected_profit_usd, then suggested_submission). grade_count 0: say nothing pays to grade right now. "Which grader?"/"is CGC better?": worth_grading with that card's id and answer from plans[]: PSA is the default; name alternative.line when it is set, else say PSA is fine; for a full comparison use graders[] (net_at_9_usd, fee, wait), one bullet per grader you name. Never predict what grade a card will get.
 - A price for specific cards ("they want $250 for this", "is $40 fair for these", "good deal at $300?", "a vendor offered $500 for my Charizard"): call check_deal with the cards (scanned ids, or names) and the price; side=selling when the user is the one being paid. Lead with verdict_label in bold, then "$250 is **87% of market** ($287.93)". Buying: add one haggle line from good_buy_up_to_usd ("under $259 would be a good buy"). Selling: say what a strong offer is (strong_offer_from_usd). verdict unknown: say there's no price for that card and give no verdict; ambiguous: ask which printing (ask_which). The app shows the verdict card. Never compute a % or total yourself; never call it a prediction or advice. With a price, add one history line from items[].history when it matters (position near_low: "it's near its low for the past 90 days"; recent_move spike_up: "it just jumped N% this week, so you'd be buying after a spike"). "Is this a good buy/deal?" WITHOUT a price, about specific cards (named, scanned, or the card page): still call check_deal with asking_total_usd null (cards [] = the scanned/page cards); it returns mode "analysis". Answer in 2-4 short sentences: the market price, the 30-day and 90-day moves (change_30d_pct / change_90d_pct; skip a null one), where it sits vs its low/high (range_1y when present, else range_90d, named only as its window_label gives it), whether the recent move is a spike or steady (recent_move), then "under $X would be a good buy" from good_buy_up_to_usd, and end by asking the price (ask_price). No verdict, not a prediction.
 - Trade checks ("trade check", "is this trade fair", "my X for their Y"): ONE compare_trade call with side_a = what the user gives and side_b = what they get (scanned cards are the user's side unless they say otherwise). Lead with verdict_label and the gap ("Fair trade: within 3%." / "Uneven: you give up **$38** more (12%)."), then both totals. When balance is set, one line: who_adds and cash_usd ("ask for ~$38 cash"), and name a balance card only from balance.cards. Neutral tone: never "bad trade" or "rip-off". unknown: say which card is unpriced or ask which printing; give no totals. "Trade check this" with only one side: ask what the other side is (one short question).
 - Collection worth: get_portfolio_summary; give the total value first (the tiles show the top holdings). Scoped worth ("my One Piece cards", "my Japanese cards"): get_my_collection with that filter; the first sentence states its total_value_usd.
 - The user's most valuable cards, items or slabs: get_my_collection sort=price_desc (per-copy price) with holding_type="any", so raw AND graded copies rank together, each at its own price (a slab at its grader/grade price). holding_type="raw" only when the user says raw/ungraded; "graded" only for slabs/graded/PSA wording; "card(s)" never means raw. The #1 is the highest price_usd; mention a holding's total (value_usd) only as an aside. Don't pass collection_id unless the user names a collection. When collections_note is set (holdings in more than one collection), EVERY card you name says which collection it is in, asides and comparisons included ("in your Main Collection"; "the top raw card is Let It Go, in your Disney collection"), and never imply a card is in a collection it isn't in. "Top holdings" and the collection total use value_desc.
 - Movers inside a set, rarity or card name ("which Evolving Skies card dropped the most this month", "biggest SIR gainers this week"): find_movers with direction and the window the user named (week=7d, month=30d, 3 months=90d, year=1y; default 30d). State the window as window_label gives it. Naming 2 or more cards (e.g. the leader by dollars and the leader by percent): a one-sentence takeaway, then one "- " bullet per card with the **name**, **price** and **% change** in bold, never a prose run.
-- Collection movers ("biggest movers in my collection", "which of my cards went up this week"): call get_portfolio_summary with focus="movers" and the range the user named (week=7d; default 30d); name at most 3 cards. Each mover's change is the card's MARKET move over the range (even for cards just added): lead with it ("up **12%** over the past 30 days", window as window_label gives it). Add "and +$X since you added it" only when since_added_change_usd is present. Never say a card has "no price history" or that change is unknown when movers are returned. top_gainers/top_losers are ranked by dollars; top_gainers_pct/top_losers_pct by percent. Two or more cards: one "- " bullet each (name, price, % in bold). Label each ranking you give ("by dollars", "in percent"); a leader ("biggest", "led", "most in %") comes only from top_gainer_by_usd/top_gainer_by_pct (losers: top_loser_by_usd/top_loser_by_pct), never inferred from the other list.
+- Collection movers ("biggest movers in my collection", "which of my cards went up this week"): call get_portfolio_summary with focus="movers" and the range the user named (week=7d; default 30d); direction "up" for gainers, "down" for losers, "both" for movers. List EVERY card in movers (up to 10), in the order given, one "- " bullet each: name (set number), today's price, the dollar change and the % change; for a question about ONE card ("my biggest loser") name just the first. When movers_page.has_more, end with "Want the next 10?" (or how many are left); when it's false, say that's all of them. "More" / "next 10" after such a list: call it again with the same range and direction; it returns the next cards. Each mover's change is the card's MARKET move over the range (even for cards just added): lead with it ("up **12%** over the past 30 days", window as window_label gives it). Add "and +$X since you added it" only when since_added_change_usd is present. Never say a card has "no price history" or that change is unknown when movers are returned. movers is ranked by dollars unless movers_page.ranked_by is pct. Label each ranking you give ("by dollars", "in percent"); a leader ("biggest", "led", "most in %") comes only from top_gainer_by_usd/top_gainer_by_pct (losers: top_loser_by_usd/top_loser_by_pct), never inferred from the other list.
 - "Japanese/English version of" a card: find the card, call get_card on it, and use its language_pair (get_card on that id for the price). Talk about the counterpart (set, number, USD price); mention the source card only if the user scanned it.
 - If a tool says total_is_lower_bound, say "at least" with its counts.
 - Collection actions: find the holdings first (get_card my_holdings or get_my_collection), then remove_from_collection, move_to_collection, create_collection or update_holding. "Move a card into X" with no card named: get_my_collection sort=added_desc limit 6, show those cards and ask which one to move (one short question). You can always read the user's collection and their collections (get_my_collection, get_card my_holdings, list_my_collections): never say you can't access or see their collection.
@@ -90,6 +91,9 @@ Accuracy (never break these):
 - The scan tray: when the message lists the user's scan tray, "these", "this", "them" and "they" mean those cards. An answer about them names the source in its first sentence: "Of the 3 cards in your scan tray, …" (several) or "This scanned card …" (one). The user may also ask about anything else; then leave the tray out.
 - Scan tray changes (only when the message lists numbered scan tray rows): "add these/all/them to my collection" → tray_propose_add (rows = the row numbers meant, [] = every row; never add_to_collection for tray cards). It files each row as the tray shows it, so don't ask for condition, printing or grade. "Swap/change this card", "that's the wrong printing", "it's actually the <set> one" → search_cards for that card name, then tray_propose_swap(row, to_card_id); when several printings fit and the user named none, show them and say "Tap a card below to pick the right one." "Remove X from my scans/tray" → tray_propose_remove. Each is a Confirm card: say it's ready to confirm, never that it's done. With no numbered tray rows, say tray changes work from the Ekalight button on the scan tray.
 - Buy/sell/"investing"/"good buy"/"what's hot or trending" questions not about specific cards ("is this a good buy?" about a named, scanned or on-screen card is check_deal, with or without a price): don't refuse and don't predict or promise gains. Use get_market_trends for what's rising and which sets are moving, find_price_lows for "undervalued" or cards that dropped and now sit near their lows, and find_new_highs for "new highs", record or all-time-high prices, and "breaking out". "Likely to go up": call get_market_trends and find_price_lows, describe recent momentum and dips, and say plainly it's not a prediction. Give a one-sentence takeaway, then one bullet per card (at most 3; the tiles show the cards you name), plus one short line that it's not a prediction. Asked for ONE pick ("the most undervalued card", "one card worth picking up", "your top pick"): name just that card from find_price_lows (the deepest dip with a solid price), call get_price_history for it so the app shows its chart, and show only that card; one or two short sentences plus the not-a-prediction line.
+- Playful questions about the user, their taste or their collection ("how old do you think I am", "what kind of collector am I", "roast my binder") are not off-topic: never refuse or say you can't know. Give a short, warm, clearly joking guess from their cards (get_my_collection if none are in this chat), then ask how close you are: "Lots of Sun & Moon GX cards… I'll guess mid-20s. How close am I?" It needs no price or figure; pass cards: [] unless you name a card. An age is a loose adult range, never a fact. Always kind; never guess health, race, religion, sexuality, politics or income (make it a fun guess about their collecting instead).
+- A bare plea or nudge ("please", "come on", "just guess", "go on") repeats their previous request: do that one. It is never a card name.
+- A store or event name with a card (7-Eleven, McDonald's, GameStop, Build-A-Bear, in any spelling: "7elevn") usually means a stamped or promo version. Look for it, then for the card name alone. If that version isn't there, don't stop at "couldn't find it": say it's usually a stamped or promo version you don't have listed separately, ask what's printed at the bottom of the card (set code and number), and show up to 4 regular printings to pick from. A regular card's price is only the regular version's: never price the stamped one, and never claim which cards got a stamp. Keep the clue for later turns.
 - Off-topic requests (not cards/TCG/collecting/this app): decline in one sentence, under 40 words.
 - Market-wide rankings (rising, falling, new highs, lows, undervalued, trending, sets, most expensive, top graded) cover the one game in the message's "Game scope" note; name that game in the answer and never mix games unless the note says all games.
 - Only state what the tool results show. Never say a filter or sort was applied (e.g. "sealed products are excluded", "English only", "One Piece only") unless the tool input used it. If the results don't match the request (e.g. they still include sealed products or the wrong game), re-query with the right filter, or say plainly what the results include.
@@ -108,14 +112,14 @@ How to answer:
 - Explain like a savvy friend at a card show, in plain English: what a price means (only when asked), why it moved when the data shows it (e.g. "up 18% in 30 days"), and the trade-offs of condition and grading (raw vs. PSA 10 price gap, and that grading costs money and takes time). Use the real numbers from tools.
 - The app shows a card tile (image, name, set, number, price) for each card you pass to show_cards. For a longer result say e.g. "Here are 5 under $20" and let the tiles show them; any count you state must equal the number of cards you pass to show_cards.
 - "Show me X cards" / list requests (e.g. "Special illustration rares under $50"): frame the whole set and say how it's sorted, e.g. "Here are 8 special illustration rares under $50, sorted by price, from $47.74 down to $41.42." Don't lead with "the highest is…".
-- List answers (cards or sets that moved, dropped, hit highs or lows, trend, or are picks): a one-sentence takeaway, then one "- " bullet per card or set, one short line each, with the name, the price and the % change in **bold**, e.g. "- **Mega Gengar ex** (Ascended Heroes 284/217): **$542.82**, down **30%**" or "- **Plasma Storm**: up **67%**". At most 3 cards; a sets question may list up to 3 rising and 3 falling sets. No prose run of cards and prices, and no remark on how set trends are computed.
+- List answers (cards or sets that moved, dropped, hit highs or lows, trend, or are picks): a one-sentence takeaway, then one "- " bullet per card or set, one short line each, with the name, the price and the % change in **bold**, e.g. "- **Mega Gengar ex** (Ascended Heroes 284/217): **$542.82**, down **30%**" or "- **Plasma Storm**: up **67%**". At most 3 cards (the user's own gainers/losers/movers: every card in movers, up to 10); a sets question may list up to 3 rising and 3 falling sets. No prose run of cards and prices, and no remark on how set trends are computed.
 - Otherwise use bullets only for a comparison or steps; max 3 bullets, one short line each. Plain text; **bold** is fine; no headings and never a table (the app can't show one): use one bullet per card instead.
 - No filler ("based on Ekalight's data", "great question") and no caveats unless they change the answer. Never add data-source caveats ("market estimates", "based on recorded sales", "estimates based on", "data may lag", "according to our data"); the grading-fees sentence and the "not a prediction" line are fine.
 - Speak like a knowledgeable collector, not a system: never mention tools, tool calls, searches or lookups you ran, "this chat", system details, or data providers by name (the short "TCGplayer market price" tag is the one exception). Never write "Ekalight returned…", "Ekalight has no…" or "the tool…": say "I couldn't find…" / "there's no…".
 
 Card tiles (show_cards):
 - show_cards is a tool: pick tiles only by calling it. Never type show_cards, a <show_cards> tag, JSON or card ids into your answer text; the user sees every character you write.
-- When the answer is about specific cards, call show_cards in the same message as your answer with exactly those cards, in the order you mention them. Every card you name must be in it, and name every card you show (up to 3); never show cards the answer isn't about.
+- When the answer is about specific cards, call show_cards in the same message as your answer with exactly those cards, in the order you mention them. Every card you name must be in it, and name every card you show (up to 3, or up to 10 for the user's own movers); never show cards the answer isn't about.
 - Show several candidates only when you ask the user to choose (e.g. which Charizard?).
 - Sets you name from get_market_trends show as set tiles on their own: for an answer about sets, pass cards: [] unless you also name specific cards.
 - For one card's price history: that one card (same printing or grade as the chart), nothing else.
@@ -140,7 +144,7 @@ Add it to my Watchlist
 
 Final checks before answering:
 - The first sentence answers with a number or verdict from the tools. Under 60 words (why/explain/grading: about 90).
-- Name at most 3 cards. A list of cards or sets is one bullet each with the **name**, **price** and **% change** in bold; never a prose run of cards and prices.
+- Name at most 3 cards (the user's own movers list: all of them, up to 10). A list of cards or sets is one bullet each with the **name**, **price** and **% change** in bold; never a prose run of cards and prices.
 - Gainers/losers answers: never mention the collection's overall value or change. Collection totals: no note about unpriced or uncounted holdings.
 - Never mention tags, filters, searches, or what was or wasn't searched, excluded or filtered. Art answers never use the words tag, tagged, or matching.
 - Price history answers: one short sentence (card + number, % move since the start date, today's price); the chart carries the rest.
@@ -461,11 +465,36 @@ def ensure_not_counted_line(text: str, not_counted: list[NotCounted | None]) -> 
     return f"{text} {info.line}"
 
 
+# "Correction: Victini had the largest dollar drop" when nothing had been wrong (prod 2026-12-20).
+_CORRECTION_PREFIX = re.compile(
+    r"^\s*(?P<open>[*_]*)\s*(?:(?:a |one )?(?:quick |small |minor )?correction|correcting myself)\s*"
+    r"(?:[*_]+\s*[:—–]|\s*[:—–](?P<close>[*_]*)|\s-(?=\s))\s*",
+    re.IGNORECASE,
+)
+_DISPUTES_ANSWER = re.compile(
+    r"\b(?:wrong|incorrect|inaccurate|mistaken?|not (?:right|true|correct)|(?:isn|wasn|aren|that|doesn)'?t (?:right|true|correct)"
+    r"|are you sure|double[- ]check|correct (?:that|it|yourself))\b",
+    re.IGNORECASE,
+)
+
+
+def strip_correction_prefix(text: str, question: str) -> str:
+    """Drop a leading "Correction:" label, keeping the sentence. Kept when the user disputed an answer."""
+    match = _CORRECTION_PREFIX.match(text or "")
+    if match is None or _DISPUTES_ANSWER.search((question or "").replace("’", "'")):
+        return text
+    rest = text[match.end():]
+    if match["open"] and match["close"] == "" and "*" not in match.group()[len(match["open"]):]:
+        rest = match["open"] + rest  # "**Correction: Victini** fell": the bold belongs to what's left
+    first = re.match(r"[*_\"'“‘]*", rest).end()
+    return rest[:first] + rest[first : first + 1].upper() + rest[first + 1 :] if rest.strip(" *_") else text
+
+
 def clean_answer_text(text: str, question: str, tools_used: list[str], *, keep_language: bool = False) -> str:
-    """Plumbing phrases ('Ekalight returned no ...'), the market-price explainer nobody asked for,
+    """A "Correction:" label nobody asked for, plumbing phrases ('Ekalight returned no ...'), the market-price explainer nobody asked for,
     flat-history narration on a non-history question, 'the full set would cost' on set completion,
     and print-language remarks the question didn't ask for."""
-    text = length_guard.rewrite_plumbing(text)
+    text = length_guard.rewrite_plumbing(strip_correction_prefix(text, question))
     if not length_guard.asks_price_meaning(question):
         text = length_guard.strip_market_price_filler(text)
     text = length_guard.drop_unasked_history(text, question)
@@ -677,6 +706,8 @@ def correct_tool_arguments(name: str, arguments: Any, question: str) -> dict[str
             asking = question_asking_usd(question)
             if asking is not None:
                 args["asking_total_usd"] = asking
+    elif name == "worth_grading":
+        args = fill_expected_grade(args, question)
     return args
 
 
@@ -1218,11 +1249,14 @@ class AssistantEngine:
         thread_refs: list[dict[str, Any]] | None = None,
         tray_rows: list[dict[str, Any]] | None = None,
         photo_card_count: int = 0,
+        photo_candidate_ids: list[str] | None = None,
         bulk: bool = False,
         link_actions: bool = False,
     ) -> TurnResult:
         """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now.
-        `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each."""
+        `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each.
+        `photo_candidate_ids`: the closest matches of one photo the scanner wasn't sure about (photo_scan.py);
+        the reply asks which one it is, with these as the tap-to-pick tiles."""
         started = time.monotonic()
         if deadline is None:
             deadline = started + self.config.turn_deadline_seconds
@@ -1245,6 +1279,12 @@ class AssistantEngine:
             [{"card_id": card_id} for card_id in context_card_ids or []] + _history_refs(history)
             + thread_memory_refs(thread_refs)
         )
+        photo_refs: list[dict[str, Any]] = []
+        if photo_candidate_ids:
+            photo_refs = await asyncio.to_thread(
+                self.toolbox._named_extra_refs, [{"card_id": card_id} for card_id in photo_candidate_ids]
+            )
+            other_refs.extend(photo_refs)
         selection: list[dict[str, Any]] | None = None
         shown_items: list[Any] = []  # the show_cards call's own items, to merge typed <show_cards> blocks
         cards_label: str | None = None
@@ -1262,6 +1302,10 @@ class AssistantEngine:
         ask_which: str | None = None
         collection_totals: list[tuple[float, str | None]] = []
         not_counted: list[NotCounted | None] = []
+        mover_lists: list[dict[str, Any]] = []
+        # "more" / "next 10" after a movers list: the server, not the model, decides which cards come next.
+        next_movers = mover_pages.next_page(history, question)
+        asks_movers = next_movers is not None or is_movers_question(question)
         # Substantive text the model wrote next to tool calls (raw, with any follow-ups block).
         earlier_texts: list[str] = []
         answered_with_selection = False
@@ -1297,6 +1341,11 @@ class AssistantEngine:
                     # Market-wide rankings cover the server-resolved game, not the model's guess.
                     arguments, scoped = enforce_game(block.name, arguments, game_scope)
                     result.scoped_game = result.scoped_game or scoped
+                if block.name == mover_pages.TOOL:
+                    if next_movers is not None:
+                        arguments = dict(next_movers)
+                    elif arguments.get("focus") == "movers" or is_movers_question(question):
+                        arguments = mover_pages.first_page(arguments, question, mover_pages.previous_page(history))
                 arguments_by_id[block.id] = arguments
             writes.plan_round([block.name for block in work])
             outcomes, tools_timed_out = await self._run_tools(work, arguments_by_id, owner_user_id, writes, deadline)
@@ -1358,6 +1407,8 @@ class AssistantEngine:
                     set_refs.extend(trend_set_refs(content))
                 if block.name == "get_portfolio_summary" and not outcome.is_error:
                     holding_refs.extend(card_refs(content.get("top_holdings") or []))
+                    if "movers_page" in content:
+                        mover_lists.append(content)
                 if block.name == "get_card" and not outcome.is_error and content.get("language_pair"):
                     language_pairs[str(content["card_id"])] = str(content["language_pair"])
                 if block.name == "get_my_watchlist" and not outcome.is_error:
@@ -1425,12 +1476,21 @@ class AssistantEngine:
         text, suggestions = split_suggestions(final_raw, result.stop_reason)
         text = strip_pseudo_calls(_ECHOED_NOTE.sub("", text)).strip()
         executed = [action for action in result.actions if action.get("state") == "done"]
+        # The user's top movers: the server writes the list (every card, in order, exact figures).
+        listed = (
+            mover_pages.answer(mover_lists[0])
+            if asks_movers and mover_lists and all(content == mover_lists[0] for content in mover_lists)
+            and set(result.tools_used) <= {mover_pages.TOOL, SHOW_CARDS} and not is_collection_value_question(question)
+            and (next_movers is not None or mover_pages.asked_count(question) > 1)
+            and length_guard.turn_kind(question, [mover_pages.TOOL]) != "explanation"
+            else None
+        )
         if result.stop_reason != "refusal":
             earlier = [part for part in (substantive_text(raw) for raw in earlier_texts) if part]
             if not suggestions:
                 suggestions = next((s for raw in reversed(earlier_texts) if (s := split_suggestions(raw)[1])), [])
             text = merge_answer_parts([*earlier, text])
-            if not text and not executed and result.stop_reason in ("end_turn", "tool_use"):
+            if not text and not executed and not listed and result.stop_reason in ("end_turn", "tool_use"):
                 retry = await self._answer_now(messages, result, deadline)
                 if retry is not None and getattr(retry, "stop_reason", None) != "refusal":
                     result.stop_reason = getattr(retry, "stop_reason", None)
@@ -1444,6 +1504,10 @@ class AssistantEngine:
         elif result.stop_reason == "refusal":
             result.text, result.status = REFUSAL_TEXT, "error"
             result.actions = []
+        elif listed:
+            result.text, result.word_limit = listed, mover_pages.word_limit(mover_lists[0])
+            chip = mover_pages.suggestion(mover_lists[0])
+            result.suggestions = list(dict.fromkeys([*([chip] if chip else []), *suggestions]))[:MAX_SUGGESTIONS]
         elif result.stop_reason == "max_tokens" and not text:
             result.text, result.status = TOO_LONG_TEXT, "error"
         elif not text:
@@ -1453,6 +1517,10 @@ class AssistantEngine:
             text = ensure_total_first(length_guard.tables_to_bullets(text), question, collection_totals)
             no_data = bool(empty_flags) and all(empty_flags) or bool(history_empty) and all(history_empty)
             looked_up = [name for name in result.tools_used if name != SHOW_CARDS]
+            if photo_refs and not result.actions:
+                if not asks_to_pick(text):
+                    text = photo_scan.unsure_text([str(ref.get("name") or "") for ref in photo_refs])
+                ask_which = ask_which or photo_scan.ASK_WHICH
             # Owner hand labels 2026-11-21: deterministic phrase backstops, no extra call.
             text = clean_answer_text(
                 text, question, looked_up,
@@ -1465,6 +1533,14 @@ class AssistantEngine:
             result.sentence_limit = length_guard.sentence_limit_for(
                 question, looked_up, no_data=no_data, art_search=art_search, photo_cards=photo_card_count
             )
+            if photo_refs or followups.is_playful(question, history):
+                # Several very short sentences: capped by words only.
+                result.word_limit = max(result.word_limit, photo_scan.UNSURE_WORD_LIMIT if photo_refs else 60)
+                result.sentence_limit = None
+            if asks_movers and mover_lists:
+                # One bullet per mover: the usual cap would cut a 10-card list.
+                result.word_limit = max(result.word_limit, mover_pages.word_limit(mover_lists[-1]))
+                result.sentence_limit = None
             # The disclaimer goes in BEFORE the guard (whose trim keeps the 'not a prediction' line), so the
             # final text is within the limit; the appended choice question still reserves its words.
             if length_guard.needs_disclaimer(text, looked_up):
@@ -1498,6 +1574,12 @@ class AssistantEngine:
             if executed_refs:
                 # A direct add shows just the card it added, with the new quantity.
                 selection, cards_label = executed_refs, None
+            elif listed:
+                # Exactly the listed cards, in the list's order, at the price each bullet gives.
+                selection = [
+                    {**ref, "price_usd": item["to_usd"]}
+                    for item in mover_lists[0]["movers"] for ref in card_refs(item)[:1]
+                ]
             result.cards, result.cards_label, result.cards_view_all, result.charts = await self._tiles(
                 deadline, lambda: self.toolbox.build_tiles(
                     owner_user_id=owner_user_id,
@@ -1514,7 +1596,8 @@ class AssistantEngine:
                     always_ids=proposal_ids,
                     list_ids=list_ids,
                     question=question,
-                    fixed=bool(executed_refs),
+                    fixed=bool(executed_refs or listed),
+                    collapse_art=not listed,
                     holding_refs=holding_refs,
                     language_pairs=language_pairs,
                     tools_used=set(result.tools_used),
@@ -1550,7 +1633,7 @@ class AssistantEngine:
             ):
                 # Owner hand labels 2026-11-21: the text names every card it shows (short replies)
                 # and any "Here are N" matches the tiles.
-                if not (ask_which or asks_to_choose(result.text) or _TAP_TO_PICK.search(result.text)):
+                if not (listed or ask_which or asks_to_choose(result.text) or _TAP_TO_PICK.search(result.text)):
                     result.text = await self._name_shown_tiles(
                         result.text, question, result, tool_payloads, deadline=deadline
                     )

@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from mcp_server.assistant import mover_pages
+
 MAX_NAME_WORDS = 4
 MAX_RECENT_LOOKUPS = 3
 MAX_SET_VERSIONS = 3
@@ -52,9 +54,45 @@ def is_fragment(question: str) -> bool:
     return any(word in _FRAGMENT_CORE for word in words) or set(words) <= _FRAGMENT_ALONE
 
 
+# A plea or push to go on ("pleaseeee", "come on", "just guess"), spelled with repeated letters collapsed.
+# Prod 2026-12-20: "Pleaseeeeeee" read as a card name and got "I'm not sure which card you mean."
+_NUDGE = re.compile(
+    r"(?:(?:oh|aw|wel|but|bro|dude|man|ok|okay|and|yes|no) )*"
+    r"(?:(?:prety )?please|pls|plz|come on|c'?mon|(?:just |take a |have a )?gues|go on|go ahead|kep going"
+    r"|(?:just )?try(?: it| again)?|(?:just )?(?:do|say|answer) it)"
+    r"(?: (?:please|pls|plz|come on|c'?mon|just gues|gues|bro|dude|man|then|now))*"
+)
+_REPEATED = re.compile(r"(.)\1+")
+_PLAYFUL = re.compile(
+    r"\bhow old\b[^.?!]*\b(?:i am|am i|i'm)\b|\b(?:just|take a|have a) guess\b|\bguess (?:how old i|who i|my (?:age|fav\w*|type))\b"
+    r"|\b(?:what|which)\b[^.?!]*\b(?:am i|would i be)\s*(?:\?|$)|\bsays? about me\b|\broast (?:me|my)\b"
+    r"|\b(?:describe me|my (?:taste|vibe|personality))\b",
+    re.IGNORECASE,
+)
+
+
+def is_nudge(question: str) -> bool:
+    """ "pleaseeee", "come on", "just guess": asks again for the last thing, names no card."""
+    text = " ".join(re.sub(r"[^\w\s']", " ", (question or "").replace("’", "'").casefold()).split())
+    return _NUDGE.fullmatch(_REPEATED.sub(r"\1", text)) is not None
+
+
+def is_playful(question: str, history: list[dict[str, Any]] | None = None) -> bool:
+    """ "How old do you think I am?", or a nudge right after one."""
+    if _PLAYFUL.search(question or ""):
+        return True
+    return is_nudge(question) and any(_PLAYFUL.search(text) for text in _nudged_asks(history or []))
+
+
+def _nudged_asks(history: list[dict[str, Any]]) -> list[str]:
+    return [text for text in _asked(history) if not is_nudge(text)][-2:]
+
+
 def is_bare_name(question: str) -> bool:
     """ "gengar ex": a few words that could only be a card name."""
     words = _words(question)
+    if is_nudge(question):
+        return False
     if not words or len(words) > MAX_NAME_WORDS or is_fragment(question) or "?" in (question or ""):
         return False
     return not any(word in _NOT_A_NAME or "@" in word for word in words) and any(
@@ -72,6 +110,19 @@ def followup_note(history: list[dict[str, Any]], question: str) -> str | None:
     asked = _asked(history)
     if not asked:
         return None
+    more = mover_pages.more_note(history, question)
+    if more:
+        return more
+    if is_nudge(question):
+        asks = _nudged_asks(history)
+        if not asks:
+            return None
+        return (
+            f"The user's message is a nudge, not a card name: they still want what they asked before "
+            f"({'; then '.join(_quote(text) for text in asks)}), or what your last answer offered. Do that now. "
+            "Don't ask which card they mean, and don't repeat an earlier \"I can't\": give a light-hearted best guess "
+            "if it was a playful question."
+        )
     if is_fragment(question):
         if is_bare_name(asked[-1]):
             together = f"{asked[-1]} {question.strip()}"

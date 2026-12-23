@@ -43,7 +43,7 @@ from mcp_server.assistant.direct_add import (
     resolve_variant,
 )
 from mcp_server.assistant.store import new_id
-from mcp_server.assistant import bulk_actions, collection_moves, followups, help_actions, tray_actions
+from mcp_server.assistant import bulk_actions, collection_moves, followups, help_actions, mover_pages, tray_actions
 from mcp_server.assistant.verdicts import VerdictTools, deal_card, grading_card, trade_card
 from mcp_server.tools import (
     DECK_CONDITION_CODES,
@@ -329,10 +329,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "get_portfolio_summary",
         "description": (
-            "The user's collection value in USD, how it moved over the range, top_holdings (largest by value), "
-            "and top gainers/losers. focus='movers' for the user's collection gainers/losers ('my biggest gainers "
-            "this month'; returns only the movers; name the dollar and percent leaders only from "
-            "top_gainer_by_usd/top_gainer_by_pct/top_loser_by_usd/top_loser_by_pct); focus='value' (default) for "
+            "The user's collection value in USD, how it moved over the range and top_holdings (largest by value). "
+            "focus='movers' for the user's collection gainers/losers ('my biggest gainers this month'): returns only "
+            "movers, up to 10 cards ranked by dollar change, biggest first; direction 'up' = gainers, 'down' = losers, "
+            "'both' = biggest moves either way. movers_page has total and has_more; when the user asks for more, call it "
+            "again and it returns the next cards. Name the dollar and percent leaders only from "
+            "top_gainer_by_usd/top_gainer_by_pct/top_loser_by_usd/top_loser_by_pct. focus='value' (default) for "
             "what the collection is worth. "
             "range = the window the user names (week=7d, month=30d, 3 months/90 days=90d, year=1y; default 30d): "
             "one call per window, never repeat it. Each mover has from_usd -> to_usd (one copy, start and now), "
@@ -343,6 +345,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             {
                 "range": {"type": "string", "enum": ["7d", "30d", "90d", "1y"]},
                 "focus": {"type": "string", "enum": ["value", "movers"]},
+                "direction": {"type": "string", "enum": ["up", "down", "both"], "description": "focus='movers' only."},
             },
             [],
         ),
@@ -447,7 +450,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "other grader that clearly beats PSA: grader, kind more/faster/both, extra_net_usd, line) and graders[] "
             "(tier, fee, wait, net_at_10_usd, net_at_9_usd per grader); without, plan_summary gives grade_count, "
             "grade_group_expected_profit_usd (every GRADE card, after fees and shipping, if each comes back a 9) and "
-            "suggested_submission (the PSA package to start with: grader, tier, card_count, expected_profit_usd)."
+            "suggested_submission (the PSA package to start with: grader, tier, card_count, expected_profit_usd). "
+            "When the user says what grade they expect ('it's a 5', 'I think it would get a 7', 'worn, maybe a 5', "
+            "'what if it gets a 9?'), including as a follow-up to a grading question, call this again (never "
+            "check_deal) with that expected_grade and the card's id from the thread. Each card then has "
+            "expected_grade_price_usd, grading_cost_usd (the PSA tier and shipping for the value at THAT grade), "
+            "raw_price_usd with raw_condition, gain_vs_raw_usd, verdict (worth_it / not_worth_it / no_price_at_grade / "
+            "no_raw_price) and summary, the finished answer: use its numbers as they are, never your own math or a "
+            "PSA 10's fee. nearest_grade_prices_usd is context only, never the price at the expected grade."
         ),
         "input_schema": _obj(
             {
@@ -455,8 +465,18 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
                     "description": "Specific cards; null for the whole collection.",
                 },
+                "expected_grade": {
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                    "description": "PSA grade the user expects their card to get, e.g. '5' or '8.5'. Needs card_ids. "
+                    "null when they didn't guess one; never guess it yourself.",
+                },
+                "raw_condition": {
+                    "anyOf": [{"type": "string", "enum": ["NM", "LP", "MP", "HP", "DMG", "worn"]}, {"type": "null"}],
+                    "description": "With expected_grade: the raw condition the user named, or 'worn' when they only "
+                    "say it's worn or beat up. Else null.",
+                },
             },
-            ["card_ids"],
+            ["card_ids", "expected_grade", "raw_condition"],
         ),
         "strict": True,
     },
@@ -510,7 +530,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "verdict_label, asking_usd, market_usd, pct_of_market, diff_usd, good_buy_up_to_usd / fair_up_to_usd "
             "(buying) or strong_offer_from_usd (selling), and per-card items with change_30d_pct and slab solds. "
             "ambiguous + ask_which = several printings match a name: ask which, give no verdict. Never compute "
-            "percentages or totals yourself."
+            "percentages or totals yourself. Not for the grade a raw card might get ('it's a 5', 'maybe a 7'): "
+            "that is worth_grading with expected_grade."
         ),
         "input_schema": _obj(
             {
@@ -1510,10 +1531,14 @@ _MOVERS_QUESTION = re.compile(
     r"(up|down|risen|fallen|grown|gained|lost|dropped|fell|rose|climbed|jumped) the most)\b",
     re.IGNORECASE,
 )
-MAX_MOVERS = 3
 MOVER_LEADER_KEYS = ("top_gainer_by_usd", "top_gainer_by_pct", "top_loser_by_usd", "top_loser_by_pct")
-MOVER_KEYS = ("range", *MOVER_LEADER_KEYS, "top_gainers", "top_losers", "top_gainers_pct", "top_losers_pct",
-              "movers_basis", "change_note")
+MOVER_KEYS = ("range", "movers_page", "movers", *MOVER_LEADER_KEYS, "movers_basis", "change_note")
+MOVERS_BASIS = (
+    "movers is one entry per card, ranked by movers_page.ranked_by (usd = change_usd, dollars), numbers first..last of "
+    "total. from_usd -> to_usd is one copy's price at the start and now; change_usd is the total for every copy owned. "
+    "Each is the card's MARKET move over the range, even for cards added during it. The top_*_by_usd / top_*_by_pct "
+    "leaders are over the whole collection, percent among single cards worth $3 or more."
+)
 
 
 # --- answer-shaping hints in tool results ---------------------------------------
@@ -1712,11 +1737,17 @@ def is_movers_question(question: str) -> bool:
 
 
 def movers_only(summary: dict[str, Any]) -> dict[str, Any]:
-    """Gainers/losers questions: just the top movers, no collection value or overall change to mention."""
+    """Gainers/losers questions: just the page of movers, no collection value or overall change to mention,
+    and only the leaders of the side asked about."""
     out = {key: summary[key] for key in MOVER_KEYS if key in summary}
-    for key in ("top_gainers", "top_losers", "top_gainers_pct", "top_losers_pct"):
-        if isinstance(out.get(key), list):
-            out[key] = out[key][:MAX_MOVERS]
+    other_side = {"up": "top_loser_", "down": "top_gainer_"}.get((out.get("movers_page") or {}).get("direction"))
+    if other_side:
+        out = {key: value for key, value in out.items() if not key.startswith(other_side)}
+    if (out.get("movers_page") or {}).get("singles_only"):
+        # The dollar leaders count sealed products; the question was about cards.
+        out = {key: value for key, value in out.items() if not (key in MOVER_LEADER_KEYS and key.endswith("_usd"))}
+    if "movers_basis" in out:
+        out["movers_basis"] = MOVERS_BASIS
     return out
 
 
@@ -1811,6 +1842,13 @@ class AssistantToolbox:
                 kwargs[key] = args[key]
         if "range" in args and args["range"] is not None:
             kwargs["range_key"] = args["range"]
+        movers = name == "get_portfolio_summary" and (args.get("focus") == "movers" or is_movers_question(question))
+        if movers:
+            # The engine already resolved the page (first or next); a direct call gets the first one.
+            wanted = args if "offset" in args else mover_pages.first_page(args, question)
+            kwargs = {"range_key": wanted["range"], "movers_page": {
+                key: wanted.get(key) for key in ("direction", "rank_by", "singles_only", "offset", "count")
+            }}
         if name == "grading_upside" and isinstance(kwargs.get("card_ids"), list):
             # The answer compares every candidate in a table; three keep it readable.
             kwargs["card_ids"] = kwargs["card_ids"][:MAX_GRADING_CANDIDATES]
@@ -1826,7 +1864,6 @@ class AssistantToolbox:
         if name == "search_cards" and isinstance(result, dict) and uses_art_filters(kwargs.get("card_filter") or {}):
             result = self._collapse_art_results(result, kwargs.get("card_filter") or {}, question)
         if name == "get_portfolio_summary" and isinstance(result, dict):
-            movers = args.get("focus") == "movers" or is_movers_question(question)
             result = movers_only(result) if movers else result
         if name in ("get_portfolio_summary", "get_my_collection") and isinstance(result, dict):
             result.pop("unpriced_count", None)  # owner (L001): no unpriced-holdings note
@@ -1870,9 +1907,23 @@ class AssistantToolbox:
         service = self.tools.service
         gated = self._pro_gated(owner_user_id)
         free_rows = pro_entitlements.free_limits()["gradingPlanFreeRows"]
+        expected = args.get("expected_grade")
+        grade = collection_grading.normalize_expected_grade(expected)
+        if expected is not None and grade is None:
+            raise ToolInputError("expected_grade must be a PSA grade: 1 to 10, or a half grade from 1.5 to 8.5.")
+        if grade is not None and not card_ids:
+            raise ToolInputError("expected_grade needs card_ids: pass the card this conversation is about.")
         if card_ids:
             # The question already counted; opening these cards in the app later today is free.
             grading_daily_caps.mark_cards_checked(self.conn, owner_user_id, card_ids, grading_daily_caps.usage_day())
+            if grade is not None:
+                result = collection_grading.expected_grade_answer(
+                    service, self.conn, card_ids, grade, raw_condition=args.get("raw_condition")
+                )
+                # Raw tiles show the normal market price; the answer names its own condition.
+                tiles = [{**line, "price_usd": collection_grading.raw_price(service, str(line["card_id"]))}
+                         for line in result["cards"]]
+                return ToolOutcome(strip_for_model(result), cards=card_refs(tiles))
             result = collection_grading.cards_candidates(service, self.conn, card_ids)
             lines = result["cards"]
             plans = self._grading_plans(lambda: collection_grading.plans_for_cards(service, self.conn, card_ids))
@@ -2786,12 +2837,14 @@ class AssistantToolbox:
     # --- tiles ---------------------------------------------------------------
 
     def finalize_cards(
-        self, refs: list[dict[str, Any]], *, keep_imageless: set[str] | frozenset[str] = frozenset()
+        self, refs: list[dict[str, Any]], *, keep_imageless: set[str] | frozenset[str] = frozenset(),
+        collapse_art: bool = True,
     ) -> list[dict[str, Any]]:
         """Dedupe (card + slab, then same-language reprints of one artwork), cap
         at MAX_CARDS, fill name/image/price from the DB for slim refs. A card with
         no image (small, else large) shows no tile (owner 2026-11-20), except
-        keep_imageless ids (a proposal or direct add must show its card)."""
+        keep_imageless ids (a proposal or direct add must show its card). collapse_art=False
+        keeps same-art printings apart (a list that names each of them)."""
         seen: set[tuple[str, str, str]] = set()
         unique: list[dict[str, Any]] = []
         for ref in refs:
@@ -2800,7 +2853,7 @@ class AssistantToolbox:
                 continue
             seen.add(key)
             unique.append({k: v for k, v in ref.items() if k not in TILE_INTERNAL_KEYS})
-        groups = art_groups(self.conn, [ref["card_id"] for ref in unique])
+        groups = art_groups(self.conn, [ref["card_id"] for ref in unique]) if collapse_art else {}
         out = collapse_same_art(unique, groups, across_languages=False)[0][:MAX_CARDS]
         missing = [
             ref["card_id"] for ref in out if not ref.get("image_small_url") or not ref.get("app_url") or not ref.get("name")
@@ -2844,9 +2897,10 @@ class AssistantToolbox:
         language_pairs: dict[str, str] | None = None,
         tools_used: set[str] | frozenset[str] = frozenset(),
         art_search: bool = False,
+        collapse_art: bool = True,
     ) -> tuple[list[dict[str, Any]], str | None, dict[str, Any] | None, list[dict[str, Any]]]:
         """(cards, cards_label, cards_view_all, charts). fixed=True (an executed
-        direct add) shows the selection as is; otherwise choose_tiles decides,
+        direct add, a movers list) shows the selection as is; otherwise choose_tiles decides,
         then the question-shaped rules (apply_question_rules)."""
         if fixed:
             tiles = list(selection or [])
@@ -2874,7 +2928,9 @@ class AssistantToolbox:
         if on_watchlist:
             tiles = tiles[:MAX_WATCHLIST_TILES]
         keep = {str(tile["card_id"]) for tile in tiles} if fixed else set(always_ids or ())
-        cards = self.finalize_cards(self._fresh_owned_counts(owner_user_id, tiles), keep_imageless=keep)
+        cards = self.finalize_cards(
+            self._fresh_owned_counts(owner_user_id, tiles), keep_imageless=keep, collapse_art=collapse_art
+        )
         view_all = None
         if on_watchlist and watchlist_total and watchlist_total > len(cards):
             view_all = {"screen": "watchlist", "total": int(watchlist_total)}
