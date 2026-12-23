@@ -178,6 +178,18 @@ class SmartSearchTests(AssistantCase):
             body = self.search({"interpretation": {"filter": {"art_text": "leaf", "pokemon": ["Eevee"]}}}).json()
             self.assertEqual([row["id"] for row in body["results"]], ["ssp-3"])
 
+    def test_art_search_filters_on_the_price_it_shows(self) -> None:
+        # Staging 2026-12-22: a $10.00 main price that went stale still matched "under 10", shown at $11.09.
+        self._tag_art()
+        self.conn.execute(
+            "UPDATE card_price_snapshots SET main_raw_market_price = 10.0, main_raw_updated_at = '2020-01-01T00:00:00+00:00' "
+            "WHERE card_id = 'ssp-1'"
+        )
+        self.conn.commit()
+        body = self.search({"interpretation": {"filter": {"art_text": "leaf", "price_max_usd": 50}}}).json()
+        # No exact match, so the search relaxes; before, ssp-1 ($120 shown) came back as under $50.
+        self.assertTrue(body["relaxed"]["dropped"])
+
     def test_model_art_text_runs_through_interpreter(self) -> None:
         self._tag_art()
         self.client.queue(interpret(filter={"pokemon": ["Eevee"], "art_text": "green leaf", "objects": ["food", "laser"]}))

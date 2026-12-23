@@ -266,6 +266,10 @@ class MarketMoversTests(unittest.TestCase):
         self.assertFalse(is_unsupported_jump([10.0, 15.0, 22.0, 30.0, 40.0]))  # a climb
         self.assertFalse(is_unsupported_jump([10.0, 15.0, 20.0]))  # exactly double: the older gates decide
         self.assertTrue(is_unsupported_jump([100.0, 60.0, 30.0]))
+        # A month needs more: Dusclops ex8-7 repriced a handful of times on its way from $5 to $35.
+        month = [5.0] * 11 + [13.0] * 3 + [33.5] * 7 + [34.0, 34.5] + [35.0] * 8
+        self.assertTrue(is_unsupported_jump(month))
+        self.assertFalse(is_unsupported_jump([10.0 + i for i in range(31)]))
         self.assertFalse(is_unsupported_jump([100.0, 85.0, 70.0, 55.0, 40.0, 25.0, 10.0]))
         self.assertFalse(is_unsupported_jump([]))
 

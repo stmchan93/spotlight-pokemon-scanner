@@ -1538,7 +1538,11 @@ class CollectionTools:
             ids = [str(card_id) for card_id in (result.get("card_ids") or [])][:limit]
             summaries = self._summaries(ids)
             next_art = result.get("next_cursor")
-            results = [summaries[card_id] for card_id in ids if card_id in summaries]
+            # The art index filters on the stored price; a stale one shows another price, so check what is shown.
+            results = [
+                summaries[card_id] for card_id in ids
+                if card_id in summaries and self._matches_price(summaries[card_id]["price_usd"], card_filter)
+            ]
             if price_ranked:
                 results = [distrust_japanese_anchor(item) for item in results if ranked_ok(item)]
             return {

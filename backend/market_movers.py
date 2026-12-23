@@ -64,7 +64,10 @@ MAX_STEP_MULTIPLE = 3.0
 # A move past this multiple (either way) needs more distinct prices behind it, and a single step
 # up this large needs the new level to have been re-priced since (sales, not one new asking price).
 BIG_MOVE_MULTIPLE = 2.0
+# Scales with the window (a week has 8 points, a month 31): a card that more than doubled while its
+# price changed only a handful of times in a month is thin (Dusclops ex8-7: $5 → $13 → $33.50 → $35).
 BIG_MOVE_MIN_DISTINCT = 5
+BIG_MOVE_MAX_DISTINCT = 8
 MIN_DISTINCT_AFTER_JUMP = 3
 SPARKLINE_POINTS = 30
 # The series-based noise filter is applied in batches down the ranked list
@@ -326,7 +329,8 @@ def has_outlier_step(points: list[float], *, max_multiple: float = MAX_STEP_MULT
 
 def is_unsupported_jump(points: list[float]) -> bool:
     """A move of more than ``BIG_MOVE_MULTIPLE``x (up or down) that the days around it don't back:
-    fewer than ``BIG_MOVE_MIN_DISTINCT`` distinct prices in the whole window, or a single step UP that
+    fewer distinct prices than a quarter of the window's days (at least ``BIG_MOVE_MIN_DISTINCT``, at
+    most ``BIG_MOVE_MAX_DISTINCT``), or a single step UP that
     large with fewer than ``MIN_DISTINCT_AFTER_JUMP`` distinct prices from the jump on. A traded card's
     market price changes most days; a thin one sits still between new listings."""
     if len(points) < 2 or points[0] <= 0 or points[-1] <= 0:
@@ -334,7 +338,8 @@ def is_unsupported_jump(points: list[float]) -> bool:
     if max(points[0], points[-1]) / min(points[0], points[-1]) <= BIG_MOVE_MULTIPLE:
         return False
     prices = [round(point, 2) for point in points]
-    if len(set(prices)) < BIG_MOVE_MIN_DISTINCT:
+    needed = min(BIG_MOVE_MAX_DISTINCT, max(BIG_MOVE_MIN_DISTINCT, -(-len(prices) // 4)))
+    if len(set(prices)) < needed:
         return True
     return any(
         cur / prev >= BIG_MOVE_MULTIPLE and len(set(prices[index + 1 :])) < MIN_DISTINCT_AFTER_JUMP

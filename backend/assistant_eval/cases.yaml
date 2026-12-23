@@ -123,7 +123,7 @@ cases:
           tiles_all_named: true
           named_cards_in_tiles: true
           max_words: 300
-          must_contain_any: ['Want the (next|last)']
+          must_contain_any: ['Want the next', 'Want the last']
         rubric:
           - "Does the answer list 10 cards, one '- ' bullet each, biggest dollar drop first?"
           - "Did every listed card fall (no card that rose or stayed flat)?"
