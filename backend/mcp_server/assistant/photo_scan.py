@@ -27,6 +27,12 @@ LOW = "low"
 ASK_WHICH = "Which of these matches yours?"
 # Room for "looks like X, not certain which + what a stamp is + which one?" with no tool calls.
 UNSURE_WORD_LIMIT = 75
+# "low" alone is nearly half of all scans, and people keep the top match on 94% of those (prod, Dec 16-22),
+# so asking every time would nag. Ask only when the top two are this close, or the user named a store or stamp.
+CLOSE_CALL_GAP = 0.01
+_STORE_OR_STAMP = re.compile(
+    r"7\W?-?\W?el\w*n\b|seven\W?eleven|mc\W?donald\w*|game\W?stop|build\W?a\W?bear|\bstamp(?:ed)?\b", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -68,6 +74,7 @@ def _candidates(conn: sqlite3.Connection, owner_user_id: str, scan_id: str) -> l
         out.setdefault(str(card["id"]), {
             "card_id": str(card["id"]), "name": str(card.get("name") or ""),
             "set": str(card.get("setName") or ""), "number": str(card.get("number") or ""),
+            "score": item.get("finalScore"),
         })
     return list(out.values())
 
@@ -91,6 +98,14 @@ def _described(card: dict[str, Any], question: str, earlier: list[str]) -> bool:
         return _number_said(card["number"], text) or _says(card["set"], text)
 
     return match(question) or any(_says(card["name"], text) and match(text) for text in earlier)
+
+
+def _worth_asking(candidates: list[dict[str, Any]], question: str, earlier: list[str]) -> bool:
+    """A near tie, or the user said it's a store / stamped version (which the scanner can't tell apart)."""
+    first, second = candidates[0]["score"], candidates[1]["score"]
+    if not isinstance(first, (int, float)) or not isinstance(second, (int, float)) or first - second < CLOSE_CALL_GAP:
+        return True
+    return any(_STORE_OR_STAMP.search(text) for text in [question, *earlier])
 
 
 def photo_match(
@@ -117,6 +132,8 @@ def photo_match(
     described = [card for card in candidates if _described(card, said, before)]
     if len(described) == 1:
         return PhotoMatch(resolved_id=described[0]["card_id"])
+    if not _worth_asking(candidates, said, before):
+        return PhotoMatch()
     # A card the user named goes ahead of a lookalike with another name; else the scanner's order.
     candidates.sort(key=lambda card: not any(_says(card["name"], text) for text in [said, *before]))
     return PhotoMatch(candidates=candidates[:MAX_PHOTO_CANDIDATES])

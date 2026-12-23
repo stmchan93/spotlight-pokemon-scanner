@@ -165,6 +165,27 @@ class UnsurePhotoTests(ThreadCase):
         self.assertEqual({card["card_id"] for card in reply["cards"]}, {PROMO, CROWN})
         self.assertIsNotNone(reply["choice"])
 
+    def test_low_confidence_alone_does_not_ask(self) -> None:
+        def match(scores, question="What card is this?", earlier=()):
+            self.conn.execute("DELETE FROM scan_events")
+            self.scan(PROMO, CROWN)
+            top = json.loads(self.conn.execute("SELECT response_json FROM scan_events").fetchone()[0])
+            for item, score in zip(top["topCandidates"], scores):
+                item["finalScore"] = score
+            self.conn.execute("UPDATE scan_events SET response_json = ?", (json.dumps(top),))
+            self.conn.commit()
+            return bool(photo_scan.photo_match(
+                self.conn, USER_A, [PROMO], question=question, earlier=list(earlier)).candidates)
+
+        clear = (0.6952, 0.6271)  # the real 7-Eleven Lapras scan
+        self.assertFalse(match(clear))
+        self.assertFalse(match(clear, earlier=["What's my collection worth?"]))
+        self.assertTrue(match((0.70, 0.695)))
+        self.assertTrue(match(clear, earlier=["Lapras 7elevn"]))
+        self.assertTrue(match(clear, earlier=["I have Lapras 7 eleven"]))
+        self.assertTrue(match(clear, question="is this the McDonalds one?"))
+        self.assertFalse(match(clear, earlier=["how much is a lapras"]))
+
     def test_solid_old_foreign_or_picked_matches_are_unchanged(self) -> None:
         self.scan(PROMO, CROWN, owner=USER_B)
         self.scan(PROMO, CROWN, minutes_ago=photo_scan.RECENT_SCAN_MINUTES + 5)
