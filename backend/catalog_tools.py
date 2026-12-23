@@ -3791,6 +3791,30 @@ def filter_suppressed_raw_variants(
     return updated
 
 
+@functools.lru_cache(maxsize=1)
+def _tcgplayer_id_overrides() -> dict[str, str]:
+    from sync_tcgcsv_prices import load_tcgplayer_id_overrides  # imports this module
+
+    return load_tcgplayer_id_overrides()
+
+
+def _catalog_tcgplayer_id(
+    connection: sqlite3.Connection, card_id: str, source_payload: dict[str, Any] | None
+) -> str | None:
+    """``cards.tcgplayer_id`` for a catalog upsert. The daily price sync stores the product a card
+    is priced from; the Scrydex sync hours later used to replace it with the payload's first id, or
+    with nothing (mep-131's link became a text search, 2026-12-22). A hand-checked override wins,
+    then the stored id unless the payload now names other products, then the payload's own."""
+    override = _tcgplayer_id_overrides().get(card_id)
+    if override:
+        return override
+    payload_ids = [str(product_id) for _, product_id in _iter_card_tcgplayer_variants(source_payload)]
+    stored = card_tcgplayer_id(connection, card_id)
+    if stored and (not payload_ids or stored in payload_ids):
+        return stored
+    return extract_tcgplayer_product_id(source_payload)
+
+
 def upsert_card(
     connection: sqlite3.Connection,
     *,
@@ -3823,7 +3847,7 @@ def upsert_card(
     normalized_game = normalize_game(game)
     # Auto-derive the TCGplayer product id from the Scrydex payload when the caller
     # didn't pass one, so the TCGplayer join key stays populated on every catalog sync.
-    resolved_tcgplayer_id = tcgplayer_id or extract_tcgplayer_product_id(source_payload)
+    resolved_tcgplayer_id = tcgplayer_id or _catalog_tcgplayer_id(connection, card_id, source_payload)
     connection.execute(
         """
         INSERT INTO cards (

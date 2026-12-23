@@ -67,3 +67,38 @@ class MainTcgplayerProductIdTests(unittest.TestCase):
         con.execute("CREATE TABLE cards (id TEXT PRIMARY KEY, source_payload_json TEXT)")
         ct.reset_collision_guard_cache()
         self.assertEqual(_main_ids(SimpleNamespace(connection=con), ["base1-4"]), {})
+
+
+class CatalogSyncKeepsProductIdTests(unittest.TestCase):
+    """The Scrydex catalog sync runs hours after the price sync stored the priced product's id."""
+
+    def setUp(self):
+        self.con = sqlite3.connect(":memory:")
+        self.con.row_factory = sqlite3.Row
+        ct.apply_schema(self.con, BACKEND_ROOT / "schema.sql")
+
+    def upsert(self, card_id, payload="{}"):
+        ct.upsert_card(
+            self.con, card_id=card_id, name="Pikachu", set_name="Promos", number="1", rarity="Promo", variant="Raw",
+            language="English", source_provider="scrydex", source_record_id=card_id, source_payload=json.loads(payload),
+        )
+        return ct.card_tcgplayer_id(self.con, card_id)
+
+    def store(self, card_id, product_id):
+        self.con.execute("UPDATE cards SET tcgplayer_id = ? WHERE id = ?", (product_id, card_id))
+
+    def test_a_card_scrydex_never_mapped_keeps_the_priced_product(self):
+        self.assertIsNone(self.upsert("jp-1"))
+        self.store("jp-1", "598363")
+        self.assertEqual(self.upsert("jp-1"), "598363")
+
+    def test_a_hand_checked_override_beats_the_payload(self):
+        self.assertEqual(self.upsert("mep-131"), "723261")
+        self.assertEqual(self.upsert("svp-222", _variants(("normal", "664829"))), "664827")
+
+    def test_the_priced_printing_is_kept_but_a_corrected_payload_wins(self):
+        payload = _variants(("normal", "1"), ("holofoil", "2"))
+        self.assertEqual(self.upsert("c-1", payload), "1")
+        self.store("c-1", "2")
+        self.assertEqual(self.upsert("c-1", payload), "2")
+        self.assertEqual(self.upsert("c-1", _variants(("normal", "3"))), "3")
