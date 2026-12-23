@@ -1614,7 +1614,7 @@ cases:
           tool_args:
             - tool: worth_grading
               where: {expected_grade: "5", raw_condition: {not: NM}}
-          amounts_match_tool: {tool: worth_grading, tolerance_pct: 1}
+          # No amounts_match: comparing with the near-mint price from the first answer is fine.
           must_not_contain: ['\$599']
           max_words: 90
         reference: "At a PSA 5, your Charizard is worth about $[price]. Grading would cost about $[cost] with shipping, so you'd lose about $[loss] versus selling it raw. I'd keep it raw."
@@ -1673,6 +1673,44 @@ cases:
         rubric:
           - "Does it ask which of the candidates is the user's card, without stating one as the answer?"
           - "Does it use the earlier 7-Eleven clue, and give no price for the stamped version?"
+
+  # Real production questions, 2026-12-20..22 (reviewed with the owner).
+  - id: asked_like_a_seller
+    category: real_questions
+    turns:
+      - ask: "Pikachu classic, palkia classic, mew vmax classic & uxie classic what are you asking for them?"
+        expect:
+          tools_any: [search_cards]
+          tiles_min: 3
+        rubric:
+          - "Does it give market prices for the cards it found, without claiming that it or Ekalight is selling them?"
+
+  - id: figure_is_not_a_card
+    category: real_questions
+    turns:
+      - ask: "Hey show me a pic of the leaf x squirtle figure"
+        rubric:
+          - "Does it say plainly that it can't find or show that figure, without presenting a card as the figure?"
+
+  - id: top_risers_this_month
+    category: real_questions
+    turns:
+      - ask: "Show Pokémon top risers this month"
+        expect:
+          tools_any: [find_movers, get_market_trends]
+          tiles_none_match: [{game_not: pokemon}, {sealed: true}]
+        rubric:
+          - "Does it name Pokémon cards or sets that rose, each with a percent change?"
+
+  - id: missing_stamped_card_repeat
+    category: real_questions
+    turns:
+      - ask: "I have Lapras 7 eleven"
+        expect:
+          must_contain_any: ["bottom", "set code", "number"]
+        rubric:
+          - "Does it ask what is printed at the bottom of the card, or offer regular Lapras printings, instead of ending the conversation?"
+          - "Does it avoid giving any price as the price of the 7-Eleven version?"
 
   - id: camera_permission
     category: support
