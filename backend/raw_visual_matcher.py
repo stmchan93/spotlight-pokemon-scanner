@@ -350,6 +350,12 @@ class RawVisualMatcher:
         #     while still gaining +13 top-1 fixtures on covered cards
         self.user_photo_rerank_threshold = _env_float("SPOTLIGHT_VISUAL_USER_PHOTO_RERANK_THRESHOLD", 0.90)
         self.user_photo_rerank_shortlist_k = _env_int("SPOTLIGHT_VISUAL_USER_PHOTO_RERANK_SHORTLIST_K", 50)
+        # Most cards have no user photos, so they can never earn a boost. When on,
+        # a boosted card may climb past other cards that have photos but stops
+        # below any photo-less card that stage 1 ranked above it.
+        self.user_photo_rerank_protect_uncovered = _env_flag_enabled(
+            "SPOTLIGHT_VISUAL_USER_PHOTO_RERANK_PROTECT_UNCOVERED", default=False
+        )
         self._user_photo_rerank_pool: RawVisualUserPhotoRerankPool | None = None
 
         # Collector-number tiebreak (Phase 2): SECONDARY verification only. When
@@ -1287,6 +1293,11 @@ class RawVisualMatcher:
 
         alpha = float(getattr(self, "user_photo_rerank_alpha", 0.1))
         threshold = float(getattr(self, "user_photo_rerank_threshold", 0.90))
+        protect_uncovered = bool(getattr(self, "user_photo_rerank_protect_uncovered", False))
+        # Lowest stage-1 score among the photo-less cards seen so far. `matches`
+        # arrives best-first, so these are exactly the cards ranked above.
+        uncovered_ceiling: float | None = None
+        boosts_capped = 0
         boost_log: list[dict[str, Any]] = []
         boosted_matches: list[RawVisualSearchMatch] = []
         for match in matches:
@@ -1294,10 +1305,24 @@ class RawVisualMatcher:
             adjusted_similarity = float(match.similarity)
             user_photo_max: float | None = None
             boost_value = 0.0
-            if provider_card_id and pool.has_rows_for(provider_card_id):
+            has_photos = bool(provider_card_id) and pool.has_rows_for(provider_card_id)
+            if protect_uncovered and not has_photos:
+                uncovered_ceiling = (
+                    adjusted_similarity
+                    if uncovered_ceiling is None
+                    else min(uncovered_ceiling, adjusted_similarity)
+                )
+            if has_photos:
                 user_photo_max = pool.max_similarity_for(provider_card_id, query_embedding)
                 if user_photo_max is not None and user_photo_max >= threshold:
                     boost_value = alpha * user_photo_max
+                    if uncovered_ceiling is not None:
+                        # Equal scores keep stage-1 order (the sort is stable), so
+                        # stopping AT the ceiling never overtakes the photo-less card.
+                        allowed = max(0.0, uncovered_ceiling - adjusted_similarity)
+                        if boost_value > allowed:
+                            boost_value = allowed
+                            boosts_capped += 1
                     adjusted_similarity += boost_value
                     boost_log.append({
                         "providerCardId": provider_card_id,
@@ -1329,6 +1354,8 @@ class RawVisualMatcher:
             "threshold": round(threshold, 6),
             "shortlistConsidered": len(matches),
             "boostsApplied": len(boost_log),
+            "protectUncovered": protect_uncovered,
+            "boostsCapped": boosts_capped,
             "poolUniqueCardCount": pool.unique_card_count,
             "poolRowCount": pool.row_count,
             "poolArtifactVersion": pool.artifact_version,
