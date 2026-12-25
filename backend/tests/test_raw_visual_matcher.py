@@ -560,6 +560,51 @@ class RawVisualMatcherTests(unittest.TestCase):
         self.assertEqual(len(matcher.index.search_calls), 2)
         self.assertEqual(debug["internalTopK"], 64)
 
+    def test_spare_matches_never_change_the_first_top_k(self) -> None:
+        class _FakeIndex:
+            npz_path, manifest_path = Path("/tmp/fake-index.npz"), Path("/tmp/fake-index-manifest.json")
+            asked: list[int] = []
+
+            def is_available(self) -> bool:
+                return True
+
+            def search(self, embedding, top_k: int = 10):  # noqa: ARG002
+                self.asked.append(top_k)
+                return [
+                    RawVisualSearchMatch(n, 0.9 - 0.01 * n, {"providerCardId": f"c-{n}", "language": "English", "name": "X"})
+                    for n in range(min(top_k, 20))
+                ]
+
+        # Card 6 is boosted past the top_k cut only if the rerank ever sees it.
+        photos = {"c-3": 0.95, "c-6": 0.99}
+        pool = SimpleNamespace(
+            has_rows_for=photos.__contains__, max_similarity_for=lambda card_id, _query: photos.get(card_id),
+            unique_card_count=2, row_count=2, artifact_version="t",
+        )
+        buffer = BytesIO()
+        Image.new("RGB", (20, 20)).save(buffer, format="JPEG")
+        payload = {"normalizedImageBase64": b64encode(buffer.getvalue()).decode("ascii")}
+        for rerank in (False, True):
+            matcher = object.__new__(RawVisualMatcher)
+            matcher.model_id = "clip-test"
+            matcher.index = _FakeIndex()
+            matcher.adapter_checkpoint_path = matcher.adapter_metadata_path = None
+            matcher._encoder, matcher._adapter = SimpleNamespace(device="cpu"), None
+            matcher._telemetry_lock = Lock()
+            matcher._inference_count, matcher._last_inference_finished_at = 0, None
+            matcher._ensure_runtime = lambda: None  # type: ignore[method-assign]
+            matcher._image_embedding_with_timing = lambda image: (np.array([1.0, 0.0], dtype=np.float32), {})  # type: ignore[method-assign]
+            matcher.user_photo_rerank_enabled = rerank
+            matcher._user_photo_rerank_pool = pool if rerank else None
+            matcher.user_photo_rerank_shortlist_k = 5
+            plain, plain_debug = matcher.match_payload(payload, top_k=4)
+            spared, spared_debug = matcher.match_payload(payload, top_k=4, spare_k=2)
+            self.assertEqual(spared[:4], plain)
+            self.assertEqual(len({m.entry["providerCardId"] for m in spared}), len(spared))
+            self.assertEqual(len(spared), 5 if rerank else 6)
+            self.assertEqual(spared_debug["userPhotoRerank"], plain_debug["userPhotoRerank"])
+            self.assertEqual(len(set(matcher.index.asked)), 1)
+
     def test_match_payload_raises_when_visual_index_is_unavailable(self) -> None:
         class _UnavailableIndex:
             def is_available(self) -> bool:

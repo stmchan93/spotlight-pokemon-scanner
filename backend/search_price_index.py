@@ -61,13 +61,15 @@ from catalog_tools import (
     with_served_main_printing,
     _cell_field,
 )
+from duplicate_cards import canonical_ids
 from fx_rates import convert_price
 from price_quality import graded_price_guard
 from tcgcsv_adapter import scrydex_variant_label_for_subtype
 
 # 2: junk graded prices dropped (price_quality.graded_price_guard).
 # 3: `language` column (the `language=en|ja` filter browses on it).
-SCHEMA_VERSION = 3
+# 4: a card listed twice is stored once (duplicate_cards.py).
+SCHEMA_VERSION = 4
 
 # Card language filter: API code -> the codes a card's `language` maps to.
 LANGUAGE_ENGLISH = "en"
@@ -623,6 +625,9 @@ def build_search_price_index(
         "SELECT id, game, rarity, set_release_date, language FROM cards WHERE supertype IS NOT ?",
         (SEALED_SUPERTYPE,),
     ).fetchall()
+    # Browses page this table in SQL, so TCGplayer-only copies of a Scrydex card are left out here.
+    duplicates = canonical_ids(connection, (row[0] for row in cards))
+    cards = [row for row in cards if str(row[0]) not in duplicates]
     fx = _FxCache(connection)
     total_rows = 0
     insert_sql = (

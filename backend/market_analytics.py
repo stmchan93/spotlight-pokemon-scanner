@@ -50,6 +50,7 @@ from catalog_tools import (
     pricing_provider,
     utc_now,
 )
+from duplicate_cards import canonical_ids
 from market_movers import (
     MAX_STEP_MULTIPLE,
     MIN_DISTINCT_PRICES,
@@ -117,7 +118,8 @@ STALE_REFRESH_MIN_INTERVAL_S = 900.0
 # 4: setsRising/setsFalling up to 20; market_card_trends holds every window.
 # 5: setsRising/setsFalling carry full-set value/change + spark; trends carry source/variant.
 # 6: set tiles fall back to the Scrydex logo for sets missing from expansions.
-PAYLOAD_SCHEMA = 6
+# 7: a card listed twice counts once (duplicate_cards.py).
+PAYLOAD_SCHEMA = 7
 
 # Card-page price position.
 POSITION_WINDOWS = (365, 90, 30)
@@ -946,6 +948,21 @@ def your_movers(connection: sqlite3.Connection, summary: dict[str, Any] | None, 
 # --- compute -------------------------------------------------------------------
 
 
+def _fold_copies(connection: sqlite3.Connection, priced: dict[str, _Priced]) -> set[str]:
+    """Ids of the copies whose Scrydex card is priced too (duplicate_cards.py). A
+    new Scrydex row has no older prices yet, so it takes the copy's window starts."""
+    duplicates: set[str] = set()
+    for copy_id, card_id in canonical_ids(connection, priced).items():
+        card = priced.get(card_id)
+        if card is None:
+            continue
+        duplicates.add(copy_id)
+        copy = priced[copy_id]
+        if (copy.source, copy.variant) == (card.source, card.variant):
+            card.then = {**copy.then, **card.then}
+    return duplicates
+
+
 def compute_market_analytics(
     connection: sqlite3.Connection,
     *,
@@ -1012,6 +1029,8 @@ def compute_market_analytics(
             if card_id in priced:
                 priced[card_id].then[days] = then_price
 
+    duplicates = _fold_copies(connection, priced)
+
     range_stats = price_lows._window_stats(
         connection,
         starts={BARGAIN_RANGE_DAYS: (ref_date - timedelta(days=BARGAIN_RANGE_DAYS)).isoformat()},
@@ -1032,6 +1051,8 @@ def compute_market_analytics(
                         card_trends[(item.card.card_id, days)] = (
                             game, change, item.price, item.then[days], item.source, item.variant,
                         )
+        # The trends table keeps both rows: an owned copy is looked up by its own id.
+        singles = [item for item in singles if item.card.card_id not in duplicates]
         liquid = [item for item in singles if item.price >= LIQUID_MIN_USD and item.card.collectible()]
         game_priced = {item.card.card_id: item for item in singles}
         grading = _grading(connection, game, game_priced, fee_usd=fee, today=today)

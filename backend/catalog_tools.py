@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 import unicodedata
 
+from duplicate_cards import canonical_ids, collapse_duplicate_cards
 from price_insight import compute_price_insight
 # TCGCSV printing (subTypeName) <-> Scrydex variant label, for the main-lane
 # series merge. tcgcsv_adapter is stdlib-only, so no import cycle.
@@ -5168,6 +5169,35 @@ def manual_search_rarity_labels(
     return matching_labels, include_null
 
 
+def _rarity_browse_duplicates(
+    connection: sqlite3.Connection, rarity_sql: str, rarity_params: list[object], *, game: str
+) -> tuple[dict[str, str], list[str]]:
+    """(copy id -> Scrydex id, copies to leave out) for one rarity browse. A copy
+    is left out when its Scrydex card is in the browse too; otherwise (the two
+    catalogs label the rarity differently) the Scrydex card takes its place."""
+    prefix = game_id_namespace_prefix(game) + TCGPLAYER_ONLY_ID_PREFIX
+    # An id range, so only the game's TCGplayer-only rows are read.
+    copy_ids = [
+        str(row[0])
+        for row in connection.execute(
+            f"SELECT id FROM cards WHERE id >= ? AND id < ? AND {rarity_sql}",
+            (prefix, prefix[:-1] + ".", *rarity_params),  # "." follows "-" in ASCII
+        )
+    ]
+    canonical = canonical_ids(connection, copy_ids)
+    in_browse: set[str] = set()
+    for chunk in _chunked_sql_values(list(canonical.values()), size=500):
+        placeholders = ",".join("?" for _ in chunk)
+        in_browse.update(
+            str(row[0])
+            for row in connection.execute(
+                f"SELECT id FROM cards WHERE id IN ({placeholders}) AND {rarity_sql}",
+                (*chunk, *rarity_params),
+            )
+        )
+    return canonical, [copy_id for copy_id, card_id in canonical.items() if card_id in in_browse]
+
+
 def _manual_search_rarity_browse(
     connection: sqlite3.Connection,
     rarity_clauses: tuple[str, ...],
@@ -5175,6 +5205,7 @@ def _manual_search_rarity_browse(
     game: str,
     limit: int,
     offset: int,
+    collapse_duplicates: bool = True,
 ) -> list[dict[str, Any]]:
     """Rarity-only browse: a bare rarity query ("shiny", "rarity:sir") with no
     name terms lists all cards in the bucket. Buckets are computed in Python,
@@ -5205,12 +5236,19 @@ def _manual_search_rarity_browse(
         params.extend(matching_labels)
     if include_null:
         where_clauses.append("rarity IS NULL")
+    rarity_sql = f"({' OR '.join(where_clauses)})"
+    canonical: dict[str, str] = {}
+    hidden: list[str] = []
+    if collapse_duplicates:
+        canonical, hidden = _rarity_browse_duplicates(connection, rarity_sql, params, game=game)
+    # Hidden in SQL, before LIMIT/OFFSET, so pages have no gaps.
+    hidden_sql = "AND id NOT IN (SELECT value FROM json_each(?)) " if hidden else ""
     id_rows = connection.execute(
-        f"SELECT id FROM cards WHERE ({' OR '.join(where_clauses)}) AND +game = ? "
+        f"SELECT id FROM cards WHERE {rarity_sql} AND +game = ? {hidden_sql}"
         "ORDER BY name, number, id LIMIT ? OFFSET ?",
-        (*params, game, limit, offset),
+        (*params, game, *([json.dumps(hidden)] if hidden else []), limit, offset),
     ).fetchall()
-    ordered_ids = [str(row["id"]) for row in id_rows]
+    ordered_ids = [canonical.get(str(row["id"]), str(row["id"])) for row in id_rows]
     card_map = cards_by_ids(connection, ordered_ids)
     return [card_map[card_id] for card_id in ordered_ids if card_id in card_map]
 
@@ -5619,6 +5657,7 @@ def search_cards(
     pool_ceiling: int | None = None,
     rarity_bucket_filter: str | None = None,
     full_pool: bool = False,
+    collapse_duplicates: bool = True,
 ) -> list[dict[str, Any]]:
     """Manual catalog search, scoped to ONE game.
 
@@ -5644,6 +5683,9 @@ def search_cards(
     hydrates only the page. Name-less queries return [] in this mode (the
     filtered path browses those itself).
 
+    `collapse_duplicates=False` keeps both rows of a card listed twice
+    (duplicate_cards.py), for a caller that filters first and collapses itself.
+
     A free-text query whose retrieval finds ZERO candidates gets one bounded
     typo-correction retry; when it fires the returned list is a
     ManualSearchResults carrying ``corrected_query``.
@@ -5663,6 +5705,7 @@ def search_cards(
             pool_ceiling=pool_ceiling,
             rarity_bucket_filter=rarity_bucket_filter,
             full_pool=full_pool,
+            collapse_duplicates=collapse_duplicates,
         )
         if rewritten_results:
             if not typo_corrected:
@@ -5679,6 +5722,7 @@ def search_cards(
         pool_ceiling=pool_ceiling,
         rarity_bucket_filter=rarity_bucket_filter,
         full_pool=full_pool,
+        collapse_duplicates=collapse_duplicates,
     )
     if not results and _manual_search_rarity_alias_is_a_name(connection, query, game=game, offset=offset):
         # "sir hiss" is Lorcana's Sir Hiss, not the SIR bucket filtering
@@ -5693,6 +5737,7 @@ def search_cards(
             pool_ceiling=pool_ceiling,
             rarity_bucket_filter=rarity_bucket_filter,
             full_pool=full_pool,
+            collapse_duplicates=collapse_duplicates,
             rarity_aliases=False,
         )
         if literal_results:
@@ -5711,6 +5756,7 @@ def search_cards(
         pool_ceiling=pool_ceiling,
         rarity_bucket_filter=rarity_bucket_filter,
         full_pool=full_pool,
+        collapse_duplicates=collapse_duplicates,
     )
     annotated = ManualSearchResults(corrected_results)
     annotated.corrected_query = corrected
@@ -5747,6 +5793,7 @@ def _search_cards_attempt(
     rarity_bucket_filter: str | None = None,
     full_pool: bool = False,
     rarity_aliases: bool = True,
+    collapse_duplicates: bool = True,
 ) -> tuple[list[dict[str, Any]], bool]:
     """One retrieval+scoring pass, scoped to `game` (required — see search_cards).
     Second element: True only when retrieval ran and produced zero candidates —
@@ -5768,6 +5815,7 @@ def _search_cards_attempt(
                     game=game,
                     limit=_normalized_manual_search_limit(limit),
                     offset=max(0, int(offset or 0)),
+                    collapse_duplicates=collapse_duplicates,
                 ),
                 False,
             )
@@ -6011,11 +6059,21 @@ def _search_cards_attempt(
             str(item[1]["number"]),
         )
     )
+    ranked = [card for _, card in scored_cards]
+    if collapse_duplicates:
+        # Before slicing, so offset pages stay stable.
+        ranked = collapse_duplicate_cards(
+            connection, ranked, lambda ids: cards_by_ids(connection, ids, include_source_payload=False)
+        )
     if full_pool:
-        return [card for _, card in scored_cards], False
-    page = [card for _, card in scored_cards[offset : offset + requested_limit]]
+        return ranked, False
+    page = ranked[offset : offset + requested_limit]
     full_map = cards_by_ids(connection, [str(card.get("id") or "") for card in page])
-    return [full_map.get(str(card.get("id") or ""), card) for card in page], False
+    # Keep the aliases collapse_duplicate_cards added.
+    return [
+        {**full_map.get(str(card.get("id") or ""), card), "titleAliases": card.get("titleAliases") or []}
+        for card in page
+    ], False
 
 
 def search_cards_local(

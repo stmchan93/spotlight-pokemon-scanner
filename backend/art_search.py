@@ -21,6 +21,7 @@ import unicodedata
 from typing import Any, Iterable
 
 from catalog_tools import RARITY_BUCKET_KEYS, SUPPORTED_GAMES, rarity_bucket
+from duplicate_cards import canonical_ids
 from similar_cards import base_name, base_name_key
 
 VOCAB_VERSION = "v1.1"
@@ -1332,6 +1333,9 @@ def _neg_text(value: Any) -> tuple:
 def _dedupe_artworks(conn: sqlite3.Connection, rows: list[dict[str, Any]], sort: str) -> list[str]:
     """One card per artwork: its English printing, else the priciest. The
     artwork ranks by its best printing's tier/score and highest price."""
+    row_ids = {str(row["id"]) for row in rows}
+    canonical = canonical_ids(conn, row_ids)
+    rows = [row for row in rows if canonical.get(str(row["id"])) not in row_ids]
     for row in rows:
         row["tier"], row["score"] = float(row["tier"] or 0), float(row["score"] or 0)
     keys = _artwork_keys(conn, rows)

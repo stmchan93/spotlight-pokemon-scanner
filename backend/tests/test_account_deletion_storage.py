@@ -592,6 +592,10 @@ class RowCoverageTests(_AccountDeletionTestCase):
                 (owner, f"{suffix}@example.com", self.T),
             ),
             (
+                "INSERT INTO assistant_chat_photos (id, owner_user_id, object_path, width, height, card_count, created_at, expires_at) VALUES (?, ?, ?, 1, 1, 0, ?, ?)",
+                (f"chat-photo-{suffix}", owner, f"chat-photos/2026/08/01/{suffix}.jpg", self.T, self.T),
+            ),
+            (
                 "INSERT INTO user_emails (user_id, email, updated_at) VALUES (?, ?, ?)",
                 (owner, f"{suffix}@example.com", self.T),
             ),
@@ -633,6 +637,7 @@ class RowCoverageTests(_AccountDeletionTestCase):
         "access_grants",
         "access_waitlist",
         "user_emails",
+        "assistant_chat_photos",
     )
 
     def table_count(self, table: str) -> int:

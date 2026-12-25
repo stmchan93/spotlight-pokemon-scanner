@@ -30,11 +30,12 @@ from __future__ import annotations
 
 import sqlite3
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from catalog_tools import SUPPORTED_GAMES, _table_columns, utc_now
+from duplicate_cards import canonical_ids
 from market_movers import (
     CANDIDATE_BATCH,
     CANDIDATE_MAX_EXAMINED,
@@ -98,6 +99,8 @@ class TrendingPool:
     # (game, direction) -> ranked candidates, best first, capped.
     ranked: dict[tuple[str, str], list[Candidate]] = field(default_factory=dict)
     release_dates: dict[str, str | None] = field(default_factory=dict)
+    # TCGplayer-only copy -> the Scrydex card it is shown as (duplicate_cards.py).
+    canonical: dict[str, str] = field(default_factory=dict)
 
 
 def validate_params(
@@ -419,7 +422,8 @@ def build_trending_pool(
         rows.sort(key=lambda c: (sign * c.change_pct, c.card_id))
         pool.ranked[(game, direction)] = rows[:per_bucket]
     kept = [c for rows in pool.ranked.values() for c in rows]
-    pool.release_dates = _release_dates(connection, [c.card_id for c in kept])
+    pool.canonical = canonical_ids(connection, [c.card_id for c in kept])
+    pool.release_dates = _release_dates(connection, [*(c.card_id for c in kept), *pool.canonical.values()])
     return pool
 
 
@@ -467,6 +471,7 @@ def _surviving(
         return []
     history_columns = _table_columns(connection, "card_price_history_daily")
     kept: list[Candidate] = []
+    kept_ids: set[str] = set()
     for offset in range(0, len(rows), CANDIDATE_BATCH):
         batch = rows[offset : offset + CANDIDATE_BATCH]
         series = _dated_series(
@@ -488,7 +493,11 @@ def _surviving(
                 }
                 if len(in_window) < THIN_MARKET_MIN_DISTINCT:
                     continue
-            kept.append(candidate)
+            shown_id = pool.canonical.get(candidate.card_id, candidate.card_id)
+            if shown_id in kept_ids:
+                continue
+            kept_ids.add(shown_id)
+            kept.append(replace(candidate, card_id=shown_id))
             if len(kept) >= limit:
                 return kept
     return kept

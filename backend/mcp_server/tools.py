@@ -46,6 +46,7 @@ from catalog_tools import (
     slab_recent_sales_cache,
     tokenize,
 )
+from duplicate_cards import canonical_ids, collapse_card_ids, collapse_duplicate_cards, with_twin_ids
 import meta_pulse
 import price_quality
 from price_quality import PRICE_STALE_DAYS
@@ -772,6 +773,19 @@ class CollectionTools:
             params.append(collection_id)
         return {str(row[0]) for row in self.conn.execute(sql, params).fetchall()}
 
+    def _owned_filter_ids(self, owner_user_id: str, owned: str) -> set[str]:
+        """Ids for an owned / not_owned filter. For not_owned, holding either row of
+        a card listed twice counts, so the other row is not offered as a new card."""
+        ids = self._owned_card_ids(owner_user_id)
+        return with_twin_ids(self.conn, ids) if owned == "not_owned" else ids
+
+    def _held_ids(self, card_ids: list[str], owned_ids: set[str]) -> list[str]:
+        """The owned rows among matching cards. A match on the Scrydex card also finds
+        an owned TCGplayer-only copy of it, whose set may be named differently."""
+        copies = {card_id: copy_id for copy_id, card_id in canonical_ids(self.conn, owned_ids).items()}
+        rows = (row_id for card_id in card_ids for row_id in (card_id, copies.get(card_id)))
+        return list(dict.fromkeys(row_id for row_id in rows if row_id in owned_ids))
+
     def _require_collection(self, owner_user_id: str, collection_id: str | None) -> str | None:
         collection_id = str(collection_id or "").strip() or None
         if collection_id is None:
@@ -1057,7 +1071,13 @@ class CollectionTools:
                 card_filter, structured, size=size, order=order,
                 owned_ids=owned_ids or set(), owned_mode=owned_mode, keep_owned=keep_owned,
             )
-        pool, capped = self._relevance_pool(card_filter, size=size)
+        pool, capped = self._relevance_pool(card_filter, size=size, owned_mode=owned_mode)
+        if owned_mode == "owned":
+            cards = {str(card["id"]): card for card in pool}
+            ids = self._held_ids(list(cards), owned_ids or set())
+            missing = [card_id for card_id in ids if card_id not in cards]
+            cards.update(cards_by_ids(self.conn, missing, include_source_payload=False))
+            pool = [cards[card_id] for card_id in ids]
         return pool, capped, None
 
     def _structured_pool(
@@ -1081,22 +1101,29 @@ class CollectionTools:
             rows = _prefer_name_matches(card_filter.get("text"), rows)
         if order == "newest":
             rows = sorted(rows, key=lambda row: str(row["set_release_date"] or ""), reverse=True)
-        owned_rows = [row for row in rows if row["id"] in owned_ids]
+        matched = [str(row["id"]) for row in rows]
         if owned_mode == "owned":
-            candidates = owned_rows
-        elif owned_mode == "not_owned":
-            candidates = [row for row in rows if row["id"] not in owned_ids]
+            owned_matches = self._held_ids(matched, owned_ids)
         else:
-            candidates = rows
-        extra = owned_rows if keep_owned and owned_mode == "not_owned" else []
+            matched = collapse_card_ids(self.conn, matched)
+            owned_matches = [card_id for card_id in matched if card_id in owned_ids]
+        if owned_mode == "owned":
+            candidates = owned_matches
+        elif owned_mode == "not_owned":
+            candidates = [card_id for card_id in matched if card_id not in owned_ids]
+        else:
+            candidates = matched
+        extra = owned_matches if keep_owned and owned_mode == "not_owned" else []
         capped = ceiling_hit or len(candidates) > size
         has_price_filter = "price_min_usd" in card_filter or "price_max_usd" in card_filter
         exact_total = None if (has_price_filter or ceiling_hit) else len(candidates) + len(extra)
-        ids = [str(row["id"]) for row in candidates[:size] + extra]
+        ids = candidates[:size] + extra
         cards = cards_by_ids(self.conn, ids, include_source_payload=False)
         return [cards[card_id] for card_id in ids if card_id in cards], capped, exact_total
 
-    def _relevance_pool(self, card_filter: dict[str, Any], *, size: int) -> tuple[list[dict[str, Any]], bool]:
+    def _relevance_pool(
+        self, card_filter: dict[str, Any], *, size: int, owned_mode: str = "any"
+    ) -> tuple[list[dict[str, Any]], bool]:
         """Catalog search candidates (search order) passing the non-price filters.
         Second value: True when the underlying search hit its pool cap."""
         size = min(size, CATALOG_SEARCH_MAX_RESULTS)
@@ -1131,6 +1158,8 @@ class CollectionTools:
                         offset=0,
                         pool_ceiling=_MANUAL_SEARCH_POOL_CEILING,
                         rarity_bucket_filter=bucket,
+                        # Collapsed below, once the filters have seen both rows.
+                        collapse_duplicates=False,
                     )
                 )
                 capped = capped or len(found) >= size
@@ -1157,6 +1186,10 @@ class CollectionTools:
             singles = _prefer_name_matches(card_filter.get("text"), [c for c in pool if not is_sealed_card(c)])
             kept = {str(card["id"]) for card in singles}
             pool = [card for card in pool if str(card["id"]) in kept or is_sealed_card(card)]
+        if owned_mode != "owned":
+            pool = collapse_duplicate_cards(
+                self.conn, pool, lambda ids: cards_by_ids(self.conn, ids, include_source_payload=False)
+            )
         return pool, capped
 
     def _sealed_text_pool(self, card_filter: dict[str, Any], *, size: int) -> tuple[list[dict[str, Any]], bool]:
@@ -1299,16 +1332,23 @@ class CollectionTools:
             items.sort(key=lambda item: (-item[0], -item[1], item[2]))
         else:
             items.sort(key=lambda item: (item[0], -item[1], item[2]))
+        # A card listed twice ranks once, shown as its Scrydex row; the user's own holdings are all listed.
+        canonical = {} if owned == "owned" else canonical_ids(self.conn, [item[2] for item in items])
+        if canonical:
+            ranked: dict[str, tuple[float, float, str, float]] = {}
+            for item in items:
+                ranked.setdefault(canonical.get(item[2], item[2]), item)
+            items = list(ranked.values())
         total = len(items) if count is None else min(len(items), count)
         page = items[offset : min(offset + limit, total)]
-        summaries = self._summaries([item[2] for item in page])
+        summaries = self._summaries([canonical.get(item[2], item[2]) for item in page])
         sparks = self._trend_sparks(
             {card_id: (*priced_on[card_id], price_then, price_now) for _, price_now, card_id, price_then in page},
             window_days=days,
         )
         results: list[dict[str, Any]] = []
         for change, price_now, card_id, price_then in page:
-            summary = summaries.get(card_id)
+            summary = summaries.get(canonical.get(card_id, card_id))
             if summary is None:
                 continue
             summary["trend"] = {
@@ -1482,7 +1522,7 @@ class CollectionTools:
         if sort not in SEARCH_SORTS:
             raise ToolInputError(f"sort must be one of {', '.join(SEARCH_SORTS)}.")
         limit = clamp_limit(limit, default=20, maximum=50)
-        owned_ids = self._owned_card_ids(owner_user_id) if owned != "any" else None
+        owned_ids = self._owned_filter_ids(owner_user_id, owned) if owned != "any" else None
         if sort in CHANGE_SORTS:
             if window not in CHANGE_WINDOWS:
                 raise ToolInputError(f"window must be one of {', '.join(CHANGE_WINDOWS)}.")
@@ -1536,6 +1576,8 @@ class CollectionTools:
                 min_confidence=min_confidence,
             )
             ids = [str(card_id) for card_id in (result.get("card_ids") or [])][:limit]
+            if owned != "owned":
+                ids = collapse_card_ids(self.conn, ids)
             summaries = self._summaries(ids)
             next_art = result.get("next_cursor")
             # The art index filters on the stored price; a stale one shows another price, so check what is shown.
@@ -2221,7 +2263,7 @@ class CollectionTools:
             sort = "price_asc"  # a budget fills cheapest-first
         pool_order = "price_desc" if sort == "value_desc" else "price_asc"
         collection_id = self._require_collection(owner_user_id, collection_id)
-        owned_ids = self._owned_card_ids(owner_user_id, collection_id=collection_id)
+        owned_ids = with_twin_ids(self.conn, self._owned_card_ids(owner_user_id, collection_id=collection_id))
         exact_total: int | None = None
         games: dict[str, str] = {}
 
@@ -2247,11 +2289,21 @@ class CollectionTools:
                 limit=1,
                 dedupe_art=False,
             )
+            shown_ids = collapse_card_ids(self.conn, pool_ids)
+            missing_total -= len(pool_ids) - len(shown_ids)
+            pool_ids = shown_ids
             summaries = self._summaries(pool_ids)
             matching = [distrust_japanese_anchor(summaries[card_id]) for card_id in pool_ids if card_id in summaries]
             self._fill_last_recorded_prices([item for item in matching if item["card_id"] not in owned_ids])
-            total_matching = missing_total + int(owned_side.get("total_estimate") or 0)
             owned_count = int(owned_side.get("total_estimate") or 0)
+            if canonical_ids(self.conn, owned_ids):
+                # Both rows of an owned card can match; count it once.
+                owned_matches, _, _ = self._art_ids(
+                    card_filter, owned_card_ids=owned_ids, owned_mode="owned", sort="relevance",
+                    max_ids=ART_RANKING_MAX_IDS,
+                )
+                owned_count -= len(owned_matches) - len(collapse_card_ids(self.conn, owned_matches))
+            total_matching = missing_total + owned_count
         else:
             pool, capped, exact_total = self._catalog_pool(
                 card_filter,
@@ -2428,7 +2480,7 @@ class CollectionTools:
         sql += " ORDER BY pct_below_high DESC, price_usd DESC, card_id"
         rows = self.conn.execute(sql, params).fetchall()
         if owned != "any":
-            owned_ids = self._owned_card_ids(owner_user_id)
+            owned_ids = self._owned_filter_ids(owner_user_id, owned)
             rows = [row for row in rows if (str(row[0]) in owned_ids) == (owned == "owned")]
 
         meta_filter = {key: value for key, value in card_filter.items() if key not in ("price_min_usd", "price_max_usd")}
@@ -2439,29 +2491,34 @@ class CollectionTools:
         seen_keys: set[tuple[str, str]] = set()
         for offset in range(0, len(rows), 200):
             chunk = rows[offset : offset + 200]
-            chunk_cards = cards_by_ids(self.conn, [str(row[0]) for row in chunk], include_source_payload=False)
-            groups = self._art_group_ids([str(row[0]) for row in chunk])
+            ids = [str(row[0]) for row in chunk]
+            # A card listed twice is shown (and deduped) as its Scrydex row.
+            canonical = {} if owned == "owned" else canonical_ids(self.conn, ids)
+            ids += canonical.values()
+            chunk_cards = cards_by_ids(self.conn, ids, include_source_payload=False)
+            groups = self._art_group_ids(ids)
             for row in chunk:
                 card = chunk_cards.get(str(row[0]))
                 if card is None or (meta_filter and not self._matches_card_meta(card, meta_filter)):
                     continue
                 if not has_card_image(card) or (not skip_types and is_low_interest_card(card)):
                     continue
+                card = chunk_cards.get(canonical.get(card["id"], ""), card)
                 # The user's own holdings are all listed; market picks show distinct cards.
                 keys = set() if owned == "owned" else same_card_keys(card, groups.get(card["id"]))
                 if keys & seen_keys:
                     continue
                 seen_keys |= keys
                 cards[card["id"]] = card
-                picked.append(row)
+                picked.append((card["id"], row))
                 if len(picked) >= limit:
                     break
             if len(picked) >= limit:
                 break
-        summaries = self._summaries([str(row[0]) for row in picked], cards=cards)
+        summaries = self._summaries([card_id for card_id, _ in picked], cards=cards)
         out: list[dict[str, Any]] = []
-        for row in picked:
-            summary = summaries.get(str(row[0]))
+        for card_id, row in picked:
+            summary = summaries.get(card_id)
             if summary is None:
                 continue
             if summary.get("price_usd") is None:
@@ -2541,7 +2598,7 @@ class CollectionTools:
         sql += " ORDER BY high_date DESC, pct_above_low DESC, price_usd DESC, card_id"
         rows = self.conn.execute(sql, params).fetchall()
         if owned != "any":
-            owned_ids = self._owned_card_ids(owner_user_id)
+            owned_ids = self._owned_filter_ids(owner_user_id, owned)
             rows = [row for row in rows if (str(row[0]) in owned_ids) == (owned == "owned")]
 
         japanese_ok = self._price_ranked_japanese_ok(card_filter)
@@ -2555,8 +2612,12 @@ class CollectionTools:
         seen_keys: set[tuple[str, str]] = set()
         for offset in range(0, len(rows), 200):
             chunk = rows[offset : offset + 200]
-            chunk_cards = cards_by_ids(self.conn, [str(row[0]) for row in chunk], include_source_payload=False)
-            groups = self._art_group_ids([str(row[0]) for row in chunk])
+            ids = [str(row[0]) for row in chunk]
+            # A card listed twice is shown (and deduped) as its Scrydex row.
+            canonical = {} if owned == "owned" else canonical_ids(self.conn, ids)
+            ids += canonical.values()
+            chunk_cards = cards_by_ids(self.conn, ids, include_source_payload=False)
+            groups = self._art_group_ids(ids)
             for row in chunk:
                 card = chunk_cards.get(str(row[0]))
                 if card is None or (meta_filter and not self._matches_card_meta(card, meta_filter)):
@@ -2567,21 +2628,22 @@ class CollectionTools:
                     continue
                 if floor and float(row[2] or 0) < COLLECTIBLE_MIN_PRICE_USD:
                     continue
+                card = chunk_cards.get(canonical.get(card["id"], ""), card)
                 # The user's own holdings are all listed; market picks show distinct cards.
                 keys = set() if owned == "owned" else same_card_keys(card, groups.get(card["id"]))
                 if keys & seen_keys:
                     continue
                 seen_keys |= keys
                 cards[card["id"]] = card
-                picked.append(row)
+                picked.append((card["id"], row))
                 if len(picked) >= limit:
                     break
             if len(picked) >= limit:
                 break
-        summaries = self._summaries([str(row[0]) for row in picked], cards=cards)
+        summaries = self._summaries([card_id for card_id, _ in picked], cards=cards)
         out: list[dict[str, Any]] = []
-        for row in picked:
-            summary = summaries.get(str(row[0]))
+        for card_id, row in picked:
+            summary = summaries.get(card_id)
             if summary is None:
                 continue
             if summary.get("price_usd") is None:
@@ -2667,7 +2729,7 @@ class CollectionTools:
                     game, grader_code, grade_code, japanese_ok=japanese_ok, fresh_since=cutoff
                 )
                 stale_elsewhere = self._has_stale_graded_snapshots(game, cutoff)
-        owned_ids = self._owned_card_ids(owner_user_id) if owned != "any" else None
+        owned_ids = self._owned_filter_ids(owner_user_id, owned) if owned != "any" else None
 
         # Each card's priciest few slabs; cards ranked by their best one.
         by_card: dict[str, list[dict[str, Any]]] = {}
@@ -3487,11 +3549,16 @@ class CollectionTools:
             item for item in items
             if str(item.get("cardId")) in showable
             and (include_energy_trainers or float(item.get("priceNow") or 0) >= COLLECTIBLE_MIN_PRICE_USD)
-        ][:MAX_TREND_CARDS]
-        summaries = self._summaries([str(item["cardId"]) for item in items])
-        rising_cards = []
+        ]
+        canonical = canonical_ids(self.conn, [str(item["cardId"]) for item in items])
+        ranked: dict[str, dict[str, Any]] = {}
         for item in items:
-            summary = summaries.get(str(item["cardId"]))
+            ranked.setdefault(canonical.get(str(item["cardId"]), str(item["cardId"])), item)
+        ranked = dict(list(ranked.items())[:MAX_TREND_CARDS])
+        summaries = self._summaries(list(ranked))
+        rising_cards = []
+        for card_id, item in ranked.items():
+            summary = summaries.get(card_id)
             if summary is None:
                 continue
             now, then = item.get("priceNow"), item.get("priceThen")
@@ -3703,6 +3770,9 @@ class CollectionTools:
             raw_rows, capped = structured if structured is not None else ([], False)
             rows = [dict(row) for row in raw_rows]
             rows = [row for row in rows if self._matches_card_meta(row, meta_filter)]
+            rows = collapse_duplicate_cards(
+                self.conn, rows, lambda ids: {str(row["id"]): row for row in self._mover_card_rows(ids)}
+            )
         scope: dict[str, str | None] = {}
         for row in rows:
             card_id = str(row.get("id") or "")

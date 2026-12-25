@@ -28,7 +28,7 @@ from mcp_server.assistant.engine import (
 )
 from mcp_server.assistant.flags import flag_turn
 from mcp_server.assistant import (
-    bulk_actions, collection_moves, followups, game_scope, page_context, photo_scan, tray_actions,
+    bulk_actions, collection_moves, finish, followups, game_scope, page_context, photo_followup, photo_scan, tray_actions,
 )
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
@@ -419,16 +419,31 @@ class AssistantService:
         followup = followups.followup_note(history, request["text"]) if typed_only else None
         if followup and followups.is_fragment(request["text"]):
             thread_refs = []  # "ex" extends the last question; older cards only invite a wrong match
+        gold = (
+            await asyncio.to_thread(lambda: finish.gold_note(self.toolbox.conn, history, request["text"]))
+            if typed_only else None
+        )
+        # A photo from the last few messages is still what "all the cards" means (photo_followup.py).
+        last_photo = photo_followup.find(history, request["text"]) if typed_only else None
+        photo_note = (
+            photo_followup.note(last_photo, await asyncio.to_thread(self.toolbox.scanner_context, last_photo.card_ids))
+            if last_photo else None
+        )
+        whole_photo_ids = last_photo.card_ids if last_photo and photo_note and last_photo.whole else []
+        if gold or whole_photo_ids:
+            followup, thread_refs = None, []  # the note names the cards; older ones only invite a wrong match
         memory = (
             await asyncio.to_thread(self.toolbox.thread_memory_context, thread_refs, shown_ids) if thread_refs else None
         )
         context = "\n\n".join(
             part for part in (
-                game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, removal_note, followup
+                game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, photo_note, removal_note,
+                followups.age_note(history), gold or followup,
             ) if part
         )
         context_card_ids = list(dict.fromkeys(
-            [*request["card_ids"], *page_ids, *(candidate_ids or attached_ids), *(row["card_id"] for row in tray_rows)]
+            [*request["card_ids"], *page_ids, *(candidate_ids or attached_ids), *(row["card_id"] for row in tray_rows),
+             *(last_photo.card_ids if last_photo and photo_note and not last_photo.moved_on else [])]
         ))
         context_cards = {
             "picked" if picked else "scanned": list(request["card_ids"]),
@@ -452,7 +467,8 @@ class AssistantService:
                     deadline=deadline,
                     thread_refs=thread_refs,
                     tray_rows=tray_rows,
-                    photo_card_count=len(attached_ids),
+                    photo_card_count=len(attached_ids) or len(whole_photo_ids),
+                    **({"photo_followup_ids": whole_photo_ids} if whole_photo_ids else {}),
                     **({"photo_candidate_ids": candidate_ids} if candidate_ids else {}),
                 ),
                 timeout=max(1.0, deadline + TURN_HARD_GRACE_SECONDS - time.monotonic()),

@@ -54,6 +54,7 @@ from catalog_tools import (
     upsert_runtime_setting,
     utc_now,
 )
+from duplicate_cards import canonical_ids, drop_copies
 from fx_rates import convert_price
 from market_movers import (
     NOW_TOLERANCE_DAYS,
@@ -1097,10 +1098,11 @@ def compute_meta_pulse(
                 has_main_column=True, has_main_variant_column=has_main_variant,
                 expected_cards=len(raw_now),
             )
-            pairs.extend(drop_step_moves(
+            moves = drop_step_moves(
                 connection, raw_pairs(raw_now, raw_then, cards),
                 start=then_end - timedelta(days=THEN_TOLERANCE_DAYS), end=ref_date,
-            ))
+            )
+            pairs.extend(drop_copies(connection, {pair.card_id: pair for pair in moves}).values())
         if graded_now:
             graded_then = _latest_graded_items(
                 connection, start=then_end - timedelta(days=THEN_TOLERANCE_DAYS), end=then_end,
@@ -1369,16 +1371,24 @@ def _load_group_dicts(
         return []
     card_where, card_params = where, list(params)
     if top_cards_limit is not None:
+        # Twice the limit: rows stored before a Scrydex row existed may hold both.
         card_where += " AND rank <= ?"
-        card_params.append(max(0, int(top_cards_limit)))
+        card_params.append(max(0, int(top_cards_limit)) * 2)
     card_rows = connection.execute(
         "SELECT lane, group_key, card_id, name, number, set_name, image_url, grader, grade, "
         f"price_now, price_then, change_percent FROM meta_pulse_cards WHERE {card_where} ORDER BY rank",
         tuple(card_params),
     ).fetchall()
+    canonical = canonical_ids(connection, (c[2] for c in card_rows))
+    in_group = {(str(c[0]), str(c[1]), str(c[2])) for c in card_rows}
     cards_by_group: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for c in card_rows:
-        cards_by_group.setdefault((str(c[0]), str(c[1])), []).append(_meta_card_dict(game, c))
+        group = (str(c[0]), str(c[1]))
+        if (*group, canonical.get(str(c[2]))) in in_group:
+            continue
+        group_cards = cards_by_group.setdefault(group, [])
+        if top_cards_limit is None or len(group_cards) < top_cards_limit:
+            group_cards.append(_meta_card_dict(game, c))
     groups: list[dict[str, Any]] = []
     for g in group_rows:
         try:

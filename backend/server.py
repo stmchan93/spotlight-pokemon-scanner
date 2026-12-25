@@ -193,6 +193,9 @@ import for_you
 from price_insight import compute_price_insight
 import market_analytics
 import price_quality
+from duplicate_cards import canonical_ids
+import photo_card_choice
+import photo_card_reader
 from ebay_comps import (
     DEFAULT_RESULT_LIMIT as DEFAULT_EBAY_LISTING_LIMIT,
     MAX_RESULT_LIMIT as MAX_EBAY_LISTING_LIMIT,
@@ -247,7 +250,7 @@ import youtube_feed
 from anthropic_adapter import identify_pokemon_lookalike
 from pricecharting_adapter import PriceChartingProvider
 from pricing_provider import PricingProviderRegistry
-from raw_visual_index import is_alt_reference_entry, matched_variant_for_entry
+from raw_visual_index import RawVisualSearchMatch, is_alt_reference_entry, matched_variant_for_entry
 from scrydex_adapter import (
     SCRYDEX_FULL_CATALOG_SYNC_SCOPE,
     SCRYDEX_PROVIDER,
@@ -1183,10 +1186,23 @@ BINDER_PAGE_STORE_TTL_SECONDS = 1200
 # listing, a binder page): the server finds the cards itself. A sideways card
 # stores two crops (both upright guesses), so the pocket cap is twice the card cap.
 PHOTO_CARDS_MAX_POCKETS = 60
+# Finder boxes looked at after a cut-off AI read; still at most 30 cards are kept.
+PHOTO_FINDER_WIDE_LIMIT = 100
 # An inferred (grid-completed) cell whose best match scores under this is an
 # empty spot, not a card. Real cards in the 2026-12-06 eval scored >= 0.55
 # except glare/art-window misreads; empty grid cells scored lower.
+# Card boxes that lie sideways need the same score: a wrong box (an art window, a
+# phone UI panel) is often landscape. On 2026-12-23 one screenshot gave two sideways
+# boxes scoring 0.718 (right) and 0.4747 (wrong, yet shown with a price). This is not
+# a cutoff for upright cards: on production 16% of confirmed-correct scans score
+# under 0.55 and 12% under 0.50.
 PHOTO_INFERRED_MIN_SCORE = 0.55
+# Chat photos are kept privately this long so a bad read can be looked at.
+CHAT_PHOTO_RETENTION_DAYS = 90
+# Saves running at once; past this a photo is skipped, not queued in memory.
+CHAT_PHOTO_MAX_CONCURRENT_SAVES = 4
+CHAT_PHOTO_PURGE_PAGE_SIZE = 200
+CHAT_PHOTO_PURGE_MAX_PER_RUN = 2000
 BINDER_PAGE_STORE_MAX_PER_OWNER = 40
 BINDER_PAGE_STORE_MAX_ENTRIES = 200
 # token -> {"owner_user_id", "created_at" (monotonic), "pockets": list[bytes]}
@@ -2288,6 +2304,8 @@ def _art_filter_from_query(query_params: dict[str, list[str]]) -> dict[str, Any]
 # as top-1 (ranking unchanged) but append the top 1-2 other-language matches to
 # the TAIL of the candidate list so a "Switch" can still reach the real card.
 SCAN_KEEP_CROSSLANG_CANDIDATES_MAX = 2
+# Extra matches fetched to replace a card's second row (duplicate_cards.py).
+SCAN_DUPLICATE_SPARE_MATCHES = 5
 # When a "Switch" row's language-unbiased visual score is at least the toggle-language
 # #1's (minus the margin), the user almost certainly has the wrong toggle on: move the
 # Switch rows up to this 1-based slot instead of the tail. Top-1 never changes.
@@ -2898,6 +2916,16 @@ class SpotlightScanService:
             root_override=os.environ.get(SCAN_ARTIFACTS_ROOT_ENV),
             gcs_bucket_override=os.environ.get(SCAN_ARTIFACTS_GCS_BUCKET_ENV),
         )
+        # Tests set this to save chat photos on a store that is not Google Cloud.
+        self.save_chat_photos_on_any_store = False
+        # Makes the AI photo reader's client; tests put a fake here.
+        self.photo_ai_client_factory: Callable[[], Any] = photo_card_reader.default_client
+        self._chat_photo_save_slots = threading.BoundedSemaphore(CHAT_PHOTO_MAX_CONCURRENT_SAVES)
+        self._chat_photo_purge_lock = threading.Lock()
+        # Owners whose account is being deleted: a save already running must not
+        # add a photo behind the sweep.
+        self._chat_photo_owner_lock = threading.Lock()
+        self._chat_photo_blocked_owners: set[str] = set()
         # Public profile avatars live in their OWN GCS bucket (public-read),
         # kept separate from the private scan-artifacts bucket. When the bucket
         # env var is unset this is None and the avatar endpoint stays inert.
@@ -3560,10 +3588,18 @@ class SpotlightScanService:
         # `prepared` (binder batch lane) carries an already-computed embedding;
         # only forwarded when present so matcher fakes keep the plain signature.
         matcher_kwargs: dict[str, Any] = {"prepared": prepared} if prepared is not None else {}
+        if not scan_language:
+            # Refill the list when duplicate rows collapse below; a toggle scan
+            # already over-fetches.
+            matcher_kwargs["spare_k"] = SCAN_DUPLICATE_SPARE_MATCHES
         all_matches, debug = self._raw_visual_matcher_instance().match_payload(
             payload, top_k=fetch_top_k, **matcher_kwargs
         )
-        all_matches = list(all_matches)
+        # Before the language filter, confidence and logging, so every later step
+        # and every stored id sees one row per card.
+        all_matches, collapsed_ids = self._collapse_duplicate_matches(list(all_matches))
+        if collapsed_ids:
+            debug = {**(debug or {}), "duplicateCardIds": collapsed_ids}
         # The toggle-language matches drive ranking / top-1 exactly as before.
         matches = self._filter_visual_matches_by_scan_language(all_matches, scan_language)[:requested_top_k]
         # ALSO surface the top other-language matches that the hard filter just
@@ -3592,6 +3628,54 @@ class SpotlightScanService:
             )
         visual_match_ms = (perf_counter() - started_at) * 1000.0
         return matches, dict(debug or {}), visual_match_ms, other_language_matches
+
+    def _collapse_duplicate_matches(self, matches: list[Any]) -> tuple[list[Any], dict[str, str]]:
+        """One match per card (duplicate_cards.py): the better-ranked row's place,
+        the higher similarity, the Scrydex id. Also returns {copy id: Scrydex id}
+        for the copies found; with none, `matches` comes back as it was."""
+
+        def match_card_id(match: Any) -> str:
+            return str((getattr(match, "entry", None) or {}).get("providerCardId") or "").strip()
+
+        canonical = canonical_ids(self.connection, map(match_card_id, matches))
+        if not canonical:
+            return matches, {}
+        cards = cards_by_ids(self.connection, list(dict.fromkeys(canonical.values())))
+        canonical = {copy_id: card_id for copy_id, card_id in canonical.items() if card_id in cards}
+        paired_ids = set(canonical.values())
+        out: list[Any] = []
+        position: dict[str, int] = {}
+        for match in matches:
+            own_id = match_card_id(match)
+            card_id = canonical.get(own_id, own_id)
+            if card_id in paired_ids and card_id in position:
+                kept = out[position[card_id]]
+                if match.similarity > kept.similarity:
+                    out[position[card_id]] = RawVisualSearchMatch(kept.row_index, match.similarity, kept.entry)
+                continue
+            if card_id != own_id:
+                card = cards[card_id]
+                entry = {
+                    **match.entry,
+                    "providerCardId": card_id,
+                    "sourceProvider": card.get("sourceProvider"),
+                    "sourceRecordID": card.get("sourceRecordID") or card_id,
+                    "name": card.get("name"),
+                    "titleAliases": card.get("titleAliases") or [],
+                    "collectorNumber": card.get("number"),
+                    "language": card.get("language"),
+                    "setId": card.get("setID"),
+                    "setName": card.get("setName"),
+                    "setSeries": card.get("setSeries"),
+                    "setPtcgoCode": card.get("setPtcgoCode"),
+                    "setReleaseDate": card.get("setReleaseDate"),
+                    "imageUrl": card.get("imageURL") or match.entry.get("imageUrl"),
+                }
+                entry.pop("catalogSource", None)
+                match = RawVisualSearchMatch(match.row_index, match.similarity, entry)
+            position[card_id] = len(out)
+            out.append(match)
+        return out, canonical
 
     @staticmethod
     def _promote_cross_language_matches(
@@ -12118,6 +12202,8 @@ class SpotlightScanService:
         ("assistant_threads", "owner_user_id = :owner"),
         ("assistant_usage", "owner_user_id = :owner"),
         ("assistant_feedback", "owner_user_id = :owner"),
+        ("assistant_chat_photos", "owner_user_id = :owner"),
+        ("assistant_photo_reads", "owner_user_id = :owner"),
     )
 
     # ------------------------------------------------------------------
@@ -12166,7 +12252,7 @@ class SpotlightScanService:
              ``post_media.storage_path`` lives in Supabase and is cascaded away
              by part 4 (``auth.users`` -> ``posts`` -> ``post_media``);
              ``scan_artifacts`` / ``card_transactions`` /
-             ``labeling_session_artifacts`` paths live in the local rows part 2
+             ``labeling_session_artifacts`` / ``assistant_chat_photos`` paths live in the local rows part 2
              deletes. After either, the objects are unreachable forever.
           2. ``database`` — DELETE THE LOCAL ROWS, one transaction, every table
              in ``_ACCOUNT_DELETION_TABLE_PREDICATES``, per-table counts logged.
@@ -12196,6 +12282,8 @@ class SpotlightScanService:
         """
         owner_user_id = self._current_owner_user_id()
         failed_parts: list[str] = []
+        with self._chat_photo_owner_lock:
+            self._chat_photo_blocked_owners.add(owner_user_id)
 
         # ---- part 1: storage (collect, then delete the bytes) -------------
         # Outer guard: every known storage failure is handled and reported
@@ -12304,6 +12392,10 @@ class SpotlightScanService:
                 failed_parts.append("authUser")
 
         deleted = not failed_parts
+        if not deleted:
+            # The account still exists, so its later photos may be saved again.
+            with self._chat_photo_owner_lock:
+                self._chat_photo_blocked_owners.discard(owner_user_id)
         self._emit_structured_log(
             {
                 "severity": "INFO" if deleted else "ERROR",
@@ -12607,6 +12699,23 @@ class SpotlightScanService:
             )
         for row in photo_rows:
             _add(SCAN_ARTIFACT_STORE_NAME, row["photo_object_path"])
+
+        try:
+            chat_photo_rows = self.connection.execute(
+                "SELECT object_path FROM assistant_chat_photos WHERE owner_user_id = ?",
+                (owner_user_id,),
+            ).fetchall()
+        except sqlite3.Error as error:
+            chat_photo_rows = []
+            problems.append(
+                {
+                    "store": SCAN_ARTIFACT_STORE_NAME,
+                    "reason": "listing_failed",
+                    "detail": f"assistant_chat_photos: {error}",
+                }
+            )
+        for row in chat_photo_rows:
+            _add(SCAN_ARTIFACT_STORE_NAME, row["object_path"])
 
         # Labeling captures. Current uploads mirror their object paths into
         # scan_artifacts (upsert_scan_artifact in the labeling upload path), so
@@ -18627,13 +18736,15 @@ class SpotlightScanService:
         }
 
     def _prepare_photo_cards(self, image_bytes: bytes) -> dict[str, Any]:
-        """Photo-cards mode: find every card in a full photo (photo_card_detector)
-        and store one crop per card, two for a sideways card (both upright
-        guesses; the client keeps the better match). ``cards`` maps each found
+        """Photo-cards mode: find every card in a full photo and store one crop per
+        card, two when which way is up is unknown (the client keeps the better match).
+        The AI reader (photo_card_reader, off by default) finds them when it reads at
+        least one card in time, else photo_card_detector. ``cards`` maps each found
         card to its pocket indexes, its box in the photo and whether it was
         inferred from the grid (verified at match time)."""
         import io  # noqa: PLC0415
 
+        started_at = monotonic()
         import cv2  # noqa: PLC0415
         import numpy as np  # noqa: PLC0415
         from PIL import Image  # noqa: PLC0415
@@ -18643,50 +18754,312 @@ class SpotlightScanService:
         try:
             with Image.open(io.BytesIO(image_bytes)) as decoded:
                 rgb = np.asarray(decoded.convert("RGB"))
+                plain_jpeg = decoded.format == "JPEG" and not (
+                    {"exif", "xmp", "comment", "photoshop"} & set(decoded.info)
+                )
         except Exception as exc:  # noqa: BLE001 - a bad photo fails the request cleanly
             raise ValueError(f"pageImage could not be decoded: {exc}") from exc
         height, width = rgb.shape[:2]
+        # The reader works in its own thread while the finder runs here.
+        ai_read, fallback_reason = self._start_photo_ai_read(rgb, started_at)
         found = find_photo_cards(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
         pockets: list[bytes] = []
-        inferred: list[bool] = []
+        needs_confident_match: list[bool] = []
+        readers: list[dict[str, Any] | None] = []
+        sideways: list[bool] = []
         cards: list[dict[str, Any]] = []
-        for card in found:
+
+        def store_crop(crop: Any) -> int:
+            out = io.BytesIO()
+            Image.fromarray(crop).save(out, format="JPEG", quality=85)
+            pockets.append(out.getvalue())
+            return len(pockets) - 1
+
+        ai_log: dict[str, Any] = {}
+        ai_cards: list[dict[str, Any]] = []
+        if ai_read is not None:
+            ai_result = ai_read.result()
+            ai_cards = photo_card_reader.pick_cards(ai_result.cards, width, height)
+            if not ai_cards:
+                fallback_reason = "no_cards" if ai_result.outcome == "ok" else ai_result.outcome
+            ai_log = {
+                "aiOutcome": ai_result.outcome,
+                "aiError": ai_result.error,
+                "aiSeconds": ai_result.seconds,
+                "aiUsd": round(ai_result.usd, 5),
+                "aiUsdExact": ai_result.exact_cost,
+                "aiCardCount": len(ai_result.cards),
+                "aiNamedCount": sum(1 for card in ai_result.cards if card["name"]),
+            }
+        for card in ai_cards:
+            turns = photo_card_reader.card_turns(card, width, height)
+            quad = photo_card_reader.box_quad(card["box"], width, height, 0.0)
+            context = {
+                **{key: card[key] for key in ("name", "english", "number", "language", "confidence")},
+                "cardWidth": photo_card_reader.card_width_px(card, width, height),
+            }
+            indexes = [store_crop(photo_card_reader.cut(rgb, quad, turn)) for turn in turns]
+            readers += [context] * len(indexes)
+            needs_confident_match += [False] * len(indexes)
+            sideways.append(turns[0] in (1, 3))
+            cards.append({"pocketIndexes": indexes, "box": card["box"], "inferred": False})
+        added: list[Any] = []
+        if ai_cards and ai_result.outcome == "partial":
+            # Time ran out before the last cards: the finder may have seen them. Its usual limit
+            # cuts the bottom rows first, which are the ones missing.
+            everything = find_photo_cards(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), limit=PHOTO_FINDER_WIDE_LIMIT)
+            boxes_found = [(normalized_box(card.quad, height, width), card.inferred) for card in everything]
+            added = [
+                everything[index]
+                for index in photo_card_reader.missed_boxes([card["box"] for card in ai_cards], boxes_found, width, height)
+            ]
+        for card in added if ai_cards else found:
             indexes = []
             # Inferred cells take one crop: there are many and most are empty.
             for flip in ((False, True) if card.sideways and not card.inferred else (False,)):
-                out = io.BytesIO()
-                Image.fromarray(warp_card(rgb, card.quad, flip=flip)).save(out, format="JPEG", quality=85)
-                indexes.append(len(pockets))
-                pockets.append(out.getvalue())
-                inferred.append(card.inferred)
+                indexes.append(store_crop(warp_card(rgb, card.quad, flip=flip)))
+                needs_confident_match.append(bool(added) or card.inferred or card.sideways)
+            sideways.append(bool(card.sideways))
             cards.append({
                 "pocketIndexes": indexes,
                 "box": normalized_box(card.quad, height, width),
                 "inferred": card.inferred,
             })
+        if added:
+            order = photo_card_reader.reading_order([card["box"] for card in cards])
+            cards, sideways = [cards[index] for index in order], [sideways[index] for index in order]
         self._emit_structured_log({
             "event": "photo_cards_prepare",
             "width": width,
             "height": height,
             "cardCount": len(cards),
             "inferredCount": sum(1 for card in cards if card["inferred"]),
+            "sidewaysCount": sum(sideways),
             "pocketCount": len(pockets),
+            "source": "ai" if ai_cards else "finder",
+            "finderCardCount": len(found),
+            "finderAddedCount": len(added),
+            "aiModel": photo_card_reader.ReaderSettings.from_env().model,
+            "fallbackReason": fallback_reason,
+            **ai_log,
+            "seconds": round(monotonic() - started_at, 2),
         })
-        token = self._store_binder_pockets(pockets, [None] * len(pockets), inferred=inferred)
-        return {
+        token = self._store_binder_pockets(
+            pockets, [None] * len(pockets), needs_confident_match=needs_confident_match, readers=readers
+        )
+        response = {
             "pageToken": token,
             "pocketCount": len(pockets),
             "emptyPocketIndexes": [],
             "cards": cards,
             "expiresInSeconds": BINDER_PAGE_STORE_TTL_SECONDS,
         }
+        boxes = [
+            {"box": card["box"], "inferred": card["inferred"], "sideways": lies_sideways}
+            for card, lies_sideways in zip(cards, sideways)
+        ]
+        self._save_chat_photo_in_background(image_bytes if plain_jpeg else rgb, width, height, boxes)
+        return response
+
+    def _start_photo_ai_read(
+        self, rgb: Any, started_at: float
+    ) -> tuple[photo_card_reader.PhotoRead | None, str | None]:
+        """The running read, or (None, why today's finder is used). The money is counted
+        first and corrected by the reader's own thread, so no request waits for that."""
+        settings = photo_card_reader.ReaderSettings.from_env()
+        if settings.model is None:
+            return None, "off"
+        if not photo_card_reader.anthropic_api_key():
+            return None, "missing_key"
+        height, width = rgb.shape[:2]
+        reservation, refused = photo_card_reader.reserve(
+            self.database_path,
+            self._current_owner_user_id(),
+            settings,
+            photo_card_reader.estimate_usd(settings.model, width, height),
+        )
+        if reservation is None:
+            return None, refused
+
+        def settle(result: photo_card_reader.ReadResult) -> None:
+            if not photo_card_reader.settle(
+                self.database_path, reservation, result.usd, count=not result.rejected
+            ):
+                self._emit_structured_log({"severity": "WARNING", "event": "photo_ai_settle_failed"})
+
+        read = photo_card_reader.PhotoRead(
+            rgb,
+            settings,
+            deadline=started_at + settings.timeout_seconds,
+            client_factory=self.photo_ai_client_factory,
+            on_finish=settle,
+        )
+        try:
+            return read.start(), None
+        except RuntimeError:  # no thread to be had
+            photo_card_reader.settle(self.database_path, reservation, 0.0, count=False)
+            return None, "error"
+
+    def _save_chat_photo_in_background(
+        self, photo: Any, width: int, height: int, boxes: list[dict[str, Any]]
+    ) -> None:
+        """Keep the photo privately for CHAT_PHOTO_RETENTION_DAYS. ``photo`` is the
+        uploaded JPEG, or the decoded pixels when the upload is another format or
+        carries metadata (EXIF can hold a location). Never raises, never waits."""
+        # Only the private Google Cloud store: laptops and staging collect nothing.
+        if self.artifact_store.storage_kind != "gcs" and not self.save_chat_photos_on_any_store:
+            return
+        if not self._chat_photo_save_slots.acquire(blocking=False):
+            self._emit_structured_log(
+                {"severity": "WARNING", "event": "chat_photo_save_skipped", "reason": "too_many_running"}
+            )
+            return
+        try:
+            threading.Thread(
+                target=self._save_chat_photo,
+                args=(self._current_owner_user_id(), photo, width, height, boxes),
+                name="chat-photo-save",
+                daemon=True,
+            ).start()
+        except Exception as error:  # noqa: BLE001 - saving must not fail the request
+            self._chat_photo_save_slots.release()
+            self._emit_structured_log(
+                {"severity": "WARNING", "event": "chat_photo_save_failed", "error": type(error).__name__}
+            )
+
+    def _save_chat_photo(
+        self, owner_user_id: str, photo: Any, width: int, height: int, boxes: list[dict[str, Any]]
+    ) -> None:
+        object_path: str | None = None
+        try:
+            if not self._scan_artifact_uploads_enabled():
+                return
+            if not isinstance(photo, bytes):
+                import io  # noqa: PLC0415
+
+                from PIL import Image  # noqa: PLC0415
+
+                out = io.BytesIO()
+                Image.fromarray(photo).save(out, format="JPEG", quality=95)
+                photo = out.getvalue()
+            photo_id = uuid.uuid4().hex
+            now = datetime.now(timezone.utc)
+            object_path = self.artifact_store.store_chat_photo(
+                photo_id=photo_id,
+                photo_bytes=photo,
+                year=f"{now.year:04d}",
+                month=f"{now.month:02d}",
+                day=f"{now.day:02d}",
+            )
+            # Checked and written under one lock, so account deletion either sees
+            # this row or stops it from being written.
+            with self._chat_photo_owner_lock:
+                if owner_user_id in self._chat_photo_blocked_owners:
+                    raise RuntimeError("account deleted during save")
+                self.connection.execute(
+                    "INSERT INTO assistant_chat_photos (id, owner_user_id, object_path, width, height, "
+                    "card_count, boxes_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        photo_id,
+                        owner_user_id,
+                        object_path,
+                        width,
+                        height,
+                        len(boxes),
+                        json.dumps(boxes, separators=(",", ":")),
+                        now.isoformat(),
+                        (now + timedelta(days=CHAT_PHOTO_RETENTION_DAYS)).isoformat(),
+                    ),
+                )
+                self.connection.commit()
+        except Exception as error:  # noqa: BLE001 - best effort
+            # Type only: an error text could carry request details.
+            self._emit_structured_log(
+                {"severity": "WARNING", "event": "chat_photo_save_failed", "error": type(error).__name__}
+            )
+            if object_path:
+                # No row points at the object, so nothing else would ever delete it.
+                try:
+                    self.artifact_store.delete_object(object_path)
+                except Exception as delete_error:  # noqa: BLE001
+                    self._emit_structured_log(
+                        {
+                            "severity": "ERROR",
+                            "event": "chat_photo_orphaned",
+                            "objectPath": object_path,
+                            "error": type(delete_error).__name__,
+                        }
+                    )
+        finally:
+            self._close_thread_connection()
+            self._chat_photo_save_slots.release()
+
+    def _close_thread_connection(self) -> None:
+        """One-shot threads hand back their thread-local connection."""
+        connection = getattr(self._thread_local, "connection", None)
+        if connection is not None:
+            self._thread_local.connection = None
+            connection.close()
+
+    def purge_expired_chat_photos(
+        self, *, source: str = "ops", now: datetime | None = None
+    ) -> dict[str, Any]:
+        """Delete chat photos past their expiry: the object first, then the row,
+        so a failed object delete is retried on the next daily run. Own connection,
+        never raises."""
+        result: dict[str, Any] = {
+            "event": "chat_photo_purge", "source": source, "deleted": 0, "failed": 0
+        }
+        if not self._chat_photo_purge_lock.acquire(blocking=False):
+            result["outcome"] = "already_running"
+            return result
+        connection = None
+        try:
+            connection = self._new_connection()
+            cutoff = (now or datetime.now(timezone.utc)).isoformat()
+            # The cursor steps past rows whose object would not delete.
+            after = ("", "")
+            seen = 0
+            while seen < CHAT_PHOTO_PURGE_MAX_PER_RUN:
+                rows = connection.execute(
+                    "SELECT id, object_path, expires_at FROM assistant_chat_photos "
+                    "WHERE expires_at <= ? AND (expires_at, id) > (?, ?) ORDER BY expires_at, id LIMIT ?",
+                    (cutoff, *after, min(CHAT_PHOTO_PURGE_PAGE_SIZE, CHAT_PHOTO_PURGE_MAX_PER_RUN - seen)),
+                ).fetchall()
+                if not rows:
+                    break
+                for row in rows:
+                    seen += 1
+                    after = (row["expires_at"], row["id"])
+                    try:
+                        self.artifact_store.delete_object(row["object_path"])
+                    except Exception as error:  # noqa: BLE001 - keep the row, retry next run
+                        result["failed"] += 1
+                        result["lastError"] = type(error).__name__
+                        continue
+                    connection.execute("DELETE FROM assistant_chat_photos WHERE id = ?", (row["id"],))
+                    connection.commit()
+                    result["deleted"] += 1
+            result["outcome"] = "ok"
+        except Exception as error:  # noqa: BLE001 - best-effort job
+            result["outcome"] = "error"
+            result["lastError"] = type(error).__name__
+        finally:
+            if connection is not None:
+                connection.close()
+            self._chat_photo_purge_lock.release()
+        if result["failed"] or result["outcome"] == "error":
+            result["severity"] = "WARNING"
+        self._emit_structured_log(result)
+        return result
 
     def _store_binder_pockets(
         self,
         pockets: list[bytes],
         pocket_edge_energies: list[float | None],
         *,
-        inferred: list[bool] | None = None,
+        needs_confident_match: list[bool] | None = None,
+        readers: list[dict[str, Any] | None] | None = None,
     ) -> str:
         token = uuid.uuid4().hex
         now = monotonic()
@@ -18728,7 +19101,9 @@ class SpotlightScanService:
                 # For the post-match empty gate: this pocket's energy vs the page's.
                 "pocket_edge_energy": pocket_edge_energies,
                 "energy_median": known_energies[len(known_energies) // 2] if known_energies else None,
-                "inferred": list(inferred or []),
+                "needs_confident_match": list(needs_confident_match or []),
+                # What the AI reader read on each crop; empty for every other page.
+                "readers": list(readers or []),
             }
         return token
 
@@ -18771,8 +19146,12 @@ class SpotlightScanService:
             energies = entry.get("pocket_edge_energy") or []
             pocket_energy = energies[pocket_index] if pocket_index < len(energies) else None
             energy_median = entry.get("energy_median")
-            inferred_flags = entry.get("inferred") or []
-            pocket_inferred = bool(inferred_flags[pocket_index]) if pocket_index < len(inferred_flags) else False
+            confident_flags = entry.get("needs_confident_match") or []
+            pocket_needs_confident_match = (
+                bool(confident_flags[pocket_index]) if pocket_index < len(confident_flags) else False
+            )
+            readers = entry.get("readers") or []
+            reader = readers[pocket_index] if pocket_index < len(readers) else None
         payload["image"] = {
             **image_payload,
             "jpegBase64": base64.b64encode(pocket_jpeg).decode("ascii"),
@@ -18783,16 +19162,119 @@ class SpotlightScanService:
             "pocketIndex": pocket_index,
             "edgeEnergy": pocket_energy,
             "energyMedian": energy_median,
-            "inferred": pocket_inferred,
+            "needsConfidentMatch": pocket_needs_confident_match,
+            **({"reader": reader} if reader else {}),
         }
+
+    def _prepare_photo_reader_query(self, payload: dict[str, Any]) -> Any | None:
+        """The crop embedded once, for the normal match and the by-name one. None (the
+        normal match embeds it itself) when that fails."""
+        try:
+            prepared = self._raw_visual_matcher_instance().prepare_queries_batch([payload])[0][0]
+        except Exception as error:  # noqa: BLE001 - the scan goes on without the name
+            prepared = error
+        if isinstance(prepared, Exception):
+            self._emit_structured_log(
+                {"severity": "WARNING", "event": "photo_reader_match_failed", "error": type(prepared).__name__}
+            )
+            return None
+        return prepared
+
+    def _apply_photo_reader(
+        self, payload: dict[str, Any], reader: dict[str, Any], matches: list[Any], prepared: Any | None
+    ) -> tuple[list[Any], dict[str, Any]]:
+        """Cards with the AI's name first (photo_card_choice.py), plus what happened, for
+        the scan's debug data. The name itself is not kept there."""
+        top = matches[0] if matches else None
+        name_match, error_name = "none", None
+        try:
+            named: list[Any] = []
+            related: list[Any] = []
+            card_back = False
+            known_ids: set[str] = set()
+            names = [str(reader[key]) for key in ("name", "english") if reader.get(key)]
+            if names and prepared is not None:
+                matcher = self._raw_visual_matcher_instance()
+                index = matcher.index_for_game(matcher.game_for_payload(payload))
+                entries = index.entries
+                lookup = photo_card_choice.lookup_for(index)
+                language = {"en": "English", "ja": "Japanese"}.get(str(reader.get("language")))
+                name_match, rows, exact_rows = photo_card_choice.named_rows(lookup, entries, names)
+                named = matcher.match_rows(payload, rows, prepared=prepared, language=language)
+                known_ids = {str(entries[row].get("providerCardId") or "") for row in exact_rows}
+                named, copies = self._collapse_duplicate_matches(named)
+                known_ids |= {card_id for copy_id, card_id in copies.items() if copy_id in known_ids}
+                other_rows = photo_card_choice.related_rows(lookup, names, rows)
+                best = max((match.similarity for match in named), default=0.0)
+                if other_rows and (
+                    best < photo_card_choice.MIN_SCORE or (top is not None and top.row_index in other_rows)
+                ):
+                    # The name looks wrong or incomplete: let the scanner choose among its relatives.
+                    related, _ = self._collapse_duplicate_matches(
+                        matcher.match_rows(payload, other_rows, prepared=prepared, language=language)
+                    )
+                    named_ids = {photo_card_choice.match_id(match) for match in named}
+                    related = [match for match in related if photo_card_choice.match_id(match) not in named_ids]
+            if not named and not related and prepared is not None:
+                matcher = self._raw_visual_matcher_instance()
+                card_back = photo_card_choice.looks_like_card_back(
+                    matcher.index_for_game(matcher.game_for_payload(payload)),
+                    getattr(prepared, "base_embedding", None),
+                    float(top.similarity) if top is not None else 0.0,
+                )
+            choice = photo_card_choice.choose(
+                matches,
+                named,
+                name_match=name_match,
+                known_ids=known_ids,
+                read=reader,
+                is_japanese=self._candidate_is_japanese,
+                limit=SCAN_CANDIDATE_POOL_SIZE,
+                related=related,
+                card_back=card_back,
+            )
+        except Exception as error:  # noqa: BLE001 - keep the scanner's own answer, unsure
+            error_name = type(error).__name__
+            self._emit_structured_log(
+                {"severity": "WARNING", "event": "photo_reader_match_failed", "error": error_name}
+            )
+            choice = photo_card_choice.Choice(matches, photo_card_choice.ASK, "error")
+        return choice.matches, {
+            "outcome": choice.outcome,
+            "reason": choice.reason,
+            "nameMatch": name_match,
+            "numberUsed": choice.number_used,
+            "lead": choice.lead,
+            "language": reader.get("language"),
+            "aiConfidence": reader.get("confidence"),
+            "cardWidthPx": reader.get("cardWidth"),
+            "scannerTopCardId": photo_card_choice.match_id(top) if top is not None else None,
+            "scannerTopScore": round(float(top.similarity), 4) if top is not None else None,
+            **({"error": error_name} if error_name else {}),
+        }
+
+    @staticmethod
+    def _apply_photo_reader_confidence(response: dict[str, Any], outcome: str) -> None:
+        """Chat says "looks like" for low confidence, so the outcome decides it, not the score."""
+        if outcome == photo_card_choice.CONFIRMED:
+            if response["confidence"] == "low":
+                response["confidence"] = "medium"
+            response.update(ambiguityFlags=[], reviewDisposition="ready", reviewReason=None)
+            return
+        response.update(
+            confidence="low", reviewDisposition="needs_review", reviewReason="The photo reader was not sure of this card."
+        )
 
     @staticmethod
     def _binder_pocket_looks_empty(pocket_context: dict[str, Any] | None, response: dict[str, Any]) -> bool:
         """Post-match empty gate — see BINDER_EMPTY_POCKET_MATCH_SCORE_MAX."""
         if not pocket_context:
             return False
-        if pocket_context.get("inferred"):
-            # A grid-completed photo cell: only a confident match makes it a card.
+        if pocket_context.get("reader"):
+            debug = ((response.get("rawDecisionDebug") or {}).get("visualOnly") or {}).get("photoReader") or {}
+            return debug.get("outcome") == photo_card_choice.UNREADABLE
+        if pocket_context.get("needsConfidentMatch"):
+            # A grid-completed cell or a sideways box: only a confident match makes it a card.
             candidates = response.get("topCandidates")
             top = candidates[0] if isinstance(candidates, list) and candidates else None
             score = top.get("finalScore") if isinstance(top, dict) else None
@@ -18820,15 +19302,21 @@ class SpotlightScanService:
     ) -> dict[str, Any]:
         handler_started_at = perf_counter()
         binder_pocket_context = self._inject_binder_page_pocket(payload)
+        photo_reader = (binder_pocket_context or {}).get("reader")
         self._emit_structured_log(self._scan_request_log_payload(payload))
         scrydex_before_total = int(scrydex_request_stats_snapshot().get("total") or 0)
         scan_id = str(payload.get("scanID") or "")
         match_started = perf_counter()
         pre_visual_setup_ms = (match_started - handler_started_at) * 1000.0
         try:
+            if photo_reader:
+                prepared = self._prepare_photo_reader_query(payload)
             matches, debug, visual_match_ms, other_language_matches = self._run_raw_visual_phase(
                 payload, requested_top_k=SCAN_CANDIDATE_POOL_SIZE, prepared=prepared
             )
+            if photo_reader:
+                matches, photo_reader_debug = self._apply_photo_reader(payload, photo_reader, matches, prepared)
+                debug = {**debug, "photoReader": photo_reader_debug}
         except Exception as exc:
             response = self._unsupported_match_response(
                 payload,
@@ -18861,6 +19349,8 @@ class SpotlightScanService:
             finalize_response=False,
             other_language_matches=other_language_matches,
         )
+        if photo_reader:
+            self._apply_photo_reader_confidence(response, debug["photoReader"]["outcome"])
         build_response_total_ms = (perf_counter() - build_response_started_at) * 1000.0
         store_pending_started_at = perf_counter()
         self._store_pending_visual_scan(
@@ -31890,6 +32380,13 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 target=self.service.refresh_market_signals,
                 kwargs={"source": "ops"},
                 name="price-lows-refresh-ops",
+                daemon=True,
+            ).start()
+            # Also the once-a-day moment to delete chat photos past 90 days.
+            threading.Thread(
+                target=self.service.purge_expired_chat_photos,
+                kwargs={"source": "ops"},
+                name="chat-photo-purge-ops",
                 daemon=True,
             ).start()
             self._write_json(HTTPStatus.OK, {"status": "started"})

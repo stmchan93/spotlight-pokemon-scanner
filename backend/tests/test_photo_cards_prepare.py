@@ -144,6 +144,29 @@ class PhotoCardsPrepareTests(BinderPageStoreTestCase):
         payload["binderPage"] = {"pageToken": response["pageToken"], "pocketIndex": inferred_index}
         self.assertNotIn("emptyPocket", self.service.visual_match_scan(payload))
 
+    def _first_card_scan(self, *, similarity: float, sideways: bool) -> dict:
+        class FixedMatcher(CapturingVisualMatcher):
+            def match_payload(self, payload, *, top_k: int = 10, prepared=None, **_kwargs):  # noqa: ARG002
+                return [_fake_match("obf-223", similarity=similarity)], {
+                    "source": "fake", "timings": {"embeddingMs": 1.0},
+                }
+
+        self.service._raw_visual_matcher = FixedMatcher()
+        response = self._prepare(_photo(sideways=sideways))
+        self.assertFalse(any(card["inferred"] for card in response["cards"]))
+        payload = raw_payload(scan_id="scan-first-card", jpeg_base64=None)
+        payload["binderPage"] = {"pageToken": response["pageToken"], "pocketIndex": 0}
+        return self.service.visual_match_scan(payload)
+
+    def test_weak_match_on_a_sideways_card_is_dropped(self) -> None:
+        self.assertTrue(self._first_card_scan(similarity=0.4747, sideways=True).get("emptyPocket"))
+
+    def test_strong_match_on_a_sideways_card_is_kept(self) -> None:
+        self.assertNotIn("emptyPocket", self._first_card_scan(similarity=0.718, sideways=True))
+
+    def test_weak_match_on_an_upright_card_is_kept(self) -> None:
+        self.assertNotIn("emptyPocket", self._first_card_scan(similarity=0.4747, sideways=False))
+
 
 if __name__ == "__main__":
 

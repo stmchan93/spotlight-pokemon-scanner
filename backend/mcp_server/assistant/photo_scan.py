@@ -20,7 +20,8 @@ logger = logging.getLogger("ekalight.assistant")
 
 # The photo is matched just before it is sent; a composed question can take a while.
 RECENT_SCAN_MINUTES = 30
-MAX_RECENT_SCANS = 40
+# One photo can be 30 cards with two crops each, every crop a scan of its own.
+MAX_RECENT_SCANS = 80
 MAX_PHOTO_CANDIDATES = 5
 MAX_CLUE_MESSAGES = 3
 LOW = "low"
@@ -41,7 +42,7 @@ class PhotoMatch:
 
     candidates: list[dict[str, Any]] = field(default_factory=list)  # one unsure card: its closest matches
     resolved_id: str | None = None  # the user's own words (set or number) name one of the candidates
-    unsure_ids: list[str] = field(default_factory=list)  # several cards: the ones to hedge
+    unsure_ids: list[str] = field(default_factory=list)  # the cards to hedge without asking which one
 
 
 def _low_scans(conn: sqlite3.Connection, owner_user_id: str, card_ids: list[str], now: datetime) -> dict[str, str]:
@@ -77,6 +78,15 @@ def _candidates(conn: sqlite3.Connection, owner_user_id: str, scan_id: str) -> l
             "score": item.get("finalScore"),
         })
     return list(out.values())
+
+
+def _reader_unsure(conn: sqlite3.Connection, owner_user_id: str, scan_id: str) -> bool:
+    """The AI photo reader (photo_card_choice.py) could not confirm this card."""
+    row = conn.execute(
+        "SELECT json_extract(response_json, '$.rawDecisionDebug.visualOnly.photoReader.outcome') "
+        "FROM scan_events WHERE scan_id = ? AND owner_user_id = ?", (scan_id, owner_user_id)
+    ).fetchone()
+    return bool(row) and row[0] == "ask"
 
 
 def _says(phrase: str, text: str) -> bool:
@@ -122,18 +132,19 @@ def photo_match(
         if len(attached_ids) > 1:
             return PhotoMatch(unsure_ids=[card_id for card_id in attached_ids if card_id in low])
         candidates = _candidates(conn, owner_user_id, low[attached_ids[0]])
+        stated = PhotoMatch(unsure_ids=attached_ids if _reader_unsure(conn, owner_user_id, low[attached_ids[0]]) else [])
     except (sqlite3.Error, ValueError, TypeError, AttributeError):
         logger.exception("assistant photo scan lookup failed")
         return PhotoMatch()
     if len(candidates) < 2:
-        return PhotoMatch()
+        return stated
     said = question.casefold()
     before = [text.casefold() for text in earlier[-MAX_CLUE_MESSAGES:]]
     described = [card for card in candidates if _described(card, said, before)]
     if len(described) == 1:
         return PhotoMatch(resolved_id=described[0]["card_id"])
     if not _worth_asking(candidates, said, before):
-        return PhotoMatch()
+        return stated
     # A card the user named goes ahead of a lookalike with another name; else the scanner's order.
     candidates.sort(key=lambda card: not any(_says(card["name"], text) for text in [said, *before]))
     return PhotoMatch(candidates=candidates[:MAX_PHOTO_CANDIDATES])
@@ -164,7 +175,8 @@ def unsure_context(card_lines: str | None, earlier: list[str]) -> str | None:
 
 def hedge_note(unsure_ids: list[str]) -> str:
     return (
-        f"The scanner was not sure about: {', '.join(unsure_ids)}. In those bullets write \"looks like\" before the name."
+        f"The scanner was not sure about: {', '.join(unsure_ids)}. Write \"looks like\" before the name of each of those. "
+        "If you give a total that includes one, call it an estimate."
     )
 
 

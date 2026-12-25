@@ -1796,6 +1796,44 @@ class RawVisualMatcher:
             "batchPrepareMs": round((perf_counter() - started_at) * 1000.0, 3),
         }
 
+    def match_rows(
+        self,
+        payload: dict[str, Any],
+        rows: list[int],
+        *,
+        prepared: PreparedRawVisualQuery,
+        language: str | None = None,
+    ) -> list[RawVisualSearchMatch]:
+        """The usual base score (language, user photos) for these index rows only, one per
+        card, best first. For chat photos where an AI already read the card's name."""
+        index = self.index_for_game(self.game_for_payload(payload))
+        if index is None or not rows:
+            return []
+        matrix, entries, denied = index.matrix, index.entries, index.denylist_ids
+        rows = [row for row in rows if row < len(entries) and str(entries[row].get("providerCardId") or "") not in denied]
+        if not rows:
+            return []
+        query = np.asarray(prepared.base_embedding, dtype=np.float32)
+        scores = np.sum(matrix[rows] * query[None, :], axis=1, dtype=np.float64)
+        preferred, confidence = _normalize_language(language), 1.0
+        if preferred is None:
+            preferred, confidence = self._predict_language(query)
+        matches = self._apply_language_adjustments(
+            [RawVisualSearchMatch(row, float(score), entries[row]) for row, score in zip(rows, scores)],
+            preferred_language=preferred,
+            preferred_language_confidence=float(confidence),
+            apply_language_bias=preferred is not None and confidence >= 0.65,
+            variant_name="base",
+            variant_inset_ratio=0.0,
+            alt_reference_penalty=self.alt_reference_penalty,
+            language_bonus=self.language_bonus,
+            language_penalty=self.language_penalty,
+        )
+        matches = self._merge_variant_matches([matches], top_k=len(rows))
+        if self.user_photo_rerank_enabled:
+            matches, _ = self._apply_user_photo_rerank(matches, query_embedding=query, top_k=len(rows))
+        return matches
+
     def match_payload(
         self,
         payload: dict[str, Any],
@@ -1803,7 +1841,10 @@ class RawVisualMatcher:
         top_k: int = 10,
         telemetry_context: str = "live_scan",
         prepared: PreparedRawVisualQuery | None = None,
+        spare_k: int = 0,
     ) -> tuple[list[RawVisualSearchMatch], dict[str, Any]]:
+        """Best `top_k` matches, then up to `spare_k` next-ranked ones. Unlike a
+        larger `top_k`, spares never change the first `top_k`."""
         game = self.game_for_payload(payload)
         index = self.index_for_game(game)
         if index is None or not index.is_available():
@@ -1912,17 +1953,18 @@ class RawVisualMatcher:
                 and base_variant_embedding is not None
             )
             shortlist_k = max(top_k, rerank_shortlist_k) if rerank_active else top_k
-            shortlist = self._merge_variant_matches(variant_matches, top_k=shortlist_k)
+            merged = self._merge_variant_matches(variant_matches, top_k=max(shortlist_k, top_k + spare_k))
+            shortlist = merged[:shortlist_k]
 
             rerank_started_at = perf_counter()
             if rerank_active:
                 matches, rerank_debug = self._apply_user_photo_rerank(
                     shortlist,
                     query_embedding=base_variant_embedding,  # type: ignore[arg-type]
-                    top_k=top_k,
+                    top_k=top_k + spare_k,
                 )
             else:
-                matches = shortlist[:top_k]
+                matches = merged[: top_k + spare_k]
                 rerank_debug = {
                     "applied": False,
                     "reason": (
@@ -1937,6 +1979,7 @@ class RawVisualMatcher:
                     "shortlistConsidered": len(shortlist),
                     "boostsApplied": 0,
                 }
+            matches, spare_matches = matches[:top_k], matches[top_k:]
             user_photo_rerank_ms = (perf_counter() - rerank_started_at) * 1000.0
 
             # Final language-bias decision uses the latest signals (probe
@@ -2088,6 +2131,6 @@ class RawVisualMatcher:
                     "matchPayloadMs": round((perf_counter() - match_started_at) * 1000.0, 3),
                 },
             }
-            return matches, debug
+            return [*matches, *spare_matches], debug
         finally:
             self._finish_inference_telemetry()

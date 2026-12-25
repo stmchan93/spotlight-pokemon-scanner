@@ -28,11 +28,12 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 
 from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, utc_now
+from duplicate_cards import canonical_ids
 from feed_prices import raw_price_changes, round_money
 
 DEFAULT_TOP_K = 20
@@ -135,11 +136,15 @@ def nearest_neighbours(
     exclude_ids: frozenset[str] = frozenset(),
     chunk_rows: int = DEFAULT_CHUNK_ROWS,
     copy: bool = True,
+    canonical: Mapping[str, str] | None = None,
 ) -> dict[str, list[tuple[str, float]]]:
     """{card_id: [(neighbour_id, cosine), ...]} best first, excluding self and
     ``exclude_ids`` (as queries and as neighbours). Scores in chunks of
     ``chunk_rows`` query rows so peak memory is chunk × N, not N × N.
-    ``copy=False`` normalises ``matrix`` in place (the nightly job owns it)."""
+    ``copy=False`` normalises ``matrix`` in place (the nightly job owns it).
+    ``canonical`` (duplicate_cards.canonical_ids) lists a neighbour once, as its
+    Scrydex card, and never a card's own second row."""
+    canonical = canonical or {}
     work = np.array(matrix, dtype=np.float32, copy=True) if copy else np.asarray(matrix, dtype=np.float32)
     np.nan_to_num(work, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
     norms = np.linalg.norm(work, axis=1, keepdims=True)
@@ -150,7 +155,7 @@ def nearest_neighbours(
     query_rows = np.flatnonzero(~excluded)
     n = work.shape[0]
     # Over-fetch so masked placeholders and duplicate rows of one card cannot starve top_k.
-    fetch = min(n, top_k + 4 + excluded_cols.size)
+    fetch = min(n, top_k + 4 + excluded_cols.size + (top_k + 1 if canonical else 0))
     out: dict[str, list[tuple[str, float]]] = {}
     for start in range(0, query_rows.size, chunk_rows):
         rows = query_rows[start : start + chunk_rows]
@@ -171,12 +176,12 @@ def nearest_neighbours(
             card_id = ids[int(row)]
             if card_id in out:
                 continue
-            seen: set[str] = {card_id}
+            seen: set[str] = {canonical.get(card_id, card_id)}
             neighbours: list[tuple[str, float]] = []
             for col, score in zip(best[offset].tolist(), best_scores[offset].tolist()):
                 if score == float("-inf"):
                     break
-                neighbour = ids[col]
+                neighbour = canonical.get(ids[col], ids[col])
                 if neighbour in seen:
                     continue
                 seen.add(neighbour)
@@ -216,7 +221,7 @@ def compute_similar_cards(
         matrix, ids = _load_index(Path(npz_path), Path(manifest_path))
         neighbours = nearest_neighbours(
             matrix, ids, top_k=top_k, exclude_ids=_read_denylist(Path(manifest_path)),
-            chunk_rows=chunk_rows, copy=False,
+            chunk_rows=chunk_rows, copy=False, canonical=canonical_ids(connection, ids),
         )
         del matrix
         # One short transaction per game: readers see the old rows or the new
@@ -348,7 +353,13 @@ def build_similar_cards_payload(connection: sqlite3.Connection, card_id: str) ->
     ).fetchall()
     if not neighbour_rows:
         return empty_payload(card_id)
-    neighbours = [(str(r[0]), float(r[1])) for r in neighbour_rows]
+    # Rows stored before a Scrydex row existed may still hold both (duplicate_cards.py).
+    canonical = canonical_ids(connection, [card_id, *(r[0] for r in neighbour_rows)])
+    best: dict[str, float] = {}
+    for neighbour_id, score in neighbour_rows:
+        best.setdefault(canonical.get(str(neighbour_id), str(neighbour_id)), float(score))
+    best.pop(canonical.get(card_id, card_id), None)
+    neighbours = list(best.items())
     cards = _cards_by_id(connection, [card_id, *(n for n, _ in neighbours)])
     card = cards.get(card_id)
     if card is None:

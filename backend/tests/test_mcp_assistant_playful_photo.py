@@ -218,6 +218,31 @@ class UnsurePhotoTests(ThreadCase):
         self.photo(ids=(PROMO, "ssp-1"))
         self.assertIn(photo_scan.hedge_note([PROMO]), self.context())
 
+    def test_a_card_the_photo_reader_was_unsure_of_is_hedged(self) -> None:
+        self.scan(PROMO, CROWN)
+        self.scan(CROWN, PROMO, confidence="medium")
+        self.client.queue(message([text("ok")]))
+        self.photo(ids=(PROMO, CROWN))
+        self.assertIn(photo_scan.hedge_note([PROMO]), self.context())
+        self.assertIn("estimate", photo_scan.hedge_note([PROMO]))
+        # Alone and clearly ahead: no "which one?", but still "looks like".
+        self.conn.execute(
+            "UPDATE scan_events SET response_json = json_set(response_json, '$.topCandidates[0].finalScore', 0.7, "
+            "'$.topCandidates[1].finalScore', 0.5, '$.rawDecisionDebug', json(?))",
+            (json.dumps({"visualOnly": {"photoReader": {"outcome": "ask"}}}),),
+        )
+        self.conn.commit()
+        self.client.queue(message([text("ok")]))
+        self.photo()
+        self.assertIn(photo_scan.hedge_note([PROMO]), self.context())
+
+    def test_every_crop_of_a_full_photo_is_looked_at(self) -> None:
+        self.scan(PROMO, CROWN, minutes_ago=2)
+        for index in range(59):
+            self.scan(OLD, minutes_ago=1, scan_id=f"crop-{index}")
+        match = photo_scan.photo_match(self.conn, USER_A, [PROMO, "ssp-1"], question="x", earlier=[])
+        self.assertEqual(match.unsure_ids, [PROMO])
+
     def test_a_broken_scan_row_falls_back(self) -> None:
         self.scan(PROMO, CROWN)
         self.conn.execute("UPDATE scan_events SET response_json = 'not json'")

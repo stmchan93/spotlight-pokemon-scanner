@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from catalog_tools import _table_exists, utc_now
+from duplicate_cards import canonical_ids, with_twin_ids
 from feed_prices import raw_price_changes, round_money, round_pct
 from market_movers import _card_games, _card_metadata
 
@@ -246,16 +247,22 @@ def compute_hot_cards(
     events = _window_events(connection, start=_iso(window_start), end=computed_at)
     active_users = len(events)
     card_users = capped_card_users(events, per_user_cap=max(per_user_cap, 1))
+    # A card listed twice (duplicate_cards.py) counts the people of both rows once.
+    for copy_id, card_id in canonical_ids(connection, card_users).items():
+        card_users[card_id] |= card_users.pop(copy_id)
     candidates = {cid: len(users) for cid, users in card_users.items() if len(users) >= min_card_users}
     games = _card_games(connection, list(candidates))
     # Drop ids with no catalog row (stale predictions, deleted cards).
     known = set(_card_metadata(connection, list(candidates)))
     candidates = {cid: n for cid, n in candidates.items() if cid in known}
 
+    baseline_ids = with_twin_ids(connection, candidates)
     baseline = _baseline_user_days(
-        connection, candidates,
+        connection, baseline_ids,
         start=_iso(window_start - timedelta(days=baseline_days)), end=_iso(window_start),
     )
+    for copy_id, card_id in canonical_ids(connection, baseline_ids).items():
+        baseline[card_id] |= baseline.pop(copy_id, set())
     ranked: list[dict[str, Any]] = []
     for card_id, users in candidates.items():
         rate = len(baseline.get(card_id, ())) / max(baseline_days, 1)

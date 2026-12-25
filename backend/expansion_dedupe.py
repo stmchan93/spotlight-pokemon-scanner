@@ -22,9 +22,14 @@ its Scrydex target exists in the same game and language and is not itself a
 TCGplayer set; it takes precedence over the name rule. Add a pair only after
 checking release date, set code and that the group's cards belong to the set.
 
-A group card is dropped from the merged set when a canonical card has the
-same normalized collector number AND the same normalized name (Scrydex added
-the card after TCGplayer-only ingest created it); the canonical card wins.
+A group card is dropped from the merged set when Scrydex added the card after
+TCGplayer-only ingest created it; the canonical card wins. Two rules find
+those, both only against cards of the paired Scrydex set:
+  1. same TCGplayer product id, game, language and collector number
+     (duplicate_cards.canonical_ids). Names may differ: Lorcana Hyperia City
+     styles about 110 of them differently.
+  2. same normalized collector number AND same normalized name, for Scrydex
+     cards that have no product id.
 """
 
 from __future__ import annotations
@@ -43,6 +48,7 @@ from catalog_tools import (
     game_for_catalog_id,
     normalize_game,
 )
+from duplicate_cards import canonical_ids
 from tcgcsv_adapter import normalized_card_number
 from tcgplayer_only_catalog import normalize_name as normalize_card_name
 
@@ -173,20 +179,26 @@ def build_expansion_pairing(connection: sqlite3.Connection, *, game: str) -> Exp
     duplicate_of: dict[str, str] = {}
     for canonical_id, group_ids in groups_of.items():
         canonical_cards: dict[tuple[str, str], str] = {}
+        canonical_card_ids: set[str] = set()
         for row in connection.execute(
             "SELECT id, number, name FROM cards WHERE set_id = ? AND +game = ? ORDER BY id",
             (canonical_id, normalized_game),
         ):
+            canonical_card_ids.add(str(row["id"]))
             key = _duplicate_key(row["number"], row["name"])
             if key is not None:
                 canonical_cards.setdefault(key, str(row["id"]))
         for group_id in group_ids:
-            for row in connection.execute(
+            group_cards = connection.execute(
                 "SELECT id, number, name FROM cards WHERE set_id = ? AND +game = ?",
                 (group_id, normalized_game),
-            ):
-                key = _duplicate_key(row["number"], row["name"])
-                twin = canonical_cards.get(key) if key is not None else None
+            ).fetchall()
+            product_twins = canonical_ids(connection, (row["id"] for row in group_cards))
+            for row in group_cards:
+                twin = product_twins.get(str(row["id"]))
+                if twin not in canonical_card_ids:
+                    key = _duplicate_key(row["number"], row["name"])
+                    twin = canonical_cards.get(key) if key is not None else None
                 if twin is not None:
                     duplicate_of[str(row["id"])] = twin
     return ExpansionPairing(alias=alias, groups_of=dict(groups_of), duplicate_of=duplicate_of)

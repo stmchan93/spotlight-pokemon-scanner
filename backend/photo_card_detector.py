@@ -140,8 +140,8 @@ def _is_sideways(quad: np.ndarray) -> bool:
     return float(np.linalg.norm(tr - tl)) > float(np.linalg.norm(bl - tl))
 
 
-def find_photo_cards(bgr: np.ndarray) -> list[PhotoCard]:
-    """Cards in reading order (top to bottom, then left to right), at most MAX_PHOTO_CARDS."""
+def find_photo_cards(bgr: np.ndarray, *, limit: int = MAX_PHOTO_CARDS) -> list[PhotoCard]:
+    """Cards in reading order (top to bottom, then left to right), at most `limit`."""
     height, width = bgr.shape[:2]
     found = _edge_cards(bgr)
     cards = [PhotoCard(quad, False, _is_sideways(quad)) for quad in found]
@@ -150,8 +150,8 @@ def find_photo_cards(bgr: np.ndarray) -> list[PhotoCard]:
         row_height = float(np.median([np.ptp(card.quad[:, 1]) for card in cards])) * 0.5
         cards.sort(key=lambda card: (round(float(card.quad[:, 1].mean()) / row_height), float(card.quad[:, 0].mean())))
     # Edge-found cards outrank inferred ones when the cap bites.
-    if len(cards) > MAX_PHOTO_CARDS:
-        keep = {id(card) for card in sorted(cards, key=lambda card: card.inferred)[:MAX_PHOTO_CARDS]}
+    if len(cards) > limit:
+        keep = {id(card) for card in sorted(cards, key=lambda card: card.inferred)[:limit]}
         cards = [card for card in cards if id(card) in keep]
     return cards
 

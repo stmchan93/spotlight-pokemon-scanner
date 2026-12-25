@@ -140,6 +140,17 @@ class ScanArtifactStore(Protocol):
     ) -> str:
         ...
 
+    def store_chat_photo(
+        self,
+        *,
+        photo_id: str,
+        photo_bytes: bytes,
+        year: str,
+        month: str,
+        day: str,
+    ) -> str:
+        ...
+
     def write_artifacts_json(
         self,
         *,
@@ -171,6 +182,10 @@ def _scan_artifact_root(*, year: str, month: str, day: str, scan_id: str) -> Pat
 
 def _transaction_photo_root(*, year: str, month: str, day: str, transaction_id: str) -> Path:
     return Path("transactions") / year / month / day / transaction_id
+
+
+def _chat_photo_path(*, year: str, month: str, day: str, photo_id: str) -> Path:
+    return Path("chat-photos") / year / month / day / f"{photo_id}.jpg"
 
 
 def _safe_path_segment(value: object, *, fallback: str) -> str:
@@ -296,6 +311,22 @@ class FilesystemScanArtifactStore:
         photo_path = absolute_root / "photo.jpg"
         photo_path.write_bytes(photo_bytes)
         return relative_root.joinpath("photo.jpg").as_posix()
+
+    def store_chat_photo(
+        self,
+        *,
+        photo_id: str,
+        photo_bytes: bytes,
+        year: str,
+        month: str,
+        day: str,
+    ) -> str:
+        """A photo a user attached in the AI chat. Private, like every object here."""
+        relative_path = _chat_photo_path(year=year, month=month, day=day, photo_id=photo_id)
+        absolute_path = self.root / relative_path
+        absolute_path.parent.mkdir(parents=True, exist_ok=True)
+        absolute_path.write_bytes(photo_bytes)
+        return relative_path.as_posix()
 
     def read_object_bytes(self, object_path: str) -> bytes | None:
         """Read the raw bytes of an object by its store-relative path.
@@ -544,6 +575,22 @@ class GoogleCloudScanArtifactStore:
         object_path = self._object_name(relative_root.joinpath("photo.jpg"))
         blob = self.bucket.blob(object_path)
         blob.upload_from_string(photo_bytes, content_type="image/jpeg")
+        return object_path
+
+    def store_chat_photo(
+        self,
+        *,
+        photo_id: str,
+        photo_bytes: bytes,
+        year: str,
+        month: str,
+        day: str,
+    ) -> str:
+        """A photo a user attached in the AI chat. Private, like every object here."""
+        object_path = self._object_name(
+            _chat_photo_path(year=year, month=month, day=day, photo_id=photo_id)
+        )
+        self.bucket.blob(object_path).upload_from_string(photo_bytes, content_type="image/jpeg")
         return object_path
 
     def write_artifacts_json(

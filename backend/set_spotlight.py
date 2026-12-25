@@ -29,6 +29,7 @@ from typing import Any
 
 import news_feed
 from catalog_tools import _table_columns, _table_exists, utc_now
+from duplicate_cards import canonical_ids, drop_copies
 from feed_prices import (
     RawPrice,
     latest_price_date,
@@ -93,14 +94,18 @@ def week_start_for(day: date) -> str:
 
 
 def _card_sets(connection: sqlite3.Connection) -> dict[str, tuple[str, str]]:
-    """{card_id: (set_id, game)} for every card that belongs to a set."""
+    """{card_id: (set_id, game)} for every card that belongs to a set. A
+    TCGplayer-only copy counts in its Scrydex card's set (duplicate_cards.py)."""
     game_col = "game" if "game" in _table_columns(connection, "cards") else "'pokemon'"
-    return {
+    out = {
         str(row[0]): (str(row[1]), str(row[2] or "pokemon"))
         for row in connection.execute(
             f"SELECT id, set_id, {game_col} FROM cards WHERE set_id IS NOT NULL AND set_id != ''"
         )
     }
+    for copy_id, card_id in canonical_ids(connection, out).items():
+        out[copy_id] = out.get(card_id, out[copy_id])
+    return out
 
 
 def set_value_moves(
@@ -202,7 +207,7 @@ def compute_set_spotlight(
     else:
         card_sets = _card_sets(connection)
         moves = set_value_moves(
-            raw_price_changes_all(connection, window_days=WINDOW_DAYS), card_sets,
+            drop_copies(connection, raw_price_changes_all(connection, window_days=WINDOW_DAYS)), card_sets,
             min_priced_cards=min_priced_cards, min_set_value_usd=min_set_value_usd,
         )
         attention = _set_attention(

@@ -4,7 +4,8 @@
    thread-memory note. A fragment now carries a note that it extends the last question, and the
    older cards stay out of that turn.
 2. "gengar ex" after a run of 30th lookups dropped the set. A bare card name now carries the
-   recent lookups, so the set they have been naming is tried first.
+   recent lookups. They are a hint only (prod 2026-12-24: "raikou ex", a day after 30th Celebration
+   questions, was searched as "raikou ex 30th" and opened with not finding one).
 3. "30th gengar" never mentioned that set's Gengar ex: plain Gengars filled the search page.
    `set_versions` finds the same Pokémon's ex / V / GX cards in the set the words named.
 4. A list introduced as "the most expensive" came out of price order.
@@ -13,6 +14,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from mcp_server.assistant import mover_pages
@@ -142,11 +144,27 @@ def followup_note(history: list[dict[str, Any]], question: str) -> str | None:
             return None
         return (
             f"The user's last questions, oldest first: {'; '.join(_quote(text) for text in recent)}. This message is "
-            "a card name on its own. If it names no set and those questions kept naming one set or release, they "
-            "still mean that set: put its words in the search text and answer for that set's card first. If they "
-            "named no set, or this message names its own, ignore this note."
+            "a card name on its own. If those questions were about this same card in a set, keep that set. Otherwise "
+            "search the name alone: a set they named before is only a hint. If one result is from that set you may lead "
+            "with it, saying which set it is and that there are other versions; if none is, don't mention that set."
         )
     return None
+
+
+OLD_MESSAGE_HOURS = 3
+
+
+def age_note(history: list[dict[str, Any]], now: datetime | None = None) -> str | None:
+    """Turn note when the thread was picked up again hours later (never in the cached history)."""
+    try:
+        last = datetime.fromisoformat(str(history[-1]["created_at"]).replace("Z", "+00:00"))
+        hours = ((now or datetime.now(timezone.utc)) - last).total_seconds() / 3600
+    except (IndexError, KeyError, ValueError, TypeError):
+        return None
+    if hours < OLD_MESSAGE_HOURS:
+        return None
+    age = f"{round(hours)} hours" if hours < 36 else f"{round(hours / 24)} days"
+    return f"Their previous message was about {age} ago, so this may well be a new topic."
 
 
 def _quote(text: str) -> str:

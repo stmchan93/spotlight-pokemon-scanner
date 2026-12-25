@@ -47,6 +47,7 @@ from catalog_tools import (
     game_display_name,
     utc_now,
 )
+from duplicate_cards import drop_copies
 from market_movers import (
     MAX_STEP_MULTIPLE,
     SOURCE_DEFAULT_RAW,
@@ -243,10 +244,9 @@ class _Selector:
             has_main_column=self.has_main,
             has_main_variant_column=self.has_variant,
         )
-        by_game: dict[str, list[Member]] = {}
+        picked: dict[str, Member] = {}
         for card_id, row in rows.items():
-            game = self.cards.get(card_id)
-            if game is None:
+            if card_id not in self.cards:
                 continue
             main_row = main.get(card_id)
             if main_row is not None and main_row.main_raw is not None:
@@ -256,7 +256,10 @@ class _Selector:
             else:
                 continue
             if member.price >= MIN_PRICE_USD:
-                by_game.setdefault(game, []).append(member)
+                picked[card_id] = member
+        by_game: dict[str, list[Member]] = {}
+        for card_id, member in drop_copies(self.connection, picked).items():
+            by_game.setdefault(self.cards[card_id], []).append(member)
         for members in by_game.values():
             members.sort(key=lambda m: (-m.price, m.card_id))
         self._ranked[day] = by_game

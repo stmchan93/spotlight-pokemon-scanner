@@ -146,7 +146,7 @@ class TwoPhaseScanTests(unittest.TestCase):
             def prewarm(self):
                 return {"available": True, "prewarmed": True}
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 self.calls += 1
                 return (
                     [
@@ -244,7 +244,7 @@ class TwoPhaseScanTests(unittest.TestCase):
             def prewarm(self):
                 return {"available": True, "prewarmed": True}
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(
@@ -313,7 +313,7 @@ class TwoPhaseScanTests(unittest.TestCase):
             def prewarm(self):
                 return {"available": True, "prewarmed": True}
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 self.calls += 1
                 return (
                     [
@@ -533,7 +533,7 @@ class TwoPhaseScanTests(unittest.TestCase):
             def prewarm(self):
                 return {"available": True, "prewarmed": True}
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 self.calls += 1
                 scan_id = str(payload.get("scanID") or "")
                 scan_index = int(scan_id.rsplit("-", 1)[-1])
@@ -672,7 +672,7 @@ class TwoPhaseScanTests(unittest.TestCase):
             def prewarm(self):
                 return {"available": True, "prewarmed": True}
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(

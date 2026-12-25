@@ -660,7 +660,7 @@ class RawDecisionPhase5Tests(unittest.TestCase):
                     "timings": {"indexLoadMs": 1.0, "runtimeLoadMs": 2.0, "totalMs": 3.0},
                 }
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(
@@ -775,7 +775,7 @@ class RawDecisionPhase5Tests(unittest.TestCase):
                     "timings": {"indexLoadMs": 1.0, "runtimeLoadMs": 2.0, "totalMs": 3.0},
                 }
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(
@@ -940,7 +940,7 @@ class RawDecisionPhase5Tests(unittest.TestCase):
             def __init__(self) -> None:
                 self.index = FakeIndex()
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(
@@ -1076,7 +1076,7 @@ class RawDecisionPhase5Tests(unittest.TestCase):
             def __init__(self) -> None:
                 self.index = FakeIndex()
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(
@@ -1139,7 +1139,7 @@ class RawDecisionPhase5Tests(unittest.TestCase):
             def __init__(self) -> None:
                 self.index = FakeIndex()
 
-            def match_payload(self, payload: dict[str, object], *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload: dict[str, object], *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return (
                     [
                         SimpleNamespace(

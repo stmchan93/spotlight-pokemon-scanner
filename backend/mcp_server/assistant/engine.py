@@ -24,7 +24,7 @@ from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
 from mcp_server.assistant.expected_grade import fill_expected_grade
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
-from mcp_server.assistant import followups, length_guard, mover_pages, photo_scan
+from mcp_server.assistant import followups, length_guard, mover_pages, photo_followup, photo_scan, printings
 from mcp_server.assistant.shared_answers import tool_record
 from mcp_server.assistant.compact import model_payload
 from mcp_server.assistant.game_scope import GameScope, enforce_game
@@ -64,6 +64,7 @@ Accuracy (never break these):
 - For a card's price history or trend, call get_price_history so the app shows a chart. The chart card already shows the condition, both prices and the full move, so the text is ONE short sentence (under 20 words): the card with its number, the direction and % exactly as the summary line gives it, since the start date, and today's price, e.g. "Kyogre-EX (104/108) is up **58.10%** since Aug 23, now **$504.48**." Name the grade only for a graded chart (PSA 10). Never list both endpoint prices.
 - "Why did X move/go up": open with the actual move and dates from the history (e.g. "Charizard ex fell from $374 on Aug 22 to $288 on Nov 18"), then the cause only if a tool result supports it. If the history doesn't show the move the user assumed, say what it shows.
 - A price question naming a card without set or number: if search_cards returns ambiguous=true, don't pick one printing's price; ask which one they mean (use its ask_which) and show the candidates. If it returns resolved_owned_card_id, use that printing (the one the user owns) without asking. If it returns default_printing_card_id, use that printing without asking (follow default_printing_note).
+- "Gold" means the printing a result marks finish "gold" (Hyper Rare / Mega Hyper Rare; rainbow is not gold). Never say you don't have or couldn't find a version in the same answer that gives it.
 - History windows: never say how much price history Ekalight has or when it starts (no "only 40 days of history", "since August", "not a full year", "short-lived spikes", "the closest window I can check"). Name a window only as the result's window_label gives it ("past year" when covered); when window_label is "recently", say "recently", "lately", "near its recent low" or "at its lowest recorded price", never "1-year low" or "over the past year". Dated moves ("fell from $374 on Aug 22 to $288 on Nov 18") are fine.
 - "Card"/"cards" means single cards: pass filter.product="single" whenever the user says card or cards. Use product "any" only for other wording.
 - "Most expensive" questions (any game): give the raw leader (search_cards, sort=price_desc, product=single) and the graded leader (find_top_graded); for a singular question ("the most expensive card") name only the #1 of each; for a plural question ("most expensive cards", "PSA 10s") name the top two of each. If find_top_graded says the game has no graded prices, say so in a short clause.
@@ -102,6 +103,7 @@ Earlier turns:
 - Your earlier answers were based on tool results you can no longer see. The [Looked up with: ...] note after an earlier answer records what you looked up and which cards it showed; reuse those card ids instead of searching again.
 - Trust your earlier answers. Never correct, retract, or disown an earlier answer unless the user says it's wrong or a new tool result contradicts it; then just give the right fact.
 - Never write a [Looked up with: ...] note yourself.
+- Work out what they're asking from the whole conversation. A set or topic from earlier is a hint, not a filter: when they name a new card without that set, search the name alone. If one result belongs to what you were just discussing you may lead with it, but say which set it is and that there are other versions. Never open with not finding something they didn't ask for. "That one", "the gold one", "from the same set", or "and Umbreon?" right after a set question keep the earlier subject.
 
 How to answer:
 - Takeaway first: the first sentence answers the question with a concrete number or verdict from the tools. Then add detail only if it helps.
@@ -153,7 +155,7 @@ Final checks before answering:
 - A stated count of shown cards ("Here are 12…") equals the cards you pass to show_cards; with 3 or fewer tiles, name each one.
 - Raw + graded leaders: the first sentence names the single priciest card overall (usually the graded one) and its price; the other side follows.
 - Art answers: no print-language remarks (English/Japanese) unless the user asked.
-- Several printings and no set/number given: ask which one, unless search_cards gives default_printing_card_id.
+- Several printings and no set/number given: ask which one, unless search_cards gives default_printing_card_id. The same for a card name typed on its own, unless the conversation settles it: ask in one short sentence; the app then lists every printing.
 - An add or update request for ONE card that's ambiguous about the printing ("Add Pikachu to my collection"): don't add or propose; pass the candidate printings to show_cards and say "Tap a card below to pick the right one." Ask only for what's truly missing: when the printing is the only open question, the tap hint is the whole ask; never ask for quantity or condition there (an add defaults to 1 copy in Near Mint, which the user can edit later). "All of them"/"every X" is not ambiguous: add every card meant.
 - Adds never need a confirmation; removals ask once with the tool's ask.
 - A follow-up that narrows your last answer ("only singles") gets 1-2 short sentences (under 40 words) with just the new result.
@@ -241,7 +243,7 @@ def split_suggestions(text: str, stop_reason: str | None = None) -> tuple[str, l
 # "corrects" answers that were right.
 PROVENANCE_PREFIX = "[Looked up with:"
 MAX_PROVENANCE_CALLS = 6
-MAX_PROVENANCE_CARDS = 8
+MAX_PROVENANCE_CARDS = 10  # a full pick-a-printing list (printings.MAX_LISTED)
 _ARG_SKIP = frozenset({"limit", "cursor"})
 _ECHOED_NOTE = re.compile(r"^\s*\[Looked up with:[^\n]*\]\s*$", re.MULTILINE)
 
@@ -1250,13 +1252,15 @@ class AssistantEngine:
         tray_rows: list[dict[str, Any]] | None = None,
         photo_card_count: int = 0,
         photo_candidate_ids: list[str] | None = None,
+        photo_followup_ids: list[str] | None = None,
         bulk: bool = False,
         link_actions: bool = False,
     ) -> TurnResult:
         """`deadline` (time.monotonic) bounds the turn; default turn_deadline_seconds from now.
         `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each.
         `photo_candidate_ids`: the closest matches of one photo the scanner wasn't sure about (photo_scan.py);
-        the reply asks which one it is, with these as the tap-to-pick tiles."""
+        the reply asks which one it is, with these as the tap-to-pick tiles.
+        `photo_followup_ids`: "all the cards" about an earlier photo (photo_followup.py): exactly these tiles."""
         started = time.monotonic()
         if deadline is None:
             deadline = started + self.config.turn_deadline_seconds
@@ -1285,6 +1289,12 @@ class AssistantEngine:
                 self.toolbox._named_extra_refs, [{"card_id": card_id} for card_id in photo_candidate_ids]
             )
             other_refs.extend(photo_refs)
+        photo_tiles: list[dict[str, Any]] = []
+        if photo_followup_ids:
+            photo_tiles = [ref for ref in await asyncio.to_thread(
+                self.toolbox._named_extra_refs, [{"card_id": card_id} for card_id in photo_followup_ids]
+            ) if ref.get("name")]
+        printing_settled = False  # a lookup named the printing to use (the owned or default one)
         selection: list[dict[str, Any]] | None = None
         shown_items: list[Any] = []  # the show_cards call's own items, to merge typed <show_cards> blocks
         cards_label: str | None = None
@@ -1393,6 +1403,8 @@ class AssistantEngine:
                 if block.name in LIST_TOOLS:
                     list_ids.update(ref["card_id"] for ref in outcome.cards)
                 content = outcome.content if isinstance(outcome.content, dict) else {}
+                if content.get("resolved_owned_card_id") or content.get("default_printing_card_id"):
+                    printing_settled = True
                 if block.name in ("search_cards", "check_deal", "compare_trade") and content.get("ask_which") and (
                     content.get("ambiguous")
                 ):
@@ -1497,6 +1509,18 @@ class AssistantEngine:
                     text, retry_suggestions = split_suggestions(_response_text(retry), result.stop_reason)
                     text = strip_pseudo_calls(_ECHOED_NOTE.sub("", text)).strip()
                     suggestions = retry_suggestions or suggestions
+        writing = bool(result.actions or writes.pending_removal or writes.pending_create)
+        if writing:
+            photo_tiles = []
+        # Only a card name typed, and the answer asks which one: the server lists every printing.
+        printing_list = None
+        if text and result.stop_reason != "refusal" and not (writing or listed or photo_card_count or photo_refs):
+            printing_list = await self._tiles(
+                deadline, lambda: printings.full_list(
+                    self.toolbox, question, primary_refs + other_refs, text,
+                    asks=asks_to_pick(text), settled=printing_settled, history=history,
+                ), fallback=None,
+            )
         if executed and (result.stop_reason == "refusal" or not text):
             # The write already happened: the reply must say so and carry Undo.
             result.text = "\n".join(f"{action['summary']}." for action in executed)
@@ -1508,11 +1532,16 @@ class AssistantEngine:
             result.text, result.word_limit = listed, mover_pages.word_limit(mover_lists[0])
             chip = mover_pages.suggestion(mover_lists[0])
             result.suggestions = list(dict.fromkeys([*([chip] if chip else []), *suggestions]))[:MAX_SUGGESTIONS]
+        elif printing_list is not None:
+            result.text, result.suggestions = printing_list.text, suggestions
+            other_refs.extend(printing_list.cards)  # they are this turn's candidates (choice)
         elif result.stop_reason == "max_tokens" and not text:
             result.text, result.status = TOO_LONG_TEXT, "error"
         elif not text:
             result.text, result.status = EMPTY_TEXT, "error"
         else:
+            if photo_tiles and photo_followup.names_other_cards(text, photo_tiles, primary_refs + other_refs + extra_refs):
+                text = photo_followup.listing(photo_tiles)
             # The app can't render tables: deterministic backstop, no extra call.
             text = ensure_total_first(length_guard.tables_to_bullets(text), question, collection_totals)
             no_data = bool(empty_flags) and all(empty_flags) or bool(history_empty) and all(history_empty)
@@ -1580,6 +1609,9 @@ class AssistantEngine:
                     {**ref, "price_usd": item["to_usd"]}
                     for item in mover_lists[0]["movers"] for ref in card_refs(item)[:1]
                 ]
+            elif printing_list is not None or photo_tiles:
+                selection, cards_label = printing_list.cards if printing_list is not None else photo_tiles, None
+            fixed = bool(executed_refs or listed or printing_list is not None or photo_tiles)
             result.cards, result.cards_label, result.cards_view_all, result.charts = await self._tiles(
                 deadline, lambda: self.toolbox.build_tiles(
                     owner_user_id=owner_user_id,
@@ -1587,7 +1619,7 @@ class AssistantEngine:
                     selection=selection,
                     label=cards_label,
                     text=result.text,
-                    charts=_distinct_charts(charts),
+                    charts=[] if printing_list is not None else _distinct_charts(charts),
                     watchlist_ids=watchlist_ids,
                     watchlist_total=watchlist_total,
                     sparkline_windows=sparkline_windows,
@@ -1596,8 +1628,8 @@ class AssistantEngine:
                     always_ids=proposal_ids,
                     list_ids=list_ids,
                     question=question,
-                    fixed=bool(executed_refs or listed),
-                    collapse_art=not listed,
+                    fixed=fixed,
+                    collapse_art=not (listed or printing_list is not None or photo_tiles),
                     holding_refs=holding_refs,
                     language_pairs=language_pairs,
                     tools_used=set(result.tools_used),
@@ -1623,7 +1655,7 @@ class AssistantEngine:
             result.choice = pick_choice.pick_printing_choice(
                 question, cards=result.cards, actions=result.actions, turn_card_ids=turn_card_ids,
                 asks_to_pick=bool(ask_which) or asks_to_pick(result.text),
-            )
+            ) if not photo_tiles else None
             if result.choice is not None:
                 # Every tile of a choice is a candidate: a tap on an earlier card would "pick" it.
                 result.cards = [card for card in result.cards if str(card.get("card_id")) in turn_card_ids]
@@ -1655,8 +1687,10 @@ class AssistantEngine:
                 result.choice = None
                 result.suggestions = list(collection_moves.YES_NO_SUGGESTIONS)
         # Which collection each owned tile is in ("Own ×1 · Test"), when the owner has several.
+        # The connection is per thread, so it is read inside the worker.
+        cards = result.cards
         result.cards = await asyncio.to_thread(
-            holding_labels.with_collections, self.toolbox.conn, owner_user_id, result.cards
+            lambda: holding_labels.with_collections(self.toolbox.conn, owner_user_id, cards)
         )
         result.latency_ms = int((time.monotonic() - started) * 1000)
         return result

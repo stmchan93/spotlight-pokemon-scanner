@@ -135,6 +135,21 @@ class ScanArtifactStoreHelperTests(unittest.TestCase):
         bucket = client.buckets["artifact-bucket"]
         self.assertEqual(set(bucket.blobs), {"scans/2026/05/24/scan-3/normalized_target.jpg"})
 
+    def test_chat_photos_have_their_own_folder_in_both_stores(self) -> None:
+        photo = {"photo_id": "abc", "photo_bytes": b"jpeg", "year": "2026", "month": "12", "day": "25"}
+        client = _FakeGCSClient()
+        with tempfile.TemporaryDirectory() as tempdir_str:
+            local = FilesystemScanArtifactStore(Path(tempdir_str))
+            path = local.store_chat_photo(**photo)
+            self.assertEqual(path, "chat-photos/2026/12/25/abc.jpg")
+            self.assertEqual(local.read_object_bytes(path), b"jpeg")
+            self.assertTrue(local.delete_object(path))
+        self.assertEqual(GoogleCloudScanArtifactStore("artifact-bucket", client=client).store_chat_photo(**photo), path)
+        self.assertEqual(
+            client.buckets["artifact-bucket"].blobs[path].uploads,
+            [{"data": b"jpeg", "content_type": "image/jpeg"}],
+        )
+
     def test_gcs_store_uses_prefix_and_reports_debug_status(self) -> None:
         client = _FakeGCSClient()
         store = GoogleCloudScanArtifactStore("artifact-bucket", client=client, object_prefix="private/scans")

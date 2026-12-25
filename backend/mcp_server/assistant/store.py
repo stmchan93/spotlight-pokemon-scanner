@@ -347,11 +347,13 @@ class AssistantStore:
         return str(row["game"]) if row is not None and "game" in row.keys() and row["game"] else None
 
     def history(self, owner_user_id: str, thread_id: str) -> list[dict[str, Any]]:
-        """Last HISTORY_MESSAGES messages of the thread, oldest first: text plus,
-        for assistant rows, the tool calls and tiles behind the answer."""
+        """Last HISTORY_MESSAGES messages of the thread, oldest first: text and time plus,
+        for assistant rows, the tool calls and tiles behind the answer, and for a question
+        sent with a photo, that photo's card ids (`attached`)."""
         rows = self.conn.execute(
             """
-            SELECT role, text, tools_used, tool_calls_json, cards_json, choice_json FROM assistant_messages
+            SELECT role, text, tools_used, tool_calls_json, cards_json, choice_json, context_cards_json, created_at
+            FROM assistant_messages
             WHERE thread_id = ? AND owner_user_id = ?
             ORDER BY created_at DESC, rowid DESC
             LIMIT ?
@@ -360,7 +362,9 @@ class AssistantStore:
         ).fetchall()
         history: list[dict[str, Any]] = []
         for row in reversed(rows):
-            item: dict[str, Any] = {"role": str(row["role"]), "text": str(row["text"])}
+            item: dict[str, Any] = {
+                "role": str(row["role"]), "text": str(row["text"]), "created_at": str(row["created_at"] or ""),
+            }
             if item["role"] == "assistant":
                 # Rows from before tool_calls_json: bare tool names still beat nothing.
                 calls = _json_list(row["tool_calls_json"]) or _json_list(row["tools_used"])
@@ -373,6 +377,10 @@ class AssistantStore:
                 choice = _json_dict(row["choice_json"])
                 if choice:
                     item["choice"] = choice
+            else:
+                attached = _json_dict(row["context_cards_json"]).get("attached")
+                if isinstance(attached, list) and attached:
+                    item["attached"] = [str(card_id) for card_id in attached if card_id]
             history.append(item)
         return history
 

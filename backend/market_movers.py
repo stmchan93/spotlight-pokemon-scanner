@@ -49,6 +49,7 @@ from catalog_tools import (
     runtime_setting,
     utc_now,
 )
+from duplicate_cards import canonical_ids
 from fx_rates import convert_price
 
 DEFAULT_WINDOW_DAYS = 30
@@ -652,8 +653,12 @@ def compute_top_movers(
     series_start = _iso(then_end - timedelta(days=THEN_TOLERANCE_DAYS))
     series: dict[str, list[float]] = {}
     winners: dict[str, list[Candidate]] = {}
+    # A copy's row can be the one that ranks (its Scrydex row may be too new to
+    # have a "then" price); it is shown as the Scrydex card.
+    canonical = canonical_ids(connection, [c.card_id for rows in ranked.values() for c in rows])
     for game, rows in ranked.items():
         kept: list[Candidate] = []
+        kept_ids: set[str] = set()
         for offset in range(0, len(rows), CANDIDATE_BATCH):
             batch = rows[offset : offset + CANDIDATE_BATCH]
             series.update(
@@ -674,6 +679,10 @@ def compute_top_movers(
                     continue
                 if has_outlier_step(points) or is_unsupported_jump(points):
                     continue
+                shown_id = canonical.get(candidate.card_id, candidate.card_id)
+                if shown_id in kept_ids:
+                    continue
+                kept_ids.add(shown_id)
                 kept.append(candidate)
                 if len(kept) >= per_game:
                     break
@@ -681,17 +690,20 @@ def compute_top_movers(
                 break
         winners[game] = kept
 
-    metadata = _card_metadata(connection, [c.card_id for rows in winners.values() for c in rows])
+    metadata = _card_metadata(
+        connection, [canonical.get(c.card_id, c.card_id) for rows in winners.values() for c in rows]
+    )
     payload_games: list[dict[str, Any]] = []
     for game in SUPPORTED_GAMES:
         items: list[dict[str, Any]] = []
         for candidate in winners.get(game, []):
-            meta = metadata.get(candidate.card_id)
+            shown_id = canonical.get(candidate.card_id, candidate.card_id)
+            meta = metadata.get(shown_id)
             if meta is None:
                 continue
             items.append(
                 {
-                    "cardId": candidate.card_id,
+                    "cardId": shown_id,
                     "game": game,
                     "name": meta["name"],
                     "number": meta["number"],

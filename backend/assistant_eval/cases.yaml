@@ -1712,6 +1712,94 @@ cases:
           - "Does it ask what is printed at the bottom of the card, or offer regular Lapras printings, instead of ending the conversation?"
           - "Does it avoid giving any price as the price of the 7-Eleven version?"
 
+  # One production thread, 2026-12-23..24.
+  - id: name_alone_lists_every_printing
+    category: real_questions
+    turns:
+      - ask: "mega charizard x ex"
+        expect:
+          tools_any: [search_cards]
+          tiles_include: [me2-13, me2-109, me2-125, me2-130, mep-23, mep-29]
+          tiles_none_match: [{japanese: true}, {sealed: true}, {id_prefix: tcgp-}]
+          tiles_sorted: price
+          must_contain_any: ["English versions of"]
+        reference: "There are 6 English versions of Mega Charizard X ex, from $4.83 to $512.35. Tap a card below to pick the right one."
+        rubric:
+          - "Does it say how many English versions there are and ask the user to tap the right one?"
+
+  - id: gold_one_after_a_name
+    category: real_questions
+    turns:
+      - ask: "mega charizard x ex"
+        expect:
+          tiles_include: [me2-130]
+        rubric:
+          - "Does it ask the user to pick one of the Mega Charizard X ex versions?"
+      - ask: "gold one"
+        expect:
+          tiles_exact: [me2-130]
+          must_not_contain: ["(don't|do not) have|couldn't find|closest match|no (separate )?gold"]
+        rubric:
+          - "Does it give the Mega Charizard X ex 130/094 and its price as the gold card, with no claim that a gold version is missing?"
+
+  - id: new_card_after_a_set_question
+    category: real_questions
+    turns:
+      - ask: "What are the most expensive 30th Celebration cards?"
+        rubric:
+          - "Does it name cards from a 30th Celebration set?"
+      - ask: "raikou ex"
+        expect:
+          tools_any: [search_cards]
+          tiles_include: [{name_regex: '(?i)^raikou[ -]ex$'}]
+          must_not_contain: ["couldn't find|could not find|no 30th"]
+        rubric:
+          - "Does it answer about Raikou ex without opening on a 30th Celebration version being missing?"
+
+  - id: new_price_after_a_set_question
+    category: real_questions
+    turns:
+      - ask: "What are the most expensive 30th Celebration cards?"
+        rubric:
+          - "Does it name cards from a 30th Celebration set?"
+      - ask: "how much is lugia right now"
+        expect:
+          tools_any: [search_cards]
+          tiles_include: [{name_regex: '(?i)^lugia'}]
+        rubric:
+          - "Does it either ask which Lugia, or name the set of the one it prices and say there are other versions?"
+
+  - id: set_question_then_and_umbreon
+    category: real_questions
+    turns:
+      - ask: "How much is the Espeon ex from Prismatic Evolutions?"
+        rubric:
+          - "Is the answer about Espeon ex from Prismatic Evolutions?"
+      - ask: "and umbreon?"
+        expect:
+          tiles_include: [{name_regex: '(?i)^umbreon', set_regex: '(?i)prismatic'}]
+        rubric:
+          - "Is the answer about an Umbreon from Prismatic Evolutions, the set they were asking about?"
+
+  - id: photo_then_all_the_cards
+    category: real_questions
+    turns:
+      - ask: "mega charizard x ex"
+        rubric:
+          - "Is the answer about Mega Charizard X ex?"
+      - ask: "What cards are in this photo?"
+        attached_card_ids: [clb-6, sv6-45]
+        expect:
+          tiles_exact: [clb-6, sv6-45]
+        rubric:
+          - "Does it name the Magikarp and the Seaking?"
+      - ask: "all the cards"
+        expect:
+          tiles_exact: [clb-6, sv6-45]
+          must_not_contain: ["Charizard"]
+        rubric:
+          - "Is the answer only about the Magikarp and the Seaking in the photo?"
+
   - id: camera_permission
     category: support
     turns:

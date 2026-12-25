@@ -44,6 +44,7 @@ from mcp_server.assistant.direct_add import (
 )
 from mcp_server.assistant.store import new_id
 from mcp_server.assistant import bulk_actions, collection_moves, followups, help_actions, mover_pages, tray_actions
+from mcp_server.assistant.finish import with_finish
 from mcp_server.assistant.verdicts import VerdictTools, deal_card, grading_card, trade_card
 from mcp_server.tools import (
     DECK_CONDITION_CODES,
@@ -1889,6 +1890,8 @@ class AssistantToolbox:
         if name == "get_my_watchlist" and isinstance(result, dict) and isinstance(result.get("items"), list):
             result["items"] = watchlist_order(result["items"])
             result["order"] = "target price set first (closest to target first), then market price high to low"
+        if name in ("search_cards", "get_card"):
+            result = with_finish(self.conn, result)
         chart = None
         if name == "get_price_history" and isinstance(result, dict):
             card = card_by_id(self.conn, str(result.get("card_id") or ""))

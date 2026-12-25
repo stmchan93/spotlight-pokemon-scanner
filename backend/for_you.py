@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from catalog_tools import SEALED_SUPERTYPE, _table_columns, _table_exists, connect
+from duplicate_cards import canonical_ids, drop_copies, with_twin_ids
 from feed_prices import latest_price_date, round_money, round_pct
 from market_movers import MAX_STEP_MULTIPLE, NOW_TOLERANCE_DAYS, THEN_TOLERANCE_DAYS, _as_float, _is_japanese
 from similar_cards import _cards_by_id, base_name, base_name_key
@@ -436,7 +437,8 @@ def gather_candidates(
     artist_lookup: Callable[[str], list[str]] | None = None,
     day: str = "",
 ) -> dict[str, _Candidate]:
-    blocked = set(profile.owned) | set(profile.watched) | profile.dismissed
+    # Either row of a card listed twice blocks both (duplicate_cards.py).
+    blocked = with_twin_ids(connection, {*profile.owned, *profile.watched, *profile.dismissed})
     out: dict[str, _Candidate] = {}
 
     def add(card_id: str, source: str, similar: float = 0.0) -> None:
@@ -757,6 +759,25 @@ def score_candidates(
     return rows
 
 
+def one_row_per_card(connection: sqlite3.Connection, rows: list[ScoredRow]) -> list[ScoredRow]:
+    """Merge a card's two catalog rows into its Scrydex id: the better fit, both
+    rows' sources, and the price row with more history."""
+    canonical = canonical_ids(connection, [row.card_id for row in rows])
+    if not canonical:
+        return rows
+    out: dict[str, ScoredRow] = {}
+    for row in rows:
+        row.card_id = canonical.get(row.card_id, row.card_id)
+        kept = out.setdefault(row.card_id, row)
+        if kept is not row:
+            kept.fit, kept.base_fit = max(kept.fit, row.fit), max(kept.base_fit, row.base_fit)
+            kept.sources = sorted({*kept.sources, *row.sources})
+            kept.species = kept.species or row.species
+            if row.price.history_days > kept.price.history_days:
+                kept.price = row.price
+    return list(out.values())
+
+
 def select_rows(rows: list[ScoredRow]) -> list[ScoredRow]:
     """Top FIT_ROWS by fit, plus the best MODE_ROWS dipping and rising of the rest.
     A soft per-species cap keeps one Pokémon from filling the row."""
@@ -829,9 +850,9 @@ def rebuild_user(
         candidate_count = len(candidates)
         shown_ids = [c for c in candidates if c in profile.shown]
         viewed = _viewed_at(connection, owner, shown_ids)
-        rows = select_rows(score_candidates(
+        rows = select_rows(one_row_per_card(connection, score_candidates(
             connection, profile, taste, candidates, day=day, viewed=viewed, ref_date=ref_date
-        ))
+        )))
         if not rows:
             reason = "no_suggestions"
     computed_at = now_dt.isoformat()
@@ -951,9 +972,11 @@ def build_payload(
     computed_at = str(state[0]) if state else None
     if not stored:
         return _empty(mode, safe_limit, (state[2] if state and state[2] else "no_suggestions"), computed_at)
-    ids = [str(r[0]) for r in stored]
+    # Rows stored before a Scrydex row existed may still hold both.
+    stored = list(drop_copies(connection, {str(r[0]): r for r in stored}).values())
+    ids = sorted(with_twin_ids(connection, [r[0] for r in stored]))
     # Defensive: drop anything owned since the last rebuild (owner-scoped read).
-    now_owned = {
+    now_owned = with_twin_ids(connection, {
         str(r[0])
         for chunk in _chunks(ids)
         for r in connection.execute(
@@ -961,7 +984,7 @@ def build_payload(
             f"AND card_id IN ({','.join('?' * len(chunk))})",
             (owner, *chunk),
         )
-    }
+    })
     ranked: list[tuple[float, float, Any]] = []
     for row in stored:
         if str(row[0]) in now_owned:
@@ -1023,8 +1046,9 @@ def dismiss(connection: sqlite3.Connection, owner: str, card_id: str, *, now: da
             "ON CONFLICT(owner_user_id, card_id) DO UPDATE SET dismissed_at = excluded.dismissed_at",
             (owner, card_id, at),
         )
-        connection.execute(
-            "DELETE FROM user_card_suggestions WHERE owner_user_id = ? AND card_id = ?", (owner, card_id)
+        connection.executemany(
+            "DELETE FROM user_card_suggestions WHERE owner_user_id = ? AND card_id = ?",
+            [(owner, row_id) for row_id in with_twin_ids(connection, [card_id])],
         )
     return {"cardId": card_id, "dismissed": True, "dismissedAt": at}
 

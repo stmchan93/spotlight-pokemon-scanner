@@ -196,7 +196,7 @@ class SyntheticScanServiceTests(unittest.TestCase):
             def prewarm(self):
                 return {"available": True, "prewarmed": True}
 
-            def match_payload(self, payload, *, top_k: int = 10):  # noqa: ARG002
+            def match_payload(self, payload, *, top_k: int = 10, **_kwargs):  # noqa: ARG002
                 return list(matches[:top_k]), {"source": "fake", "timings": {}}
 
         self.service._raw_visual_matcher = FakeVisualMatcher()  # noqa: SLF001
@@ -260,7 +260,7 @@ class SyntheticScanServiceTests(unittest.TestCase):
         self.assertFalse(seen["other"])
 
     def test_matcher_failure_raises_instead_of_degrading(self) -> None:
-        def boom(payload, *, top_k: int = 10):  # noqa: ARG001
+        def boom(payload, *, top_k: int = 10, **_kwargs):  # noqa: ARG001
             raise RuntimeError("index missing")
 
         self.service._raw_visual_matcher.match_payload = boom  # noqa: SLF001

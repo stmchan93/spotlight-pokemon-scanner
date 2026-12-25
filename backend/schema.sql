@@ -1121,6 +1121,33 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
 );
 CREATE INDEX IF NOT EXISTS idx_assistant_feedback_owner ON assistant_feedback(owner_user_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_assistant_feedback_rating ON assistant_feedback(rating, updated_at DESC);
+-- Photos attached in the AI chat, kept privately for 90 days so a bad read can be
+-- looked at (server.py _save_chat_photo). Kept apart from scan_artifacts so they
+-- never reach training exports or labeling queues.
+CREATE TABLE IF NOT EXISTS assistant_chat_photos (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    object_path TEXT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    card_count INTEGER NOT NULL,
+    boxes_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_chat_photos_owner ON assistant_chat_photos(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_assistant_chat_photos_expires ON assistant_chat_photos(expires_at, id);
+-- What the AI photo reader cost (photo_card_reader.py), per UTC day. Apart from the
+-- chat's own spend in assistant_usage.
+CREATE TABLE IF NOT EXISTS assistant_photo_reads (
+    day TEXT NOT NULL,
+    model TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    calls INTEGER NOT NULL DEFAULT 0,
+    usd REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, model, owner_user_id)
+);
+
 -- Removal batches the assistant asked the user to confirm ("Type okay to continue"); one per thread, short-lived.
 CREATE TABLE IF NOT EXISTS assistant_pending_removals (
     owner_user_id TEXT NOT NULL, thread_id TEXT NOT NULL, payload_json TEXT NOT NULL,
