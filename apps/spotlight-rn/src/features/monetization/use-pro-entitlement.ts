@@ -43,14 +43,14 @@ const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
 /** The paywall's title: what the person was reaching for when it opened. */
 export const PAYWALL_HEADLINES: Record<ProPaywallSource, string> = {
   grading_plan: 'You have more cards worth grading',
-  grading_checks: 'Stop grading the wrong cards',
+  grading_checks: "Don't waste money grading the wrong cards",
   compare_graders: "Don't pay the wrong grader",
   best_value_grader: "Don't pay the wrong grader",
   price_alert: 'Never miss your price',
   listing_alerts: 'Never miss a deal',
   chat_limit: 'Got more questions?',
   chat_photos: 'Price the whole pile',
-  settings: 'Stop grading the wrong cards',
+  settings: "Don't waste money grading the wrong cards",
 };
 
 export function parsePaywallSource(value: unknown): ProPaywallSource {

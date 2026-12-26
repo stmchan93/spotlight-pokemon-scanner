@@ -44,15 +44,15 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
 export const PAYWALL_SUBTITLE =
-  'Stop grading the wrong cards.';
+  "Don't waste money grading the wrong cards.";
 
 /** The short checklist under the plans: same lines as the paywall designed in RevenueCat. */
 export const PRO_HIGHLIGHTS: readonly string[] = [
-  'Know what to grade',
-  'Find the best grader',
+  'Grade the right cards',
+  'Check your whole collection',
+  'Compare every grader',
   'Price a pile in one photo',
-  'Alerts at your price',
-  'Ask anything about your cards',
+  'Price alerts and eBay deals',
 ];
 
 /** One row of "See everything included" (the Pro column of the Free vs Pro table). */
