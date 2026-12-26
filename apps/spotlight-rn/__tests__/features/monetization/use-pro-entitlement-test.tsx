@@ -7,10 +7,12 @@ import {
   clearProEntitlements,
   getProEntitlementEntry,
   loadProEntitlements,
+  recheckProEntitlements,
   resolveProEntitlementState,
   setRevenueCatPro,
 } from '@/features/monetization/pro-entitlement-store';
 import { isNewTargetPastFreeAlerts } from '@/features/monetization/pro-gates';
+import { __setPurchasesModuleForTests } from '@/features/monetization/purchases';
 import { useProEntitlement, useProGate } from '@/features/monetization/use-pro-entitlement';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
@@ -101,6 +103,30 @@ describe('useProEntitlement', () => {
 });
 
 describe('pro entitlement store', () => {
+  it('tells the server whether this build can buy', async () => {
+    const getEntitlements = jest.fn(async () => entitlements());
+    const refreshEntitlements = jest.fn(async () => entitlements());
+    const repository = { getEntitlements, refreshEntitlements } as unknown as SpotlightRepository;
+    await loadProEntitlements(repository, 'owner-a');
+    expect(getEntitlements).toHaveBeenLastCalledWith({ purchasesAvailable: false });
+    const key = process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY;
+    process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY = 'appl_test_key';
+    __setPurchasesModuleForTests({ configure: jest.fn() } as never);
+    try {
+      await loadProEntitlements(repository, 'owner-a', { force: true });
+      await recheckProEntitlements(repository, 'owner-a');
+    } finally {
+      __setPurchasesModuleForTests(undefined);
+      if (key === undefined) {
+        delete process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY;
+      } else {
+        process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY = key;
+      }
+    }
+    expect(getEntitlements).toHaveBeenLastCalledWith({ purchasesAvailable: true });
+    expect(refreshEntitlements).toHaveBeenLastCalledWith({ purchasesAvailable: true });
+  });
+
   it('keeps owners apart and drops one on sign-out', async () => {
     const repository = { getEntitlements: jest.fn(async () => entitlements({ pro: true })) } as unknown as SpotlightRepository;
     await loadProEntitlements(repository, 'owner-a');

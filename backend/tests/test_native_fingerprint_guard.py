@@ -325,6 +325,100 @@ class FingerprintHashingTests(unittest.TestCase):
                 self.assertNotEqual(self.h["eas"][key], self.h["eas"]["base"])
 
 
+# Hashes a miniature react-native-maps dir through @expo/fingerprint's real hasher
+# (1024-byte chunks, ReactImportsPatcher on .h files, then our transform).
+MAPS_HARNESS = r"""
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const tools = require(process.env.FINGERPRINT_SCRIPT);
+const appRequire = require('module').createRequire(path.join(tools.APP_DIR, 'package.json'));
+const fpRoot = path.dirname(appRequire.resolve('@expo/fingerprint/package.json'));
+const { normalizeOptionsAsync } = require(path.join(fpRoot, 'build/Options'));
+const { createFingerprintFromSourcesAsync } = require(path.join(fpRoot, 'build/hash/Hash'));
+
+const HEADER = 'ios/AirMaps/RNMapsDefines.h';
+const ZERO = '#define HAVE_GOOGLE_MAPS 0\n';
+const ONE = '#define HAVE_GOOGLE_MAPS 1\n';
+
+async function dirHash(files, { pkg = 'react-native-maps', transform = true } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-maps-'));
+  try {
+    const project = path.join(root, 'apps', 'spotlight-rn');
+    fs.mkdirSync(project, { recursive: true });
+    const all = { 'ios/AirMaps/AIRMap.h': '#import "RCTBridge.h"\n', 'package.json': '{}', ...files };
+    for (const [name, content] of Object.entries(all)) {
+      const target = path.join(root, 'node_modules', pkg, name);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, content);
+    }
+    const raw = tools.fingerprintOptions('ios');
+    if (!transform) delete raw.fileHookTransform;
+    const opts = await normalizeOptionsAsync(tools.APP_DIR, raw);
+    const source = { type: 'dir', filePath: '../../node_modules/' + pkg, reasons: ['test'] };
+    return (await createFingerprintFromSourcesAsync([source], project, opts)).sources[0].hash;
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+(async () => {
+  process.stdout.write(JSON.stringify({
+    zero: await dirHash({ [HEADER]: ZERO }),
+    one: await dirHash({ [HEADER]: ONE }),
+    multiChunk: await dirHash({ [HEADER]: ONE + '// padding\n'.repeat(500) }),
+    empty: await dirHash({ [HEADER]: '' }),
+    rawZero: await dirHash({ [HEADER]: ZERO }, { transform: false }),
+    rawOne: await dirHash({ [HEADER]: ONE }, { transform: false }),
+    otherHeader: await dirHash({ [HEADER]: ZERO, 'ios/AirMaps/AIRMap.h': '#import "Changed.h"\n' }),
+    sameNameElsewhere: await dirHash({ [HEADER]: ZERO, 'ios/Other/RNMapsDefines.h': ZERO }),
+    sameNameElsewhereChanged: await dirHash({ [HEADER]: ZERO, 'ios/Other/RNMapsDefines.h': ONE }),
+    otherPackageZero: await dirHash({ [HEADER]: ZERO }, { pkg: 'not-react-native-maps' }),
+    otherPackageOne: await dirHash({ [HEADER]: ONE }, { pkg: 'not-react-native-maps' }),
+  }));
+})().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});
+"""
+
+
+@NEEDS_NODE
+class MapsGeneratedHeaderTests(unittest.TestCase):
+    """react-native-maps rewrites RNMapsDefines.h on local iOS builds; that must not block an OTA."""
+
+    h: dict
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        result = subprocess.run(
+            [NODE, "-e", MAPS_HARNESS],
+            cwd=str(APP_DIR),
+            env={**os.environ, "FINGERPRINT_SCRIPT": str(FINGERPRINT_SCRIPT)},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if result.returncode != 0:
+            raise AssertionError(f"maps harness failed:\n{result.stderr}")
+        cls.h = json.loads(result.stdout)
+
+    def test_header_content_never_moves_the_hash(self) -> None:
+        self.assertNotEqual(self.h["rawZero"], self.h["rawOne"])  # the false alarm this fixes
+        for key in ("one", "multiChunk", "empty"):
+            with self.subTest(content=key):
+                self.assertEqual(self.h[key], self.h["zero"])
+
+    def test_pinned_bytes_match_what_existing_records_hashed(self) -> None:
+        # Changing the pinned content invalidates every current record (needs a FINGERPRINT_METHOD bump).
+        self.assertEqual(self.h["zero"], self.h["rawZero"])
+
+    def test_every_other_file_still_moves_the_hash(self) -> None:
+        self.assertNotEqual(self.h["otherHeader"], self.h["zero"])
+        self.assertNotEqual(self.h["sameNameElsewhere"], self.h["sameNameElsewhereChanged"])
+        self.assertNotEqual(self.h["otherPackageZero"], self.h["otherPackageOne"])
+
+
 @NEEDS_NODE
 class FingerprintScriptEndToEndTests(unittest.TestCase):
     """The real native_fingerprint.cjs on the real tree (about 2 s per run)."""

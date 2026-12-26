@@ -105,6 +105,10 @@ class LimitRuleTests(CapsBase):
 
     def test_paywall_on_pro_gets_pro_limits_and_testers_unchanged(self) -> None:
         pro_entitlements.set_paywall(self.conn, enabled=True)
+        self.assertIsNone(caps.month_limit(self.conn, "bob"))  # his app can't buy
+        self.assertEqual(caps.collection_limit(self.conn, "bob"), 1)
+        pro_entitlements.record_purchase_capable(self.conn, "bob")
+        self.assertEqual(caps.month_limit(self.conn, "bob"), 3)
         with patch("pro_entitlements.is_pro", side_effect=lambda conn, owner, **kw: owner == "alice"):
             self.assertEqual(caps.question_limit(self.conn, "alice"), 100)
             self.assertIsNone(caps.collection_limit(self.conn, "alice"))

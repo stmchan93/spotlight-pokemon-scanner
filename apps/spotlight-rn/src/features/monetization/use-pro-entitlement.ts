@@ -42,15 +42,15 @@ const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
 
 /** The paywall's title: what the person was reaching for when it opened. */
 export const PAYWALL_HEADLINES: Record<ProPaywallSource, string> = {
-  grading_plan: 'See every card worth grading',
-  grading_checks: 'Check every card before you grade',
-  compare_graders: 'Find the best grader for each card',
-  best_value_grader: 'Find the best grader for each card',
-  price_alert: 'Get alerts on every card you want',
-  listing_alerts: 'Catch eBay deals on cards you want',
-  chat_limit: 'Keep asking about your cards',
-  chat_photos: 'Price a stack of cards from one photo',
-  settings: 'Know what to grade, keep and sell',
+  grading_plan: 'You have more cards worth grading',
+  grading_checks: "Don't waste money grading the wrong cards",
+  compare_graders: "Don't pay the wrong grader",
+  best_value_grader: "Don't pay the wrong grader",
+  price_alert: "Don't miss your price on any card",
+  listing_alerts: "Don't miss a deal on cards you want",
+  chat_limit: 'Got more questions about your cards?',
+  chat_photos: 'Got a pile of cards to price?',
+  settings: "Don't waste money grading the wrong cards",
 };
 
 export function parsePaywallSource(value: unknown): ProPaywallSource {

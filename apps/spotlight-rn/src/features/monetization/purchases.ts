@@ -11,7 +11,7 @@
  * (read as static `process.env.X` so Expo inlines them). appUserID = the
  * Supabase user id; guests never configure.
  */
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
 /** Must match the RevenueCat dashboard's entitlement identifier. */
 export const PRO_ENTITLEMENT_ID = 'pro';
@@ -95,6 +95,10 @@ function loadPurchasesModule(): PurchasesModule | null {
   }
   // Jest never touches the real native module (tests inject a fake).
   if (process.env.NODE_ENV === 'test') {
+    return null;
+  }
+  // The SDK's JS loads fine on a binary without its native half (OTA'd JS), so check that first.
+  if (!NativeModules.RNPurchases) {
     return null;
   }
   try {

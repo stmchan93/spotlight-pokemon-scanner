@@ -53,6 +53,15 @@ Never paywall scanning or the user's own collection. Free users always get the s
 - Sign-in required before purchase; RevenueCat appUserID = Supabase user id; guests see "Sign in to
   subscribe".
 
+### Who the switch limits (2026-12-26)
+With the switch ON, limits and the paywall apply only to owners whose app can really buy: testers, plus owners
+whose app sent `X-Purchases-Available: 1` on `GET /me/entitlements` or `/refresh` (native module + real store key).
+The server remembers them in `pro_purchase_capable_owners` (one row per owner, kept until account deletion), so
+the hourly alerts job and the deal scan know too. Everyone else (Android until its key is set, older builds,
+unknown) keeps today's limits and is not Pro; an owner who is already Pro gets Pro limits on any device.
+Guests are never paywalled and never recorded: they keep the guest limits (1 chat a day) with the sign-in
+prompt. An owner with a capable iPhone is limited on their Android phone too. Switch OFF = nobody but testers.
+
 ## Contract
 - `GET /api/v1/me/entitlements` → `{ "pro": bool, "source": "revenuecat"|"grant"|null, "expiresAt": iso|null,
   "paywallEnabled": bool, "limits": { "chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3 },

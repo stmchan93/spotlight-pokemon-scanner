@@ -583,6 +583,8 @@ class ProPaywallDealScanTests(WatchWiringTestCase):
         self._history()
         self._watch("free-owner")
         self._watch("pro-owner")
+        for owner in ("free-owner", "pro-owner"):
+            pro_entitlements.record_purchase_capable(self.service.connection, owner)
 
     def test_flag_off_scans_everyone(self) -> None:
         summary = self._run_scan(_Transport())
@@ -596,6 +598,12 @@ class ProPaywallDealScanTests(WatchWiringTestCase):
         self.assertEqual((summary["owners"], summary["proOnlyOwnersSkipped"]), (1, 1))
         owners = {r[0] for r in self.connection.execute("SELECT owner_user_id FROM deal_alerts")}
         self.assertEqual(owners, {"pro-owner"})
+
+    def test_flag_on_still_scans_an_owner_who_cannot_buy(self) -> None:
+        self.pe.set_paywall(self.connection, enabled=True)
+        self._watch("android-owner")
+        summary = self._run_scan(_Transport())
+        self.assertEqual((summary["owners"], summary["proOnlyOwnersSkipped"]), (1, 2))
 
     def test_flag_on_without_pro_owners_makes_no_ebay_call(self) -> None:
         self.pe.set_paywall(self.connection, enabled=True)

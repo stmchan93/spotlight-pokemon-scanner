@@ -67,6 +67,14 @@ describe('entitlements wire', () => {
       expect(refreshMock.mock.calls[0][0]).toBe('http://example.test/api/v1/me/entitlements/refresh');
       expect(refreshMock.mock.calls[0][1].method).toBe('POST');
 
+      // Only a build that can buy says so; the server limits nobody else.
+      const signal = (mock: jest.Mock, call: number) => new Headers(mock.mock.calls[call][1]?.headers).get('X-Purchases-Available');
+      expect([signal(fetchMock, 0), signal(refreshMock, 0)]).toEqual([null, null]);
+      await repository.getEntitlements({ purchasesAvailable: true });
+      await repository.refreshEntitlements({ purchasesAvailable: true });
+      await repository.getEntitlements({ purchasesAvailable: false });
+      expect([1, 2, 3].map((call) => signal(refreshMock, call))).toEqual(['1', '1', null]);
+
       global.fetch = jest.fn().mockResolvedValue(jsonResponse(500, { error: 'boom' })) as typeof fetch;
       await expect(repository.getEntitlements()).resolves.toBeNull();
     } finally {

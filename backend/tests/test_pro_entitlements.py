@@ -84,11 +84,40 @@ class FlagTests(DbCase):
 
     def test_gated_only_when_on_and_not_pro(self) -> None:
         self.assertFalse(pe.gated(self.conn, "alice"))
+        pe.record_purchase_capable(self.conn, "alice")
+        self.assertFalse(pe.gated(self.conn, "alice"))  # capable, but the flag is off
+        self.assertIsNone(pe.tier(self.conn, "alice"))
+        self.assertFalse(pe.alert_scope(self.conn).enabled)
         pe.set_paywall(self.conn, enabled=True)
         self.assertTrue(pe.gated(self.conn, "alice"))
-        self.assertTrue(pe.gated(self.conn, None))
+        self.assertFalse(pe.gated(self.conn, None))  # guests are never paywalled
         pe.grant(self.conn, "alice", days=None)
         self.assertFalse(pe.gated(self.conn, "alice"))
+
+    def test_flag_on_leaves_owners_who_cannot_buy_alone(self) -> None:
+        pe.set_paywall(self.conn, enabled=True)
+        self.assertFalse(pe.gated(self.conn, "android"))
+        self.assertIsNone(pe.tier(self.conn, "android"))
+        self.assertFalse(pe.is_pro(self.conn, "android"))  # not limited, but not Pro either
+        pe.set_paywall_tester(self.conn, "tess", enabled=True)
+        self.assertEqual(pe.tier(self.conn, "tess"), "free")  # a tester needs no signal
+        self.assertEqual(pe.paywall_owner_ids(self.conn), {"tess"})
+        # A comped Pro on a build that can't buy still gets the Pro limits.
+        pe.grant(self.conn, "android", days=None)
+        self.assertEqual(pe.tier(self.conn, "android"), "pro")
+        pe.grant(self.conn, "android", days=None, revoke=True)
+        self.assertIsNone(pe.tier(self.conn, "android"))
+
+    def test_capability_is_written_once_and_survives_a_missing_table(self) -> None:
+        pe.record_purchase_capable(self.conn, "alice")
+        before = self.conn.total_changes
+        pe.record_purchase_capable(self.conn, "alice")
+        self.assertEqual(self.conn.total_changes, before)
+        self.conn.execute("DROP TABLE pro_purchase_capable_owners")
+        pe.set_paywall(self.conn, enabled=True)
+        pe.record_purchase_capable(self.conn, "alice")
+        self.assertFalse(pe.gated(self.conn, "alice"))
+        self.assertEqual(pe.paywall_owner_ids(self.conn), frozenset())
 
     def test_tester_gets_the_paywall_while_the_flag_is_off(self) -> None:
         self.assertEqual(pe.paywall_testers(self.conn), frozenset())
@@ -97,7 +126,7 @@ class FlagTests(DbCase):
         self.assertFalse(pe.paywall_enabled(self.conn))  # the global flag is untouched
         self.assertTrue(pe.paywall_enabled_for(self.conn, "alice"))
         self.assertFalse(pe.paywall_enabled_for(self.conn, "bob"))
-        self.assertFalse(pe.paywall_enabled_for(self.conn, None))  # guests: global flag only
+        self.assertFalse(pe.paywall_enabled_for(self.conn, None))  # never guests
         self.assertTrue(pe.gated(self.conn, "alice"))
         self.assertFalse(pe.gated(self.conn, "bob"))
         self.assertFalse(pe.gated(self.conn, None))
@@ -362,6 +391,10 @@ class PayloadTests(DbCase):
         self.assertEqual([r["alertsLocked"] for r in off], [False] * 5)
         self.assertNotIn("alertsLocked", entries[0])  # input rows untouched (cached payload)
         pe.set_paywall(self.conn, enabled=True)
+        unknown = pe.mark_alerts_locked(self.conn, "alice", entries)
+        self.assertEqual([r["alertsLocked"] for r in unknown], [False] * 5)
+        for owner in ("alice", "bob"):
+            pe.record_purchase_capable(self.conn, owner)
         on = pe.mark_alerts_locked(self.conn, "alice", entries)
         # a, b, c = the three oldest targeted watches; d is the 4th; e has no target but
         # the three are used, so a new target there would be locked too.
@@ -371,6 +404,7 @@ class PayloadTests(DbCase):
         self.assertFalse(scope.watch_allowed("alice", "d", ""))
         self.assertFalse(scope.watch_allowed("bob", "anything", ""))  # bob has no targeted watch
         self.assertFalse(scope.unrestricted("bob"))
+        self.assertTrue(scope.unrestricted("android"))  # never said it can buy
         pe.grant(self.conn, "alice", days=None)
         pro = pe.mark_alerts_locked(self.conn, "alice", entries)
         self.assertEqual([r["alertsLocked"] for r in pro], [False] * 5)
@@ -430,10 +464,12 @@ class ServiceAndRouteTests(unittest.TestCase):
         self.service = SpotlightScanService(db, REPO_ROOT)
         self.addCleanup(self.service.connection.close)
 
-    def handler(self, path: str, *, body=None, auth: str | None = None):
+    def handler(self, path: str, *, body=None, auth: str | None = None, can_buy: bool = False):
         handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
         handler.path = path
         handler.headers = {"Authorization": auth} if auth else {}
+        if can_buy:
+            handler.headers[pe.PURCHASES_HEADER] = "1"
         handler.service = self.service
         handler._read_json_body = Mock(return_value=body if body is not None else {})  # type: ignore[method-assign]
         captured: dict = {}
@@ -463,6 +499,33 @@ class ServiceAndRouteTests(unittest.TestCase):
         self.service.authenticator.resolve_identity.side_effect = RuntimeError("bad token")
         handler.do_GET()
         self.assertEqual(captured["status"], HTTPStatus.UNAUTHORIZED)
+
+    def test_the_purchase_signal_counts_in_its_own_answer(self) -> None:
+        conn = self.service.connection
+        pe.set_paywall(conn, enabled=True)
+        self.service.authenticator = MagicMock()
+
+        def ask(user: str, *, can_buy: bool, guest: bool = False, refresh: bool = False) -> bool:
+            identity = Mock(user_id=user, is_anonymous=guest)
+            self.service.authenticator.resolve_identity.return_value = identity
+            path = pe.REFRESH_PATH if refresh else pe.ENTITLEMENTS_PATH
+            handler, captured = self.handler(path, auth="Bearer t", can_buy=can_buy)
+            handler._require_request_identity = Mock(return_value=identity)
+            handler.do_POST() if refresh else handler.do_GET()
+            self.assertEqual(captured["status"], HTTPStatus.OK)
+            self.assertFalse(captured["payload"]["pro"])
+            return captured["payload"]["paywallEnabled"]
+
+        self.assertFalse(ask("u1", can_buy=False))
+        self.assertTrue(ask("u1", can_buy=True))
+        self.assertTrue(ask("u1", can_buy=False))  # remembered
+        self.assertTrue(ask("u2", can_buy=True, refresh=True))
+        for refresh in (False, True):
+            self.assertFalse(ask("anon", can_buy=True, guest=True, refresh=refresh))
+        handler, captured = self.handler(pe.ENTITLEMENTS_PATH, can_buy=True)  # no session at all
+        handler.do_GET()
+        self.assertFalse(captured["payload"]["paywallEnabled"])
+        self.assertEqual(pe.paywall_owner_ids(conn), {"u1", "u2"})
 
     def test_webhook_route(self) -> None:
         body = _event("INITIAL_PURCHASE", event_id="w1", expires=datetime.now(timezone.utc) + timedelta(days=3))

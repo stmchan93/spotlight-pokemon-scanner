@@ -1,11 +1,14 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import Constants from 'expo-constants';
+import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
+import { AppState, Linking, type AppStateStatus } from 'react-native';
 
 import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
 import { openLegalUrl } from '@/features/auth/legal-links';
 import { __resetProEntitlementsForTests, setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
 import type { PaywallPackage } from '@/features/monetization/purchases';
-import { createRevenueCatPaywall } from '@/features/monetization/revenuecat-paywall';
+import { createRevenueCatPaywall, type RevenueCatPaywallProps } from '@/features/monetization/revenuecat-paywall';
 import {
   PaywallScreen,
   annualSavingsPercent,
@@ -91,7 +94,7 @@ describe('PaywallScreen', () => {
     renderPaywall(services());
     await screen.findByTestId('paywall-ready');
     expect(screen.getByText('Ekalight Pro')).toBeTruthy();
-    expect(screen.getByText('Compare every grader')).toBeTruthy();
+    expect(screen.getByText('See which grader could make you the most')).toBeTruthy();
     expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$29.99');
     expect(screen.getByTestId('paywall-package-annual-billing').props.children).toBe('Billed yearly');
     expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$3.99');
@@ -317,7 +320,7 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     await screen.findByTestId('paywall-hosted');
     expect(screen.queryByTestId('paywall-ready')).toBeNull();
     // The dashboard design's title follows what opened the paywall (here: Settings).
-    expect(native.options?.customVariables.headline).toEqual({ type: 'string', value: 'Know what to grade, keep and sell' });
+    expect(native.options?.customVariables.headline).toEqual({ type: 'string', value: "Don't waste money grading the wrong cards" });
     act(() => native.onDismiss?.());
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -380,6 +383,144 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     renderHosted();
     await screen.findByTestId('paywall-sign-in');
     expect(screen.queryByTestId('paywall-hosted')).toBeNull();
+  });
+});
+
+describe('trial reminder notifications row', () => {
+  const ROW = 'paywall-trial-reminder';
+  const getPermissions = Notifications.getPermissionsAsync as unknown as jest.Mock;
+  const requestPermissions = Notifications.requestPermissionsAsync as unknown as jest.Mock;
+  const permission = (status: 'granted' | 'denied' | 'undetermined') => ({
+    canAskAgain: status === 'undetermined',
+    granted: status === 'granted',
+    status,
+  });
+  const originalExtra = Constants.expoConfig?.extra;
+
+  beforeEach(() => {
+    getPermissions.mockResolvedValue(permission('undetermined'));
+    // Answering the system dialog changes what the OS reports afterwards.
+    requestPermissions.mockImplementation(async () => {
+      getPermissions.mockResolvedValue(permission('granted'));
+      return permission('granted');
+    });
+    (Constants.expoConfig as { extra?: unknown }).extra = { eas: { projectId: 'test-project-id' } };
+  });
+
+  afterEach(() => {
+    getPermissions.mockResolvedValue(permission('granted'));
+    requestPermissions.mockResolvedValue(permission('granted'));
+    (Constants.expoConfig as { extra?: unknown }).extra = originalExtra;
+  });
+
+  async function buy(overrides: Partial<PaywallServices> = {}) {
+    renderPaywall(services(overrides));
+    await screen.findByTestId('paywall-ready');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-purchase'));
+    });
+    await screen.findByTestId('paywall-active');
+    await act(async () => {});
+  }
+
+  it('shows after a trial starts with notifications off, asks only on tap, then hides', async () => {
+    await buy();
+    await screen.findByTestId(ROW);
+    expect(screen.getByText('Turn on notifications so we can remind you before your trial ends.')).toBeTruthy();
+    expect(requestPermissions).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.press(screen.getByText('Turn on'));
+    });
+    expect(requestPermissions).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId(ROW)).not.toBeOnTheScreen());
+    expect(screen.getByTestId('paywall-active')).toBeTruthy();
+  });
+
+  it('opens Settings when notifications were denied before, and hides once they are on', async () => {
+    getPermissions.mockResolvedValue(permission('denied'));
+    const openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue(undefined);
+    await buy();
+    await screen.findByTestId(ROW);
+    await act(async () => {
+      fireEvent.press(screen.getByText('Open Settings'));
+    });
+    expect(openSettings).toHaveBeenCalledTimes(1);
+    expect(requestPermissions).not.toHaveBeenCalled();
+    getPermissions.mockResolvedValue(permission('granted'));
+    // React Native's jest setup already mocks AppState; replay "back in the app".
+    const listeners = (AppState.addEventListener as unknown as jest.Mock).mock.calls
+      .filter(([type]) => type === 'change')
+      .map(([, listener]) => listener as (state: AppStateStatus) => void);
+    await act(async () => {
+      listeners.forEach((listener) => listener('active'));
+    });
+    await waitFor(() => expect(screen.queryByTestId(ROW)).not.toBeOnTheScreen());
+  });
+
+  it('stays hidden for a trial when notifications are already on', async () => {
+    getPermissions.mockResolvedValue(permission('granted'));
+    await buy();
+    expect(getPermissions).toHaveBeenCalled();
+    expect(screen.queryByTestId(ROW)).toBeNull();
+  });
+
+  it('stays hidden for a purchase with no trial', async () => {
+    await buy({ purchase: jest.fn(async () => ({ status: 'purchased', pro: true, trial: false }) as const) });
+    expect(screen.queryByTestId(ROW)).toBeNull();
+  });
+
+  it('stays hidden after a restore', async () => {
+    renderPaywall(services({ restore: jest.fn(async () => ({ status: 'restored', pro: true }) as const) }));
+    await screen.findByTestId('paywall-ready');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-restore'));
+    });
+    await screen.findByTestId('paywall-active');
+    await act(async () => {});
+    expect(screen.queryByTestId(ROW)).toBeNull();
+  });
+
+  it('stays hidden when an existing subscriber opens the screen', async () => {
+    renderPaywall(
+      services(),
+      createTestSpotlightRepository({ getEntitlements: async () => entitlements({ pro: true, source: 'revenuecat' }) }),
+    );
+    await screen.findByTestId('paywall-active');
+    await act(async () => {});
+    expect(screen.queryByTestId(ROW)).toBeNull();
+  });
+
+  describe('from the RevenueCat dashboard paywall', () => {
+    let hosted: RevenueCatPaywallProps | null = null;
+    const FakeHosted = (props: RevenueCatPaywallProps) => {
+      hosted = props;
+      return null;
+    };
+
+    async function openHosted() {
+      renderPaywall(services({ hostedPaywall: () => FakeHosted }));
+      await screen.findByTestId('paywall-hosted');
+    }
+
+    it.each([[true], [false]])('purchase with trial=%s shows the row only for a trial', async (trial) => {
+      await openHosted();
+      act(() => hosted?.onPurchaseStarted({ kind: 'annual', trial }));
+      await act(async () => hosted?.onPurchaseCompleted(true));
+      await screen.findByTestId('paywall-active');
+      await act(async () => {});
+      expect(screen.queryByTestId(ROW) != null).toBe(trial);
+      expect(requestPermissions).not.toHaveBeenCalled();
+    });
+
+    it('stays hidden after a restore, even if a trial purchase was cancelled first', async () => {
+      await openHosted();
+      act(() => hosted?.onPurchaseStarted({ kind: 'annual', trial: true }));
+      act(() => hosted?.onPurchaseFailed('cancelled'));
+      await act(async () => hosted?.onRestored(true));
+      await screen.findByTestId('paywall-active');
+      await act(async () => {});
+      expect(screen.queryByTestId(ROW)).toBeNull();
+    });
   });
 });
 

@@ -392,6 +392,7 @@ class ProPaywallLimitTests(AssistantCase):
 
     def test_flag_on_free_user_gets_the_cap_with_paywall_even_when_unlimited_all(self) -> None:
         self.pe.set_paywall(self.conn, enabled=True)
+        self.pe.record_purchase_capable(self.conn, USER_A)
         self.build(unlimited_all=True)
         for _ in range(3):
             self.assertEqual(self.ask().status_code, 200)
@@ -422,7 +423,13 @@ class ProPaywallLimitTests(AssistantCase):
         self.assertEqual(self.ask(user=GUEST, anonymous=True).status_code, 200)
         response = self.ask(user=GUEST, anonymous=True)
         self.assertEqual(response.status_code, 429)
-        self.assertTrue(response.json()["paywall"])
+        self.assertNotIn("paywall", response.json())  # the usual guest cap: sign in, not pay
+
+    def test_flag_on_keeps_todays_limits_for_an_app_that_cannot_buy(self) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.build(unlimited_all=True)
+        for _ in range(4):
+            self.assertEqual(self.ask().status_code, 200)
 
 
 class IdempotencyAndThreadTests(AssistantCase):

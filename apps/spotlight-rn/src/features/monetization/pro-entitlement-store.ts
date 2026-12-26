@@ -11,6 +11,8 @@
  */
 import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
 
+import { isPurchasesAvailable } from '@/features/monetization/purchases';
+
 /** Re-read on app open/foreground once this old. */
 export const PRO_ENTITLEMENT_STALE_MS = 60_000;
 
@@ -69,7 +71,7 @@ export function loadProEntitlements(
   patch(ownerKey, { loading: true });
   // Deferred, so a repository without the method (older test doubles) is just "no answer".
   const request = Promise.resolve()
-    .then(() => repository.getEntitlements())
+    .then(() => repository.getEntitlements({ purchasesAvailable: isPurchasesAvailable() }))
     .catch(() => null)
     .then((server) => {
       inflight.delete(ownerKey);
@@ -92,7 +94,7 @@ export async function recheckProEntitlements(
   ownerKey: string,
 ): Promise<ProEntitlements | null> {
   const server = await Promise.resolve()
-    .then(() => repository.refreshEntitlements())
+    .then(() => repository.refreshEntitlements({ purchasesAvailable: isPurchasesAvailable() }))
     .catch(() => null);
   if (server) {
     patch(ownerKey, { server, loadedAt: Date.now() });

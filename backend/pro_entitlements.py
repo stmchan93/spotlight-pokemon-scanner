@@ -11,7 +11,11 @@ Contract: docs/ekalight-pro-revenuecat-plan-2026-11-29.md ("Contract", "Backend 
   behaves exactly as before until the owner flips it.
 - ``pro_paywall_testers`` (runtime setting): user ids that get the paywall even while the
   flag is off, so the owner can test every limit on their own account without limiting
-  anyone else. ``paywall_enabled_for(owner)`` = flag on OR owner is a tester.
+  anyone else.
+- ``pro_purchase_capable_owners``: owners whose app said it can really buy (the
+  ``X-Purchases-Available: 1`` header on the entitlements routes). ``paywall_enabled_for(owner)``
+  = tester OR (flag on AND (purchase-capable OR already Pro)). Unknown = NOT limited. Guests
+  are never paywalled: they keep the normal guest limits, which signing in lifts.
 - Every read tolerates missing tables (the MCP assistant process and the hourly
   market-alerts job share the DB but may start before the server's ensure_schema).
 
@@ -38,6 +42,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 PAYWALL_SETTING_KEY = "pro_paywall_enabled"
 PAYWALL_TESTERS_SETTING_KEY = "pro_paywall_testers"
+PURCHASES_HEADER = "X-Purchases-Available"  # "1" = this app build can buy Pro
 ENTITLEMENT_ID = "pro"
 
 SOURCE_REVENUECAT = "revenuecat"
@@ -101,13 +106,18 @@ DDL = (
   outcome TEXT,
   received_at TEXT NOT NULL
 );""",
+    """CREATE TABLE IF NOT EXISTS pro_purchase_capable_owners (
+  owner_user_id TEXT PRIMARY KEY,
+  first_seen_at TEXT NOT NULL
+);""",
 )
 
-# For account deletion (server.py's owner-scoped table list). Both tables start empty
+# For account deletion (server.py's owner-scoped table list). The tables start empty
 # and stay tiny, so no index beyond the primary keys is needed.
 OWNER_SCOPED_TABLES = (
     ("pro_entitlements", "owner_user_id = :owner"),
     ("revenuecat_webhook_events", "app_user_id = :owner"),
+    ("pro_purchase_capable_owners", "owner_user_id = :owner"),
 )
 
 
@@ -218,11 +228,50 @@ def paywall_testers(connection: sqlite3.Connection) -> frozenset[str]:
 
 
 def paywall_enabled_for(connection: sqlite3.Connection, owner_user_id: str | None) -> bool:
-    """The paywall applies to this caller: the flag is on, or they're a tester. A guest
-    (None) only by the global flag."""
-    if paywall_enabled(connection):
+    """The paywall applies to this caller: a tester, or the flag is on and their app can
+    buy (or they're already Pro, so Pro limits hold on any device). Never a guest (None)."""
+    if not owner_user_id:
+        return False
+    if paywall_enabled(connection) and (
+        purchase_capable(connection, owner_user_id) or is_pro(connection, owner_user_id)
+    ):
         return True
-    return bool(owner_user_id) and str(owner_user_id) in paywall_testers(connection)
+    return str(owner_user_id) in paywall_testers(connection)
+
+
+def purchase_capable(connection: sqlite3.Connection, owner_user_id: str) -> bool:
+    try:
+        return connection.execute(
+            "SELECT 1 FROM pro_purchase_capable_owners WHERE owner_user_id = ?", (str(owner_user_id),)
+        ).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def record_purchase_capable(connection: sqlite3.Connection, owner_user_id: str) -> None:
+    """Writes once per owner. A failed write just leaves them unlimited until the next read."""
+    if purchase_capable(connection, owner_user_id):
+        return
+    try:
+        connection.execute(
+            "INSERT OR IGNORE INTO pro_purchase_capable_owners (owner_user_id, first_seen_at) VALUES (?, ?)",
+            (str(owner_user_id), _iso(_now())),
+        )
+        connection.commit()
+    except sqlite3.Error:
+        connection.rollback()
+
+
+def paywall_owner_ids(connection: sqlite3.Connection) -> frozenset[str]:
+    """Everyone the free limits can apply to, for jobs with no request (Pro owners not removed)."""
+    testers = paywall_testers(connection)
+    if not paywall_enabled(connection):
+        return testers
+    try:
+        rows = connection.execute("SELECT owner_user_id FROM pro_purchase_capable_owners").fetchall()
+    except sqlite3.Error:
+        return testers
+    return testers | {str(row[0]) for row in rows}
 
 
 def set_paywall_tester(connection: sqlite3.Connection, owner_user_id: str, *, enabled: bool) -> dict[str, Any]:
@@ -389,8 +438,7 @@ def pro_owner_ids(connection: sqlite3.Connection, *, now: datetime | None = None
 
 
 def gated(connection: sqlite3.Connection, owner_user_id: str | None) -> bool:
-    """True = apply the free-tier limits to this caller (paywall on for them and not Pro).
-    A guest (None) is gated whenever the global paywall is on."""
+    """True = apply the free-tier limits to this caller (paywall on for them and not Pro)."""
     if not paywall_enabled_for(connection, owner_user_id):
         return False
     return not is_pro(connection, owner_user_id)
@@ -414,13 +462,13 @@ class AlertScope:
     limit: int = DEFAULT_FREE_LIMIT
     pro_owners: frozenset[str] = frozenset()
     allowed: dict[str, frozenset[tuple[str, str]]] = field(default_factory=dict)
-    # Global flag off but testers set: ONLY these owners are restricted.
-    only_owners: frozenset[str] | None = None
+    # Only these owners (paywall_owner_ids) are restricted.
+    only_owners: frozenset[str] = frozenset()
 
     def unrestricted(self, owner_user_id: str) -> bool:
         if not self.enabled or str(owner_user_id) in self.pro_owners:
             return True
-        return self.only_owners is not None and str(owner_user_id) not in self.only_owners
+        return str(owner_user_id) not in self.only_owners
 
     def watch_allowed(self, owner_user_id: str, card_id: str, variant_key: str | None = "") -> bool:
         if self.unrestricted(owner_user_id):
@@ -478,17 +526,12 @@ def alert_scope(
     now: datetime | None = None,
 ) -> AlertScope:
     """One read for a whole job run (or one owner's request)."""
-    only_owners: frozenset[str] | None = None
-    if not paywall_enabled(connection):
-        only_owners = paywall_testers(connection)
-        if not only_owners:
-            return AlertScope(enabled=False)
+    only_owners = paywall_owner_ids(connection)
+    if not only_owners:
+        return AlertScope(enabled=False)
     limit = free_limits(environ)["priceAlertCards"]
     pros = frozenset(pro_owner_ids(connection, now=now))
-    if only_owners is not None:
-        candidates = only_owners if owner_user_ids is None else {str(o) for o in owner_user_ids} & only_owners
-        owner_user_ids = sorted(candidates)
-    owners = None if owner_user_ids is None else [o for o in owner_user_ids if str(o) not in pros]
+    owners = None if owner_user_ids is None else ({str(o) for o in owner_user_ids} & only_owners) - pros
     try:
         allowed = _first_targeted_watches(connection, limit, owners)
     except sqlite3.Error:
@@ -1079,11 +1122,14 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
     connection = service.connection
     # The app's zone: "chatToday" counts the user's local day, like the chat's own cap.
     time_zone = client_day.header_timezone(getattr(handler, "headers", None))
+    can_buy = str(handler.headers.get(PURCHASES_HEADER) or "").strip() == "1"
 
     if path == ENTITLEMENTS_PATH and method == "GET":
         owner, is_guest, ok = _caller(handler)
         if not ok:
             return True
+        if owner and not is_guest and can_buy:
+            record_purchase_capable(connection, owner)  # before this answer is computed
         handler._write_json(HTTPStatus.OK, entitlements_payload(connection, owner, is_guest=is_guest, time_zone=time_zone))
         return True
 
@@ -1097,6 +1143,8 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
             handler._write_json(HTTPStatus.OK, {"checked": False, "reason": "guest",
                                                 **entitlements_payload(connection, identity.user_id, is_guest=True, time_zone=time_zone)})
             return True
+        if can_buy:
+            record_purchase_capable(connection, identity.user_id)
         result = recheck(connection, identity.user_id)
         payload = entitlements_payload(connection, identity.user_id, is_guest=False, time_zone=time_zone)
         payload["checked"] = result.get("checked", False)

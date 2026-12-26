@@ -493,6 +493,7 @@ class ProPaywallTargetAlertTests(MarketAlertsTestCase):
                 "VALUES ('alice', ?, ?, 4000, '2026-09-01T00:00:00+00:00')",
                 (card, f"2026-09-0{i + 1}T00:00:00+00:00"),
             )
+        pro_entitlements.record_purchase_capable(self.connection, "alice")
         self.connection.commit()
 
     def run_all(self):
@@ -511,6 +512,11 @@ class ProPaywallTargetAlertTests(MarketAlertsTestCase):
         summary = self.run_all()
         self.assertEqual((summary["alerts"], summary["proLocked"]), (3, 1))
         self.assertEqual(self.alerted(), {"c1", "c2", "c3"})
+
+    def test_flag_on_owner_who_cannot_buy_alerts_every_watch(self) -> None:
+        self.connection.execute("DELETE FROM pro_purchase_capable_owners")
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.assertEqual(self.run_all()["alerts"], 4)
 
     def test_flag_on_pro_owner_alerts_every_watch(self) -> None:
         self.pe.set_paywall(self.connection, enabled=True)

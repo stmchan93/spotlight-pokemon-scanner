@@ -21,8 +21,26 @@ const appRequire = require('module').createRequire(path.join(APP_DIR, 'package.j
 //   1: initial (records with no `method`)
 //   2: repo root normalized out of contents sources; eas.json hashed without
 //      EXPO_PUBLIC_* env
+// Pinning RNMapsDefines.h (2026-12-26) did not bump it: the pinned bytes are the
+// ones every current record was hashed with, so those hashes don't move.
 const FINGERPRINT_METHOD = 2;
 const REPO_ROOT_PLACEHOLDER = '<repo-root>';
+
+// react-native-maps' podspec rewrites this header (HAVE_GOOGLE_MAPS 0 or 1) on
+// iOS builds, inside node_modules. EAS regenerates it on every build, so the
+// local copy says nothing about an installed binary. It is hashed as this fixed
+// content whatever is on disk; the rest of the package stays hashed.
+//
+// Keep the exact bytes: "0" reproduces the records for production 1.5.x and
+// staging 0.1.7+. Records for production 1.3.2-1.3.5 and staging 0.1.5-0.1.6 were
+// hashed with the published "1", so under this code they report "mismatch" on
+// dir:../../node_modules/react-native-maps even if native code is unchanged.
+const MAPS_DEFINES_PATH = 'react-native-maps/ios/AirMaps/RNMapsDefines.h';
+const MAPS_DEFINES_CONTENT = '#define HAVE_GOOGLE_MAPS 0\n';
+
+function isMapsDefines(filePath) {
+  return filePath === MAPS_DEFINES_PATH || filePath.endsWith(`/${MAPS_DEFINES_PATH}`);
+}
 
 function repoRootVariants(repoRoot) {
   const variants = new Set([repoRoot]);
@@ -126,6 +144,10 @@ function createFileHookTransform(repoRoot = REPO_ROOT) {
       const text = Buffer.concat(easJsonChunks.splice(0)).toString('utf8');
       return normalizeEasJson(text);
     }
+    if (source.type === 'file' && isMapsDefines(source.filePath)) {
+      // Drop every on-disk chunk; emit the fixed content once, at the end.
+      return isEndOfFile ? MAPS_DEFINES_CONTENT : null;
+    }
     return chunk;
   };
 }
@@ -154,8 +176,8 @@ function fingerprintOptions(platform, repoRoot = REPO_ROOT) {
   //   - version/buildNumber and the string runtimeVersion (the key we look up by)
   //   - expo.extra (served from the update manifest, not the binary)
   //   - package.json scripts and .gitignore (never reach the binary)
-  // The checkout path and EXPO_PUBLIC_* in eas.json are normalized away by
-  // createFileHookTransform; everything else stays hashed.
+  // The checkout path, EXPO_PUBLIC_* in eas.json and react-native-maps' generated
+  // header are normalized by createFileHookTransform; everything else stays hashed.
   const sourceSkips =
     SourceSkips.ExpoConfigVersions |
     SourceSkips.ExpoConfigRuntimeVersionIfString |

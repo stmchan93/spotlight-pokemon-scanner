@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
 import {
   __setPurchasesModuleForTests,
@@ -64,6 +64,22 @@ beforeEach(() => {
 afterEach(() => {
   __setPurchasesModuleForTests(undefined);
   process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY = originalIosKey;
+});
+
+it('the SDK JS alone is not enough: an old binary without RNPurchases cannot buy', () => {
+  const env = process.env as Record<string, string | undefined>;
+  const nodeEnv = env.NODE_ENV;
+  jest.doMock('react-native-purchases', () => ({ configure: jest.fn() }), { virtual: true });
+  try {
+    env.NODE_ENV = 'production';
+    expect(purchasesAvailability()).toBe('no_module');
+    NativeModules.RNPurchases = {};
+    expect(purchasesAvailability()).toBe('available');
+  } finally {
+    env.NODE_ENV = nodeEnv;
+    delete NativeModules.RNPurchases;
+    jest.dontMock('react-native-purchases');
+  }
 });
 
 describe('purchases without the native module (OTA on an old binary)', () => {

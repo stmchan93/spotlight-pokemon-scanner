@@ -938,6 +938,7 @@ class ProPaywallAlertTests(MarketAlertsTestCase):
         self.move("owned", 50.0, 70.0, name="OWNED")
         self.own("u1", "owned")
         self.token("u1")
+        pro_entitlements.record_purchase_capable(self.connection, "u1")
         self.connection.commit()
 
     def pushed_card_ids(self) -> set[str]:
@@ -951,6 +952,11 @@ class ProPaywallAlertTests(MarketAlertsTestCase):
     def test_flag_on_free_owner_first_three_targeted_watches_plus_owned(self) -> None:
         self.pe.set_paywall(self.connection, enabled=True)
         self.assertEqual(self.pushed_card_ids(), {"a1", "a2", "a3", "owned"})
+
+    def test_flag_on_owner_who_cannot_buy_is_unrestricted(self) -> None:
+        self.connection.execute("DELETE FROM pro_purchase_capable_owners")
+        self.pe.set_paywall(self.connection, enabled=True)
+        self.assertEqual(self.pushed_card_ids(), {"a1", "a2", "a3", "a4", "nt", "owned"})
 
     def test_flag_on_pro_owner_is_unrestricted(self) -> None:
         self.pe.set_paywall(self.connection, enabled=True)

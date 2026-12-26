@@ -5915,15 +5915,13 @@ class SpotlightScanService:
             self._flush_ebay_usage(connection, date=today_iso)
 
         baselines = watch_signals.watched_card_baselines(connection, today=today)
-        paywall_on = pro_entitlements.paywall_enabled(connection)
-        paywall_testers = frozenset() if paywall_on else pro_entitlements.paywall_testers(connection)
-        if paywall_on or paywall_testers:
-            # Ekalight Pro: eBay listing checks are Pro-only for whoever the paywall
-            # applies to (everyone with the flag on; only the testers while it's off).
+        paywall_owners = pro_entitlements.paywall_owner_ids(connection)
+        if paywall_owners:
+            # Ekalight Pro: eBay listing checks are Pro-only for whoever the paywall applies to.
             pro_owners = pro_entitlements.pro_owner_ids(connection, now=moment)
 
             def _deal_scan_blocked(owner: str) -> bool:
-                return owner not in pro_owners and (paywall_on or owner in paywall_testers)
+                return owner in paywall_owners and owner not in pro_owners
 
             summary["proOnlyOwnersSkipped"] = len(
                 {b.owner_user_id for b in baselines if _deal_scan_blocked(b.owner_user_id)}

@@ -17,6 +17,7 @@ jest.mock('@/providers/app-providers', () => ({
 jest.mock('@/features/monetization/purchases', () => ({
   getPurchasesPro: jest.fn(async () => null),
   identifyPurchasesUser: jest.fn(async () => true),
+  isPurchasesAvailable: jest.fn(() => true),
   logOutPurchasesUser: jest.fn(async () => undefined),
   onPurchasesProChange: jest.fn(() => () => undefined),
 }));

@@ -947,14 +947,16 @@ export interface SpotlightRepository {
    * Ekalight Pro (GET /api/v1/me/entitlements). Never throws: null = couldn't
    * load (offline, or a server without the route), which callers treat as
    * "paywall off" (today's behaviour) and never as Pro.
+   * `purchasesAvailable`: this build can buy Pro; the server only limits owners it has
+   * heard that from.
    */
-  getEntitlements(): Promise<ProEntitlements | null>;
+  getEntitlements(options?: EntitlementsRequestOptions): Promise<ProEntitlements | null>;
   /**
    * POST /api/v1/me/entitlements/refresh: the server re-checks RevenueCat (right
    * after a purchase/restore, before the webhook lands; throttled 60s/user).
    * Same payload as getEntitlements; never throws (null = failed / older server).
    */
-  refreshEntitlements(): Promise<ProEntitlements | null>;
+  refreshEntitlements(options?: EntitlementsRequestOptions): Promise<ProEntitlements | null>;
   redeemInviteCode(code: string): Promise<AccessRedeemResult>;
   joinAccessWaitlist(email: string): Promise<AccessWaitlistResult>;
   setCardShowMode(active: boolean, hours?: number): Promise<CardShowModeResult>;
@@ -1003,6 +1005,12 @@ export function isSpotlightRepositoryRequestError(
 
 /** The device's IANA zone, sent on every request so daily caps reset at the user's midnight. */
 export const CLIENT_TIMEZONE_HEADER = 'X-Client-Timezone';
+
+export type EntitlementsRequestOptions = { purchasesAvailable?: boolean };
+
+function purchasesHeader(options?: EntitlementsRequestOptions): Record<string, string> {
+  return options?.purchasesAvailable ? { 'X-Purchases-Available': '1' } : {};
+}
 
 export function clientTimeZone(): string | null {
   try {
@@ -6736,11 +6744,11 @@ export class MockSpotlightRepository implements SpotlightRepository {
     return Boolean(this.proEntitlements?.paywallEnabled && !this.proEntitlements.pro);
   }
 
-  async refreshEntitlements(): Promise<ProEntitlements | null> {
+  async refreshEntitlements(_options?: EntitlementsRequestOptions): Promise<ProEntitlements | null> {
     return this.getEntitlements();
   }
 
-  async getEntitlements(): Promise<ProEntitlements | null> {
+  async getEntitlements(_options?: EntitlementsRequestOptions): Promise<ProEntitlements | null> {
     const value = this.proEntitlements;
     return value ? { ...value, limits: { ...value.limits }, usage: { ...value.usage } } : null;
   }
@@ -9829,15 +9837,17 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     });
   }
 
-  async getEntitlements(): Promise<ProEntitlements | null> {
-    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements`);
+  async getEntitlements(options?: EntitlementsRequestOptions): Promise<ProEntitlements | null> {
+    const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements`, {
+      headers: purchasesHeader(options),
+    });
     return response.kind === 'success' ? parseProEntitlementsPayload(response.data) : null;
   }
 
-  async refreshEntitlements(): Promise<ProEntitlements | null> {
+  async refreshEntitlements(options?: EntitlementsRequestOptions): Promise<ProEntitlements | null> {
     const response = await this.requestJson<unknown>(`${this.baseUrl}/api/v1/me/entitlements/refresh`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...purchasesHeader(options) },
       body: '{}',
     });
     return response.kind === 'success' ? parseProEntitlementsPayload(response.data) : null;

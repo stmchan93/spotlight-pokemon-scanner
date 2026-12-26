@@ -35,6 +35,7 @@ import {
   type RestoreOutcome,
 } from '@/features/monetization/purchases';
 import { revenueCatPaywall, type RevenueCatPaywallProps } from '@/features/monetization/revenuecat-paywall';
+import { TrialReminderRow } from '@/features/monetization/trial-reminder-row';
 import { PAYWALL_HEADLINES, useProEntitlement, type ProPaywallSource } from '@/features/monetization/use-pro-entitlement';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -42,15 +43,16 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
 export const PAYWALL_SUBTITLE =
-  'Know what to grade, keep and sell.';
+  "Don't waste money grading the wrong cards.";
 
 /** The short checklist under the plans: same lines as the paywall designed in RevenueCat. */
 export const PRO_HIGHLIGHTS: readonly string[] = [
-  'Unlimited grading checks',
-  'Grade my collection, up to 1,000 cards',
-  'Compare every grader',
-  'Price many cards from one photo',
-  'More alerts and Ask Ekalight',
+  'Check any card before you pay to grade it',
+  'Find the cards you own that are worth grading',
+  'See which grader could make you the most',
+  "Snap a pile of cards, see what they're worth",
+  'Know when a card drops to your price',
+  'Ask anything about your cards, 100 times a day',
 ];
 
 /** One row of "See everything included" (the Pro column of the Free vs Pro table). */
@@ -365,6 +367,8 @@ export function PaywallScreen({
   const [managementUrl, setManagementUrl] = useState<string | null>(null);
   const [HostedPaywall] = useState(() => services.hostedPaywall());
   const hostedTrialRef = useRef(false);
+  // A free trial was bought on this visit (never set by a restore or an existing plan).
+  const [startedTrial, setStartedTrial] = useState(false);
 
   // paywall_dismissed on the way out (✕ or swipe down): how long it was open,
   // the plan selected at the time, and whether they bought.
@@ -438,6 +442,7 @@ export function PaywallScreen({
       if (outcome.status === 'purchased') {
         capturePostHogEvent(AnalyticsEvent.purchaseCompleted, { package: selected.kind, trial: outcome.trial });
         purchasedRef.current = true;
+        setStartedTrial(outcome.trial);
         if (outcome.pro) {
           setRevenueCatPro(sessionOwnerKey, true);
         } else {
@@ -489,6 +494,7 @@ export function PaywallScreen({
       trial: hostedTrialRef.current,
     });
     purchasedRef.current = true;
+    setStartedTrial(hostedTrialRef.current);
     if (pro) {
       setRevenueCatPro(sessionOwnerKey, true);
     } else {
@@ -577,23 +583,26 @@ export function PaywallScreen({
   let cta: ReactNode = null;
   if (entitlement.isPro) {
     offer = (
-      // The black card of the selected plan on the RevenueCat paywall.
-      <View style={[styles.activeCard, { backgroundColor: theme.colors.gray900 }]} testID={`${testID}-active`}>
-        <View style={[styles.flex, styles.featureCopy]}>
-          <Text style={[theme.typography.titleSmall, { color: theme.colors.gray0 }]}>{"You’re on Pro"}</Text>
-          <Text style={[theme.typography.caption, { color: theme.colors.gray300 }]}>
-            Thanks for supporting Ekalight. Everything below is unlocked.
-          </Text>
+      <>
+        {/* The black card of the selected plan on the RevenueCat paywall. */}
+        <View style={[styles.activeCard, { backgroundColor: theme.colors.gray900 }]} testID={`${testID}-active`}>
+          <View style={[styles.flex, styles.featureCopy]}>
+            <Text style={[theme.typography.titleSmall, { color: theme.colors.gray0 }]}>{"You’re on Pro"}</Text>
+            <Text style={[theme.typography.caption, { color: theme.colors.gray300 }]}>
+              Thanks for supporting Ekalight. Everything below is unlocked.
+            </Text>
+          </View>
+          <View style={[styles.radioOn, { backgroundColor: theme.colors.gray0 }]}>
+            <Check
+              color={theme.colors.gray900}
+              height={layout.paywallCheckIconSize}
+              strokeWidth={2}
+              width={layout.paywallCheckIconSize}
+            />
+          </View>
         </View>
-        <View style={[styles.radioOn, { backgroundColor: theme.colors.gray0 }]}>
-          <Check
-            color={theme.colors.gray900}
-            height={layout.paywallCheckIconSize}
-            strokeWidth={2}
-            width={layout.paywallCheckIconSize}
-          />
-        </View>
-      </View>
+        {startedTrial ? <TrialReminderRow testID={`${testID}-trial-reminder`} /> : null}
+      </>
     );
     cta = managementUrl ? (
       <Button
