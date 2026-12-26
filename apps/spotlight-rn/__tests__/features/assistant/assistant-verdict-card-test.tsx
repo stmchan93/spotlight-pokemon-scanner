@@ -162,7 +162,7 @@ describe('grading list card', () => {
     expect(screen.getByTestId(`${id}-title`)).toHaveTextContent('✦ 7 of your cards are worth grading');
     expect(screen.queryByTestId(`${id}-see-all`)).toBeNull();
     fireEvent.press(await screen.findByTestId(`${id}-unlock`));
-    expect(screen.getByTestId(`${id}-unlock`)).toHaveTextContent('✦ Unlock 4 more cards · about +$2,429 ›');
+    expect(screen.getByTestId(`${id}-unlock`)).toHaveTextContent('✦ 4 more cards worth grading · about $2,429 profit ›');
     expect(mockRouterPush).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'grading_plan' } });
   });
 

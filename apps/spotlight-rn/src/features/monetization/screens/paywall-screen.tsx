@@ -1,6 +1,6 @@
 import { Bell, Camera, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
+import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -42,6 +42,9 @@ import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
+
+/** Longest wait for the keyboard's hide event before showing the paywall anyway. */
+const KEYBOARD_WAIT_MS = 700;
 
 export const PAYWALL_SUBTITLE =
   "Don't waste money grading the wrong cards.";
@@ -434,6 +437,22 @@ export function PaywallScreen({
   const [hostedBusy, setHostedBusy] = useState(false);
   const showHosted = HostedPaywall != null && (canSell || hostedBusy) && !hostedDone
     && packages.kind === 'ready' && packages.packages.length > 0;
+  // Opened from the chat's composer the keyboard is still sliding away, and the SDK's view
+  // came up blank over it (2026-12-26): mount it only once the keyboard is gone.
+  const [keyboardGone, setKeyboardGone] = useState(() => !Keyboard.isVisible());
+  useEffect(() => {
+    if (keyboardGone) {
+      return undefined;
+    }
+    const done = () => setKeyboardGone(true);
+    const hidden = Keyboard.addListener('keyboardDidHide', done);
+    const fallback = setTimeout(done, KEYBOARD_WAIT_MS);
+    Keyboard.dismiss();
+    return () => {
+      hidden.remove();
+      clearTimeout(fallback);
+    };
+  }, [keyboardGone]);
   // The hosted paywall keeps its own selection: only the plan someone tried to buy is known.
   if (!HostedPaywall) {
     selectedKindRef.current = selected?.kind ?? null;
@@ -702,6 +721,13 @@ export function PaywallScreen({
   if (showHosted) {
     return (
       <View style={[styles.root, { backgroundColor: theme.colors.gray0 }]} testID={`${testID}-hosted`}>
+        {/* Behind the SDK's page: if that ever draws nothing, there is still a way out. */}
+        <View style={[styles.header, styles.hostedClose, { paddingHorizontal: theme.layout.pageGutter, top: insets.top }]}>
+          <IconButton accessibilityLabel="Close" onPress={onClose} testID={`${testID}-hosted-close`} variant="outlined">
+            <Xmark color={theme.colors.gray900} height={iconButtonDefaultGlyphSize} width={iconButtonDefaultGlyphSize} />
+          </IconButton>
+        </View>
+        {keyboardGone ? (
         <HostedPaywall
           headline={PAYWALL_HEADLINES[source]}
           onDismiss={() => {
@@ -725,6 +751,7 @@ export function PaywallScreen({
           onRestoreStarted={() => setHostedBusy(true)}
           onRestored={hostedRestored}
         />
+        ) : null}
       </View>
     );
   }
@@ -914,6 +941,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     paddingVertical: spacing.xxs,
+  },
+  hostedClose: {
+    left: 0,
+    position: 'absolute',
+    right: 0,
   },
   intro: {
     alignItems: 'center',

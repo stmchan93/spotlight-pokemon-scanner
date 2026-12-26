@@ -183,11 +183,14 @@ export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
   };
 }
 
-/** Ekalight Pro: "Unlock 9 more cards · about +$1,240" under the free GRADE rows. */
+/** Below this the total sells nothing ("about $2 profit"), so the row just counts cards. */
+const UNLOCK_PROFIT_MIN_USD = 10;
+
+/** Ekalight Pro: "9 more cards worth grading · about $1,240 profit" under the free GRADE rows. */
 export function unlockRowLabel(locked: CollectionGradingPlanLocked): string {
-  const cards = `Unlock ${locked.count.toLocaleString('en-US')} more card${locked.count === 1 ? '' : 's'}`;
-  return locked.expectedProfitUsd != null && locked.expectedProfitUsd > 0
-    ? `${cards} · about ${signedUsd(locked.expectedProfitUsd)}`
+  const cards = `${locked.count.toLocaleString('en-US')} more card${locked.count === 1 ? '' : 's'} worth grading`;
+  return locked.expectedProfitUsd != null && locked.expectedProfitUsd >= UNLOCK_PROFIT_MIN_USD
+    ? `${cards} · about ${usd(locked.expectedProfitUsd)} profit`
     : cards;
 }
 

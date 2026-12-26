@@ -93,11 +93,11 @@ function renderPlan(flag: 'on' | 'off' | 'pro') {
 }
 
 describe('Grade my collection gate', () => {
-  it('flag on, free: 3 GRADE rows + "Unlock N more cards · about +$X" opens the paywall', async () => {
+  it('flag on, free: 3 GRADE rows + "N more cards worth grading · about $X profit" opens the paywall', async () => {
     renderPlan('on');
     const unlock = await screen.findByTestId('grading-plan-unlock');
     // The mock holds 4 GRADE rows; Celebi (+$22 at a 9) is held back.
-    expect(unlock).toHaveTextContent(/Unlock 1 more card · about \+\$22/);
+    expect(unlock).toHaveTextContent(/1 more card worth grading · about \$22 profit/);
     expect(screen.queryByTestId('grading-plan-row-xyp-111')).toBeNull();
     fireEvent.press(unlock);
     expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'grading_plan' });
@@ -156,8 +156,10 @@ describe('Grade my collection gate', () => {
   });
 
   it('words the unlock row', () => {
-    expect(unlockRowLabel({ count: 9, expectedProfitUsd: 1240 })).toBe('Unlock 9 more cards · about +$1,240');
-    expect(unlockRowLabel({ count: 1, expectedProfitUsd: null })).toBe('Unlock 1 more card');
+    expect(unlockRowLabel({ count: 9, expectedProfitUsd: 1240 })).toBe('9 more cards worth grading · about $1,240 profit');
+    expect(unlockRowLabel({ count: 1, expectedProfitUsd: null })).toBe('1 more card worth grading');
+    // A couple of dollars sells nothing: just the count.
+    expect(unlockRowLabel({ count: 1, expectedProfitUsd: 2.3 })).toBe('1 more card worth grading');
   });
 });
 

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
-import { AppState, Linking, type AppStateStatus } from 'react-native';
+import { AppState, Keyboard, Linking, type AppStateStatus } from 'react-native';
 
 import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
 import { openLegalUrl } from '@/features/auth/legal-links';
@@ -323,6 +323,31 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     expect(native.options?.customVariables.headline).toEqual({ type: 'string', value: "Don't waste money grading the wrong cards" });
     act(() => native.onDismiss?.());
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('opened from the chat composer: waits for the keyboard to go before showing the SDK view', async () => {
+    const visible = jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+    const dismiss = jest.spyOn(Keyboard, 'dismiss');
+    const hidden: (() => void)[] = [];
+    const listen = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, done: () => void) => {
+      if (event === 'keyboardDidHide') {
+        hidden.push(done);
+      }
+      return { remove: jest.fn() };
+    }) as never);
+    native = {};
+    const { onClose } = renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    expect(dismiss).toHaveBeenCalled();
+    expect(native.onDismiss).toBeUndefined();
+    // Never a dead end while it waits.
+    fireEvent.press(screen.getByTestId('paywall-hosted-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => hidden.forEach((done) => done()));
+    expect(native.onDismiss).toBeDefined();
+    visible.mockRestore();
+    dismiss.mockRestore();
+    listen.mockRestore();
   });
 
   it('a purchase is logged and lands on "on Pro", not closed by the SDK dismissing itself', async () => {
