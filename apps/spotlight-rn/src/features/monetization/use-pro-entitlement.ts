@@ -40,6 +40,19 @@ const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
   'settings',
 ];
 
+/** The paywall's title: what the person was reaching for when it opened. */
+export const PAYWALL_HEADLINES: Record<ProPaywallSource, string> = {
+  grading_plan: 'See every card worth grading',
+  grading_checks: 'Check every card before you grade',
+  compare_graders: 'Find the best grader for each card',
+  best_value_grader: 'Find the best grader for each card',
+  price_alert: 'Get alerts on every card you want',
+  listing_alerts: 'Catch eBay deals on cards you want',
+  chat_limit: 'Keep asking about your cards',
+  chat_photos: 'Price a stack of cards from one photo',
+  settings: 'Know what to grade, keep and sell',
+};
+
 export function parsePaywallSource(value: unknown): ProPaywallSource {
   return PAYWALL_SOURCES.find((source) => source === value) ?? 'settings';
 }

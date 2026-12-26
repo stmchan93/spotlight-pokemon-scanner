@@ -316,6 +316,8 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     const { onClose } = renderHosted();
     await screen.findByTestId('paywall-hosted');
     expect(screen.queryByTestId('paywall-ready')).toBeNull();
+    // The dashboard design's title follows what opened the paywall (here: Settings).
+    expect(native.options?.customVariables.headline).toEqual({ type: 'string', value: 'Know what to grade, keep and sell' });
     act(() => native.onDismiss?.());
     expect(onClose).toHaveBeenCalledTimes(1);
   });

@@ -35,7 +35,7 @@ import {
   type RestoreOutcome,
 } from '@/features/monetization/purchases';
 import { revenueCatPaywall, type RevenueCatPaywallProps } from '@/features/monetization/revenuecat-paywall';
-import { useProEntitlement, type ProPaywallSource } from '@/features/monetization/use-pro-entitlement';
+import { PAYWALL_HEADLINES, useProEntitlement, type ProPaywallSource } from '@/features/monetization/use-pro-entitlement';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
@@ -685,6 +685,7 @@ export function PaywallScreen({
     return (
       <View style={[styles.root, { backgroundColor: theme.colors.gray0 }]} testID={`${testID}-hosted`}>
         <HostedPaywall
+          headline={PAYWALL_HEADLINES[source]}
           onDismiss={() => {
             // The SDK also dismisses after a purchase; stay to show "You're on Pro".
             if (!purchasedRef.current) {

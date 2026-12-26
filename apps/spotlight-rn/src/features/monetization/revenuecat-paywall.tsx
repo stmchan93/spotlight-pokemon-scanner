@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import { useMemo, type ComponentType } from 'react';
 import { NativeModules, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import {
@@ -15,6 +15,8 @@ import {
  * lazy-required and a binary without it gets null (the screen keeps our own paywall).
  */
 type NativePaywallProps = {
+  /** Text the dashboard design reads as `{{ custom.headline }}` (it has its own default). */
+  options?: { customVariables: Record<string, { type: 'string'; value: string }> };
   style?: StyleProp<ViewStyle>;
   onPurchaseStarted?: (event: { packageBeingPurchased: PurchasesPackageLike }) => void;
   onPurchaseCompleted?: (event: { customerInfo: CustomerInfoLike }) => void;
@@ -27,6 +29,7 @@ type NativePaywallProps = {
 };
 
 export type RevenueCatPaywallProps = {
+  headline: string;
   onPurchaseStarted: (plan: { kind: string; trial: boolean }) => void;
   onPurchaseCompleted: (pro: boolean) => void;
   onPurchaseFailed: (reason: string) => void;
@@ -55,6 +58,7 @@ export function createRevenueCatPaywall(
   NativePaywall: ComponentType<NativePaywallProps>,
 ): ComponentType<RevenueCatPaywallProps> {
   return function RevenueCatPaywall({
+    headline,
     onPurchaseStarted,
     onPurchaseCompleted,
     onPurchaseFailed,
@@ -63,8 +67,14 @@ export function createRevenueCatPaywall(
     onRestoreFailed,
     onDismiss,
   }: RevenueCatPaywallProps) {
+    // Stable, so a re-render never hands the native view new options mid-purchase.
+    const options = useMemo(
+      () => ({ customVariables: { headline: { type: 'string' as const, value: headline } } }),
+      [headline],
+    );
     return (
       <NativePaywall
+        options={options}
         onDismiss={onDismiss}
         onPurchaseCancelled={() => onPurchaseFailed('cancelled')}
         onPurchaseCompleted={({ customerInfo }) => onPurchaseCompleted(hasProEntitlement(customerInfo))}
