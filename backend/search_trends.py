@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import unicodedata
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, Iterable
 
 WINDOW_DAYS = 7
@@ -33,6 +35,37 @@ _PHONE_SEPARATORS_RE = re.compile(r"[\s\-().+]")
 _PHONE_RE = re.compile(r"\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}")
 
 _last_prune_day: str | None = None
+
+_WORD_RE = re.compile(r"[^\W_]+")
+MIN_WORD_CHARS = 3
+# In card or set names too, but alone they name no card.
+_GENERIC_WORDS = frozenset("and card cards for from pokemon tcg the with".split())
+VOCABULARY_TTL_SECONDS = 6 * 3600.0
+_vocabulary_cache: dict[str, tuple[float, frozenset[str]]] = {}
+
+
+def _name_words(text: Any) -> set[str]:
+    folded = unicodedata.normalize("NFKD", str(text or "")).casefold().replace("'", "").replace("’", "")
+    folded = "".join(char for char in folded if not unicodedata.combining(char))
+    return {word for word in _WORD_RE.findall(folded) if len(word) >= MIN_WORD_CHARS and word not in _GENERIC_WORDS}
+
+
+def _catalog_words(connection: sqlite3.Connection) -> frozenset[str]:
+    """Every word of a card or set name, kept in memory for a few hours. Empty when there is no catalog."""
+    path = str(connection.execute("PRAGMA database_list").fetchone()[2] or "")
+    cached = _vocabulary_cache.get(path) if path else None
+    if cached is not None and monotonic() - cached[0] < VOCABULARY_TTL_SECONDS:
+        return cached[1]
+    words: set[str] = set()
+    try:
+        for column in ("name", "set_name"):
+            for (text,) in connection.execute(f"SELECT DISTINCT {column} FROM cards"):
+                words |= _name_words(text)
+    except sqlite3.Error:
+        return frozenset()
+    if path and words:
+        _vocabulary_cache[path] = (monotonic(), frozenset(words))
+    return frozenset(words)
 
 
 def ensure_schema(connection: sqlite3.Connection) -> None:
@@ -172,4 +205,8 @@ def _ranked(
         reverse=True,
     )
     ranked.sort(key=lambda entry: entry[2], reverse=True)
-    return [(key, display, count) for key, display, count, _ in ranked]
+    # Everyone sees this list: keyboard mashing and people's handles stay out (prod 2026-12-26: "cdjoq").
+    known = _catalog_words(connection) if ranked else frozenset()
+    return [
+        (key, display, count) for key, display, count, _ in ranked if not known or _name_words(display) & known
+    ]

@@ -121,6 +121,17 @@ class AggregationTests(unittest.TestCase):
         )
         self.assertEqual(self._trending(game="onepiece"), [])
 
+    def test_only_searches_naming_a_card_or_set_are_shown(self) -> None:
+        self.conn.execute("CREATE TABLE cards (name TEXT, set_name TEXT)")
+        self.conn.executemany("INSERT INTO cards VALUES (?, ?)", [
+            ("Farfetch'd", "151"), ("Flabébé", "30th Celebration"), ("Mew ex", "The Cards of Pokémon"),
+        ])
+        shown = ["mew", "30th crelebration", "farfetchd", "flabebe promo"]
+        for query in (*shown, "cdjoq", "isaiasvdm", "mewfan99", "pokemon cards", "ex"):
+            self._record(query)
+            self._record(query)
+        self.assertEqual({row["query"] for row in self._trending()}, set(shown))
+
     def test_ranking_and_game_filter(self) -> None:
         for _ in range(3):
             self._record("Luffy", game="onepiece", days_ago=1)
