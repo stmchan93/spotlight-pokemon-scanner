@@ -51,7 +51,7 @@ type PurchasesModule = {
 
 export type PurchasesAvailability = 'available' | 'no_module' | 'no_key';
 
-export type PaywallPackageKind = 'annual' | 'monthly' | 'weekly' | 'other';
+export type PaywallPackageKind = 'annual' | 'monthly' | 'weekly' | 'lifetime' | 'other';
 
 /** One offering package, already in display form (store strings, never computed prices). */
 export type PaywallPackage = {
@@ -256,11 +256,12 @@ const KIND_BY_PACKAGE_TYPE: Record<string, PaywallPackageKind> = {
   ANNUAL: 'annual',
   MONTHLY: 'monthly',
   WEEKLY: 'weekly',
+  LIFETIME: 'lifetime',
 };
 const KIND_BY_PERIOD: Record<string, PaywallPackageKind> = { P1Y: 'annual', P1M: 'monthly', P1W: 'weekly' };
-const SUFFIX: Record<PaywallPackageKind, string | null> = { annual: '/yr', monthly: '/mo', weekly: '/wk', other: null };
-const TITLE: Record<PaywallPackageKind, string | null> = { annual: 'Annual', monthly: 'Monthly', weekly: 'Weekly', other: null };
-const ORDER: Record<PaywallPackageKind, number> = { annual: 0, monthly: 1, weekly: 2, other: 3 };
+const SUFFIX: Record<PaywallPackageKind, string | null> = { annual: '/yr', monthly: '/mo', weekly: '/wk', lifetime: null, other: null };
+const TITLE: Record<PaywallPackageKind, string | null> = { annual: 'Annual', monthly: 'Monthly', weekly: 'Weekly', lifetime: 'Lifetime', other: null };
+const ORDER: Record<PaywallPackageKind, number> = { annual: 0, monthly: 1, weekly: 2, lifetime: 3, other: 4 };
 
 export function toPaywallPackage(pkg: PurchasesPackageLike, trialEligible = true): PaywallPackage {
   const kind = KIND_BY_PACKAGE_TYPE[pkg.packageType ?? '']

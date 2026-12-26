@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 
 import {
   AssistantRequestError,
@@ -99,6 +99,24 @@ describe('Ask Ekalight daily limit (Ekalight Pro)', () => {
     await ask();
     await screen.findByTestId('assistant-limit');
     expect(screen.queryByTestId('assistant-limit-pro')).toBeNull();
+  });
+
+  it("a second photo of the day opens the paywall instead of the photo library", async () => {
+    const used = entitlements(true);
+    const repository = createTestSpotlightRepository({
+      listAssistantThreads: async () => ({ threads: [], nextCursor: null }),
+      getEntitlements: async () => ({
+        ...used, limits: { ...used.limits, photosPerDay: 1 }, usage: { ...used.usage, photosToday: 1 },
+      }),
+    });
+    renderWithProviders(<AssistantScreen onBack={jest.fn()} onOpenCard={jest.fn()} source="home" />, {
+      spotlightRepository: repository,
+    });
+    await screen.findByTestId('assistant-input');
+    await act(async () => {});
+    fireEvent.press(screen.getByTestId('assistant-attach'));
+    fireEvent.press(screen.getByTestId('assistant-photo-menu-library'));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'chat_photos' } });
   });
 
   it('parses paywall:true off the 429 body', () => {

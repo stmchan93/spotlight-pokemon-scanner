@@ -4347,11 +4347,16 @@ export type ProEntitlementLimits = {
   chatPerDay: number | null;
   priceAlertCards: number | null;
   gradingPlanFreeRows: number | null;
+  /** Absent on servers before 2026-12-26. */
+  gradingChecksPerMonth?: number | null;
+  photosPerDay?: number | null;
 };
 
 export type ProEntitlementUsage = {
   chatToday: number | null;
   priceAlertCards: number | null;
+  gradingChecksThisMonth?: number | null;
+  photosToday?: number | null;
 };
 
 export type ProEntitlements = {

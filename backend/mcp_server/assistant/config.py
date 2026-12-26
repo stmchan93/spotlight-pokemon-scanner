@@ -62,6 +62,7 @@ class AssistantConfig:
     # Ekalight Pro's fair-use ceiling (only read while the pro_paywall_enabled flag is on);
     # None = unlimited.
     pro_daily_limit: int | None = 100
+    pro_free_daily_limit: int | None = None  # free cap once the Pro paywall is on; None = daily_limit
     unlimited_user_ids: frozenset[str] = field(default_factory=frozenset)
     # Staging: no per-user limit for anyone; the spend cap still applies.
     unlimited_all: bool = False
@@ -92,6 +93,9 @@ class AssistantConfig:
             enabled=True,
             model=(os.environ.get("ASSISTANT_MODEL") or DEFAULT_MODEL).strip(),
             daily_limit=max(0, _env_int("ASSISTANT_DAILY_LIMIT", 10)),
+            pro_free_daily_limit=(
+                max(0, _env_int("PRO_FREE_CHAT_PER_DAY", 3)) if os.environ.get("PRO_FREE_CHAT_PER_DAY", "").strip() else None
+            ),
             guest_daily_limit=max(0, _env_int("ASSISTANT_GUEST_DAILY_LIMIT", 3)),
             app_prompt_daily_limit=max(0, _env_int("ASSISTANT_APP_PROMPT_DAILY_LIMIT", 30)),
             # 0 or below = no ceiling for Pro.
@@ -138,7 +142,9 @@ class AssistantConfig:
             return None
         if is_pro and not is_guest:
             return self.pro_daily_limit
-        return self.guest_daily_limit if is_guest else self.daily_limit
+        if is_guest:
+            return self.guest_daily_limit
+        return self.daily_limit if self.pro_free_daily_limit is None else self.pro_free_daily_limit
 
 
 def cost_usd(usage: object) -> float:

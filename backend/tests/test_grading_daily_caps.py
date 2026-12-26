@@ -192,6 +192,46 @@ class CardCheckTests(CapsBase):
         self.assertEqual(self.used(), 10)
 
 
+class MonthlyFreeCheckTests(CapsBase):
+    """The Pro paywall's free card checks: a month's allowance, apart from chat questions."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        env = patch.dict(os.environ, {"PRO_FREE_GRADING_CHECKS_PER_MONTH": "2"})
+        env.start()
+        self.addCleanup(env.stop)
+        pro_entitlements.set_paywall_tester(self.conn, "alice", enabled=True)
+
+    def used_this_month(self) -> int:
+        return pro_entitlements.grading_checks_this_month(self.conn, "alice")
+
+    def begin(self, key: str, *, limit: int = 2, month: str | None = None) -> bool:
+        return caps.month_check_allowed(self.conn, "alice", key, limit=limit, month=month or self.day[:7])
+
+    def test_counts_cards_once_and_leaves_chat_questions_alone(self) -> None:
+        for key in ("a|", "a|", "b|"):
+            caps.charge_month_check(self.conn, "alice", key, self.day)
+        self.assertEqual((self.used_this_month(), self.used()), (2, 0))
+        self.assertTrue(self.begin("a|"))
+        self.assertFalse(self.begin("c|"))
+        self.assertTrue(self.begin("c|", month="2999-01"))
+
+    def test_limit_applies_only_to_free_users_behind_the_paywall(self) -> None:
+        self.assertEqual(caps.month_limit(self.conn, "alice"), 2)
+        self.assertIsNone(caps.month_limit(self.conn, "bob"))
+        self.assertIsNone(caps.month_limit(self.conn, "founder"))
+        pro_entitlements.grant(self.conn, "alice", days=None)
+        self.assertIsNone(caps.month_limit(self.conn, "alice"))
+
+    def test_route_refuses_with_the_paywall_marker(self) -> None:
+        for key in ("x|", "y|"):
+            caps.charge_month_check(self.conn, "alice", key, self.day)
+        out = self.request("/api/v1/cards/some-card/grading-plan")
+        self.assertEqual(out["status"], HTTPStatus.TOO_MANY_REQUESTS)
+        self.assertEqual((out["payload"]["paywall"], out["payload"]["errorType"]), (True, "daily_limit"))
+        self.assertEqual(out["payload"]["error"], "You've used your 2 free grading checks this month.")
+
+
 class CollectionRunTests(CapsBase):
     def test_second_new_run_refused_with_the_days_plan(self) -> None:
         self.jobs()

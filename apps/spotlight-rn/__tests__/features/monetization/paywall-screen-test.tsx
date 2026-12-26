@@ -107,6 +107,16 @@ describe('PaywallScreen', () => {
     expect(screen.queryByText(/wishlist/i)).toBeNull();
   });
 
+  it('sells a lifetime plan as one payment, with no renewal line', async () => {
+    const lifetime: PaywallPackage = { id: 'life', kind: 'lifetime', title: 'Lifetime', priceString: '$99.99', periodSuffix: null, trialText: null };
+    renderPaywall(services({ loadPackages: jest.fn(async () => [...PACKAGES, lifetime]) }));
+    await screen.findByTestId('paywall-ready');
+    expect(screen.getByTestId('paywall-disclosure')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('paywall-package-lifetime'));
+    expect(screen.getByTestId('paywall-cta-note').props.children).toBe('$99.99 once. Yours for good.');
+    expect(screen.queryByTestId('paywall-disclosure')).toBeNull();
+  });
+
   it('expands and collapses the full feature list', async () => {
     renderPaywall(services());
     await screen.findByTestId('paywall-ready');

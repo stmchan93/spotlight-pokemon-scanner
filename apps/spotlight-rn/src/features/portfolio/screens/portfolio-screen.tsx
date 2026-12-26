@@ -62,6 +62,7 @@ import {
 } from '@/features/portfolio/components/portfolio-formatting';
 import { SalePriceEditSheet } from '@/features/portfolio/components/sale-price-edit-sheet';
 import { CollectionPickerSheet } from '@/features/portfolio/components/collection-picker-sheet';
+import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
 import { CollectionSearchRow } from '@/features/portfolio/components/collection-search-row';
 import {
   HEADER_BACKDROP_FADE_DISTANCE,
@@ -532,6 +533,10 @@ export function PortfolioScreen({
   }, []);
 
   const model = usePortfolioScreenModel({ isCollectionScopeResolved, refetchOnForeground: true });
+  const rawCardCount = useMemo(
+    () => model.dashboard.inventoryItems.filter((entry) => entry.kind === 'raw').length,
+    [model.dashboard.inventoryItems],
+  );
   const [isCollectionPickerVisible, setIsCollectionPickerVisible] = useState(false);
   const [collectionPendingDelete, setCollectionPendingDelete] = useState<Collection | null>(null);
   // An action to run only AFTER the collection picker's modal has fully gone —
@@ -1785,8 +1790,15 @@ export function PortfolioScreen({
               Select / Done edit-mode toggle was removed alongside it; SELECT is
               back by the view toggle (owner, 2026-12-07). */}
           {/* Figma 5938:21808: 8 from the search to the filter chips, not chrome's 16. */}
-          {/* "Grade my collection" removed from Collection (owner, 12/6); the grading
-              plan screen itself still exists. */}
+          {/* Removed 12/6, back 12/26 with Ekalight Pro (owner). */}
+          {currentUser && !auth.isGuest ? (
+            <View style={styles.gradingActionsWrap}>
+              <GradingCollectionActions
+                onOpenPlan={() => router.push({ pathname: '/grading/plan', params: { source: 'collection', count: String(rawCardCount) } } as never)}
+                rawCardCount={rawCardCount}
+              />
+            </View>
+          ) : null}
 
           <View onLayout={handleSearchRowLayout} style={styles.searchRowWrap}>
             <CollectionSearchRow
@@ -2468,6 +2480,9 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
+  },
+  gradingActionsWrap: {
+    marginTop: spacing.sm,
   },
   wishlistToast: {
     position: 'absolute',

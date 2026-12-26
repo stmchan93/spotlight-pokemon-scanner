@@ -30,8 +30,8 @@ const ENTITLEMENTS_WIRE = {
   source: null,
   expiresAt: null,
   paywallEnabled: true,
-  limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
-  usage: { chatToday: 2, priceAlertCards: 4 },
+  limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3, gradingChecksPerMonth: 3, photosPerDay: 1 },
+  usage: { chatToday: 2, priceAlertCards: 4, gradingChecksThisMonth: 1, photosToday: 0 },
 };
 
 describe('entitlements wire', () => {
@@ -41,8 +41,8 @@ describe('entitlements wire', () => {
       source: 'revenuecat',
       expiresAt: '2026-12-29T00:00:00Z',
       paywallEnabled: true,
-      limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
-      usage: { chatToday: 2, priceAlertCards: 4 },
+      limits: ENTITLEMENTS_WIRE.limits,
+      usage: ENTITLEMENTS_WIRE.usage,
     });
   });
 

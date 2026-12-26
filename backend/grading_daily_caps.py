@@ -22,6 +22,10 @@ ASSISTANT_UNLIMITED_USER_IDS and ASSISTANT_UNLIMITED_ALL exempt, and
 GRADING_COLLECTION_DAILY_LIMIT (default 1; 0 or below = no cap). While the Ekalight Pro
 paywall flag is on, Pro gets the Pro chat ceiling and no collection cap.
 
+While the paywall applies to someone who isn't Pro, card grading checks have their own
+MONTHLY allowance instead (PRO_FREE_GRADING_CHECKS_PER_MONTH, owner 2026-12-26) and no
+longer use up chat questions. A card already checked that month re-opens free.
+
 Reads fail open: a broken read never blocks a feature.
 """
 
@@ -42,6 +46,7 @@ logger = logging.getLogger("ekalight.daily_caps")
 DAILY_LIMIT_ERROR = "daily_limit"
 COLLECTION_LIMIT_ERROR = "collection_plan_daily_limit"
 CARD_LIMIT_MESSAGE = "You've used today's {limit} grading checks and questions. Try again tomorrow."
+MONTH_LIMIT_MESSAGE = "You've used your {limit} free grading checks this month."
 COLLECTION_LIMIT_MESSAGE = "You can plan your collection once a day. Try again tomorrow."
 
 DEFAULT_QUESTION_LIMIT = 10  # mirrors AssistantConfig.daily_limit
@@ -61,6 +66,13 @@ DDL = (
   card_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (owner_user_id, day, card_key)
+);""",
+    """CREATE TABLE IF NOT EXISTS grading_month_checks (
+  owner_user_id TEXT NOT NULL,
+  month TEXT NOT NULL,
+  card_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (owner_user_id, month, card_key)
 );""",
     """CREATE TABLE IF NOT EXISTS grading_card_results (
   owner_user_id TEXT NOT NULL,
@@ -84,6 +96,7 @@ DDL = (
 
 OWNER_SCOPED_TABLES = (
     ("grading_card_checks", "owner_user_id = :owner"),
+    ("grading_month_checks", "owner_user_id = :owner"),
     ("grading_card_results", "owner_user_id = :owner"),
     ("grading_collection_runs", "owner_user_id = :owner"),
 )
@@ -173,6 +186,10 @@ def question_limit(
     free = max(0, _env_int(env, "ASSISTANT_GUEST_DAILY_LIMIT", DEFAULT_GUEST_QUESTION_LIMIT)) if is_guest else max(
         0, _env_int(env, "ASSISTANT_DAILY_LIMIT", DEFAULT_QUESTION_LIMIT)
     )
+    if not is_guest:
+        paywalled_free = max(0, _env_int(env, pro_entitlements.PAYWALLED_CHAT_PER_DAY_ENV, free))
+    else:
+        paywalled_free = free
     try:
         paywall = pro_entitlements.paywall_enabled_for(connection, None if is_guest else owner_user_id)
         pro = paywall and not is_guest and pro_entitlements.is_pro(connection, owner_user_id)
@@ -184,7 +201,7 @@ def question_limit(
     if pro:
         ceiling = _env_int(env, "ASSISTANT_PRO_DAILY_LIMIT", DEFAULT_PRO_QUESTION_LIMIT)
         return ceiling if ceiling > 0 else None
-    return free
+    return paywalled_free
 
 
 def collection_limit(
@@ -285,6 +302,53 @@ def charge_card_check(connection: sqlite3.Connection, owner_user_id: str, key: s
         except sqlite3.Error:
             pass
         return False
+
+
+def month_limit(
+    connection: sqlite3.Connection, owner_user_id: str, *, environ: Mapping[str, str] | None = None
+) -> int | None:
+    """Free card checks per month while the paywall applies to this owner; None = the
+    monthly allowance doesn't apply (paywall off, Pro, or on the unlimited list)."""
+    env = _env(environ)
+    if unlimited(owner_user_id, env):
+        return None
+    try:
+        if not pro_entitlements.gated(connection, owner_user_id):
+            return None
+    except Exception:  # noqa: BLE001 - the flag must never block by accident
+        logger.exception("monthly grading limit paywall read failed")
+        return None
+    return max(0, pro_entitlements.free_limits(env)["gradingChecksPerMonth"])
+
+
+def month_check_allowed(connection: sqlite3.Connection, owner_user_id: str, key: str, *, limit: int, month: str) -> bool:
+    try:
+        used, seen = connection.execute(
+            "SELECT COUNT(*), SUM(card_key = ?) FROM grading_month_checks WHERE owner_user_id = ? AND month = ?",
+            (key, owner_user_id, month),
+        ).fetchone()
+    except sqlite3.Error:
+        return True
+    return bool(seen) or int(used or 0) < limit
+
+
+def charge_month_check(connection: sqlite3.Connection, owner_user_id: str, key: str, day: str) -> None:
+    """Count a served check once per card + printing per month."""
+    try:
+        connection.execute(
+            "INSERT OR IGNORE INTO grading_month_checks (owner_user_id, month, card_key, created_at) VALUES (?, ?, ?, ?)",
+            (owner_user_id, day[:7], key, _stamp()),
+        )
+        cutoff = (datetime.fromisoformat(day) - timedelta(days=KEEP_DAYS)).date().isoformat()
+        connection.execute("DELETE FROM grading_card_results WHERE owner_user_id = ? AND day < ?", (owner_user_id, cutoff))
+        connection.execute("DELETE FROM grading_month_checks WHERE owner_user_id = ? AND month < ?", (owner_user_id, day[:7]))
+        connection.commit()
+    except sqlite3.Error:
+        logger.exception("monthly grading check charge failed")
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
 
 
 def mark_cards_checked(connection: sqlite3.Connection, owner_user_id: str, card_ids: list[str], day: str) -> None:

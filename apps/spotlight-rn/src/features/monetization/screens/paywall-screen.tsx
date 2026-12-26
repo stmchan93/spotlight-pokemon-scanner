@@ -1,4 +1,4 @@
-import { Bell, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
+import { Bell, Camera, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,15 +42,15 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
 export const PAYWALL_SUBTITLE =
-  'Unlimited alerts, grading plans and AI.';
+  'Know what to grade, keep and sell.';
 
 /** The short checklist under the plans: same lines as the paywall designed in RevenueCat. */
 export const PRO_HIGHLIGHTS: readonly string[] = [
-  'Alerts on every card',
-  'eBay deals under your price',
+  'Unlimited grading checks',
   'Grade my collection, up to 1,000 cards',
   'Compare every grader',
-  'Unlimited Ask Ekalight',
+  'Price many cards from one photo',
+  'More alerts and Ask Ekalight',
 ];
 
 /** One row of "See everything included" (the Pro column of the Free vs Pro table). */
@@ -63,22 +63,16 @@ export type ProFeature = {
 
 export const PRO_FEATURES: readonly ProFeature[] = [
   {
-    key: 'price_alerts',
-    Icon: Bell,
-    title: 'Price alerts on every card',
-    detail: 'Any card, any target. Free: 3 cards.',
-  },
-  {
-    key: 'listing_alerts',
-    Icon: Label,
-    title: 'eBay listing alerts',
-    detail: 'When a listing hits your price.',
+    key: 'grading_checks',
+    Icon: Medal,
+    title: 'Unlimited grading checks',
+    detail: 'Is it worth sending in? Free: 3 a month.',
   },
   {
     key: 'grading_plan',
-    Icon: Medal,
+    Icon: Sparks,
     title: 'Grade my collection',
-    detail: 'Up to 1,000 cards.',
+    detail: 'The full list, up to 1,000 cards. Free: top 3.',
   },
   {
     key: 'compare_graders',
@@ -87,10 +81,28 @@ export const PRO_FEATURES: readonly ProFeature[] = [
     detail: 'PSA, CGC, BGS, TAG and SGC side by side.',
   },
   {
+    key: 'chat_photos',
+    Icon: Camera,
+    title: 'Price many cards from one photo',
+    detail: '50 photos a month. Free: 1 a day.',
+  },
+  {
+    key: 'price_alerts',
+    Icon: Bell,
+    title: 'Price alerts on every card',
+    detail: 'Any card, any target. Free: 3 cards.',
+  },
+  {
+    key: 'listing_alerts',
+    Icon: Label,
+    title: 'eBay deal alerts',
+    detail: 'When a card you watch is listed for less.',
+  },
+  {
     key: 'ask_ekalight',
     Icon: ChatBubble,
-    title: 'Unlimited Ask Ekalight',
-    detail: 'No daily limit. Free: 3 a day.',
+    title: 'More Ask Ekalight',
+    detail: 'Up to 100 questions a day. Free: 3.',
   },
 ];
 
@@ -107,12 +119,14 @@ const BILLED: Record<PaywallPackage['kind'], string | null> = {
   annual: 'Billed yearly',
   monthly: 'Billed monthly',
   weekly: 'Billed weekly',
+  lifetime: 'One-time payment',
   other: null,
 };
 const PER_PERIOD: Record<PaywallPackage['kind'], string | null> = {
   annual: 'a year',
   monthly: 'a month',
   weekly: 'a week',
+  lifetime: null,
   other: null,
 };
 
@@ -139,6 +153,9 @@ export function trialFreeText(trialText: string | null): string | null {
 
 /** The pinned line over the CTA: "7 days free, then $39.99 a year. Cancel anytime." */
 export function priceSummary(pkg: PaywallPackage): string {
+  if (pkg.kind === 'lifetime') {
+    return `${pkg.priceString} once. Yours for good.`;
+  }
   const period = PER_PERIOD[pkg.kind];
   const price = period ? `${pkg.priceString} ${period}` : `${pkg.priceString}${pkg.periodSuffix ?? ''}`;
   const trial = trialFreeText(pkg.trialText);
@@ -146,6 +163,9 @@ export function priceSummary(pkg: PaywallPackage): string {
 }
 
 function ctaLabel(pkg: PaywallPackage | null): string {
+  if (pkg?.kind === 'lifetime') {
+    return 'Get lifetime';
+  }
   if (!pkg?.trialText) {
     return 'Subscribe';
   }
@@ -756,7 +776,7 @@ export function PaywallScreen({
             ))}
           </View>
         ) : null}
-        {selling ? (
+        {selling && offered?.kind !== 'lifetime' ? (
           <View style={styles.finePrint}>
             <Text style={[theme.typography.overline, styles.centered, { color: theme.colors.gray600 }]} testID={`${testID}-disclosure`}>
               Auto-renews. Cancel in Settings at least 24 hours before it renews.

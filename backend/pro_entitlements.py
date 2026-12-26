@@ -41,6 +41,10 @@ PAYWALL_TESTERS_SETTING_KEY = "pro_paywall_testers"
 ENTITLEMENT_ID = "pro"
 
 SOURCE_REVENUECAT = "revenuecat"
+# A one-time (lifetime) purchase keeps its own row, so a subscription the same person had
+# before can expire without taking it away. Reported to the app as "revenuecat".
+SOURCE_LIFETIME = "revenuecat_lifetime"
+REVENUECAT_SOURCES = (SOURCE_REVENUECAT, SOURCE_LIFETIME)
 SOURCE_GRANT = "grant"
 
 WEBHOOK_AUTH_ENV = "REVENUECAT_WEBHOOK_AUTH"
@@ -49,7 +53,11 @@ OPS_TOKEN_ENV = "SPOTLIGHT_OPS_REFRESH_TOKEN"
 
 FREE_PRICE_ALERT_CARDS_ENV = "PRO_FREE_PRICE_ALERT_CARDS"
 FREE_GRADING_PLAN_ROWS_ENV = "PRO_FREE_GRADING_PLAN_ROWS"
-FREE_CHAT_PER_DAY_ENV = "ASSISTANT_DAILY_LIMIT"  # the assistant's existing per-user limit
+FREE_CHAT_PER_DAY_ENV = "ASSISTANT_DAILY_LIMIT"  # the assistant's per-user limit while everything is free
+PAYWALLED_CHAT_PER_DAY_ENV = "PRO_FREE_CHAT_PER_DAY"  # the free cap once the paywall is on; unset = the one above
+FREE_GRADING_CHECKS_ENV = "PRO_FREE_GRADING_CHECKS_PER_MONTH"
+FREE_PHOTOS_PER_DAY_ENV = "PRO_FREE_PHOTOS_PER_DAY"
+DEFAULT_FREE_PHOTOS_PER_DAY = 1
 GUEST_CHAT_PER_DAY_ENV = "ASSISTANT_GUEST_DAILY_LIMIT"
 DEFAULT_FREE_LIMIT = 3
 DEFAULT_GUEST_CHAT_PER_DAY = 1
@@ -63,7 +71,7 @@ ACTIVE_EVENTS = {"INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE", "UNCANCELLATIO
 # grace period, if any, extends it).
 KEEP_UNTIL_EXPIRY_EVENTS = {"CANCELLATION", "BILLING_ISSUE"}
 HANDLED_EVENTS = ACTIVE_EVENTS | KEEP_UNTIL_EXPIRY_EVENTS | {
-    "EXPIRATION", "TRANSFER", "SUBSCRIBER_ALIAS",
+    "EXPIRATION", "TRANSFER", "SUBSCRIBER_ALIAS", "NON_RENEWING_PURCHASE",
 }
 
 DDL = (
@@ -263,12 +271,16 @@ def free_limits(environ: Mapping[str, str] | None = None, *, is_guest: bool = Fa
     chat = (
         _env_int(GUEST_CHAT_PER_DAY_ENV, DEFAULT_GUEST_CHAT_PER_DAY, environ)
         if is_guest
-        else _env_int(FREE_CHAT_PER_DAY_ENV, DEFAULT_FREE_LIMIT, environ)
+        else _env_int(
+            PAYWALLED_CHAT_PER_DAY_ENV, _env_int(FREE_CHAT_PER_DAY_ENV, DEFAULT_FREE_LIMIT, environ), environ
+        )
     )
     return {
         "chatPerDay": chat,
         "priceAlertCards": _env_int(FREE_PRICE_ALERT_CARDS_ENV, DEFAULT_FREE_LIMIT, environ),
         "gradingPlanFreeRows": _env_int(FREE_GRADING_PLAN_ROWS_ENV, DEFAULT_FREE_LIMIT, environ),
+        "gradingChecksPerMonth": _env_int(FREE_GRADING_CHECKS_ENV, DEFAULT_FREE_LIMIT, environ),
+        "photosPerDay": _env_int(FREE_PHOTOS_PER_DAY_ENV, DEFAULT_FREE_PHOTOS_PER_DAY, environ),
     }
 
 
@@ -306,9 +318,13 @@ def entitlement(
         live.append((source, expires))
     if not live:
         return {"pro": False, "source": None, "expiresAt": None}
-    live.sort(key=lambda item: (item[0] != SOURCE_REVENUECAT, item[1] is not None, -(item[1].timestamp() if item[1] else 0)))
+    live.sort(key=lambda item: (item[0] not in REVENUECAT_SOURCES, item[1] is not None, -(item[1].timestamp() if item[1] else 0)))
     source, expires = live[0]
-    return {"pro": True, "source": source, "expiresAt": _iso(expires)}
+    return {
+        "pro": True,
+        "source": SOURCE_REVENUECAT if source in REVENUECAT_SOURCES else source,
+        "expiresAt": _iso(expires),
+    }
 
 
 def is_pro(connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None) -> bool:
@@ -340,6 +356,13 @@ def gated(connection: sqlite3.Connection, owner_user_id: str | None) -> bool:
     if not paywall_enabled_for(connection, owner_user_id):
         return False
     return not is_pro(connection, owner_user_id)
+
+
+def tier(connection: sqlite3.Connection, owner_user_id: str | None) -> str | None:
+    """"free" | "pro" while the paywall applies to this caller, else None (no Pro limits)."""
+    if not paywall_enabled_for(connection, owner_user_id):
+        return None
+    return "pro" if is_pro(connection, owner_user_id) else "free"
 
 
 # --- price alerts: the first N alert-enabled watches ----------------------------------
@@ -567,6 +590,33 @@ def chat_used_today(
     return int(row[0] or 0) if row else 0
 
 
+def _count(connection: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> int:
+    try:
+        row = connection.execute(sql, params).fetchone()
+    except sqlite3.Error:
+        return 0
+    return int(row[0] or 0) if row else 0
+
+
+def grading_checks_this_month(
+    connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None, time_zone: str | None = None
+) -> int:
+    """Cards checked in the user's calendar month (written by grading_daily_caps)."""
+    month = client_day.local_day(time_zone, now)[:7]
+    return _count(
+        connection, "SELECT COUNT(*) FROM grading_month_checks WHERE owner_user_id = ? AND month = ?",
+        (str(owner_user_id or ""), month),
+    )
+
+
+def photos_today(connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None) -> int:
+    """Chat photos the AI read today (UTC, like the photo ledger)."""
+    return _count(
+        connection, "SELECT SUM(calls) FROM assistant_photo_reads WHERE owner_user_id = ? AND day = ?",
+        (str(owner_user_id or ""), _now(now).strftime("%Y-%m-%d")),
+    )
+
+
 def entitlements_payload(
     connection: sqlite3.Connection,
     owner_user_id: str | None,
@@ -589,6 +639,10 @@ def entitlements_payload(
         "usage": {
             "chatToday": chat_used_today(connection, owner_user_id, now=now, time_zone=time_zone),
             "priceAlertCards": 0 if is_guest else targeted_watch_count(connection, owner_user_id),
+            "gradingChecksThisMonth": 0 if is_guest else grading_checks_this_month(
+                connection, owner_user_id, now=now, time_zone=time_zone
+            ),
+            "photosToday": 0 if is_guest else photos_today(connection, owner_user_id, now=now),
         },
     }
 
@@ -695,35 +749,47 @@ def check_webhook_auth(header_value: str | None, environ: Mapping[str, str] | No
         raise WebhookError(401, "unauthorized")
 
 
-def _newer_or_equal(connection: sqlite3.Connection, owner: str, event_at: datetime | None) -> bool:
+def _newer_or_equal(
+    connection: sqlite3.Connection, owner: str, event_at: datetime | None, source: str = SOURCE_REVENUECAT
+) -> bool:
     """Out-of-order guard: an event older than the row's last applied event is logged
     but does not change state."""
     if event_at is None:
         return True
     row = connection.execute(
         "SELECT last_event_at FROM pro_entitlements WHERE owner_user_id = ? AND source = ?",
-        (owner, SOURCE_REVENUECAT),
+        (owner, source),
     ).fetchone()
     last = _parse(row[0]) if row else None
     return last is None or event_at >= last
 
 
-def _copy_revenuecat_row(connection: sqlite3.Connection, from_owner: str, to_owner: str, *, event: dict[str, Any]) -> bool:
+def _is_lifetime_product(connection: sqlite3.Connection, owner: str, product_id: Any) -> bool:
+    row = connection.execute(
+        "SELECT product_id FROM pro_entitlements WHERE owner_user_id = ? AND source = ?", (owner, SOURCE_LIFETIME)
+    ).fetchone()
+    return bool(row and row[0]) and str(row[0]) == str(product_id or "").strip()
+
+
+def _copy_revenuecat_row(
+    connection: sqlite3.Connection, from_owner: str, to_owner: str, *, event: dict[str, Any],
+    entitlement_source: str = SOURCE_REVENUECAT,
+) -> bool:
     row = connection.execute(
         "SELECT active, expires_at, store, product_id, period_type, environment FROM pro_entitlements "
         "WHERE owner_user_id = ? AND source = ?",
-        (from_owner, SOURCE_REVENUECAT),
+        (from_owner, entitlement_source),
     ).fetchone()
     if row is None:
         return False
     event_at = _iso(_from_ms(event.get("event_timestamp_ms")))
     _upsert(
-        connection, to_owner, SOURCE_REVENUECAT, active=bool(row[0]), expires_at=row[1], store=row[2],
+        connection, to_owner, entitlement_source, active=bool(row[0]), expires_at=row[1], store=row[2],
         product_id=row[3], period_type=row[4], environment=row[5], event_type="TRANSFER",
         event_id=str(event.get("id") or ""), event_at=event_at,
     )
     _upsert(
-        connection, from_owner, SOURCE_REVENUECAT, active=False, expires_at=row[1], event_type="TRANSFER",
+        connection, from_owner, entitlement_source, active=False, expires_at=row[1], event_type="TRANSFER",
         event_id=str(event.get("id") or ""), event_at=event_at,
     )
     return True
@@ -785,8 +851,11 @@ def _apply_event(
         moved = 0
         for source in sources:
             for target in targets:
-                if source != target and _copy_revenuecat_row(connection, source, target, event=event):
-                    moved += 1
+                if source == target:
+                    continue
+                for kind in REVENUECAT_SOURCES:
+                    if _copy_revenuecat_row(connection, source, target, event=event, entitlement_source=kind):
+                        moved += 1
         return f"transferred:{moved}"
 
     if event_type == "SUBSCRIBER_ALIAS":
@@ -796,7 +865,15 @@ def _apply_event(
 
     if not app_user_id or _is_anonymous_rc_id(app_user_id):
         return "ignored_anonymous"
-    if not _newer_or_equal(connection, app_user_id, event_at_dt):
+    # A one-time purchase never renews or expires, so any later CANCELLATION / EXPIRATION
+    # for that product is a refund.
+    lifetime_refund = event_type in ("CANCELLATION", "EXPIRATION") and _is_lifetime_product(
+        connection, app_user_id, event.get("product_id")
+    )
+    row_source = (
+        SOURCE_LIFETIME if lifetime_refund or event_type == "NON_RENEWING_PURCHASE" else SOURCE_REVENUECAT
+    )
+    if not _newer_or_equal(connection, app_user_id, event_at_dt, row_source):
         return "stale"
 
     expires = _from_ms(event.get("expiration_at_ms"))
@@ -812,6 +889,11 @@ def _apply_event(
         event_id=str(event.get("id") or ""),
         event_at=_iso(event_at_dt),
     )
+    if row_source == SOURCE_LIFETIME:
+        _upsert(
+            connection, app_user_id, SOURCE_LIFETIME, active=not lifetime_refund, expires_at=_iso(expires), **common
+        )
+        return "refunded" if lifetime_refund else "active"
     if event_type in ACTIVE_EVENTS:
         _upsert(connection, app_user_id, SOURCE_REVENUECAT, active=True, expires_at=_iso(expires), **common)
         return "active"
@@ -839,6 +921,15 @@ def _default_fetch(url: str, headers: Mapping[str, str], timeout: float) -> Any:
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - fixed https host
         return json.loads(response.read().decode("utf-8"))
+
+
+def _deactivate_rechecked(connection: sqlite3.Connection, owner: str, sources: Iterable[str]) -> None:
+    for source in sources:
+        connection.execute(
+            "UPDATE pro_entitlements SET active = 0, last_event_type = 'RECHECK', updated_at = ? "
+            "WHERE owner_user_id = ? AND source = ?",
+            (_iso(_now()), owner, source),
+        )
 
 
 _recheck_lock = threading.Lock()
@@ -883,22 +974,18 @@ def recheck(
         sub = ((subscriber or {}).get("subscriptions") or {}).get(product or "", {}) if product else {}
         sub = sub if isinstance(sub, dict) else {}
         active = expires_raw is None or (expires is not None and expires > _now(now))
+        one_time = bool(product) and product in ((subscriber or {}).get("non_subscriptions") or {})
+        if not one_time:
+            # RevenueCat reports the longest-lasting purchase: no lifetime here means none is owned.
+            _deactivate_rechecked(connection, owner, (SOURCE_LIFETIME,))
         _upsert(
-            connection, owner, SOURCE_REVENUECAT, active=active, expires_at=_iso(expires),
+            connection, owner, SOURCE_LIFETIME if one_time else SOURCE_REVENUECAT, active=active, expires_at=_iso(expires),
             store=str(sub.get("store") or "").strip().lower() or None, product_id=product,
             period_type=_period(sub.get("period_type")), event_type="RECHECK", event_id=None,
             event_at=None,
         )
     else:
-        existing = connection.execute(
-            "SELECT 1 FROM pro_entitlements WHERE owner_user_id = ? AND source = ?", (owner, SOURCE_REVENUECAT)
-        ).fetchone()
-        if existing is not None:
-            connection.execute(
-                "UPDATE pro_entitlements SET active = 0, last_event_type = 'RECHECK', updated_at = ? "
-                "WHERE owner_user_id = ? AND source = ?",
-                (_iso(_now()), owner, SOURCE_REVENUECAT),
-            )
+        _deactivate_rechecked(connection, owner, REVENUECAT_SOURCES)
     connection.commit()
     return {"checked": True, **entitlement(connection, owner, now=now)}
 

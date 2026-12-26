@@ -4,6 +4,8 @@ PHOTO_AI_READER=off|sonnet|opus     (off)
 PHOTO_AI_TIMEOUT_SECONDS            (12, also the most: the app gives up at 20 s, upload included)
 PHOTO_AI_DAILY_CAP_USD              (1, everyone together, UTC day)
 PHOTO_AI_USER_DAILY_LIMIT           (3 photos per user, UTC day)
+While the Ekalight Pro paywall applies: PRO_FREE_PHOTOS_PER_DAY (1) for free users,
+PRO_PHOTOS_PER_MONTH (50) for Pro, who spend from PHOTO_AI_PRO_DAILY_CAP_USD (5), not the shared cap.
 PHOTO_AI_EFFORT=low|medium|high|xhigh|max  (low)
 
 One streaming request, never retried. Cards are parsed as they finish, so the ones
@@ -33,6 +35,7 @@ from typing import Any, Callable, Mapping
 
 import numpy as np
 
+import pro_entitlements
 from anthropic_adapter import anthropic_api_key
 from catalog_tools import connect
 from photo_printing import parse_finish
@@ -147,6 +150,8 @@ class ReaderSettings:
     daily_cap_usd: float = 1.0
     user_daily_limit: int = 3
     effort: str = "low"
+    pro_monthly_limit: int = 50
+    pro_daily_cap_usd: float = 5.0
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "ReaderSettings":
@@ -166,6 +171,8 @@ class ReaderSettings:
             daily_cap_usd=number("PHOTO_AI_DAILY_CAP_USD", 1.0),
             user_daily_limit=int(number("PHOTO_AI_USER_DAILY_LIMIT", 3)),
             effort=effort if effort in EFFORTS else "low",
+            pro_monthly_limit=int(number("PRO_PHOTOS_PER_MONTH", 50)),
+            pro_daily_cap_usd=number("PHOTO_AI_PRO_DAILY_CAP_USD", 5.0),
         )
 
 
@@ -226,6 +233,13 @@ class Reservation:
     usd: float
 
 
+def _user_limit(settings: ReaderSettings, tier: str | None) -> int:
+    """Photos a day for someone who isn't Pro."""
+    if tier != "free":
+        return settings.user_daily_limit
+    return min(settings.user_daily_limit, pro_entitlements.free_limits()["photosPerDay"])
+
+
 def reserve(
     database_path: Path | str, owner_user_id: str, settings: ReaderSettings, usd: float, *, now: datetime | None = None
 ) -> tuple[Reservation | None, str | None]:
@@ -236,16 +250,36 @@ def reserve(
     try:
         # Short lock wait: this time comes out of the reader's.
         connection = connect(database_path, timeout_seconds=1.0)
+        tier = pro_entitlements.tier(connection, owner_user_id)
+        pro_owners = pro_entitlements.pro_owner_ids(connection)
+        if not pro_entitlements.paywall_enabled(connection):
+            pro_owners &= pro_entitlements.paywall_testers(connection)
         connection.execute("BEGIN IMMEDIATE")
-        spent, calls = connection.execute(
-            "SELECT COALESCE(SUM(usd), 0), COALESCE(SUM(CASE WHEN owner_user_id = ? THEN calls END), 0) "
-            "FROM assistant_photo_reads WHERE day = ?",
-            (owner_user_id, day),
-        ).fetchone()
-        refused = (
-            "user_limit" if calls >= settings.user_daily_limit
-            else "daily_cap" if spent + usd > settings.daily_cap_usd else None
-        )
+        calls, spent, pro_spent = 0, 0.0, 0.0
+        for row_owner, row_calls, row_usd in connection.execute(
+            "SELECT owner_user_id, SUM(calls), SUM(usd) FROM assistant_photo_reads WHERE day = ? GROUP BY owner_user_id",
+            (day,),
+        ):
+            calls = int(row_calls or 0) if row_owner == owner_user_id else calls
+            if row_owner in pro_owners:
+                pro_spent += float(row_usd or 0)
+            else:
+                spent += float(row_usd or 0)
+        if tier == "pro":
+            month_calls = connection.execute(
+                "SELECT COALESCE(SUM(calls), 0) FROM assistant_photo_reads WHERE owner_user_id = ? AND day >= ? AND day <= ?",
+                (owner_user_id, f"{day[:7]}-01", day),
+            ).fetchone()[0]
+            refused = (
+                "month_limit" if month_calls >= settings.pro_monthly_limit
+                else "daily_cap" if pro_spent + usd > settings.pro_daily_cap_usd else None
+            )
+        else:
+            user_limit = _user_limit(settings, tier)
+            refused = (
+                "user_limit" if calls >= user_limit
+                else "daily_cap" if spent + usd > settings.daily_cap_usd else None
+            )
         if refused:
             connection.execute(
                 "INSERT OR REPLACE INTO assistant_photo_limits (owner_user_id, reason, created_at) VALUES (?, ?, ?)",
@@ -315,8 +349,14 @@ def limit_message(connection: sqlite3.Connection, owner_user_id: str, *, now: da
         return None
     if row is None:
         return None
+    settings = ReaderSettings.from_env()
+    if row[0] == "month_limit":
+        return (
+            f"**You've used your {settings.pro_monthly_limit} detailed photo reads for this month.** This photo got a "
+            "simpler check, so cards may be missing or wrong. They reset on the 1st."
+        )
     if row[0] == "user_limit":
-        limit = ReaderSettings.from_env().user_daily_limit
+        limit = _user_limit(settings, pro_entitlements.tier(connection, owner_user_id))
         what = f"You've used your {limit} detailed photo {'read' if limit == 1 else 'reads'} for today"
     else:
         what = "Ekalight has reached today's limit for detailed photo reads"

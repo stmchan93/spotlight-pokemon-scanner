@@ -163,5 +163,5 @@ export function gradingCheckLimitMessage(error: unknown): string | null {
   }
   // The server's copy carries the real limit ("today's 10 …").
   const message = error instanceof Error ? error.message.trim() : '';
-  return message.startsWith("You've used today's") ? message : GRADING_CHECKS_LIMIT_COPY;
+  return message.startsWith("You've used ") ? message : GRADING_CHECKS_LIMIT_COPY;
 }

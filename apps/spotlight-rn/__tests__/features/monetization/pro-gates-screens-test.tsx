@@ -1,12 +1,13 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
-import { MockSpotlightRepository, type ProEntitlements } from '@spotlight/api-client';
+import { MockSpotlightRepository, SpotlightRepositoryRequestError, type ProEntitlements } from '@spotlight/api-client';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
 import { setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen, unlockRowLabel } from '@/features/grading/screens/grading-plan-screen';
+import { isPastFreePhotos } from '@/features/monetization/pro-gates';
 import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import { AlertSettingsSection } from '@/features/notifications/components/alert-settings-section';
 
@@ -74,6 +75,10 @@ afterEach(() => {
   resetGradingPlanJobs();
   jest.clearAllMocks();
 });
+
+const LIMIT_ERROR = new SpotlightRepositoryRequestError(
+  "You've used your 3 free grading checks this month.", 'request_failed', 429, 'daily_limit',
+);
 
 const paywall = (source: string) => ({ pathname: '/pro', params: { source } });
 
@@ -168,6 +173,38 @@ function renderCard(flag: 'on' | 'off') {
     { spotlightRepository: repository(flag) },
   );
 }
+
+describe('Monthly grading checks', () => {
+  it.each([['on', true], ['off', false]] as const)('flag %s: past the allowance, the Pro button shows = %p', async (flag, offered) => {
+    const mock = repository(flag);
+    mock.getCardGradingPlan = async () => {
+      throw LIMIT_ERROR;
+    };
+    renderWithProviders(
+      <GradingCardScreen
+        cardId="swsh7-215" cardNumber="215/203" imageUrl={null} name="Umbreon VMAX" onClose={jest.fn()}
+        setName="Evolving Skies" source="card" variant="Holofoil"
+      />,
+      { spotlightRepository: mock },
+    );
+    expect(await screen.findByTestId('grading-card-limit')).toHaveTextContent(/3 free grading checks this month/);
+    await act(async () => {});
+    const button = screen.queryByTestId('grading-card-limit-pro');
+    expect(button != null).toBe(offered);
+    if (button) {
+      fireEvent.press(button);
+      expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'grading_checks' });
+      expect(push).toHaveBeenCalledWith(paywall('grading_checks'));
+    }
+  });
+});
+
+describe('free photos', () => {
+  it.each([[0, 1, false], [1, 1, true], [2, 1, true], [null, 1, false], [3, null, false]])(
+    '%p used of %p a day -> needs Pro: %p', (used, perDay, needsPro) => {
+      expect(isPastFreePhotos(used, perDay)).toBe(needsPro);
+    });
+});
 
 describe('Compare graders gate', () => {
   it('flag on, free: Compare graders is a Pro row that opens the paywall', async () => {

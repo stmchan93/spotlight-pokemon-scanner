@@ -136,7 +136,7 @@ export function GradingCardScreen({
   }, []);
 
   // Ekalight Pro: Compare graders. Bought on the paywall → reload the full list.
-  const { isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
+  const { gateActive, isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
   const wasProRef = useRef(isPro);
   useEffect(() => {
     if (isPro && !wasProRef.current) {
@@ -179,9 +179,16 @@ export function GradingCardScreen({
       ) : null}
       {state.kind === 'limit' ? (
         <StateCard
-          message={state.message}
+          {...(gateActive
+            ? {
+              actionLabel: 'Get Ekalight Pro',
+              actionTestID: 'grading-card-limit-pro',
+              onActionPress: () => openGate('grading_checks'),
+            }
+            : {})}
+          message={gateActive ? `${state.message} Pro has no monthly limit.` : state.message}
           testID="grading-card-limit"
-          title="That's all for today"
+          title={gateActive ? "That's all for this month" : "That's all for today"}
           variant="muted"
         />
       ) : null}

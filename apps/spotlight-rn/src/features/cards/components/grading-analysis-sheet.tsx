@@ -327,10 +327,14 @@ export function GradingAnalysisSheet({
   const plan = state.kind === 'plan' ? state.plan : null;
   const planActions = useGradingCardActions(plan, { cardName, setName, cardNumber, game }, onClose);
   // Ekalight Pro: Compare graders. The paywall can't open over this Modal, so close first.
-  const { isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
+  const { gateActive, isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
   const unlockCompare = useCallback(() => {
     onClose();
     openGate('compare_graders');
+  }, [onClose, openGate]);
+  const unlockChecks = useCallback(() => {
+    onClose();
+    openGate('grading_checks');
   }, [onClose, openGate]);
   const planShown = visible && plan != null;
   useEffect(() => {
@@ -399,9 +403,14 @@ export function GradingAnalysisSheet({
         );
       case 'limit':
         return (
-          <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-limit`}>
-            {state.message}
-          </Text>
+          <View style={styles.block}>
+            <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-limit`}>
+              {gateActive ? `${state.message} Pro has no monthly limit.` : state.message}
+            </Text>
+            {gateActive ? (
+              <Button label="Get Ekalight Pro" onPress={unlockChecks} testID={`${testID}-limit-pro`} variant="dark" />
+            ) : null}
+          </View>
         );
       case 'empty':
         return (

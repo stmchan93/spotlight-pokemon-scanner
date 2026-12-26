@@ -384,8 +384,8 @@ describe('PortfolioScreen', () => {
     // search bubble only.
     expect(screen.queryByTestId('collection-search-row-search-card')).toBeNull();
     expect(screen.queryByTestId('collection-add-fab')).toBeNull();
-    // "Grade my collection" is off Collection (owner, 12/6).
-    expect(screen.queryByTestId('collection-grading-actions')).toBeNull();
+    // "Grade my collection" came back with Ekalight Pro (owner, 12/26).
+    expect(screen.getByTestId('collection-grading-actions')).toBeTruthy();
   });
 
   it('names the collection above its balance, in place of the old "My Portfolio" title', async () => {

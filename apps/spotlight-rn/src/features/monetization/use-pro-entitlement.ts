@@ -24,6 +24,8 @@ export type ProPaywallSource =
   | 'chat_limit'
   | 'compare_graders'
   | 'best_value_grader'
+  | 'grading_checks'
+  | 'chat_photos'
   | 'settings';
 
 const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
@@ -33,6 +35,8 @@ const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
   'chat_limit',
   'compare_graders',
   'best_value_grader',
+  'grading_checks',
+  'chat_photos',
   'settings',
 ];
 

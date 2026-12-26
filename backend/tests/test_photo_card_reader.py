@@ -728,6 +728,25 @@ class LedgerTests(ServerCase):
         self.assertIsNone(reserve(SONNET, 1, "other"))
         self.assertIsNone(reserve(SONNET, 2))
 
+    def test_free_and_pro_allowances_behind_the_paywall(self) -> None:
+        import pro_entitlements
+
+        connection = self.service.connection
+        settings = reader.ReaderSettings(model="claude-sonnet-5-6", pro_monthly_limit=2, daily_cap_usd=0.05)
+        for owner in ("free-user", "pro-user"):
+            pro_entitlements.set_paywall_tester(connection, owner, enabled=True)
+        pro_entitlements.grant(connection, "pro-user", days=None)
+
+        def ask(owner: str, day: int = 10):
+            return reader.reserve(self.service.database_path, owner, settings, 0.02,
+                                  now=datetime(2026, 12, day, tzinfo=timezone.utc))[1]
+
+        self.assertEqual([ask("free-user"), ask("free-user")], [None, "user_limit"])
+        self.assertEqual([ask("pro-user", 10), ask("pro-user", 11), ask("pro-user", 12)], [None, None, "month_limit"])
+        self.assertIsNone(ask("free-user", 11))
+        # Pro's spending never uses up the shared cap: 0.02 + 0.02 fits under 0.05 beside it.
+        self.assertIsNone(ask("someone-else", 11))
+
     def test_a_refusal_is_remembered_until_a_photo_is_read(self) -> None:
         def limits() -> list[tuple]:
             return [tuple(row) for row in self.service.connection.execute(

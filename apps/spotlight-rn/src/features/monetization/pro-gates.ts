@@ -9,6 +9,11 @@ export const DEFAULT_FREE_PRICE_ALERT_CARDS = 3;
 /** Outlasts a Modal sheet's slide-out, so the paywall opens over the page, not under the sheet. */
 export const PAYWALL_AFTER_SHEET_MS = 400;
 
+/** Chat photos: the free photo of the day is used. False when the server didn't say. */
+export function isPastFreePhotos(photosToday: number | null | undefined, photosPerDay: number | null | undefined): boolean {
+  return photosToday != null && photosPerDay != null && photosToday >= photosPerDay;
+}
+
 /**
  * True when a NEW target (none before, one now) lands past the free alert
  * cards. The server's `alertsLocked` on the row decides when it was sent (it

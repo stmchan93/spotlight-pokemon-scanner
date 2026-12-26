@@ -98,6 +98,7 @@ import {
   type AssistantPendingQuestion,
 } from '@/features/assistant/use-assistant-chat';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { isPastFreePhotos } from '@/features/monetization/pro-gates';
 import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { ASSISTANT_TRAY_VIEW, getScanTrayAssistantBridge } from '@/features/scanner/scan-tray-assistant-bridge';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -317,6 +318,8 @@ export function AssistantScreen({
     noteWouldHit,
     openGate: openProGate,
     paywallEnabled,
+    refresh: refreshPro,
+    usage: proUsage,
   } = useProGate();
   const proLimited = chat.isLimitReached && !isGuestLimited && paywallEnabled && (chat.limitPaywall || proGateActive);
   // Paywall off: the first question past the free daily count, once per screen.
@@ -446,10 +449,12 @@ export function AssistantScreen({
     })();
     const cards = await found;
     capturePostHogEvent(AnalyticsEvent.assistantPhotoIdentified, { source, card_count: cards.length });
+    // The server just counted this photo: the next one may need Pro.
+    void refreshPro();
     if (run === photoRunRef.current) {
       setPhoto(cards.length > 0 ? { status: 'ready', photoUri, file, cards } : { status: 'failed', photoUri, file });
     }
-  }, [game, identifyAsOneCard, repository, source]);
+  }, [game, identifyAsOneCard, refreshPro, repository, source]);
 
   const discardComposerPhoto = useCallback((current: ComposerPhoto | null) => {
     photoRunRef.current += 1;
@@ -459,7 +464,12 @@ export function AssistantScreen({
     }
   }, []);
 
+  const photosNeedPro = proGateActive && isPastFreePhotos(proUsage?.photosToday, proLimits?.photosPerDay);
   const handleAttachPhoto = useCallback(async (photoSource: AssistantPhotoSource) => {
+    if (photosNeedPro) {
+      openProGate('chat_photos');
+      return;
+    }
     try {
       const picked = await pickAssistantPhoto(photoSource);
       if (picked.kind === 'unavailable') {
@@ -491,7 +501,7 @@ export function AssistantScreen({
     } catch {
       Alert.alert('Photo failed', 'Could not open the camera or your photos. Please try again.');
     }
-  }, [discardComposerPhoto, identifyPhoto, source]);
+  }, [discardComposerPhoto, identifyPhoto, openProGate, photosNeedPro, source]);
 
   const handleRemovePhoto = useCallback(() => {
     discardComposerPhoto(photo);

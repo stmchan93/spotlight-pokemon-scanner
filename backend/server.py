@@ -28783,6 +28783,16 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         stored = grading_daily_caps.stored_card_result(connection, owner, key, kind, day)
         if stored is not None:
             return "stored", stored
+        month_limit = grading_daily_caps.month_limit(connection, owner)
+        if month_limit is not None:
+            if grading_daily_caps.month_check_allowed(connection, owner, key, limit=month_limit, month=day[:7]):
+                return "go", None
+            return "limit", {
+                "error": grading_daily_caps.MONTH_LIMIT_MESSAGE.format(limit=month_limit),
+                "errorType": grading_daily_caps.DAILY_LIMIT_ERROR,
+                "code": "grading_monthly_limit",
+                "paywall": True,
+            }
         limit = grading_daily_caps.question_limit(connection, owner)
         if grading_daily_caps.card_check_allowed(connection, owner, key, limit=limit, day=day):
             return "go", None
@@ -28806,7 +28816,10 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         day = client_day.local_day(self._client_timezone())
         key = grading_daily_caps.card_key(card_id, variant)
         grading_daily_caps.store_card_result(connection, owner, key, kind, day, payload)
-        grading_daily_caps.charge_card_check(connection, owner, key, day)
+        if grading_daily_caps.month_limit(connection, owner) is not None:
+            grading_daily_caps.charge_month_check(connection, owner, key, day)
+        else:
+            grading_daily_caps.charge_card_check(connection, owner, key, day)
 
     def _optional_market_owner(self) -> tuple[str | None, bool]:
         """(owner user id or None for a guest, ok). Public market reads: no

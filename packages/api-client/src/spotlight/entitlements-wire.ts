@@ -35,8 +35,10 @@ export const DEFAULT_PRO_ENTITLEMENTS: ProEntitlements = {
   source: null,
   expiresAt: null,
   paywallEnabled: false,
-  limits: { chatPerDay: null, priceAlertCards: null, gradingPlanFreeRows: null },
-  usage: { chatToday: null, priceAlertCards: null },
+  limits: {
+    chatPerDay: null, priceAlertCards: null, gradingPlanFreeRows: null, gradingChecksPerMonth: null, photosPerDay: null,
+  },
+  usage: { chatToday: null, priceAlertCards: null, gradingChecksThisMonth: null, photosToday: null },
 };
 
 /** null when the payload isn't an object at all. */
@@ -53,10 +55,14 @@ export function parseProEntitlementsPayload(value: unknown): ProEntitlements | n
     chatPerDay: countOrNull(limitsRaw.chatPerDay),
     priceAlertCards: countOrNull(limitsRaw.priceAlertCards),
     gradingPlanFreeRows: countOrNull(limitsRaw.gradingPlanFreeRows),
+    gradingChecksPerMonth: countOrNull(limitsRaw.gradingChecksPerMonth),
+    photosPerDay: countOrNull(limitsRaw.photosPerDay),
   };
   const usage: ProEntitlementUsage = {
     chatToday: countOrNull(usageRaw.chatToday),
     priceAlertCards: countOrNull(usageRaw.priceAlertCards),
+    gradingChecksThisMonth: countOrNull(usageRaw.gradingChecksThisMonth),
+    photosToday: countOrNull(usageRaw.photosToday),
   };
   return {
     pro: raw.pro === true,

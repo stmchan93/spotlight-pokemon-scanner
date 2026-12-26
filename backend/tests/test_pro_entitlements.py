@@ -109,9 +109,13 @@ class FlagTests(DbCase):
             pe.set_paywall_tester(self.conn, "  ", enabled=True)
 
     def test_limits_from_env(self) -> None:
-        self.assertEqual(pe.free_limits({}), {"chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3})
+        self.assertEqual(pe.free_limits({}), {
+            "chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3, "gradingChecksPerMonth": 3, "photosPerDay": 1,
+        })
+        self.assertEqual(pe.free_limits({"ASSISTANT_DAILY_LIMIT": "10", "PRO_FREE_CHAT_PER_DAY": "3"})["chatPerDay"], 3)
         env = {"ASSISTANT_DAILY_LIMIT": "5", "PRO_FREE_PRICE_ALERT_CARDS": "2", "PRO_FREE_GRADING_PLAN_ROWS": "x"}
-        self.assertEqual(pe.free_limits(env), {"chatPerDay": 5, "priceAlertCards": 2, "gradingPlanFreeRows": 3})
+        limits = pe.free_limits(env)
+        self.assertEqual((limits["chatPerDay"], limits["priceAlertCards"], limits["gradingPlanFreeRows"]), (5, 2, 3))
         self.assertEqual(pe.free_limits({}, is_guest=True)["chatPerDay"], 1)
 
 
@@ -213,11 +217,55 @@ class WebhookTests(DbCase):
         self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
         self.assertTrue(pe.is_pro(self.conn, "bob", now=NOW))
 
+    def _lifetime(self, event_type: str = "NON_RENEWING_PURCHASE", *, event_id: str, hours: int = 0, **extra) -> dict:
+        return _event(event_type, event_id=event_id, at=NOW + timedelta(hours=hours),
+                      product_id="ekalight_pro_lifetime", **extra)
+
+    def test_lifetime_never_expires_and_outlives_an_old_subscription(self) -> None:
+        pe.apply_webhook(self.conn, _event("INITIAL_PURCHASE", event_id="s1", expires=NOW + timedelta(days=30)))
+        out = pe.apply_webhook(self.conn, self._lifetime(event_id="l1", hours=1))
+        self.assertEqual(out["outcome"], "active")
+        pe.apply_webhook(self.conn, _event("EXPIRATION", event_id="s2", expires=NOW + timedelta(days=30),
+                                           at=NOW + timedelta(days=30)))
+        self.assertEqual(
+            pe.entitlement(self.conn, "alice", now=NOW + timedelta(days=4000)),
+            {"pro": True, "source": "revenuecat", "expiresAt": None},
+        )
+        self.assertIn("alice", pe.pro_owner_ids(self.conn, now=NOW + timedelta(days=4000)))
+
+    def test_lifetime_refund_ends_pro(self) -> None:
+        pe.apply_webhook(self.conn, self._lifetime(event_id="l1"))
+        out = pe.apply_webhook(self.conn, self._lifetime("CANCELLATION", event_id="l2", hours=2,
+                                                         cancel_reason="CUSTOMER_SUPPORT"))
+        self.assertEqual(out["outcome"], "refunded")
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+
+    def test_lifetime_transfers(self) -> None:
+        pe.apply_webhook(self.conn, self._lifetime(event_id="l1"))
+        pe.apply_webhook(self.conn, _event("TRANSFER", event_id="t1", user="", at=NOW + timedelta(hours=1),
+                                           transferred_from=["alice"], transferred_to=["bob"]))
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+        self.assertTrue(pe.is_pro(self.conn, "bob", now=NOW))
+
+    def test_recheck_finds_lifetime_then_its_refund(self) -> None:
+        env = {pe.SECRET_API_KEY_ENV: "sk_test"}
+        owned = {"subscriber": {
+            "entitlements": {"pro": {"expires_date": None, "product_identifier": "ekalight_pro_lifetime"}},
+            "non_subscriptions": {"ekalight_pro_lifetime": [{"store": "app_store"}]},
+        }}
+        with patch.dict(pe._recheck_last, {}, clear=True):
+            pe.recheck(self.conn, "alice", fetch=lambda *_: owned, environ=env, clock=lambda: 1000.0, now=NOW)
+            self.assertEqual(self.row(source=pe.SOURCE_LIFETIME)["active"], 1)
+            pe.apply_webhook(self.conn, _event("EXPIRATION", event_id="s1", expires=NOW))
+            self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW))
+            pe.recheck(self.conn, "alice", fetch=lambda *_: {"subscriber": {"entitlements": {}}}, environ=env,
+                       clock=lambda: 2000.0, now=NOW)
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+
     def test_ignored_events(self) -> None:
         cases = [
             (_event("SUBSCRIBER_ALIAS", event_id="a1"), "logged"),
             (_event("TEST", event_id="a2"), "ignored_type"),
-            (_event("NON_RENEWING_PURCHASE", event_id="a3"), "ignored_type"),
             (_event("INITIAL_PURCHASE", event_id="a4", user="$RCAnonymousID:x", expires=NOW + timedelta(days=1)),
              "ignored_anonymous"),
             (_event("INITIAL_PURCHASE", event_id="a5", expires=NOW + timedelta(days=1), entitlement_ids=["other"]),
@@ -298,12 +346,13 @@ class PayloadTests(DbCase):
         payload = pe.entitlements_payload(self.conn, "alice", is_guest=False, now=NOW, environ={})
         self.assertEqual(payload, {
             "pro": False, "source": None, "expiresAt": None, "paywallEnabled": False,
-            "limits": {"chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3},
-            "usage": {"chatToday": 2, "priceAlertCards": 4},
+            "limits": {"chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3, "gradingChecksPerMonth": 3,
+                       "photosPerDay": 1},
+            "usage": {"chatToday": 2, "priceAlertCards": 4, "gradingChecksThisMonth": 0, "photosToday": 0},
         })
         guest = pe.entitlements_payload(self.conn, None, is_guest=True, now=NOW, environ={})
         self.assertEqual((guest["pro"], guest["usage"], guest["limits"]["chatPerDay"]),
-                         (False, {"chatToday": 0, "priceAlertCards": 0}, 1))
+                         (False, {"chatToday": 0, "priceAlertCards": 0, "gradingChecksThisMonth": 0, "photosToday": 0}, 1))
         pe.grant(self.conn, "anon-1", days=None)
         self.assertFalse(pe.entitlements_payload(self.conn, "anon-1", is_guest=True)["pro"])
 

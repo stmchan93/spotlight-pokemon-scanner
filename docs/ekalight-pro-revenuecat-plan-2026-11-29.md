@@ -6,7 +6,21 @@ docs/monetization-niche-research-2026-11-29.md, docs/grading-agent-willingness-t
 Prior integration to revive: commit 7dad15b2 (react-native-purchases behind useIsPremium; lazy-required +
 guarded so OTA'd JS on a binary without the native module never crashes), removed in 985c7809.
 
-## Free vs Pro
+## Free vs Pro (2026-12-26, replaces the table below)
+| | Free | Pro | Enforced by |
+|---|---|---|---|
+| "Worth grading?" card checks | 3 a month (re-opening a card is free) | no monthly limit | `PRO_FREE_GRADING_CHECKS_PER_MONTH` |
+| Grade my collection (button back on Collection) | top 3 rows | up to 1,000 cards | `PRO_FREE_GRADING_PLAN_ROWS` |
+| Compare graders, Best Value Grader | PSA | all graders | |
+| AI-read chat photos | 1 a day | 50 a month, own $5/day cap | `PRO_FREE_PHOTOS_PER_DAY`, `PRO_PHOTOS_PER_MONTH`, `PHOTO_AI_PRO_DAILY_CAP_USD` |
+| Ask Ekalight | 3 a day | 100 a day | `PRO_FREE_CHAT_PER_DAY` |
+| Price alerts | 3 cards | no limit | `PRO_FREE_PRICE_ALERT_CARDS` |
+| eBay deal alerts | no | yes | |
+
+Prices: $6.99/mo, $39.99/yr with a 7-day trial, $99.99 lifetime (one-time, `NON_RENEWING_PURCHASE`).
+Always free: scanning, binder pages, deal %, collection, prices, search, export, marketplace links.
+
+## Free vs Pro (original, 2026-11-29)
 | | Free | Pro |
 |---|---|---|
 | Scanning, collection, prices, Recent Sales, export | unlimited | unlimited |
