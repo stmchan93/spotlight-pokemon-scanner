@@ -323,6 +323,11 @@ describe('Search', () => {
       fireEvent.press(screen.getByTestId('search-suggestion-card-gengar-193'));
     });
     expect(cardPushes()).toBe(pushesAfterFirstTap);
+
+    // The tapped card is a recent search, by its name and not the letters typed.
+    fireEvent.changeText(field, '');
+    expect(screen.getByTestId('search-recent-Gengar')).toBeTruthy();
+    expect(screen.queryByTestId('search-recent-gen')).toBeNull();
   });
 
   it('a collector row opens the profile; the rail narrows suggestions', async () => {

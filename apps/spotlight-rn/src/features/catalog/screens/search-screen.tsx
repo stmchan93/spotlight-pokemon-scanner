@@ -460,6 +460,11 @@ export function SearchScreen({
 
   const openResult = (result: CatalogSearchResult) => {
     Keyboard.dismiss();
+    // A suggestion tap is a search too. The card's name, not the few letters typed ("gen").
+    if (phase === 'typing' && result.name.trim()) {
+      recent.add(result.name);
+      void spotlightRepository.logSearchEvent(result.name, gameOrNull);
+    }
     capturePostHogEvent('catalog_search_result_opened', {
       surface: 'search',
       tab,

@@ -13,6 +13,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
 WINDOW_DAYS = 7
+# A quiet week (staging, or a slow game) tops the list up from this many days.
+QUIET_WINDOW_DAYS = 30
+QUIET_BELOW = 4
 MIN_COUNT = 2
 DEFAULT_LIMIT = 8
 MAX_LIMIT = 20
@@ -132,8 +135,22 @@ def trending_searches(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     moment = now or _utc_now()
-    # Today plus the previous six days.
-    since = (moment.date() - timedelta(days=WINDOW_DAYS - 1)).isoformat()
+    limit = parse_limit(limit)
+    ranked = _ranked(connection, moment, WINDOW_DAYS, game)
+    if len(ranked) < QUIET_BELOW:
+        seen = {key for key, _, _ in ranked}
+        ranked += [entry for entry in _ranked(connection, moment, QUIET_WINDOW_DAYS, game) if entry[0] not in seen]
+    return {
+        "searches": [{"query": display, "count": count} for _, display, count in ranked[:limit]],
+        "windowDays": WINDOW_DAYS,
+    }
+
+
+def _ranked(
+    connection: sqlite3.Connection, moment: datetime, days: int, game: str | None
+) -> list[tuple[str, str, int]]:
+    """(key, display, count) of the searches made often enough in the last `days` days, today included."""
+    since = (moment.date() - timedelta(days=days - 1)).isoformat()
     sql = "SELECT query_key, display, count, last_seen_at FROM search_trend_daily WHERE day >= ?"
     params: list[Any] = [since]
     if game:
@@ -150,12 +167,9 @@ def trending_searches(
             entry[0], entry[2] = display, seen_at
     # Count desc; ties go to the most recently searched (stable two-pass sort).
     ranked = sorted(
-        (entry for entry in totals.values() if entry[1] >= MIN_COUNT),
-        key=lambda entry: entry[2],
+        ((key, *entry) for key, entry in totals.items() if entry[1] >= MIN_COUNT),
+        key=lambda entry: entry[3],
         reverse=True,
     )
-    ranked.sort(key=lambda entry: entry[1], reverse=True)
-    return {
-        "searches": [{"query": entry[0], "count": entry[1]} for entry in ranked[: parse_limit(limit)]],
-        "windowDays": WINDOW_DAYS,
-    }
+    ranked.sort(key=lambda entry: entry[2], reverse=True)
+    return [(key, display, count) for key, display, count, _ in ranked]

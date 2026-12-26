@@ -104,7 +104,22 @@ class AggregationTests(unittest.TestCase):
         self._record("Old", days_ago=7)
         self._record("Old", days_ago=7)
         self._record("Old", days_ago=8)
-        self.assertEqual(self._trending(), [{"query": "Mew", "count": 2}])
+        for query in ("Lugia", "Eevee", "Snorlax"):
+            self._record(query)
+            self._record(query)
+        self.assertNotIn("Old", [row["query"] for row in self._trending()])
+        self.assertEqual(self._trending()[-1], {"query": "Mew", "count": 2})
+
+    def test_a_quiet_week_is_topped_up_from_the_last_30_days(self) -> None:
+        for days_ago, query, times in ((1, "Mew", 2), (20, "mew", 5), (12, "Stunfisk", 5), (17, "Trap", 3), (30, "Ancient", 9)):
+            for _ in range(times):
+                self._record(query, game="pokemon", days_ago=days_ago)
+        # This week's first, each once.
+        self.assertEqual(
+            self._trending(game="pokemon"),
+            [{"query": "Mew", "count": 2}, {"query": "Stunfisk", "count": 5}, {"query": "Trap", "count": 3}],
+        )
+        self.assertEqual(self._trending(game="onepiece"), [])
 
     def test_ranking_and_game_filter(self) -> None:
         for _ in range(3):
