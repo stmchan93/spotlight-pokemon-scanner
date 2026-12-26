@@ -32,7 +32,6 @@ from sync_tcgcsv_prices import (  # noqa: E402
     PRICING_SYNC_GENERATION_KEY,
     _main,
     run_tcgcsv_price_sync,
-    tcgcsv_sync_enabled,
 )
 
 MOONBREON_PAYLOAD = {"variants": [
@@ -869,33 +868,6 @@ class SyncTcgcsvPricesTests(unittest.TestCase):
             stats = self._sync(group_by_product={"246723": (3, 3026)})
         self.assertEqual(stats["collisions_resolved"], 0)
         self.assertEqual(stats["priced"], 0)
-
-
-class DisabledFlagTests(unittest.TestCase):
-    def setUp(self):
-        self._prev = os.environ.get("TCGCSV_SYNC_ENABLED")
-        self.addCleanup(self._restore)
-
-    def _restore(self):
-        if self._prev is None:
-            os.environ.pop("TCGCSV_SYNC_ENABLED", None)
-        else:
-            os.environ["TCGCSV_SYNC_ENABLED"] = self._prev
-
-    def test_enabled_values(self):
-        for value, expected in (("1", True), ("true", True), ("YES", True), ("on", True),
-                                ("0", False), ("", False), ("no", False)):
-            os.environ["TCGCSV_SYNC_ENABLED"] = value
-            self.assertEqual(tcgcsv_sync_enabled(), expected, value)
-        os.environ.pop("TCGCSV_SYNC_ENABLED", None)
-        self.assertFalse(tcgcsv_sync_enabled())
-
-    def test_main_is_noop_when_disabled(self):
-        os.environ.pop("TCGCSV_SYNC_ENABLED", None)
-        with tempfile.TemporaryDirectory() as tempdir:
-            database_path = Path(tempdir) / "never-created.sqlite"
-            self.assertEqual(_main(["--database-path", str(database_path)]), 0)
-            self.assertFalse(database_path.exists())
 
 
 if __name__ == "__main__":

@@ -8,17 +8,13 @@ function ScanTabStub() {
   return <Text testID="scan-tab-stub">scanner</Text>;
 }
 
-function SearchTabStub() {
-  return <Text testID="search-tab-stub">search</Text>;
-}
-
 describe('mobile app routing', () => {
   it('boots into Home, and reaches the Scanner tab', async () => {
-    // The app opens on Home (`/`, the collection), not the Scanner (user, 2026-11-16).
+    // The app opens on Home (`/`), not the Scanner (user, 2026-11-16).
     const app = renderAppRouter('/', { '(tabs)/scan': ScanTabStub });
 
     await waitFor(() => {
-      expect(screen.getByTestId('portfolio-header-title')).toBeTruthy();
+      expect(screen.getByTestId('home-screen')).toBeTruthy();
     });
     expect(app.getPathname()).toBe('/');
     expect(screen.getByTestId('tab-pager')).toBeTruthy();
@@ -35,15 +31,6 @@ describe('mobile app routing', () => {
       expect(app.getPathname()).toBe('/scan');
     });
     expect(screen.getByTestId('scan-tab-stub')).toBeTruthy();
-  });
-
-  it('reaches Search as a tab route', async () => {
-    const app = renderAppRouter('/search', { '(tabs)/search': SearchTabStub });
-
-    await waitFor(() => {
-      expect(app.getPathname()).toBe('/search');
-    });
-    expect(await screen.findByTestId('search-tab-stub')).toBeTruthy();
   });
 
   // WATCHLIST is a bottom tab again (Figma 6775:16938), at its internal route
@@ -88,34 +75,23 @@ describe('mobile app routing', () => {
     expect(await screen.findByText('All Transactions')).toBeTruthy();
   });
 
-  it('redirects the legacy /portfolio and /you routes onto Collection', async () => {
-    const app = renderAppRouter('/portfolio');
+  // Both have always meant "my collection", never the feed.
+  it.each(['/portfolio', '/you'])('redirects the legacy %s route onto the collection (Profile)', async (from) => {
+    const app = renderAppRouter(from);
 
     await waitFor(() => {
       expect(screen.getByTestId('portfolio-header-title')).toBeTruthy();
     });
-    // Selected-tab state is UIKit's now, so the assertion that survives is that
-    // the legacy paths still land on Collection — back at `/` since the feed
-    // moved to `/social`, and NOT on the feed.
-    expect(app.getPathname()).toBe('/');
+    expect(app.getPathname()).toBe('/profile');
   });
 
-  it('redirects /you onto Collection rather than the feed', async () => {
-    const app = renderAppRouter('/you');
-
-    await waitFor(() => {
-      expect(screen.getByTestId('portfolio-header-title')).toBeTruthy();
-    });
-    expect(app.getPathname()).toBe('/');
-  });
-
-  it('serves the feed from the Social tab', async () => {
+  it('serves the feed from Home for an old /social link', async () => {
     const app = renderAppRouter('/social');
 
     await waitFor(() => {
-      expect(screen.getByTestId('feed-header')).toBeTruthy();
+      expect(screen.getByTestId('home-page-social')).toBeTruthy();
     });
-    expect(app.getPathname()).toBe('/social');
+    expect(app.getPathname()).toBe('/');
   });
 
   it('renders the labeler session route directly', async () => {

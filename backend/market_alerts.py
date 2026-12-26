@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 import uuid
@@ -73,7 +72,6 @@ from catalog_tools import _table_columns
 from feed_prices import RawPrice, _resolve, latest_price_date, raw_price_changes
 from market_movers import DEFAULT_MAX_CHANGE_PCT, _as_float, _DailyRow, _jpy_usd_rate
 
-ENABLED_ENV = "MARKET_ALERTS_ENABLED"
 DEFAULT_TIMEZONE = "America/Los_Angeles"
 
 MOVE_MIN_PCT = 10.0
@@ -130,11 +128,6 @@ WATCHLIST_DEEP_LINK = expo_push.WATCHLIST_DEEP_LINK
 Sender = Callable[[Sequence[expo_push.PushMessage]], expo_push.PushResult]
 # (owner_user_id, IANA zone) -> the Collection headline value in USD, or None.
 CollectionValueFn = Callable[[str, str], "float | None"]
-
-
-def is_enabled(environ: Mapping[str, str] | None = None) -> bool:
-    value = (environ if environ is not None else os.environ).get(ENABLED_ENV, "")
-    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 # --- schema ------------------------------------------------------------------
@@ -1589,12 +1582,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Hourly market-alert pushes (price moves, monthly summary, milestones, deals)")
     parser.add_argument("--database-path", required=True)
     parser.add_argument("--dry-run", action="store_true", help="plan only; send and write nothing")
-    parser.add_argument("--force", action="store_true", help=f"run even when {ENABLED_ENV} is off")
     parser.add_argument("--now", help="ISO timestamp override (testing)")
     args = parser.parse_args(argv)
-    if not is_enabled() and not args.force:
-        print(f"[market-alerts] {ENABLED_ENV} is off; skipping")
-        return 0
     from catalog_tools import connect  # local import keeps the module import-light
 
     connection = connect(args.database_path, timeout_seconds=30.0)

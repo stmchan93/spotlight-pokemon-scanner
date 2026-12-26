@@ -20,8 +20,6 @@ import { MockSpotlightRepository, mockInventoryEntries } from '@spotlight/api-cl
 
 import { renderAppRouter } from '../test-utils';
 
-jest.mock('@/lib/new-tab-layout', () => ({ isNewTabLayoutEnabled: () => true }));
-
 // ── Render counters ─────────────────────────────────────────────────────────
 const mockRenders: Record<string, number> = {};
 const mockDurations: Record<string, number> = {};

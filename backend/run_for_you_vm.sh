@@ -29,15 +29,7 @@ set +a
 # Home "For you" suggestions (for_you.py). Daily via the deploy_to_vm.sh
 # crontab, in its OWN process, after the daily price sync: rebuilds rows for
 # owners active in the last 30 days. DB-only (no Scrydex/eBay calls, no
-# credits). Same flag as GET /api/v1/me/for-you, so the cron line is a no-op
-# until the env turns it on.
-case "$(printf '%s' "${FOR_YOU_ENABLED:-0}" | tr '[:upper:]' '[:lower:]')" in
-  1|true|yes|on) ;;
-  *)
-    echo "[for-you] $(date -u +"%Y-%m-%dT%H:%M:%SZ") FOR_YOU_ENABLED is off; skipping"
-    exit 0
-    ;;
-esac
+# credits).
 
 PYTHON_BIN="${SPOTLIGHT_VM_PYTHON:-$SCRIPT_DIR/.venv/bin/python}"
 DATABASE_PATH="${SPOTLIGHT_DATABASE_PATH:-$SCRIPT_DIR/data/spotlight_scanner.sqlite}"

@@ -153,7 +153,7 @@ const STANDALONE_SCROLL_THROTTLE = 16;
 
 /**
  * The Events page on its own, for the dev screen host and the legacy `/events`
- * tab route until it redirects to `/social?tab=events`.
+ * tab route until it redirects to `/?tab=events`.
  */
 export function EventsScreen() {
   const theme = useSpotlightTheme();

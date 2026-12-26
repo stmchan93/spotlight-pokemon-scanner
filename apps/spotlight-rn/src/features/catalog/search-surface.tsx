@@ -12,9 +12,9 @@ import { useAppServices } from '@/providers/app-providers';
 
 /**
  * Search with its navigation wired: the /catalog/search sheet renders
- * `<SearchSurface mode="sheet" />` and the bottom-bar Search tab
- * `<SearchSurface mode="tab" />`. One place owns where a result, a person or
- * one of their cards goes, so the two entry points cannot drift.
+ * `<SearchSurface mode="sheet" />`, the dev screens `<SearchSurface mode="tab" />`
+ * (the old bottom-bar Search tab's look). One place owns where a result, a person or
+ * one of their cards goes, so the two cannot drift.
  */
 export function SearchSurface({
   mode,

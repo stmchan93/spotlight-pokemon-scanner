@@ -23,7 +23,6 @@ import {
 
 import { useCircularTabAvatar } from '@/components/circular-tab-avatar';
 import {
-  NEW_TAB_LAYOUT,
   SCAN_PAGE_INDEX,
   TAB_PAGER_ORDER,
   pageSelectedness,
@@ -53,10 +52,9 @@ import { useAuth } from '@/providers/auth-provider';
  *     was pinned to (no wallpaper-derived Material You colours).
  *
  * GEOMETRY (Figma 6711:2913 light, 6813:14890 Scan). Both looks share the
- * ROW: a centered 349pt row of five uneven cells (68/77/66/91/75, each
- * overlapping the next by 8) sitting `max(25, home indicator)` above the
- * bottom edge. The new layout (Figma 7073:24960, plus WATCHLIST) is a row of
- * five equal icon cells with no overlap. They differ only ABOVE the row: 16pt on the light bar, 8pt on
+ * ROW: a centered 324pt row of five equal icon cells, side by side (Figma
+ * 7073:24960, plus WATCHLIST), sitting `max(25, home indicator)` above the
+ * bottom edge. They differ only ABOVE the row: 16pt on the light bar, 8pt on
  * Scan's dark bar. The bar is anchored at the bottom and its height follows the
  * drag, so only its top edge moves and nothing inside it jumps.
  * `getAppTabBarHeight(inset, look)` gives each look's height: pages inset by
@@ -66,54 +64,28 @@ import { useAuth } from '@/providers/auth-provider';
 /** What a screen reader announces for each tab (the bar draws no text). */
 export const TAB_ACCESSIBILITY_LABELS: Record<PagerTab, string> = {
   index: 'Home',
-  search: 'Search',
   scan: 'Scan',
   wishlist: 'Watchlist',
-  social: 'Social',
   chat: 'Chat',
   profile: 'Profile',
 };
 
-// Figma 6711:2913: home and eye draw at 24, search / viewfinder / avatar at 20.
+// Figma 6711:2913: home and eye draw at 24, viewfinder / avatar at 20.
 const ICON_SIZE = 25;
 const SMALL_ICON_SIZE = 21;
 const AVATAR_SIZE = SMALL_ICON_SIZE;
 
-// Legacy cell widths, sized when each cell still carried its label: 18pt side
-// padding + the label's width (Figma's 349pt row).
-const LEGACY_TAB_CELL_WIDTHS: Record<PagerTab, number> = {
-  index: 67,
-  search: 77,
-  scan: 65,
-  wishlist: 93,
-  social: 75,
-  chat: 64,
-  profile: 78,
-};
-// New layout: five equal icon-only cells side by side, no overlap (gap 0,
-// owner 2026-12-06). Not a Figma value: Figma 7073:24960 still sized four
-// labelled cells (68/66/65/78).
-const NEW_TAB_CELL_WIDTH = 64;
-const NEW_TAB_CELL_WIDTHS: Record<PagerTab, number> = {
-  index: NEW_TAB_CELL_WIDTH,
-  search: NEW_TAB_CELL_WIDTH,
-  scan: NEW_TAB_CELL_WIDTH,
-  wishlist: NEW_TAB_CELL_WIDTH,
-  social: NEW_TAB_CELL_WIDTH,
-  chat: NEW_TAB_CELL_WIDTH,
-  profile: NEW_TAB_CELL_WIDTH,
-};
-const TAB_CELL_WIDTHS = NEW_TAB_LAYOUT ? NEW_TAB_CELL_WIDTHS : LEGACY_TAB_CELL_WIDTHS;
-// Adjacent cells overlap by this much: none in the new layout, Figma's -8 in the legacy one.
-const CELL_OVERLAP = NEW_TAB_LAYOUT ? 0 : layout.tabBarCellOverlap;
+// Five equal icon-only cells side by side, no overlap (gap 0, owner
+// 2026-12-06). Not a Figma value: Figma 7073:24960 still sized four labelled
+// cells (68/66/65/78).
+const TAB_CELL_WIDTH = 64;
 // Row padding either side of the cells (Figma "Tab Bar Buttons" px-2).
 const ROW_PADDING_X = 2;
 // The selection pill overhangs its cell by 2 on each side (Figma inset 0/-2).
 const PILL_OVERHANG = 2;
-const CELL_WIDTHS = TAB_PAGER_ORDER.map((tab) => TAB_CELL_WIDTHS[tab]);
-/** The row's natural width: 349 legacy, 324 new layout. */
+const CELL_WIDTHS = TAB_PAGER_ORDER.map(() => TAB_CELL_WIDTH);
+/** The row's natural width: 324. */
 export const TAB_BAR_ROW_WIDTH = CELL_WIDTHS.reduce((sum, w) => sum + w, 0)
-  - CELL_OVERLAP * (CELL_WIDTHS.length - 1)
   + ROW_PADDING_X * 2;
 
 export type TabBarGeometry = {
@@ -123,19 +95,17 @@ export type TabBarGeometry = {
   pillLefts: number[];
   /** Width of the selection pill per page. */
   pillWidths: number[];
-  overlap: number;
   rowWidth: number;
 };
 
 /**
- * Cell and pill geometry for a window width. Figma's 349pt row fits every
+ * Cell and pill geometry for a window width. The 324pt row fits every
  * supported iPhone; on a narrower window the whole row scales down so the
  * glass capsule still clears the screen edges.
  */
 export function getTabBarGeometry(windowWidth: number): TabBarGeometry {
   const available = windowWidth - layout.tabBarGlassOutset * 2;
   const scale = available > 0 ? Math.min(1, available / TAB_BAR_ROW_WIDTH) : 1;
-  const overlap = CELL_OVERLAP * scale;
   const pad = ROW_PADDING_X * scale;
   const overhang = PILL_OVERHANG * scale;
   const cellWidths = CELL_WIDTHS.map((w) => w * scale);
@@ -145,9 +115,9 @@ export function getTabBarGeometry(windowWidth: number): TabBarGeometry {
   cellWidths.forEach((w) => {
     pillLefts.push(x - overhang);
     pillWidths.push(w + overhang * 2);
-    x += w - overlap;
+    x += w;
   });
-  return { cellWidths, overlap, pillLefts, pillWidths, rowWidth: TAB_BAR_ROW_WIDTH * scale };
+  return { cellWidths, pillLefts, pillWidths, rowWidth: TAB_BAR_ROW_WIDTH * scale };
 }
 
 /**
@@ -210,14 +180,6 @@ const TAB_ICONS: Partial<Record<PagerTab, TabIcons>> = {
     outline: require('../../../assets/images/tab-icons/home.png'),
     filled: require('../../../assets/images/tab-icons/home-filled.png'),
     size: ICON_SIZE,
-  },
-  // Figma 6642:16373: iconoir Search; selected = the same glyph, heavier
-  // (`tools/generate_tab_icons.py`).
-  search: {
-    outline: require('../../../assets/images/tab-icons/search.png'),
-    filled: require('../../../assets/images/tab-icons/search-filled.png'),
-    // The raster is the full 24-grid glyph; Figma draws that grid at 20.
-    size: SMALL_ICON_SIZE,
   },
   // Figma 6775:16938: iconoir Eye; selected = iconoir solid Eye.
   wishlist: {
@@ -363,7 +325,7 @@ function TintedIcon({
  * the circular raster only existed because a NATIVE tab item could not), then
  * the raster, then the outline glyph.
  */
-function SocialAvatar({ focused, scan }: { focused: boolean; scan: SharedValue<number> }) {
+function ProfileAvatar({ focused, scan }: { focused: boolean; scan: SharedValue<number> }) {
   const { currentUser } = useAuth();
   const avatarURL = currentUser?.avatarURL ?? null;
   const raster = useCircularTabAvatar();
@@ -548,7 +510,7 @@ export function AppTabBar({
   const pressedInRef = useRef(false);
   const { width: windowWidth } = useWindowDimensions();
   const geometry = getTabBarGeometry(windowWidth);
-  const { cellWidths, overlap, pillLefts, pillWidths, rowWidth } = geometry;
+  const { cellWidths, pillLefts, pillWidths, rowWidth } = geometry;
   const bottomPadding = tabBarBottomPadding(bottomInset);
   const lightHeight = getAppTabBarHeight(bottomInset, 'light');
   const scanHeight = getAppTabBarHeight(bottomInset, 'scan');
@@ -594,8 +556,8 @@ export function AppTabBar({
           } else if (tab === 'chat') {
             icon = <ChatTabIcon page={page} position={position} scan={scan} />;
           } else {
-            // SOCIAL today, PROFILE in the new layout: the account photo.
-            icon = <SocialAvatar focused={isSelected} scan={scan} />;
+            // PROFILE: the account photo.
+            icon = <ProfileAvatar focused={isSelected} scan={scan} />;
           }
           return (
             <Pressable
@@ -614,10 +576,7 @@ export function AppTabBar({
                 pressedInRef.current = true;
                 onSelectPage(page);
               }}
-              style={[
-                styles.tab,
-                { marginRight: page < TAB_PAGER_ORDER.length - 1 && overlap > 0 ? -overlap : 0, width: cellWidths[page] },
-              ]}
+              style={[styles.tab, { width: cellWidths[page] }]}
               testID={`app-tab-${tab}`}
             >
               <View style={styles.iconSlot}>{icon}</View>
@@ -663,8 +622,7 @@ const styles = StyleSheet.create({
   },
   bar: {
     // Bottom-anchored: the row keeps its place while the height follows the
-    // drag. The 349 row is wider than 393 - 2 x 25, so it centers (x = 22),
-    // exactly as Figma's justify-center does.
+    // drag. The row is centered, as Figma's justify-center does.
     alignItems: 'center',
     bottom: 0,
     justifyContent: 'flex-end',

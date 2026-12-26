@@ -29,15 +29,7 @@ set +a
 # PDP "More like this" neighbours (similar_cards.py). Daily via the
 # deploy_to_vm.sh crontab, in its OWN process — never inside the server. Reads
 # the active per-game visual indexes (same env overrides as the matcher) and
-# replaces each game's card_similar rows in one short transaction. Same flag as
-# the endpoint, so the cron line is a no-op until the env turns it on.
-case "$(printf '%s' "${SIMILAR_CARDS_ENABLED:-0}" | tr '[:upper:]' '[:lower:]')" in
-  1|true|yes|on) ;;
-  *)
-    echo "[similar-cards] $(date -u +"%Y-%m-%dT%H:%M:%SZ") SIMILAR_CARDS_ENABLED is off; skipping"
-    exit 0
-    ;;
-esac
+# replaces each game's card_similar rows in one short transaction.
 
 PYTHON_BIN="${SPOTLIGHT_VM_PYTHON:-$SCRIPT_DIR/.venv/bin/python}"
 DATABASE_PATH="${SPOTLIGHT_DATABASE_PATH:-$SCRIPT_DIR/data/spotlight_scanner.sqlite}"

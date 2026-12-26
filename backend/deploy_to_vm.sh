@@ -604,8 +604,7 @@ CRON_BEGIN="# BEGIN spotlight-backend-vm"
 CRON_END="# END spotlight-backend-vm"
 SYNC_LINE="* * * * * cd $REPO_ROOT && $SCRIPT_DIR/run_sync_vm_scheduled.sh"
 # TCGCSV main-lane sync — minute-level wrapper like the Scrydex line; the wrapper
-# evaluates SPOTLIGHT_VM_TCGCSV_SYNC_CRON itself, and the python job is a no-op
-# unless TCGCSV_SYNC_ENABLED is truthy in the env/secrets files.
+# evaluates SPOTLIGHT_VM_TCGCSV_SYNC_CRON itself.
 TCGCSV_SYNC_LINE="* * * * * cd $REPO_ROOT && $SCRIPT_DIR/run_tcgcsv_sync_vm_scheduled.sh"
 # Scrydex history gap backfill — production only (it spends credits, under the
 # nightly + billing-cycle caps in run_scrydex_backfill_vm_scheduled.sh).
@@ -659,16 +658,15 @@ HOT_CARDS_LINE="41 * * * * cd $REPO_ROOT && $SCRIPT_DIR/run_hot_cards_vm.sh >> $
 NEWS_FEED_LINE="17 * * * * cd $REPO_ROOT && $SCRIPT_DIR/run_news_feed_vm.sh >> $NEWS_FEED_LOG_FILE 2>&1"
 # Market-alert pushes: HOURLY because quiet hours and the Sunday summary are in
 # each user's local time. :03 so a user's 09:00 deferral flush lands early in
-# the hour; clear of every other job minute. No-ops unless MARKET_ALERTS_ENABLED.
+# the hour; clear of every other job minute.
 MARKET_ALERTS_LINE="3 * * * * cd $REPO_ROOT && $SCRIPT_DIR/run_market_alerts_vm.sh >> $MARKET_ALERTS_LOG_FILE 2>&1"
 # PDP "More like this" neighbours — daily at 07:40 UTC (~00:40 PT), after the
 # feed jobs, in its own process (~15s, ~0.8GB peak on the Pokémon index). Free
-# (reads the on-disk visual indexes), so both envs; no-op unless
-# SIMILAR_CARDS_ENABLED is truthy.
+# (reads the on-disk visual indexes), so both envs.
 SIMILAR_CARDS_LINE="40 7 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_similar_cards_vm.sh >> $SIMILAR_CARDS_LOG_FILE 2>&1"
 # Home "For you" suggestions — daily at 12:15 UTC (04:15 PST / 05:15 PDT), after
 # the 3 AM PT price sync, for owners active in 30 days. DB-only (no credits),
-# so both envs; no-op unless FOR_YOU_ENABLED is truthy. :15 is clear of the
+# so both envs. :15 is clear of the
 # :05/:35 TCGCSV, :17 news, :41 hot-cards and :50 deal-scan minutes.
 FOR_YOU_LINE="15 12 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_for_you_vm.sh >> $FOR_YOU_LOG_FILE 2>&1"
 # Post-show booth recaps — daily at 18:20 UTC (10:20 PT / 8:20 HST), the morning
@@ -713,8 +711,7 @@ PY
     echo "$SCRYDEX_BACKFILL_LINE"
   fi
   # TCGCSV is a free mirror (no credits), so its line installs on BOTH
-  # environments; the job stays dark unless TCGCSV_SYNC_ENABLED is truthy in
-  # the env files. Staging needs it live for main-lane shadow history.
+  # environments. Staging needs it live for main-lane shadow history.
   echo "$TCGCSV_SYNC_LINE"
   echo "$HEALTH_LINE"
   echo "$RESOURCE_LINE"

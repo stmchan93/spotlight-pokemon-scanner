@@ -30,11 +30,6 @@ BACKEND_ROOT = REPO_ROOT / "backend"
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-# Force rerank ON via env so __init__ wires the pool. We'll then toggle
-# the state on the matcher instance to compare modes without rebuilding
-# the (slow) encoder.
-os.environ["SPOTLIGHT_VISUAL_USER_PHOTO_RERANK"] = "1"
-
 from raw_visual_matcher import RawVisualMatcher  # noqa: E402
 
 

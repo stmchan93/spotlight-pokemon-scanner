@@ -24,7 +24,6 @@ from catalog_tools import (  # noqa: E402
     update_provider_sync_run,
 )
 
-ENABLED = {"TCGCSV_SYNC_ENABLED": "1"}
 
 
 def _iso(hours_ago: float) -> str:
@@ -53,38 +52,29 @@ class TcgcsvPriceSyncHealthTests(unittest.TestCase):
 
     def test_recent_success_is_fresh(self):
         self._run(status=PROVIDER_SYNC_STATUS_SUCCEEDED, completed_hours_ago=3)
-        with patch.dict(os.environ, ENABLED):
-            health = tcgcsv_price_sync_health(self.connection)
+        health = tcgcsv_price_sync_health(self.connection)
         self.assertTrue(health["fresh"])
         self.assertAlmostEqual(health["hoursSinceSuccess"], 3, delta=0.2)
 
     def test_missed_day_is_stale(self):
         self._run(status=PROVIDER_SYNC_STATUS_SUCCEEDED, completed_hours_ago=48)
-        with patch.dict(os.environ, ENABLED):
-            self.assertFalse(tcgcsv_price_sync_health(self.connection)["fresh"])
+        self.assertFalse(tcgcsv_price_sync_health(self.connection)["fresh"])
 
     def test_schedule_move_gap_is_still_fresh(self):
         # 1:05 PM -> 1:05 AM PT move leaves one ~36h gap between successes.
         self._run(status=PROVIDER_SYNC_STATUS_SUCCEEDED, completed_hours_ago=36)
-        with patch.dict(os.environ, ENABLED):
-            self.assertTrue(tcgcsv_price_sync_health(self.connection)["fresh"])
+        self.assertTrue(tcgcsv_price_sync_health(self.connection)["fresh"])
 
     def test_never_succeeded_is_stale(self):
         self._run(status="failed", completed_hours_ago=1)
-        with patch.dict(os.environ, ENABLED):
-            health = tcgcsv_price_sync_health(self.connection)
+        health = tcgcsv_price_sync_health(self.connection)
         self.assertFalse(health["fresh"])
         self.assertIsNone(health["lastSucceededAt"])
 
     def test_in_flight_run_does_not_mask_recent_success(self):
         self._run(status=PROVIDER_SYNC_STATUS_SUCCEEDED, completed_hours_ago=20)
         self._run(status="running", completed_hours_ago=None)
-        with patch.dict(os.environ, ENABLED):
-            self.assertTrue(tcgcsv_price_sync_health(self.connection)["fresh"])
-
-    def test_disabled_sync_never_alarms(self):
-        with patch.dict(os.environ, {"TCGCSV_SYNC_ENABLED": "0"}):
-            self.assertTrue(tcgcsv_price_sync_health(self.connection)["fresh"])
+        self.assertTrue(tcgcsv_price_sync_health(self.connection)["fresh"])
 
 
 if __name__ == "__main__":

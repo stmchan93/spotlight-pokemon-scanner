@@ -354,46 +354,31 @@ class ForYouRouteTests(unittest.TestCase):
         handler._write_json = Mock()  # type: ignore[method-assign]
         return handler
 
-    def _flag(self, on: bool):
-        return mock.patch.dict(os.environ, {"FOR_YOU_ENABLED": "1" if on else "0"})
-
     def test_get_runs_inside_request_identity(self) -> None:
         identity = RequestIdentity(user_id="user-a", auth_source="test")
         handler = self._handler("/api/v1/me/for-you?mode=dipping&limit=4&cursor=8", identity)
-        with self._flag(True):
-            handler.do_GET()
+        handler.do_GET()
         handler.service.request_identity_context.assert_called_once_with(identity)
         handler.service.for_you_suggestions.assert_called_once_with(mode="dipping", limit="4", cursor="8")
         self.assertEqual(handler._write_json.call_args[0][0].value, 200)
 
-    def test_get_flag_off_is_404(self) -> None:
-        handler = self._handler("/api/v1/me/for-you", RequestIdentity(user_id="u", auth_source="test"))
-        with self._flag(False):
-            handler.do_GET()
-        self.assertEqual(handler._write_json.call_args[0][0].value, 404)
-        handler.service.for_you_suggestions.assert_not_called()
-
     def test_get_requires_identity_and_valid_mode(self) -> None:
         handler = self._handler("/api/v1/me/for-you", None)
-        with self._flag(True):
-            handler.do_GET()
+        handler.do_GET()
         handler.service.for_you_suggestions.assert_not_called()
         handler = self._handler("/api/v1/me/for-you?mode=buy", RequestIdentity(user_id="u", auth_source="test"))
-        with self._flag(True):
-            handler.do_GET()
+        handler.do_GET()
         self.assertEqual(handler._write_json.call_args[0][0].value, 400)
 
     def test_dismiss_post(self) -> None:
         identity = RequestIdentity(user_id="user-a", auth_source="test")
         handler = self._handler("/api/v1/me/for-you/dismiss", identity)
         handler._read_json_body = lambda: {"cardId": "s1-5"}  # type: ignore[method-assign]
-        with self._flag(True):
-            handler.do_POST()
+        handler.do_POST()
         handler.service.for_you_dismiss.assert_called_once_with("s1-5")
         handler = self._handler("/api/v1/me/for-you/dismiss", identity)
         handler._read_json_body = lambda: {}  # type: ignore[method-assign]
-        with self._flag(True):
-            handler.do_POST()
+        handler.do_POST()
         self.assertEqual(handler._write_json.call_args[0][0].value, 400)
 
 

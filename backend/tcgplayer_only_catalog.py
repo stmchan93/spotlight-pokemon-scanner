@@ -22,7 +22,6 @@ is never classified.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sqlite3
 import unicodedata
@@ -130,13 +129,8 @@ _TRAILING_NUMBER = re.compile(r"\s+-\s+(\S*\d\S*)\s*$")
 
 
 def ingest_mode() -> str:
-    """env TCGCSV_TCGPLAYER_ONLY_INGEST: off | shadow (default) | on."""
-    value = str(os.environ.get("TCGCSV_TCGPLAYER_ONLY_INGEST") or "").strip().lower()
-    if value in {"0", "false", "no", "off"}:
-        return MODE_OFF
-    if value in {"on", "1", "true", "yes"}:
-        return MODE_ON
-    return MODE_SHADOW
+    """The nightly sync creates missing cards (MODE_ON); tests patch this for shadow."""
+    return MODE_ON
 
 
 def proposed_card_id(game: str, product_id: Any) -> str:

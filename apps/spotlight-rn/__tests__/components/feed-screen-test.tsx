@@ -15,7 +15,7 @@ import {
   fetchGlobalFeed,
   fetchGlobalFeedItems,
 } from '@/features/social/social-service';
-import { FeedScreen, parseSocialTab, SOCIAL_TAB_ORDER } from '@/features/social/screens/feed-screen';
+import { FeedScreen, SOCIAL_TAB_ORDER } from '@/features/social/screens/feed-screen';
 import { getFeedRefreshVersion, signalFeedNeedsRefresh } from '@/features/social/screens/new-post-screen';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
@@ -481,28 +481,14 @@ describe('FeedScreen', () => {
       expect(screen.queryByLabelText('Spotlight Card Show')).toBeNull();
     });
 
-    it('opens on, and switches to, the deep-linked page', async () => {
-      const view = renderWithProviders(<FeedScreen requestedTab="events" />, {
+    it('opens on the page asked for', async () => {
+      renderWithProviders(<FeedScreen initialTab="events" />, {
         spotlightRepository: createTestSpotlightRepository({
           fetchSpotlightEvents: async () => ({ items: [upcomingFeatured] }),
         }),
       });
       expect(await screen.findByTestId(`event-card-${upcomingFeatured.id}`)).toBeTruthy();
       expect(screen.getByTestId('feed-tabs-tab-events').props.accessibilityState.selected).toBe(true);
-
-      view.rerender(<FeedScreen requestedTab="yourPosts" />);
-      await waitFor(() =>
-        expect(screen.getByTestId('feed-tabs-tab-yourPosts').props.accessibilityState.selected).toBe(true),
-      );
-    });
-
-    it('parses the tab param', () => {
-      expect(parseSocialTab('events')).toBe('events');
-      expect(parseSocialTab(['yourPosts'])).toBe('yourPosts');
-      expect(parseSocialTab('forYou')).toBe('forYou');
-      expect(parseSocialTab('news')).toBe('news');
-      expect(parseSocialTab('market')).toBeUndefined();
-      expect(parseSocialTab(undefined)).toBeUndefined();
     });
 
     it('keeps the market blocks off Social: none of their reads', async () => {

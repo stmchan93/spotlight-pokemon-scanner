@@ -37,7 +37,6 @@ from feed_prices import latest_price_date, round_money, round_pct
 from market_movers import MAX_STEP_MULTIPLE, NOW_TOLERANCE_DAYS, THEN_TOLERANCE_DAYS, _as_float, _is_japanese
 from similar_cards import _cards_by_id, base_name, base_name_key
 
-FLAG_ENV = "FOR_YOU_ENABLED"
 MODES = ("all", "dipping", "rising")
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 60

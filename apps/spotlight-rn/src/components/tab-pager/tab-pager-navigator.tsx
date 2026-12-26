@@ -478,7 +478,7 @@ function TabPagerView({ descriptors, navigation, state }: ViewProps) {
   // closing sign-in lands on the scanner instead of re-opening it in a loop.
   const guestLaunchHandledRef = useRef(false);
   // Until a guest first reaches Scan, pages open to guests but not launched
-  // onto (new layout's Home) still move them there. A ref, not `isLaunch`:
+  // onto (Home) still move them there. A ref, not `isLaunch`:
   // this effect can re-run before the first jump lands.
   const guestLandingPendingRef = useRef(true);
   useEffect(() => {

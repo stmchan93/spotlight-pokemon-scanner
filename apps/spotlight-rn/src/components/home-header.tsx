@@ -13,17 +13,14 @@ import {
   useSpotlightTheme,
 } from '@spotlight/design-system';
 
-import { AssistantChatPill } from '@/features/assistant/components/assistant-chat-pill';
-
 /**
  * WHAT THE BAR'S TRAILING CONTROL IS — the ONE thing that differs between the
  * two variants this bar draws (2026-11-22 redesign):
  *
- * - `social` (Figma 6769:7389): a "+" bubble top-left (it replaces the Chat
- *   pill on Social), the Ekalight wordmark centred, and the bell bubble, with
- *   its badge, top-right.
- * - `profile` (Home, Figma 6731:9875): the Chat pill top-left and a hamburger
- *   (menu) bubble top-right that opens Settings.
+ * - `social` (Figma 6769:7389): a "+" bubble top-left, the Ekalight wordmark
+ *   centred, and the bell bubble, with its badge, top-right.
+ * - `profile` (your Profile, Figma 6977:2159): a hamburger (menu) bubble top-left
+ *   that opens Settings, and the badged bell top-right.
  *
  * A DISCRIMINATED UNION so the two legal shapes are the only shapes; each unread count
  * travels with the bubble it badges. The badges stay INSIDE this file: they hang
@@ -41,11 +38,7 @@ export type HomeHeaderTrailing =
   | {
       kind: 'profile';
       onOpenSettings: () => void;
-      /**
-       * New tab layout (Figma 6977:2159): the menu bubble moves LEFT (no Chat
-       * pill) and this bell, badged, takes the right.
-       */
-      notifications?: {
+      notifications: {
         onOpen: () => void;
         unreadCount: number;
       };
@@ -133,7 +126,7 @@ type HomeHeaderProps = {
    * the real inset. Defaults to the safe-area inset for that case.
    */
   topInset?: number;
-  /** Social's "+" + bell, or Home's menu bubble (opens Settings). See `HomeHeaderTrailing`. */
+  /** Social's "+" + bell, or Profile's menu bubble (opens Settings) + bell. See `HomeHeaderTrailing`. */
   trailing: HomeHeaderTrailing;
   /**
    * Full-width row under the controls (the LIVE show pill), hung `belowRowGap`
@@ -199,7 +192,7 @@ export const HOME_HEADER_ROW_HEIGHT = BAR_PADDING_TOP + CONTROL_ROW_HEIGHT;
 export const HEADER_BACKDROP_FADE_DISTANCE = 56;
 /**
  * The shared top bar: "+" top-left, wordmark centred, bell top-right on Social
- * (Figma 6769:7389), and Chat pill + menu bubble (opens Settings) on Home; see
+ * (Figma 6769:7389), and menu bubble (opens Settings) + bell on Profile; see
  * `HomeHeaderTrailing`.
  *
  * THE ONE TOP BAR. Home (the feed) and Collection both draw this. The feed
@@ -300,33 +293,33 @@ export function HomeHeader({
   // dark glyphs); the contrast flip drives only the status bar.
   const glyphColor = theme.colors.gray900;
 
-  // Social: "+" leads, the bell trails (Figma 6769:7389). A badge is a
-  // SIBLING of its bubble, not a child: the bubble's glass clips its children.
+  // The bell trails on both variants. A badge is a SIBLING of its bubble, not a
+  // child: the bubble's glass clips its children.
   const bell =
     trailing.kind === 'social'
       ? { onOpen: trailing.onOpenNotifications, unreadCount: trailing.unreadCount }
-      : trailing.notifications ?? null;
-  const trailingControl =
-    bell ? (
-      <BadgedBubble
-        accessibilityLabel={
-          bell.unreadCount > 0
-            ? `Notifications, ${bell.unreadCount} unread`
-            : 'Notifications'
-        }
-        badgeColor={theme.colors.dangerStrong}
-        count={bell.unreadCount}
-        onPress={bell.onOpen}
-        testID={`${testID}-notifications`}
-      >
-        <Bell
-          color={glyphColor}
-          strokeWidth={glassNavBubbleGlyphStrokeWidth}
-          height={BUTTON_ICON_SIZE}
-          width={BUTTON_ICON_SIZE}
-        />
-      </BadgedBubble>
-    ) : null;
+      : trailing.notifications;
+
+  const notificationsBubble = (
+    <BadgedBubble
+      accessibilityLabel={
+        bell.unreadCount > 0
+          ? `Notifications, ${bell.unreadCount} unread`
+          : 'Notifications'
+      }
+      badgeColor={theme.colors.dangerStrong}
+      count={bell.unreadCount}
+      onPress={bell.onOpen}
+      testID={`${testID}-notifications`}
+    >
+      <Bell
+        color={glyphColor}
+        strokeWidth={glassNavBubbleGlyphStrokeWidth}
+        height={BUTTON_ICON_SIZE}
+        width={BUTTON_ICON_SIZE}
+      />
+    </BadgedBubble>
+  );
 
   const settingsBubble =
     trailing.kind === 'profile' ? (
@@ -402,14 +395,12 @@ export function HomeHeader({
               width={BUTTON_ICON_SIZE}
             />
           </GlassNavBubble>
-        ) : trailing.notifications ? (
-          settingsBubble
         ) : (
-          <AssistantChatPill testID={`${testID}-chat`} />
+          settingsBubble
         )}
         <View style={styles.trailingGroup} testID={`${testID}-trailing`}>
           {trailingAccessory}
-          {trailingControl ?? settingsBubble}
+          {notificationsBubble}
         </View>
       </View>
       {belowRow ? (

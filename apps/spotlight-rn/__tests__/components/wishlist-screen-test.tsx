@@ -960,9 +960,8 @@ describe('WishlistScreen', () => {
   });
 
   /*
-    The screen itself never opens login: guests are routed to
-    GuestScannerRedirect (promptLogin) by the tab route, which opens login once
-    per visit and never again on Back (__tests__/auth/guest-scanner-redirect-test).
+    The screen itself never opens login: the pager keeps guests off this tab and
+    the tab route shows them a sign-in page in place (GuestTabSignIn).
   */
   describe('guest bounce', () => {
     afterEach(() => {

@@ -5,8 +5,6 @@ card_price_history_daily plus one lane='raw_main' cell per card/day. The Scrydex
 sync and graded lane are untouched — an existing snapshot row keeps its provider,
 display_currency_code, default_raw_*, and contexts JSON byte-for-byte. A card
 TCGCSV cannot price is simply skipped (the read path falls back to Scrydex).
-
-Hard-gated behind env TCGCSV_SYNC_ENABLED so a deploy can ship the code dark.
 """
 
 from __future__ import annotations
@@ -91,10 +89,6 @@ def load_tcgplayer_id_backfill(path: Path = TCGPLAYER_ID_BACKFILL_PATH) -> dict[
     """{card_id: product_id} from the generated backfill file (same entry shape as
     the overrides file; keys starting with "_" are documentation)."""
     return load_tcgplayer_id_overrides(path)
-
-
-def tcgcsv_sync_enabled() -> bool:
-    return str(os.environ.get("TCGCSV_SYNC_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def tcgcsv_sealed_ingest_enabled() -> bool:
@@ -817,10 +811,6 @@ def _main(argv: list[str] | None = None) -> int:
              "not advanced (keep this rare — the guard is TCGCSV's once-per-24h rule)",
     )
     args = parser.parse_args(argv)
-
-    if not tcgcsv_sync_enabled():
-        print("[tcgcsv] TCGCSV_SYNC_ENABLED is not truthy; skipping sync")
-        return 0
 
     connection = sqlite3.connect(args.database_path, timeout=60.0)
     connection.row_factory = sqlite3.Row

@@ -58,7 +58,7 @@ beforeEach(() => {
   mockUnread = 0;
 });
 
-describe('HomeScreen (new tab layout)', () => {
+describe('HomeScreen', () => {
   it('draws the AI search pill and opens the existing Search screen', () => {
     renderWithProviders(<HomeScreen />);
     expect(screen.getByText(HOME_SEARCH_LABEL)).toBeTruthy();

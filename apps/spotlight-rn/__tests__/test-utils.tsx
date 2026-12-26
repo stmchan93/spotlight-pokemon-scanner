@@ -632,15 +632,26 @@ export function renderAppRouter(
       { key: 'index', modulePath: '@/app/index' },
     ],
   });
-  // The feed. It held `(tabs)/index` for a while under the name Home; the tabs
-  // were reordered so the app opens on Collection, and the feed moved here.
+  registerRoute(routeMap, routeAliases, {
+    candidates: [
+      { key: '(tabs)/chat', modulePath: '@/app/(tabs)/chat' },
+    ],
+    optional: true,
+  });
+  registerRoute(routeMap, routeAliases, {
+    candidates: [
+      { key: '(tabs)/profile', modulePath: '@/app/(tabs)/profile' },
+    ],
+    optional: true,
+  });
+  // `/social` redirects to Home's FOR YOU / CARD SHOWS.
   registerRoute(routeMap, routeAliases, {
     candidates: [
       { key: '(tabs)/social', modulePath: '@/app/(tabs)/social' },
       { key: 'social', modulePath: '@/app/social' },
     ],
   });
-  // `/you` and `/portfolio` are both redirects to `/` (Collection). They have to
+  // `/you` and `/portfolio` are both redirects to `/profile` (Collection). They have to
   // be registered or the redirect resolves to expo-router's Unmatched.
   registerRoute(routeMap, routeAliases, {
     candidates: [
@@ -654,7 +665,6 @@ export function renderAppRouter(
       { key: 'portfolio', modulePath: '@/app/portfolio' },
     ],
   });
-  // `/wishlist` redirects to `/?tab=watchlist` (Home's WATCHLIST profile tab).
   registerRoute(routeMap, routeAliases, {
     candidates: [
       { key: '(tabs)/wishlist', modulePath: '@/app/(tabs)/wishlist' },
@@ -673,7 +683,7 @@ export function renderAppRouter(
     ],
     optional: true,
   });
-  // `/events` redirects to `/social?tab=events` (Events is a page of Social).
+  // `/events` redirects to `/?tab=events` (Home's CARD SHOWS).
   registerRoute(routeMap, routeAliases, {
     candidates: [
       { key: '(tabs)/events', modulePath: '@/app/(tabs)/events' },

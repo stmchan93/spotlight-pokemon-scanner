@@ -13,7 +13,6 @@ import {
   unfollowUser,
 } from '@/features/profile/profile-service';
 import { findOrCreateDm } from '@/features/social/dm-service';
-import { fetchAuthorActivity } from '@/features/social/social-service';
 import {
   PublicProfileScreen,
   isStatusBarOverProfileCover,
@@ -40,12 +39,6 @@ jest.mock('@/components/focused-status-bar', () => {
   };
 });
 
-// The `new_tab_layout` switch; off unless a test turns it on.
-let mockNewTabLayout = false;
-jest.mock('@/lib/new-tab-layout', () => ({
-  isNewTabLayoutEnabled: () => mockNewTabLayout,
-}));
-
 jest.mock('@/features/social/dm-service', () => ({
   findOrCreateDm: jest.fn(),
 }));
@@ -57,44 +50,6 @@ jest.mock('@/features/profile/profile-service', () => ({
   followUser: jest.fn(),
   unfollowUser: jest.fn(),
 }));
-
-jest.mock('@/features/social/social-service', () => ({
-  fetchAuthorActivity: jest.fn(),
-  fetchRepostedPostIds: jest.fn(async () => new Set()),
-  repostPost: jest.fn(async () => true),
-  unrepostPost: jest.fn(async () => true),
-  fetchLikedPostIds: jest.fn(async () => new Set()),
-  likePost: jest.fn(async () => true),
-  unlikePost: jest.fn(async () => true),
-  fetchComments: jest.fn(async () => []),
-  addComment: jest.fn(async () => null),
-  likeComment: jest.fn(async () => true),
-  unlikeComment: jest.fn(async () => true),
-}));
-
-/**
- * Activity rows for posts this collector WROTE. `fetchAuthorActivity` returns
- * `{ post, repostedAt }` — `repostedAt` is what marks a row as passed-on rather
- * than authored, so it is null here.
- */
-function authored(...posts: unknown[]) {
-  return posts.map((post) => ({ post, repostedAt: null }));
-}
-
-function buildPost(overrides: { id: string } & Record<string, unknown>) {
-  return {
-    authorId: 'user-1',
-    author: { displayName: 'Ash Ketchum', handle: 'ash', avatarUrl: null, isVerified: true },
-    body: 'A post body',
-    cardId: null,
-    likeCount: 0,
-    commentCount: 0,
-    repostCount: 0,
-    createdAt: '2026-05-01T00:00:00.000Z',
-    media: [],
-    ...overrides,
-  };
-}
 
 // The auth-provider test bypass signs in as this synthetic user, so the viewer's
 // id is fixed. A profile whose userID differs is "someone else" (Follow shows);
@@ -165,30 +120,16 @@ function renderPublicProfile(
 describe('PublicProfileScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockNewTabLayout = false;
     (fetchProfileByHandle as jest.Mock).mockResolvedValue(profile);
     (fetchProfileById as jest.Mock).mockResolvedValue(null);
     (isFollowing as jest.Mock).mockResolvedValue(false);
     (followUser as jest.Mock).mockResolvedValue(true);
     (unfollowUser as jest.Mock).mockResolvedValue(true);
-    (fetchAuthorActivity as jest.Mock).mockResolvedValue([]);
     (findOrCreateDm as jest.Mock).mockResolvedValue('conversation-1');
   });
 
-  describe('tabs by layout', () => {
-    it('keeps Collection · Watchlist · Activity with the switch off', async () => {
-      renderPublicProfile();
-      await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
-
-      expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
-      expect(screen.getByTestId('public-profile-tabs-tab-wishlist')).toBeTruthy();
-      expect(screen.getByTestId('public-profile-tabs-tab-activity')).toBeTruthy();
-      expect(screen.queryByTestId('public-profile-tabs-tab-masterset')).toBeNull();
-      expect(screen.queryByTestId('public-profile-tabs-tab-events')).toBeNull();
-    });
-
-    it('shows only Collection · Watchlist with the switch on', async () => {
-      mockNewTabLayout = true;
+  describe('tabs', () => {
+    it('shows only Collection · Watchlist', async () => {
       renderPublicProfile();
       await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
 
@@ -198,8 +139,7 @@ describe('PublicProfileScreen', () => {
       expect(screen.queryByTestId('public-profile-tabs-tab-forsale')).toBeNull();
     });
 
-    it('opens a ?tab=wishlist link on Watchlist with the switch on', async () => {
-      mockNewTabLayout = true;
+    it('opens a ?tab=wishlist link on Watchlist', async () => {
       renderPublicProfile({ initialTab: 'wishlist' });
       await waitFor(() => expect(screen.getByTestId('public-profile-tabs')).toBeTruthy());
 
@@ -321,7 +261,7 @@ describe('PublicProfileScreen', () => {
     expect(screen.queryByText('Coming soon')).toBeNull();
     // The two live tabs are untouched.
     expect(screen.getByTestId('public-profile-tabs-tab-collection')).toBeTruthy();
-    expect(screen.getByTestId('public-profile-tabs-tab-activity')).toBeTruthy();
+    expect(screen.getByTestId('public-profile-tabs-tab-wishlist')).toBeTruthy();
   });
 
   describe('the Wishlist tab', () => {
@@ -521,68 +461,6 @@ describe('PublicProfileScreen', () => {
       await waitFor(() => {
         expect(screen.getByTestId('public-profile-wishlist-grid-tile-want-1')).toBeTruthy();
       });
-    });
-  });
-
-  describe('the Activity tab', () => {
-    it('renders the collector\'s posts', async () => {
-      (fetchAuthorActivity as jest.Mock).mockResolvedValue(
-        authored(
-          buildPost({ id: 'post-1', body: 'First scan of the day!' }),
-          buildPost({ id: 'post-2', body: 'Just pulled a Charizard' }),
-        ),
-      );
-
-      renderPublicProfile();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('public-profile-tabs')).toBeTruthy();
-      });
-
-      fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
-
-      await waitFor(() => {
-        expect(screen.getByText('First scan of the day!')).toBeTruthy();
-      });
-      expect(fetchAuthorActivity).toHaveBeenCalledWith('user-1');
-      expect(screen.getByText('Just pulled a Charizard')).toBeTruthy();
-    });
-
-    it('shows a friendly empty state when there are no posts', async () => {
-      (fetchAuthorActivity as jest.Mock).mockResolvedValue([]);
-
-      renderPublicProfile();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('public-profile-tabs')).toBeTruthy();
-      });
-
-      fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('public-profile-activity-empty')).toBeTruthy();
-      });
-      expect(screen.getByText('No posts yet')).toBeTruthy();
-      expect(screen.getByText('This collector has no posts yet.')).toBeTruthy();
-    });
-
-    it('renders a card chip on a post anchored to a card', async () => {
-      (fetchAuthorActivity as jest.Mock).mockResolvedValue(
-        authored(buildPost({ id: 'post-1', body: 'Look at this one', cardId: 'card-xyz' })),
-      );
-
-      renderPublicProfile();
-
-      await waitFor(() => {
-        expect(screen.getByTestId('public-profile-tabs')).toBeTruthy();
-      });
-
-      fireEvent.press(screen.getByTestId('public-profile-tabs-tab-activity'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('public-profile-post-card-chip')).toBeTruthy();
-      });
-      expect(screen.getByText('View card')).toBeTruthy();
     });
   });
 

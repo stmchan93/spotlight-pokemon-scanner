@@ -20,12 +20,8 @@ describe('AuthProvider', () => {
     initialURL = null,
     // Default to a device that has signed in before, i.e. the ordinary
     // signed-out login flow. First-launch/guest tests opt into `false`, which
-    // now (deferred mint on) means pending-guest rather than signed-out.
+    // now means pending-guest rather than signed-out.
     hasSignedInBefore = true,
-    // Deferring the mint is the shipped DEFAULT; the flag only exists as an
-    // emergency rollback, so tests of the legacy eager mint must turn it off
-    // explicitly (which also proves the rollback switch still works).
-    deferGuestSession = true,
     // The scan-tray persistence module the provider hands a guest's tray off
     // through. Stubbed by default; pass the real module to test the hand-off
     // end to end against the fake tray DB.
@@ -35,13 +31,11 @@ describe('AuthProvider', () => {
     authServiceOverrides?: Record<string, unknown>;
     initialURL?: string | null;
     hasSignedInBefore?: boolean;
-    deferGuestSession?: boolean;
     trayPersistence?: { handOffGuestTrayToAccount: (...args: any[]) => Promise<boolean> };
   } = {}) {
     process.env = {
       ...originalEnv,
       NODE_ENV: nodeEnv,
-      EXPO_PUBLIC_SPOTLIGHT_DEFER_GUEST_SESSION: deferGuestSession ? '1' : '0',
     } as NodeJS.ProcessEnv;
 
     const capturePostHogEvent = jest.fn();
@@ -849,35 +843,6 @@ describe('AuthProvider', () => {
     expect(resolveAppUserFromSession).not.toHaveBeenCalled();
   });
 
-  it('ROLLBACK (flag off): first launch signs in anonymously and lands on the guest scanner', async () => {
-    const guestSession = {
-      access_token: 'anon-token',
-      user: { id: 'guest-1', is_anonymous: true },
-    } as any;
-    const signInAnonymously = jest.fn(async () => guestSession);
-    const resolveAppUserFromSession = jest.fn();
-
-    const { getByText, markHasSignedIn, waitFor } = renderAuthProvider({
-      deferGuestSession: false,
-      hasSignedInBefore: false,
-      authServiceOverrides: {
-        getCurrentSession: jest.fn(async () => null),
-        signInAnonymously,
-        resolveAppUserFromSession,
-      },
-    });
-
-    await waitFor(() => {
-      expect(getByText('state:signedIn')).toBeTruthy();
-    });
-    expect(signInAnonymously).toHaveBeenCalledTimes(1);
-    expect(getByText('user:guest-1')).toBeTruthy();
-    // A guest does NOT get a profile fetch, and does NOT set the has-signed-in
-    // flag (so it only ever flips on a real login).
-    expect(resolveAppUserFromSession).not.toHaveBeenCalled();
-    expect(markHasSignedIn).not.toHaveBeenCalled();
-  });
-
   // Supabase bills per Monthly Active User and an anonymous user is a billable
   // MAU, so opening the app must not create one.
   it('DEFAULT: first launch enters guest mode WITHOUT creating an anonymous user', async () => {
@@ -908,12 +873,14 @@ describe('AuthProvider', () => {
       user: { id: 'guest-1', is_anonymous: true },
     } as any;
     const signInAnonymously = jest.fn(async () => guestSession);
+    const resolveAppUserFromSession = jest.fn();
 
-    const { fireEvent, getByTestId, getByText, waitFor } = renderAuthProvider({
+    const { fireEvent, getByTestId, getByText, markHasSignedIn, waitFor } = renderAuthProvider({
       hasSignedInBefore: false,
       authServiceOverrides: {
         getCurrentSession: jest.fn(async () => null),
         signInAnonymously,
+        resolveAppUserFromSession,
       },
     });
 
@@ -928,14 +895,17 @@ describe('AuthProvider', () => {
     });
     // Two concurrent calls, ONE anonymous user.
     expect(signInAnonymously).toHaveBeenCalledTimes(1);
+    // A guest does NOT get a profile fetch, and does NOT set the has-signed-in
+    // flag (so it only ever flips on a real login).
+    expect(resolveAppUserFromSession).not.toHaveBeenCalled();
+    expect(markHasSignedIn).not.toHaveBeenCalled();
     expect(getByText('guest:true')).toBeTruthy();
     expect(getByText('token:access-token')).toBeTruthy();
   });
 
   // The anonymous-identity churn metric is hooked in exactly ONE place —
   // `signInAnonymously()` in auth-service, the only function that mints an
-  // anonymous user. A second hook here would double-count every mint (and the
-  // eager rollback path would still be missed), so the provider must stay silent.
+  // anonymous user. A second hook here would double-count every mint, so the provider must stay silent.
   it('DEFERRED MINT: the provider does not report the mint itself (single hook point)', async () => {
     const guestSession = {
       access_token: 'anon-token',
@@ -1235,26 +1205,6 @@ describe('AuthProvider', () => {
       expect(getByText('state:signedOut')).toBeTruthy();
     });
     expect(signInAnonymously).not.toHaveBeenCalled();
-  });
-
-  it('ROLLBACK (flag off): anonymous sign-in failure (dashboard toggle off) drops to the login screen', async () => {
-    const signInAnonymously = jest.fn(async () => {
-      throw new Error('Anonymous sign-ins are disabled');
-    });
-
-    const { getByText, waitFor } = renderAuthProvider({
-      deferGuestSession: false,
-      hasSignedInBefore: false,
-      authServiceOverrides: {
-        getCurrentSession: jest.fn(async () => null),
-        signInAnonymously,
-      },
-    });
-
-    await waitFor(() => {
-      expect(getByText('state:signedOut')).toBeTruthy();
-    });
-    expect(signInAnonymously).toHaveBeenCalledTimes(1);
   });
 
   it('marks the has-signed-in flag when a real (non-anonymous) session is observed', async () => {

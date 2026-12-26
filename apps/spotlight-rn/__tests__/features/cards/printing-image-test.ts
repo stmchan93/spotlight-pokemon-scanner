@@ -3,10 +3,8 @@ import type { CatalogSearchResult } from '@spotlight/api-client';
 import {
   candidateImageForPrinting,
   cardNumberWithVersion,
-  matchedVariantImageEnabled,
   printingImageFor,
   printingImagesForCandidate,
-  resetMatchedVariantImageFlagForTests,
   versionLabelForPrinting,
 } from '@/features/cards/printing-image';
 import { cardDetailPreviewFromCatalogResult } from '@/features/cards/card-detail-preview-session';
@@ -24,27 +22,6 @@ const candidate = {
 const versionImage = 'https://tcgplayer-cdn.tcgplayer.com/product/453505_in_1000x1000.jpg';
 
 describe('printing images', () => {
-  const originalFlag = process.env.EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE;
-  afterEach(() => {
-    if (originalFlag === undefined) {
-      delete process.env.EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE;
-    } else {
-      process.env.EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE = originalFlag;
-    }
-    resetMatchedVariantImageFlagForTests();
-  });
-
-  it('shows the matched version by default and can be switched off', () => {
-    delete process.env.EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE;
-    resetMatchedVariantImageFlagForTests();
-    expect(matchedVariantImageEnabled()).toBe(true);
-
-    process.env.EXPO_PUBLIC_SPOTLIGHT_SHOW_MATCHED_VARIANT_IMAGE = '0';
-    resetMatchedVariantImageFlagForTests();
-    expect(matchedVariantImageEnabled()).toBe(false);
-    expect(candidateImageForPrinting(candidate, null)).toBe('https://img/boa.png');
-  });
-
   it('picks the image per printing', () => {
     expect(candidateImageForPrinting(candidate, null)).toBe(versionImage);
     expect(candidateImageForPrinting(candidate, 'alt  art')).toBe(versionImage);

@@ -78,9 +78,9 @@ class AssistantConfig:
     # has, or the turn ends with a "took too long" reply. Kept well under the app's 60s request timeout.
     turn_deadline_seconds: float = 45.0
     api_key: str | None = None
-    # Replay market-wide answers across users (shared_answers.py); ASSISTANT_SHARED_ANSWERS=0 kills it.
+    # Replay market-wide answers across users (shared_answers.py).
     shared_answers: bool = True
-    # Natural-language catalog search (smart_search.py): own flag and per-user LLM-call cap.
+    # Natural-language catalog search (smart_search.py): own per-user LLM-call cap.
     search_enabled: bool = False
     search_daily_limit: int = 100
     # The app abandons the request at ~6s; the interpretation call must finish well inside it.
@@ -89,7 +89,7 @@ class AssistantConfig:
     @classmethod
     def from_env(cls) -> "AssistantConfig":
         return cls(
-            enabled=_env_flag("ASSISTANT_ENABLED"),
+            enabled=True,
             model=(os.environ.get("ASSISTANT_MODEL") or DEFAULT_MODEL).strip(),
             daily_limit=max(0, _env_int("ASSISTANT_DAILY_LIMIT", 10)),
             guest_daily_limit=max(0, _env_int("ASSISTANT_GUEST_DAILY_LIMIT", 3)),
@@ -107,8 +107,7 @@ class AssistantConfig:
                 MIN_TURN_DEADLINE_SECONDS, _env_float("ASSISTANT_TURN_DEADLINE_SECONDS", 45.0)
             )),
             api_key=(os.environ.get("ANTHROPIC_API_KEY") or "").strip() or None,
-            shared_answers=_env_flag("ASSISTANT_SHARED_ANSWERS", True),
-            search_enabled=_env_flag("ASSISTANT_SEARCH_ENABLED"),
+            search_enabled=True,
             search_daily_limit=max(0, _env_int("ASSISTANT_SEARCH_DAILY_LIMIT", 100)),
             search_timeout_seconds=min(5.0, max(1.0, _env_float("ASSISTANT_SEARCH_TIMEOUT_SECONDS", 4.0))),
         )

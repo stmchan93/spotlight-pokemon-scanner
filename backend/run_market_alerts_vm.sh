@@ -4,8 +4,7 @@
 # Hourly because every window is in the USER's local time: quiet hours
 # 21:00-09:00 and the Sunday 17:00 summary land on different UTC hours per user.
 # Reads the local DB only; the limiter (1 push/user/day, 3-day card cooldown,
-# quiet-hours deferral) lives in market_alerts.py. Stays dark unless
-# MARKET_ALERTS_ENABLED is truthy in the env files. Flags (--dry-run, --now)
+# quiet-hours deferral) lives in market_alerts.py. Flags (--dry-run, --now)
 # are forwarded. Also runs the show doors-open push first (see below).
 
 set -euo pipefail
@@ -56,14 +55,6 @@ if [ -n "$FLOCK_BIN" ]; then
     echo "[show-doors] run failed or lock already held (non-fatal)" >&2
   fi
 fi
-
-case "$(printf '%s' "${MARKET_ALERTS_ENABLED:-0}" | tr '[:upper:]' '[:lower:]')" in
-  1|true|yes|on) ;;
-  *)
-    echo "[market-alerts] $(date -u +"%Y-%m-%dT%H:%M:%SZ") MARKET_ALERTS_ENABLED is off; skipping"
-    exit 0
-    ;;
-esac
 
 if [ -z "$FLOCK_BIN" ]; then
   echo "flock is required to run the market alerts job." >&2

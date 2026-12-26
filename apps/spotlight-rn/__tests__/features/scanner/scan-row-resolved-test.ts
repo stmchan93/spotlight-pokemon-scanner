@@ -139,11 +139,6 @@ describe('tray thumbnail and the matched art version', () => {
     expect(scannerCaptureThumbUri(capture, matchedCandidate, 'Normal')).toBe('https://img/luffy-small.png');
   });
 
-  it("keeps the card's own art when the flag is switched off", () => {
-    const capture = makeCapture({ candidates: [matchedCandidate] });
-    expect(scannerCaptureThumbUri(capture, matchedCandidate, null, false)).toBe('https://img/luffy-small.png');
-  });
-
   it('builds the image from the product id when the backend sent no image', () => {
     const noImage = {
       ...matchedCandidate,
@@ -174,6 +169,5 @@ describe('tray thumbnail and the card\'s other art-changing printings', () => {
     expect(scannerCaptureThumbUri(capture, candidate, 'Foil')).toBe('https://img/luffy-ace-small.png');
     expect(scannerCaptureThumbUri(capture, candidate, 'alt art'))
       .toBe('https://tcgplayer-cdn.tcgplayer.com/product/693257_400w.jpg');
-    expect(scannerCaptureThumbUri(capture, candidate, 'Alt Art', false)).toBe('https://img/luffy-ace-small.png');
   });
 });

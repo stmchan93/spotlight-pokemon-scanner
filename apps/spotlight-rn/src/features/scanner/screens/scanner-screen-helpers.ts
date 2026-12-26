@@ -24,10 +24,7 @@ import {
 import { analyzePSASlabCapture } from '@/features/scanner/slab-native-analysis';
 
 import type { BinderPageLayoutId } from '@/features/scanner/scanner-normalized-target';
-import {
-  candidatePrintingArtUrl,
-  matchedVariantImageEnabled,
-} from '@/features/cards/printing-image';
+import { candidatePrintingArtUrl } from '@/features/cards/printing-image';
 import type { RecentCapture, ScannerMode } from './scanner-screen-types';
 
 export const unsupportedSlabTitle = 'Slab type is currently not supported';
@@ -693,7 +690,6 @@ export function scannerCaptureThumbUri(
   capture: RecentCapture,
   candidate: CatalogSearchResult | null,
   printingLabel: string | null = null,
-  showMatchedVariantImage: boolean = matchedVariantImageEnabled(),
 ) {
   if (capture.mode === 'slabs') {
     return candidate?.smallImageUrl || candidate?.imageUrl || capture.uri || null;
@@ -709,10 +705,7 @@ export function scannerCaptureThumbUri(
   // card that snaps upright when normalization lands.
   const sourceUri = capture.sourceImageRotationDegrees ? null : capture.uri;
   return (
-    candidatePrintingArtUrl(candidate, printingLabel, {
-      preferSmall: true,
-      enabled: showMatchedVariantImage,
-    })
+    candidatePrintingArtUrl(candidate, printingLabel, { preferSmall: true })
     || candidate?.smallImageUrl
     || candidate?.imageUrl
     || capture.normalizedImageUri

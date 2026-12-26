@@ -18,7 +18,7 @@ import { useAppServices } from '@/providers/app-providers';
 
 /**
  * The owner's profile (`PortfolioScreen`) with its card taps wired to the card
- * page. Mounted by today's Home (`/`) and by the new layout's PROFILE tab.
+ * page. Mounted by the PROFILE tab.
  */
 export function OwnProfileScreen({
   onRequestedProfileTabHandled,

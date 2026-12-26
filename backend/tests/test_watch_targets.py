@@ -718,17 +718,12 @@ class BudgetEnvCapTests(WatchWiringTestCase):
             self.assertEqual(self.service._watch_budget_settings()["dailyBudget"], 5000)
 
 
-class TargetJobGateTests(WatchWiringTestCase):
-    def test_env_flag_gates_the_job(self) -> None:
-        with patch.dict(os.environ, {"WATCH_TARGET_ALERTS_ENABLED": "0"}):
-            self.assertEqual(self.service.run_target_price_alerts()["outcome"], "disabled_env")
-
+class TargetJobTests(WatchWiringTestCase):
     def test_runs_on_stored_prices(self) -> None:
         self._card()
         self._history(prices=(100.0, 95.0, 90.0))
         self._watch("owner-a", target_cents=9_000)
-        with patch.dict(os.environ, {"WATCH_TARGET_ALERTS_ENABLED": "1", "MARKET_ALERTS_ENABLED": "0"}):
-            result = self.service.run_target_price_alerts(now=NOW)
+        result = self.service.run_target_price_alerts(now=NOW)
         self.assertEqual(result["outcome"], "ok")
         self.assertEqual(result["watches"], 1)
 

@@ -6,13 +6,12 @@ import { rememberActiveTab } from '@/lib/last-active-tab';
 /**
  * The bottom tabs: an Instagram-style horizontal pager with our own tab bar.
  *
- *   Home [Collection, …] | Search | Scan | Watchlist [Watchlist, Market Analytics] | Social [For you, Your posts, Events]
+ *   Home [For you, Card shows] | Chat | Scan | Watchlist [Watchlist, Market Analytics] | Profile
  *
- * With the `new_tab_layout` switch on (staging/dev, `@/lib/new-tab-layout`):
- * Home [For you, Card shows] | Chat | Scan | Watchlist [Watchlist, Market Analytics] |
- * Profile; the other old tab routes become redirects (see `@/lib/home-tab`).
+ * The old tab routes (`/search`, `/social`, `/events`, `/portfolio`, `/you`)
+ * are redirects, not pages (see `@/lib/home-tab`).
  *
- * Settings is not a page: Home's gear bubble pushes `/settings`.
+ * Settings is not a page: Profile's menu bubble pushes `/settings`.
  *
  * WHY A CUSTOM NAVIGATOR. Apple's native tab bar (expo-router NativeTabs) cannot
  * be dragged — UITabBarController has no interactive swipe — so the screens
@@ -20,8 +19,8 @@ import { rememberActiveTab } from '@/lib/last-active-tab';
  * React Navigation navigator (`useNavigationBuilder` + TabRouter, with the same
  * REPLACE override expo-router's `<Tabs>` uses) wrapped by `withLayoutContext`,
  * so EXPO-ROUTER STAYS THE SOURCE OF TRUTH:
- *   - the focused route sets the strip's page: `/`, `/search`, `/scan`,
- *     `/wishlist`, `/social`, deep links, notification routing, `router.push`,
+ *   - the focused route sets the strip's page: `/`, `/chat`, `/scan`,
+ *     `/wishlist`, `/profile`, deep links, notification routing, `router.push`,
  *     guest redirects and Android back all just change navigator state, and the
  *     strip animates there;
  *   - a settled swipe dispatches JUMP_TO for the page it came to rest on;
@@ -35,9 +34,6 @@ import { rememberActiveTab } from '@/lib/last-active-tab';
  * mounted. The drag is a gesture-handler Pan on the UI thread; the hand-off
  * with each page's inner pager and every gesture conflict are documented in the
  * navigator file.
- *
- * `index` is Collection; `/you` and `/portfolio` are redirect routes to it, and
- * `/events` redirects to `/social?tab=events`. None of them are pages.
  */
 export default function TabsLayout() {
   const pathname = usePathname();

@@ -13,7 +13,7 @@ import {
 import { renderWithProviders } from '../test-utils';
 
 /**
- * The bar Home and Social share.
+ * The bar Profile and Social share.
  *
  * THIS FILE EXISTS BECAUSE ITS ABSENCE COST US. `HomeHeader` once took a
  * `searchOpacity` prop, documented it at length, and never applied it — nothing
@@ -22,7 +22,7 @@ import { renderWithProviders } from '../test-utils';
  *
  * The `trailing` variant is the other thing asserted here: ONE component draws
  * both frames, so the trailing control is the only difference between Social's
- * toolbar ("+ POST" and the bell) and Home's (the Chat pill and a settings gear). Each variant has to exclude the other's controls
+ * toolbar ("+ POST" and the bell) and Profile's (the menu bubble and the bell). Each variant has to exclude the other's controls
  * rather than merely include its own.
  */
 
@@ -36,9 +36,9 @@ function socialTrailing(unreadCount = 0): HomeHeaderTrailing {
   };
 }
 
-/** Home's controls: the Chat pill and the gear. */
+/** Profile's controls: the menu bubble and the bell. */
 function profileTrailing(onOpenSettings: () => void = jest.fn()): HomeHeaderTrailing {
-  return { kind: 'profile', onOpenSettings };
+  return { kind: 'profile', notifications: { onOpen: jest.fn(), unreadCount: 0 }, onOpenSettings };
 }
 
 function renderHeader(props: Partial<Parameters<typeof HomeHeader>[0]> = {}) {
@@ -153,7 +153,7 @@ describe('HomeHeader', () => {
       expect(screen.getByText('9+')).toBeTruthy();
     });
 
-    it('Home (Figma 6731:9875): the Chat pill top-left, a menu bubble top-right that opens Settings', () => {
+    it('Profile (Figma 6977:2159): a menu bubble top-left that opens Settings, the bell top-right', () => {
       const onOpenSettings = jest.fn();
       renderHeader({ floating: true, trailing: profileTrailing(onOpenSettings) });
 
@@ -161,7 +161,7 @@ describe('HomeHeader', () => {
       const order = within(row)
         .getAllByRole('button')
         .map((node) => node.props.testID);
-      expect(order).toEqual(['home-header-chat', 'home-header-settings']);
+      expect(order).toEqual(['home-header-settings', 'home-header-notifications']);
 
       const gear = screen.getByTestId('home-header-settings');
       expect(gear.props.accessibilityLabel).toBe('Settings');
@@ -174,10 +174,11 @@ describe('HomeHeader', () => {
     });
 
     // EXCLUSION, both ways: one component draws both bars.
-    it('keeps Social controls off Home and the gear off Social', () => {
+    it('keeps Social controls off Profile', () => {
       renderHeader({ floating: true, trailing: profileTrailing() });
       for (const testID of [
-        'home-header-notifications',
+        'home-header-chat',
+        'home-header-wordmark',
         'home-header-post',
         'home-header-messages',
         'home-header-home-mark',
@@ -296,7 +297,7 @@ describe('HomeHeader', () => {
     });
   });
 
-  describe('profile variant, new tab layout (Figma 6977:2159)', () => {
+  describe('profile variant (Figma 6977:2159)', () => {
     it('puts the menu bubble left and a badged bell right, with no Chat pill', () => {
       const onOpenSettings = jest.fn();
       const onOpen = jest.fn();
@@ -315,16 +316,6 @@ describe('HomeHeader', () => {
       fireEvent.press(screen.getByTestId('home-header-notifications'));
       expect(onOpenSettings).toHaveBeenCalledTimes(1);
       expect(onOpen).toHaveBeenCalledTimes(1);
-    });
-
-    it('keeps the Chat pill and the trailing menu without notifications', () => {
-      renderHeader({ trailing: profileTrailing() });
-
-      expect(screen.getByTestId('home-header-chat')).toBeOnTheScreen();
-      expect(
-        within(screen.getByTestId('home-header-trailing')).getByTestId('home-header-settings'),
-      ).toBeOnTheScreen();
-      expect(screen.queryByTestId('home-header-notifications')).not.toBeOnTheScreen();
     });
   });
 });

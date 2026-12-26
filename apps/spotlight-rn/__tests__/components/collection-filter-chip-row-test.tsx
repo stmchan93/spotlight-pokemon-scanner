@@ -56,8 +56,8 @@ describe('CollectionFilterChipRow', () => {
       </SpotlightThemeProvider>,
     );
 
-    fireEvent.press(screen.getByTestId('collection-filter-chip-row-favorites'));
-    expect(onFilterChange).toHaveBeenCalledWith('favorites');
+    fireEvent.press(screen.getByTestId('collection-filter-chip-row-watchlist'));
+    expect(onFilterChange).toHaveBeenCalledWith('watchlist');
 
     fireEvent.press(screen.getByTestId('collection-filter-chip-row-graded'));
     expect(onFilterChange).toHaveBeenCalledWith('graded');
@@ -136,7 +136,7 @@ describe('CollectionFilterChipRow', () => {
     expect(row).toBeTruthy();
     expect(keys).toEqual([
       'all',
-      'favorites',
+      'watchlist',
       'az',
       'price',
       'date',
@@ -172,11 +172,11 @@ describe('CollectionFilterChipRow', () => {
     expect(screen.getByTestId('sort-arrow-date-desc')).toBeTruthy();
   });
 
-  it('swaps the Watched chip for WATCHLIST in the new tab layout (Figma 6977:4455)', () => {
+  it('carries a WATCHLIST chip and no Watched chip (Figma 6977:4455)', () => {
     const onFilterChange = jest.fn();
     render(
       <SpotlightThemeProvider>
-        <CollectionFilterChipRow activeFilter="all" onFilterChange={onFilterChange} watchlistChip />
+        <CollectionFilterChipRow activeFilter="all" onFilterChange={onFilterChange} />
       </SpotlightThemeProvider>,
     );
 

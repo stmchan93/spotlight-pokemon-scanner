@@ -292,7 +292,7 @@ class PayloadAndRouteTests(unittest.TestCase):
         self.addCleanup(bare.close)
         self.assertEqual(build_similar_cards_payload(bare, "nope"), empty)
 
-    def _get(self, path: str, *, enabled: bool) -> tuple[HTTPStatus, dict[str, Any]]:
+    def _get(self, path: str) -> tuple[HTTPStatus, dict[str, Any]]:
         from server import SpotlightRequestHandler, SpotlightScanService
 
         with mock.patch.dict(os.environ, {"SPOTLIGHT_PAYLOAD_CACHE_DIR": ""}):
@@ -303,21 +303,15 @@ class PayloadAndRouteTests(unittest.TestCase):
         handler.service = service
         writes: list[tuple[HTTPStatus, dict[str, Any]]] = []
         handler._write_json = lambda status, payload: writes.append((status, payload))  # type: ignore[method-assign]
-        with mock.patch.dict(os.environ, {"SIMILAR_CARDS_ENABLED": "1" if enabled else "0"}):
-            handler.do_GET()
+        handler.do_GET()
         self.assertEqual(len(writes), 1, writes)
         return writes[0]
 
-    def test_route_flag_off_is_404_disabled(self) -> None:
-        status, payload = self._get("/api/v1/cards/ex8-106/similar", enabled=False)
-        self.assertEqual(status, HTTPStatus.NOT_FOUND)
-        self.assertEqual(payload, {"error": "disabled"})
-
     def test_route_serves_rows_and_empty_for_unknown(self) -> None:
-        status, payload = self._get("/api/v1/cards/ex8-106/similar", enabled=True)
+        status, payload = self._get("/api/v1/cards/ex8-106/similar")
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(payload["goesWith"]["cardId"], "ex8-105")
-        status, payload = self._get("/api/v1/cards/unknown-1/similar", enabled=True)
+        status, payload = self._get("/api/v1/cards/unknown-1/similar")
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual((payload["goesWith"], payload["sameName"], payload["sameLookCheaper"]), (None, [], []))
 

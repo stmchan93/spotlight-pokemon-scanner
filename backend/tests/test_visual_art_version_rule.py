@@ -152,10 +152,9 @@ class ArtVersionRuleTests(unittest.TestCase):
         return [(m.entry["providerCardId"], round(m.similarity, 6)) for m in matches]
 
     def _baseline(self, index: RawVisualIndex):
-        with patch.dict(raw_visual_matcher_module.os.environ, {"SPOTLIGHT_VISUAL_ART_VERSION_RULE": "0"}):
-            matcher = self._matcher(index)
-            matcher.art_version_rule_enabled = False
-            return matcher.match_payload(self._payload(), top_k=10)[0]
+        matcher = self._matcher(index)
+        matcher.art_version_rule_enabled = False
+        return matcher.match_payload(self._payload(), top_k=10)[0]
 
     def test_switches_base_winner_to_alt_row_when_art_clearly_matches(self) -> None:
         # Whole-card: base 0.95 vs alt 0.96-0.02=0.94 (gap 0.01). Art: alt +0.10.
@@ -255,7 +254,6 @@ class ArtVersionRuleTests(unittest.TestCase):
                 self.manifest_path = manifest_path
 
         keys = (
-            "SPOTLIGHT_VISUAL_ART_VERSION_RULE",
             "SPOTLIGHT_VISUAL_ART_VERSION_WINDOW",
             "SPOTLIGHT_VISUAL_ART_VERSION_MARGIN",
         )
@@ -264,11 +262,9 @@ class ArtVersionRuleTests(unittest.TestCase):
                 for key in keys:
                     env.pop(key, None)
                 matcher = RawVisualMatcher(repo_root=self.dir)
-                self.assertTrue(matcher.art_version_rule_enabled)
                 self.assertEqual((matcher.art_version_window, matcher.art_version_margin), (0.05, 0.03))
-            with patch.dict(raw_visual_matcher_module.os.environ, dict(zip(keys, ("0", "0.08", "0.01")))):
+            with patch.dict(raw_visual_matcher_module.os.environ, dict(zip(keys, ("0.08", "0.01")))):
                 matcher = RawVisualMatcher(repo_root=self.dir)
-                self.assertFalse(matcher.art_version_rule_enabled)
                 self.assertEqual((matcher.art_version_window, matcher.art_version_margin), (0.08, 0.01))
 
         index = self._scenario((0.95, 0.96), (0.70, 0.80))

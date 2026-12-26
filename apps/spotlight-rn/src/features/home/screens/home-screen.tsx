@@ -49,7 +49,7 @@ type HomeScreenProps = {
 };
 
 /**
- * HOME in the new tab layout (Figma 7347:6232): the AI search pill + bell, then
+ * HOME (Figma 7347:6232): the AI search pill + bell, then
  * FOR YOU · CARD SHOWS. Guests get CARD SHOWS only; FOR YOU, search and the
  * bell ask them to sign in.
  */

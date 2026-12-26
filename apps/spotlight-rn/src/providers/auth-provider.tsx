@@ -64,7 +64,6 @@ import { TurnstileCaptchaHost } from '@/features/auth/captcha/turnstile-captcha-
 import { hasEverSignedIn, markHasSignedIn } from '@/features/auth/guest-first-launch';
 import { handOffGuestTrayToAccount } from '@/features/scanner/recent-captures-persistence';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
-import { resolveRuntimeBoolean } from '@/lib/runtime-config';
 import { supabase } from '@/lib/supabase';
 
 type EmailAuthActions = {
@@ -187,33 +186,6 @@ const testUser: AppUser = {
 const shouldBypassAuthForTests =
   process.env.NODE_ENV === 'test' ||
   (__DEV__ && process.env.EXPO_PUBLIC_DEV_SCREENS === '1');
-
-/**
- * Defer minting the guest's Supabase anonymous user until the first action that
- * actually needs a server identity, instead of minting it on first launch.
- *
- * WHY: Supabase bills per Monthly Active User and an anonymous user counts as
- * one. Minting on app open bills every install that merely opens the app; worse,
- * a guest whose refresh token lapses comes back as a NEW anonymous user (the
- * has-signed-in flag never flips for a guest), i.e. another MAU and another
- * orphaned `owner_user_id` on the backend.
- *
- * ON (default since 2026-08-06): first launch enters guest mode with NO Supabase
- * user; the app is fully usable for browsing, and `ensureGuestSession()` mints on
- * demand — today only from the scanner's `handleCapture`, the first action that
- * genuinely needs a server identity.
- *
- * OFF (emergency rollback only, `EXPO_PUBLIC_SPOTLIGHT_DEFER_GUEST_SESSION=0`
- * or the `spotlightDeferGuestSession` Expo extra): restores the eager mint at
- * launch, which bills a MAU for every app open of a fresh install. Ship this
- * only to unblock a guest-mode outage. See
- * docs/guest-mode-first-launch-plan-2026-07-02.md.
- */
-const shouldDeferGuestSessionMint = resolveRuntimeBoolean(
-  ['EXPO_PUBLIC_SPOTLIGHT_DEFER_GUEST_SESSION'],
-  ['spotlightDeferGuestSession'],
-  true,
-);
 
 export { PENDING_GUEST_USER_ID };
 
@@ -930,29 +902,15 @@ export function AuthProvider({ children }: PropsWithChildren) {
         // login → land the user on the scanner as a guest. If the device HAS
         // signed in before, keep today's signed-out login flow.
         if (!session && !(await hasEverSignedIn())) {
-          // Deferred mint (preferred): enter guest mode with no Supabase user at
-          // all. Opening the app costs nothing; `ensureGuestSession()` mints on
-          // the first action that needs a server identity.
-          if (shouldDeferGuestSessionMint) {
-            if (isMounted) {
-              enterPendingGuest();
-            }
-            return;
-          }
-
-          // Eager mint (legacy): every app open of a fresh install becomes a
-          // billable MAU. Any failure (anon sign-ins disabled in the dashboard,
-          // network) falls back to the login screen — guest mode degrades
-          // gracefully.
-          try {
-            const guestSession = await signInAnonymously();
-            if (isMounted) {
-              await updateFromSession(guestSession);
-            }
-          } catch {
-            if (isMounted) {
-              await updateFromSession(null);
-            }
+          // Enter guest mode with NO Supabase user at all. Supabase bills per
+          // Monthly Active User and an anonymous user counts as one, so minting
+          // here would bill every install that merely opens the app; worse, a
+          // guest whose refresh token lapses comes back as a NEW anonymous user
+          // (another MAU, another orphaned `owner_user_id` on the backend).
+          // `ensureGuestSession()` mints on the first action that needs a server
+          // identity. See docs/guest-mode-first-launch-plan-2026-07-02.md.
+          if (isMounted) {
+            enterPendingGuest();
           }
           return;
         }

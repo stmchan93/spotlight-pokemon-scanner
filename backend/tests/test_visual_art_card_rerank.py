@@ -259,7 +259,6 @@ class ArtCardRerankTests(unittest.TestCase):
                 self.manifest_path = manifest_path
 
         keys = (
-            "SPOTLIGHT_VISUAL_ART_RERANK",
             "SPOTLIGHT_VISUAL_ART_RERANK_WINDOW",
             "SPOTLIGHT_VISUAL_ART_RERANK_K",
             "SPOTLIGHT_VISUAL_ART_RERANK_MARGIN",
@@ -270,14 +269,12 @@ class ArtCardRerankTests(unittest.TestCase):
                 for key in keys:
                     env.pop(key, None)
                 matcher = RawVisualMatcher(repo_root=self.dir)
-                self.assertTrue(matcher.art_rerank_enabled)
                 self.assertEqual(
                     (matcher.art_rerank_window, matcher.art_rerank_top_k, matcher.art_rerank_margin, matcher.art_rerank_min_similarity),
                     (0.03, 3, 0.10, 0.45),
                 )
-            with patch.dict(raw_visual_matcher_module.os.environ, dict(zip(keys, ("0", "0.05", "5", "0.2", "0.5")))):
+            with patch.dict(raw_visual_matcher_module.os.environ, dict(zip(keys, ("0.05", "5", "0.2", "0.5")))):
                 matcher = RawVisualMatcher(repo_root=self.dir)
-                self.assertFalse(matcher.art_rerank_enabled)
                 self.assertEqual(
                     (matcher.art_rerank_window, matcher.art_rerank_top_k, matcher.art_rerank_margin, matcher.art_rerank_min_similarity),
                     (0.05, 5, 0.2, 0.5),

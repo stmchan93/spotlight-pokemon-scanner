@@ -2374,16 +2374,8 @@ PORTFOLIO_DASHBOARD_PREWARM_ENV = "PORTFOLIO_DASHBOARD_PREWARM"
 MARKET_MOVERS_WINDOW_DAYS_ENV = "MARKET_MOVERS_WINDOW_DAYS"
 
 
-# Social-feed market blocks (docs/meta-feed-api-contracts-2026-09-23.md). Each
-# route answers 404 {"error": "disabled"} until its flag is on for the env.
-META_PULSE_ENABLED_ENV = "META_PULSE_ENABLED"
-HOT_CARDS_ENABLED_ENV = "HOT_CARDS_ENABLED"
-SET_SPOTLIGHT_ENABLED_ENV = "SET_SPOTLIGHT_ENABLED"
+# Social-feed market blocks (docs/meta-feed-api-contracts-2026-09-23.md).
 SET_CATALOG_TTL_SECONDS = 3600.0
-NEWS_FEED_ENABLED_ENV = "NEWS_FEED_ENABLED"
-CALENDAR_ENABLED_ENV = "CALENDAR_ENABLED"
-# Search landing "Trending searches" (search_trends.py): POST events + GET chips.
-SEARCH_TRENDS_ENABLED_ENV = "SEARCH_TRENDS_ENABLED"
 META_PULSE_WINDOWS = (7, 30, 90)
 META_GROUP_CACHE_MAX_ENTRIES = 512
 # "You own N" is computed per request from the caller's holdings; a short TTL
@@ -2400,10 +2392,6 @@ SET_CARDS_CACHE_MAX_ENTRIES = 256
 EXPANSION_TOTALS_CACHE_TTL_SECONDS = 2 * 60 * 60
 # Set -> sealed products map (sealed_products.sealed_set_index); ~7k rows to read.
 EXPANSION_SEALED_CACHE_TTL_SECONDS = 15 * 60
-# PDP "More like this" (similar_cards.py; rows written by run_similar_cards_vm.sh).
-SIMILAR_CARDS_ENABLED_ENV = "SIMILAR_CARDS_ENABLED"
-# Home "For you" (for_you.py; nightly rows from run_for_you_vm.sh). Off → 404.
-FOR_YOU_ENABLED_ENV = for_you.FLAG_ENV
 
 
 def _market_movers_window_days() -> int:
@@ -5351,36 +5339,6 @@ class SpotlightScanService:
                 )
         return tokens
 
-    @staticmethod
-    def _deal_push_prefs_by_owner(
-        connection: sqlite3.Connection, owner_user_ids: Iterable[str]
-    ) -> dict[str, bool]:
-        """ONLY owners with an EXPLICIT row appear here. An owner who is absent
-        stays absent, because `expo_push.prefs_allow_deal_push` reads a missing
-        key as ON — writing a default into this dict would invert the contract.
-        """
-        owners = [
-            str(owner)
-            for owner in dict.fromkeys(owner_user_ids)
-            if str(owner or "").strip()
-        ]
-        if not owners or not _sqlite_table_exists(connection, "user_notification_prefs"):
-            return {}
-        prefs: dict[str, bool] = {}
-        for start in range(0, len(owners), 400):
-            chunk = owners[start : start + 400]
-            placeholders = ",".join("?" * len(chunk))
-            for row in connection.execute(
-                f"""
-                SELECT owner_user_id, deal_alerts_enabled
-                FROM user_notification_prefs
-                WHERE owner_user_id IN ({placeholders})
-                """,
-                tuple(chunk),
-            ).fetchall():
-                prefs[str(row["owner_user_id"])] = bool(row["deal_alerts_enabled"])
-        return prefs
-
     def _ops_push_user_ids(self, connection: sqlite3.Connection) -> tuple[str, ...]:
         payload = self._runtime_settings_value(connection, OPS_PUSH_USER_IDS_SETTING_KEY)
         raw = payload.get("userIds")
@@ -5512,91 +5470,15 @@ class SpotlightScanService:
         columns = _sqlite_table_columns(connection, "deal_alerts")
         if "push_ticket_id" not in columns:
             return {}
-        if market_alerts.is_enabled():
-            # Deals share the market-alert limiter (1/day, quiet hours). Unsent
-            # rows stay pending; the hourly market-alerts job sends them later.
-            moment = datetime.fromisoformat(created_at)
-            return market_alerts.run_market_alerts(
-                connection,
-                now=moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc),
-                kinds=(market_alerts.KIND_DEAL,),
-                transport=transport,
-            )
-        source = (
-            "deal_alerts.baseline_source" if "baseline_source" in columns else "NULL"
-        )
-        rows = connection.execute(
-            f"""
-            SELECT deal_alerts.id AS id,
-                   deal_alerts.owner_user_id AS owner_user_id,
-                   deal_alerts.card_id AS card_id,
-                   deal_alerts.total_cents AS total_cents,
-                   deal_alerts.discount_pct AS discount_pct,
-                   {source} AS baseline_source,
-                   cards.name AS card_name
-            FROM deal_alerts
-            LEFT JOIN cards ON cards.id = deal_alerts.card_id
-            WHERE deal_alerts.push_sent_at IS NULL AND deal_alerts.created_at >= ?
-              -- new_low carries no % and its copy lives in the market-alerts
-              -- limiter; without that job it stays an in-app alert only.
-              AND deal_alerts.kind != 'new_low'
-            ORDER BY deal_alerts.created_at ASC, deal_alerts.id ASC
-            """,
-            (created_at,),
-        ).fetchall()
-        pushes = [
-            expo_push.DealAlertPush(
-                alert_id=str(row["id"]),
-                owner_user_id=str(row["owner_user_id"]),
-                card_name=str(row["card_name"] or ""),
-                total_cents=int(row["total_cents"] or 0),
-                discount_pct=(
-                    float(row["discount_pct"])
-                    if row["discount_pct"] is not None
-                    else None
-                ),
-                card_id=str(row["card_id"] or "") or None,
-                baseline_source=row["baseline_source"],
-            )
-            for row in rows
-        ]
-        owners = [push.owner_user_id for push in pushes]
-        claimed_at = utc_now()
-
-        def _claim(alert_id: str) -> bool:
-            # THE at-most-once contract: stamp, COMMIT, and report whether this
-            # process won the row. expo_push dispatches nothing it has not
-            # claimed, so a crash after this loses a push instead of sending a
-            # second one.
-            cursor = connection.execute(
-                """
-                UPDATE deal_alerts SET push_sent_at = ?
-                WHERE id = ? AND push_sent_at IS NULL
-                """,
-                (claimed_at, alert_id),
-            )
-            connection.commit()
-            return int(cursor.rowcount or 0) == 1
-
-        result = expo_push.send_deal_alert_pushes(
-            pushes,
-            tokens_by_owner=self._live_push_tokens_by_owner(connection, owners),
-            prefs_by_owner=self._deal_push_prefs_by_owner(connection, owners),
-            claim=_claim,
+        # Deals share the market-alert limiter (1/day, quiet hours). Unsent
+        # rows stay pending; the hourly market-alerts job sends them later.
+        moment = datetime.fromisoformat(created_at)
+        return market_alerts.run_market_alerts(
+            connection,
+            now=moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc),
+            kinds=(market_alerts.KIND_DEAL,),
             transport=transport,
         )
-        self._persist_push_tickets(
-            connection,
-            result,
-            table="deal_alerts",
-            id_column="push_ticket_id",
-            json_column="push_tickets_json",
-        )
-        payload = result.as_dict()
-        payload["tokensRevoked"] = self._revoke_push_tokens(
-            connection, result.tokens_to_revoke
-        )
-        return payload
 
     def _send_ops_alert_pushes(
         self,
@@ -18828,7 +18710,6 @@ class SpotlightScanService:
             }
         for card in ai_cards:
             turns = photo_card_reader.card_turns(card, width, height)
-            quad = photo_card_reader.box_quad(card["box"], width, height, 0.0)
             context = {
                 **{key: card[key] for key in (
                     "name", "english", "number", "language", "confidence", "finish", "finishUnsure",
@@ -26949,16 +26830,12 @@ class SpotlightScanService:
     ) -> dict[str, Any]:
         """Market crossed a watch's target -> one alert per crossing, pushed
         through the market-alerts limiter (watch_targets has the dedupe rule).
-        Runs on the post-sync hook; gated on WATCH_TARGET_ALERTS_ENABLED and the
-        watch_deal_radar kill switch. Own connection, never raises."""
+        Runs on the post-sync hook; gated on the watch_deal_radar kill switch.
+        Own connection, never raises."""
         started_at = perf_counter()
         result: dict[str, Any] = {
             "event": "watch_target_alerts", "source": source, "dryRun": bool(dry_run)
         }
-        if not watch_targets.is_enabled():
-            result["outcome"] = "disabled_env"
-            self._emit_structured_log(result)
-            return result
         if not self.watch_deal_radar_enabled():
             result["outcome"] = "disabled_flag"
             self._emit_structured_log(result)
@@ -26974,7 +26851,7 @@ class SpotlightScanService:
             result.update(
                 watch_targets.run_market_target_alerts(connection, now=moment, dry_run=dry_run)
             )
-            if not dry_run and result.get("alerts") and market_alerts.is_enabled():
+            if not dry_run and result.get("alerts"):
                 # Same limiter as deals (1 push/day, quiet hours); anything it
                 # holds back is retried by the hourly market-alerts job.
                 push = market_alerts.run_market_alerts(
@@ -30447,9 +30324,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/v1/me/for-you":
-            if not _env_flag(FOR_YOU_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             identity = self._require_request_identity()
             if identity is None:
                 return
@@ -31158,9 +31032,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
 
         # --- Meta pulse search (Market Watch "search price trends"), public ---
         if parsed.path == "/api/v1/market/meta/search":
-            if not _env_flag(META_PULSE_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             query_params = parse_qs(parsed.query)
             game = query_params.get("game", ["pokemon"])[0].strip().lower() or "pokemon"
             query = query_params.get("q", [""])[0]
@@ -31186,9 +31057,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
 
         # --- Meta pulse v4: group page (public) + the caller's exposure (authed) ---
         if parsed.path == "/api/v1/market/meta/me" or parsed.path.startswith("/api/v1/market/meta/groups/"):
-            if not _env_flag(META_PULSE_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             query_params = parse_qs(parsed.query)
             game = query_params.get("game", ["pokemon"])[0].strip().lower() or "pokemon"
             lane = query_params.get("lane", ["all"])[0].strip().lower() or "all"
@@ -31242,9 +31110,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
 
         # --- Social-feed market blocks: public market data, like top-movers ---
         if parsed.path == "/api/v1/market/meta":
-            if not _env_flag(META_PULSE_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             query_params = parse_qs(parsed.query)
             game = query_params.get("game", ["pokemon"])[0].strip().lower() or "pokemon"
             lane = query_params.get("lane", ["all"])[0].strip().lower() or "all"
@@ -31276,9 +31141,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/v1/search/trending":
-            if not _env_flag(SEARCH_TRENDS_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             trend_params = parse_qs(parsed.query)
             game = trend_params.get("game", [""])[0].strip().lower() or None
             if game is not None and game not in SUPPORTED_GAMES:
@@ -31295,9 +31157,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/v1/market/hot":
-            if not _env_flag(HOT_CARDS_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             game = parse_qs(parsed.query).get("game", [""])[0].strip().lower() or None
             if game is not None and game not in SUPPORTED_GAMES:
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": f"unknown game: {game}"})
@@ -31440,9 +31299,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/v1/market/set-spotlight" or (
             parsed.path.startswith("/api/v1/market/sets/") and parsed.path.endswith("/spotlight")
         ):
-            if not _env_flag(SET_SPOTLIGHT_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             set_id: str | None = None
             if parsed.path != "/api/v1/market/set-spotlight":
                 set_id = unquote(
@@ -31471,9 +31327,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/v1/market/calendar":
-            if not _env_flag(CALENDAR_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             query_params = parse_qs(parsed.query)
             game = query_params.get("game", [""])[0].strip().lower() or None
             if game is not None and game not in SUPPORTED_GAMES:
@@ -31601,9 +31454,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/v1/feed/news":
-            if not _env_flag(NEWS_FEED_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             query_params = parse_qs(parsed.query)
 
             def _param(name: str) -> str | None:
@@ -31942,9 +31792,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path.startswith("/api/v1/cards/") and parsed.path.endswith("/similar"):
-            if not _env_flag(SIMILAR_CARDS_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             card_id = unquote(parsed.path.removeprefix("/api/v1/cards/").removesuffix("/similar").rstrip("/"))
             if not card_id or "/" in card_id:
                 self._write_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
@@ -32263,9 +32110,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         identity = self._require_request_identity()
         if identity is None:
             return
-        if not _env_flag(NEWS_FEED_ENABLED_ENV):
-            self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-            return
         payload = self._read_json_body()
         if payload is None:
             self._write_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON"})
@@ -32285,9 +32129,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         """Count one settled search. Stores text + game + day only — the caller
         identity is checked like other app writes but never persisted."""
         if self._require_request_identity() is None:
-            return
-        if not _env_flag(SEARCH_TRENDS_ENABLED_ENV):
-            self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
             return
         try:
             content_length = int(self.headers.get("Content-Length", "0"))
@@ -32320,9 +32161,6 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/v1/me/for-you/dismiss":
-            if not _env_flag(FOR_YOU_ENABLED_ENV):
-                self._write_json(HTTPStatus.NOT_FOUND, {"error": "disabled"})
-                return
             identity = self._require_request_identity()
             if identity is None:
                 return

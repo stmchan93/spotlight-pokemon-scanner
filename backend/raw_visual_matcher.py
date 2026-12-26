@@ -328,7 +328,7 @@ class RawVisualMatcher:
             adapter_metadata_value,
             default_adapter_metadata_path,
         )
-        # User-photo rerank pool (Option D): defaults off, enable via env var.
+        # User-photo rerank pool (Option D): a no-op when the pool files are missing.
         # Pool path defaults to the canonical artifact built by tools/build_user_photo_rerank_pool.py.
         rerank_npz_env = os.environ.get("SPOTLIGHT_VISUAL_USER_PHOTO_RERANK_POOL_NPZ_PATH")
         rerank_manifest_env = os.environ.get("SPOTLIGHT_VISUAL_USER_PHOTO_RERANK_POOL_MANIFEST_PATH")
@@ -340,7 +340,7 @@ class RawVisualMatcher:
         self.user_photo_rerank_manifest_path = user_photo_rerank_manifest_path or resolve_repo_relative_path(
             repo_root, rerank_manifest_env, default_rerank_manifest_path,
         )
-        self.user_photo_rerank_enabled = _env_flag_enabled("SPOTLIGHT_VISUAL_USER_PHOTO_RERANK", default=False)
+        self.user_photo_rerank_enabled = True
         self.user_photo_rerank_alpha = _env_float("SPOTLIGHT_VISUAL_USER_PHOTO_RERANK_ALPHA", 0.1)
         # Threshold gate: only boost when user-photo similarity is high enough to be trustworthy.
         # 0.90 was chosen 2026-05-12 because:
@@ -364,9 +364,8 @@ class RawVisualMatcher:
         # candidate whose printed collector number matches the OCR'd footer
         # number. This is NEVER a primary identifier and NEVER a hard filter
         # (no candidate is ever dropped or introduced from outside the shortlist).
-        # Default OFF: it is a no-op until the client forwards the footer number,
-        # and must be latency-measured on a real device before enabling.
-        self.collector_tiebreak_enabled = _env_flag_enabled("SPOTLIGHT_VISUAL_COLLECTOR_TIEBREAK", default=False)
+        # A no-op until the client forwards the footer number.
+        self.collector_tiebreak_enabled = True
         self.collector_tiebreak_margin = _env_float("SPOTLIGHT_VISUAL_COLLECTOR_TIEBREAK_MARGIN", 0.03)
         self.collector_tiebreak_beta = _env_float("SPOTLIGHT_VISUAL_COLLECTOR_TIEBREAK_BETA", 0.04)
 
@@ -377,10 +376,10 @@ class RawVisualMatcher:
         )
 
         # Art-crop version rule (non-Pokémon): re-chooses only WHICH version row
-        # of the already-picked top-1 card it is. Default on; a no-op until the
+        # of the already-picked top-1 card it is. A no-op until the
         # per-game `_artcrop.npz` sidecar exists. Window/margin validated
         # 2026-09-28 on One Piece + Gundam.
-        self.art_version_rule_enabled = _env_flag_enabled("SPOTLIGHT_VISUAL_ART_VERSION_RULE", default=True)
+        self.art_version_rule_enabled = True
         self.art_version_window = _env_float("SPOTLIGHT_VISUAL_ART_VERSION_WINDOW", DEFAULT_ART_VERSION_WINDOW)
         self.art_version_margin = _env_float("SPOTLIGHT_VISUAL_ART_VERSION_MARGIN", DEFAULT_ART_VERSION_MARGIN)
         self._art_version_indexes: dict[str, tuple[tuple[Any, ...], ArtCropIndex | None]] = {}
@@ -389,7 +388,7 @@ class RawVisualMatcher:
         # Art-crop CARD rerank (non-Pokémon): on a near-tie between different
         # cards, promote the one whose artwork clearly matches better. Needs an
         # `--all-cards` art file; a no-op otherwise. Validated 2026-09-29.
-        self.art_rerank_enabled = _env_flag_enabled("SPOTLIGHT_VISUAL_ART_RERANK", default=True)
+        self.art_rerank_enabled = True
         self.art_rerank_window = _env_float("SPOTLIGHT_VISUAL_ART_RERANK_WINDOW", DEFAULT_ART_RERANK_WINDOW)
         self.art_rerank_top_k = _env_int("SPOTLIGHT_VISUAL_ART_RERANK_K", DEFAULT_ART_RERANK_TOP_K)
         self.art_rerank_margin = _env_float("SPOTLIGHT_VISUAL_ART_RERANK_MARGIN", DEFAULT_ART_RERANK_MARGIN)
@@ -792,7 +791,15 @@ class RawVisualMatcher:
                     manifest_path=rerank_manifest,
                 )
                 pool.load()
-                self._user_photo_rerank_pool = pool
+                # A pool built for another encoder (e.g. the default CLIP file on a
+                # dev box) can't be compared with this query embedding.
+                if pool.embedding_dim == encoder.embedding_dim:
+                    self._user_photo_rerank_pool = pool
+                else:
+                    _emit_matcher_log(
+                        "WARNING", "visual_user_photo_pool_dim_mismatch",
+                        poolDim=pool.embedding_dim, encoderDim=encoder.embedding_dim,
+                    )
             self._runtime_ready = True
 
     def reload_index(self) -> dict[str, Any]:

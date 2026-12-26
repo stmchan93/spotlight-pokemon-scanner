@@ -932,7 +932,7 @@ class ServiceWiringTests(unittest.TestCase):
         ).fetchall())
         self.assertEqual(rows, {TOKEN_A: "Asia/Tokyo", TOKEN_B: None})
 
-    def test_deal_scan_user_lane_uses_the_limiter_when_enabled(self) -> None:
+    def test_deal_scan_user_lane_uses_the_limiter(self) -> None:
         upsert_card(
             self.connection, card_id="umbreon", name="Umbreon ex", set_name="S", number="1",
             rarity="R", variant="Raw", language="English", game="pokemon",
@@ -956,8 +956,7 @@ class ServiceWiringTests(unittest.TestCase):
             posts.append((url, payload))
             return {"data": [{"status": "ok", "id": f"t{i}"} for i, _ in enumerate(payload)]}
 
-        with patch.dict("os.environ", {ma.ENABLED_ENV: "1"}):
-            self.service._send_deal_alert_pushes(self.connection, created_at=late.isoformat(), transport=transport)
+        self.service._send_deal_alert_pushes(self.connection, created_at=late.isoformat(), transport=transport)
         self.assertEqual(posts, [])  # quiet hours: deferred, still pending
         pending = self.connection.execute("SELECT push_sent_at FROM deal_alerts WHERE id = 'd1'").fetchone()[0]
         self.assertIsNone(pending)

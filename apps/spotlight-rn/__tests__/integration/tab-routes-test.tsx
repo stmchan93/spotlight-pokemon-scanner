@@ -8,9 +8,6 @@ import { useTabReselect } from '@/components/tab-pager/use-tab-reselect';
 
 import { renderAppRouter } from '../test-utils';
 
-// The whole file runs with the `new_tab_layout` switch ON (read once at load).
-jest.mock('@/lib/new-tab-layout', () => ({ isNewTabLayoutEnabled: () => true }));
-
 let mockIsGuest = false;
 jest.mock('@/providers/auth-provider', () => {
   const actual = jest.requireActual('@/providers/auth-provider');
@@ -41,7 +38,7 @@ function makeStub(name: string) {
 }
 
 // Pages stubbed; the old tab routes (search/social/events) stay REAL
-// so their new-layout redirects run.
+// so their redirects run.
 const STUBS = {
   '(tabs)/index': makeStub('index'),
   '(tabs)/scan': makeStub('scan'),
@@ -67,7 +64,7 @@ beforeEach(() => {
   jest.mocked(Haptics.impactAsync).mockClear();
 });
 
-describe('tab pager, new tab layout', () => {
+describe('bottom tabs and the old tab routes', () => {
   it('draws HOME · CHAT · SCAN · WATCHLIST · PROFILE and moves the route on a tap', async () => {
     const app = renderAppRouter('/', STUBS);
     await waitFor(() => expect(screen.getByTestId('stub-index')).toBeTruthy());
@@ -148,7 +145,7 @@ describe('tab pager, new tab layout', () => {
   });
 
   // Launch landing (a guest opening on `/` is moved to Scan) is the pure
-  // `guestLaunchBlockedPages` rule, tested in new-tab-layout-test: its retry
+  // `guestLaunchBlockedPages` rule, tested in tab-pager-test: its retry
   // timers are created under renderRouter's fake clock and never fire here.
   it('guest: HOME is open, WATCHLIST, CHAT and PROFILE ask to sign in', async () => {
     mockIsGuest = true;

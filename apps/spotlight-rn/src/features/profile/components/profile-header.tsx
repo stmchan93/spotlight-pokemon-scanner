@@ -49,7 +49,7 @@ type ProfileHeaderProps = {
   onAddBioPress?: () => void;
   /** Own profile only: tapping your avatar opens Edit profile. Absent = not tappable. */
   onAvatarPress?: () => void;
-  /** Own profile, new tab layout: a small edit badge on the avatar (Facebook-style). */
+  /** Own profile: a small edit badge on the avatar (Facebook-style). */
   showAvatarEditBadge?: boolean;
   socialLink?: string | null;
   avatarUrl?: string | null;

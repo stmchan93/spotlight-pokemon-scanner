@@ -66,7 +66,6 @@ import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-provid
 import { useTabPagerInnerPosition } from '@/components/tab-pager/tab-pager-page-context';
 import { useScrollToTop } from '@/components/scroll-to-top-fab';
 import { useAuth } from '@/providers/auth-provider';
-import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { getAutomaticScrollInsetBottom, usePageBottomPadding } from '@/lib/tab-bar-insets';
 
 const PAGE_SIZE = 20;
@@ -93,15 +92,6 @@ const SOCIAL_TABS: readonly PageTab<SocialTab>[] = [
   { value: 'yourPosts', label: 'Your posts' },
   { value: 'events', label: 'Events' },
 ];
-/** Guests get EVENTS only: the other pages read RLS-scoped data (posts, reactions) a guest has none of. */
-export const GUEST_SOCIAL_TAB_ORDER: readonly SocialTab[] = ['events'];
-const GUEST_SOCIAL_TABS = SOCIAL_TABS.filter((tab) => GUEST_SOCIAL_TAB_ORDER.includes(tab.value));
-
-/** Parses the `/social?tab=` deep-link param; unknown values are ignored. */
-export function parseSocialTab(value: unknown): SocialTab | undefined {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return SOCIAL_TAB_ORDER.find((tab) => tab === raw);
-}
 /** Figma 6769:7389 → 6769:6887: the toolbar's bottom edge to the tab labels. */
 const TOOLBAR_TO_TABS_GAP = 14;
 
@@ -144,6 +134,9 @@ function readFeed(before?: string): Promise<FeedItem[]> {
 }
 
 /**
+ * Not a tab any more (Home and PROFILE carry its pages): only the dev screen
+ * host mounts it, as `feed*`.
+ *
  * Social (Figma 6769:6687): a floating bar ("+", wordmark, bell) over four
  * tabs.
  *
@@ -159,13 +152,10 @@ function readFeed(before?: string): Promise<FeedItem[]> {
 
 export function FeedScreen({
   initialTab = 'forYou',
-  requestedTab,
   testID = 'feed',
 }: {
   /** The tab to open on; the dev route `feed-your-posts` opens YOUR POSTS. */
   initialTab?: SocialTab;
-  /** Deep-link page (`/social?tab=`); a change while mounted switches to it. */
-  requestedTab?: SocialTab;
   testID?: string;
 }) {
   const theme = useSpotlightTheme();
@@ -185,11 +175,7 @@ export function FeedScreen({
   const { followedAuthorIds, handleFollowAuthor, handleUnfollowAuthor } = useFeedFollowControls();
 
   const { spotlightRepository } = useAppServices();
-  const { activeTab, selectTab, visitedTabs } = useSocialHubTabs(
-    SOCIAL_TAB_ORDER,
-    requestedTab ?? initialTab,
-    requestedTab,
-  );
+  const { activeTab, selectTab, visitedTabs } = useSocialHubTabs(SOCIAL_TAB_ORDER, initialTab);
   // FOR YOU is people's posts only; news lives on its own NEWS tab (owner,
   // 2026-11-28). The merge path stays for a future mixed source.
   const includeNews = false;
@@ -721,10 +707,9 @@ export function FeedScreen({
 
 /**
  * Social's page state: the active page, which pages have mounted (lazy, so
- * opening Social reads only the page in view), the outer-strip hand-off, and the
- * `/social?tab=` deep link.
+ * opening Social reads only the page in view), and the outer-strip hand-off.
  */
-function useSocialHubTabs(order: readonly SocialTab[], initialTab: SocialTab, requestedTab?: SocialTab) {
+function useSocialHubTabs(order: readonly SocialTab[], initialTab: SocialTab) {
   const firstTab = order.includes(initialTab) ? initialTab : order[0];
   const [activeTab, setActiveTab] = useState<SocialTab>(firstTab);
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<SocialTab>>(
@@ -734,12 +719,6 @@ function useSocialHubTabs(order: readonly SocialTab[], initialTab: SocialTab, re
     setActiveTab(next);
     setVisitedTabs((current) => (current.has(next) ? current : new Set(current).add(next)));
   }, []);
-  // A param change while Social is mounted (another `/social?tab=` link) switches pages.
-  useEffect(() => {
-    if (requestedTab && order.includes(requestedTab)) {
-      selectTab(requestedTab);
-    }
-  }, [order, requestedTab, selectTab]);
   // Lets the outer pager hand a drag past FOR YOU back to Scan, and past EVENTS on to the next tab.
   useTabPagerInnerPosition({ count: order.length, index: Math.max(order.indexOf(activeTab), 0) });
   return { activeTab, selectTab, visitedTabs };
@@ -846,45 +825,6 @@ function SocialHubFrame({
       />
       {children}
     </SafeAreaView>
-  );
-}
-
-/**
- * Social for a guest: EVENTS only, with the same header and rail. The feed pages
- * are left out rather than shown as sign-in walls, so a swipe never lands on a
- * dead page; messages and the bell open sign-in.
- */
-export function GuestSocialScreen({ testID = 'feed' }: { testID?: string }) {
-  const insets = useSafeAreaInsets();
-  const { openLogin } = useGuestGate();
-  const { activeTab, selectTab } = useSocialHubTabs(GUEST_SOCIAL_TAB_ORDER, 'events');
-  const eventsScrollRef = useRef<CollapsibleScrollTarget | null>(null);
-  const pageRefs = useMemo(() => ({ events: eventsScrollRef }), []);
-  const listTopOffset = Platform.OS === 'ios' ? -insets.top : 0;
-  const headerScrollY = useRef(new Animated.Value(listTopOffset)).current;
-  const hubHeaderHeight = insets.top + HOME_HEADER_BAR_HEIGHT + TOOLBAR_TO_TABS_GAP;
-
-  return (
-    <SocialHubFrame
-      activeTab={activeTab}
-      hubHeaderHeight={hubHeaderHeight}
-      listTopOffset={listTopOffset}
-      onChange={selectTab}
-      order={GUEST_SOCIAL_TAB_ORDER}
-      pageRefs={pageRefs}
-      renderPage={(_tab, page) => (
-        <EventsPage page={page} scrollRef={eventsScrollRef} testID={`${testID}-events`} />
-      )}
-      scrollY={headerScrollY}
-      tabs={GUEST_SOCIAL_TABS}
-      testID={testID}
-      trailing={{
-        kind: 'social',
-        onCompose: openLogin,
-        onOpenNotifications: openLogin,
-        unreadCount: 0,
-      }}
-    />
   );
 }
 

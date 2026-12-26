@@ -1,12 +1,12 @@
 import { parseHomeProfileTabParam, type HomeProfileTabParam } from '@/lib/home-profile-tab';
 
 /**
- * Route contract for the NEW tab layout (`new_tab_layout` on):
+ * Route contract for HOME and PROFILE:
  *
  *   `/?tab=social|events`           Home, on FOR YOU (`social`) or CARD SHOWS (`events`)
  *   `/profile?tab=collection|…`     PROFILE, on that profile tab
  *
- * and where each old link goes. Today's `/?tab=watchlist|masterset|…` meant the
+ * and where each old link goes. The old `/?tab=watchlist|masterset|…` meant the
  * owner's profile, which is the PROFILE tab now, so those forward there.
  */
 export const HOME_TAB_PARAM = 'tab';
@@ -59,7 +59,7 @@ export function resolveHomeTabRequest(value: unknown): HomeTabRequest {
   }
   const profileTab = parseHomeProfileTabParam(value);
   if (profileTab) {
-    // Market Analytics has no entry point in the new layout; its links show the watchlist.
+    // Market Analytics has no entry point of its own; its links show the watchlist.
     return { kind: 'profile', tab: profileTab === 'market' ? 'watchlist' : profileTab };
   }
   return null;
@@ -80,8 +80,8 @@ export function socialRedirectHref(tab: unknown): string {
 /** `/events` → Home's Events tab. */
 export const EVENTS_REDIRECT_HREF = homeTabHref('events');
 
-/** `/wishlist[?tab=…]` → PROFILE's watchlist (Market Analytics is hidden in the new layout). */
+/** `/wishlist[?tab=…]` → PROFILE's watchlist (Market Analytics has no entry point of its own). */
 export const WISHLIST_REDIRECT_HREF = profileHref('watchlist');
 
-/** `/search` is no longer a tab; this pushed route is today's Search screen. */
+/** `/search` is no longer a tab; this pushed route is the Search screen. */
 export const SEARCH_PUSH_HREF = '/catalog/search';

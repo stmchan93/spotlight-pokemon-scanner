@@ -44,7 +44,6 @@ import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { useAuth } from '@/providers/auth-provider';
-import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 
 type PostCardProps = {
   post: FeedPost;
@@ -117,8 +116,8 @@ type PostCardProps = {
   testID?: string;
 };
 
-/** Post body: Label 14 in the new tab layout (Figma 6977:9085, "14pt everywhere"); Body-medium 15 before. */
-const POST_BODY_ROLE = isNewTabLayoutEnabled() ? 'label' : 'postBody';
+/** Post body: Label 14 (Figma 6977:9085, "14pt everywhere"). */
+const POST_BODY_ROLE = 'label';
 const AVATAR_SIZE = 40;
 /**
  * Portrait image frame. Figma 4299:94902 draws the layer "3x4" at 361 × 491 on
@@ -999,7 +998,7 @@ export function PostCard({
           </Pressable>
         ) : post.body ? (
           <Text
-            // Figma 5768:27193 (6977:9085 in the new layout), gray-800.
+            // Figma 6977:9085, gray-800.
             style={[styles.bodyText, theme.typography[POST_BODY_ROLE], { color: theme.colors.gray800 }]}
             testID={`${testID}-body`}
           >

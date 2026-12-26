@@ -1,9 +1,9 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { ReactNode, RefObject } from 'react';
 import type { TextInput, TextInputProps } from 'react-native';
-import { Check, EditPencil, NavArrowDown, Search as SearchIcon } from 'iconoir-react-native';
+import { Check, EditPencil, Search as SearchIcon } from 'iconoir-react-native';
 
-import { IconButton, SearchField, Text, colors, spacing, textStyles } from '@spotlight/design-system';
+import { IconButton, SearchField, colors } from '@spotlight/design-system';
 
 import { GridViewIcon, ListViewIcon } from '../../../components/view-toggle-icons';
 
@@ -24,21 +24,6 @@ type CollectionSearchRowProps = {
   /** Ref to the underlying search input so callers can focus it (e.g. the
    * top-bar search bubble that scrolls here and drops the keyboard open). */
   inputRef?: RefObject<TextInput | null>;
-  /**
-   * Name shown in the collection picker on the summary line (Figma 2749:4749).
-   * Reads "All Collections" when the aggregate is active, otherwise the active
-   * collection's name.
-   */
-  collectionName?: string;
-  /**
-   * Right side of the summary line — already formatted and already masked when
-   * the viewer has hidden their balance, so this component stays presentational.
-   */
-  totalValueLabel?: string;
-  /** Tap on the collection name + chevron. Inert (no picker) when omitted. */
-  onPressCollection?: () => void;
-  /** False hides the name / TOTAL line (new layout: the picker sits above the balance, Figma 7104:36196). */
-  showSummary?: boolean;
   /**
    * Optional element rendered at the right edge of the search row, after the
    * icon buttons (e.g. the Select / Done edit-mode toggle).
@@ -61,10 +46,6 @@ export function CollectionSearchRow({
   onFocus,
   onSearchCard,
   inputRef,
-  collectionName = 'Main Collection',
-  totalValueLabel,
-  onPressCollection,
-  showSummary = true,
   trailingAction,
   onToggleSelect,
   selecting = false,
@@ -77,31 +58,6 @@ export function CollectionSearchRow({
 
   return (
     <View style={styles.container} testID={testID}>
-      {/* Collection summary line, Figma 2749:4749 — the collection picker on the
-          left, the running total on the right. */}
-      {showSummary ? (
-        <View style={styles.summaryRow}>
-          <Pressable
-            accessibilityLabel={`Collection: ${collectionName}`}
-            accessibilityRole="button"
-            disabled={!onPressCollection}
-            hitSlop={8}
-            onPress={onPressCollection}
-            style={styles.collectionPicker}
-            testID={`${testID}-collection`}
-          >
-            <Text numberOfLines={1} style={styles.summaryText}>
-              {collectionName.toUpperCase()}
-            </Text>
-            <NavArrowDown color={colors.gray900} height={24} width={24} />
-          </Pressable>
-          {totalValueLabel ? (
-            <Text style={styles.summaryText} testID={`${testID}-total-value`}>
-              {`Total: ${totalValueLabel}`.toUpperCase()}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
       <View style={styles.row}>
         <View style={styles.searchSlot}>
           <SearchField
@@ -172,9 +128,7 @@ export function CollectionSearchRow({
 }
 
 const styles = StyleSheet.create({
-  // Figma 5938:16815: 8 between the summary row and the search row.
   container: {
-    gap: spacing.xxs,
     paddingHorizontal: 16,
   },
   row: {
@@ -184,21 +138,5 @@ const styles = StyleSheet.create({
   },
   searchSlot: {
     flex: 1,
-  },
-  collectionPicker: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    // No gap — the 24px chevron glyph carries its own optical padding, which is
-    // how it sits flush against the label in Figma 2749:4750.
-    flexShrink: 1,
-  },
-  summaryRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  summaryText: {
-    ...textStyles.caption,
-    color: colors.gray900,
   },
 });

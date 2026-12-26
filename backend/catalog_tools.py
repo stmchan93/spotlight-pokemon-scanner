@@ -1491,7 +1491,6 @@ def tcgcsv_price_sync_health(
     """Freshness of the daily TCGCSV (TCGplayer) price sync, keyed on the last
     SUCCEEDED run so an in-flight run never reads as an outage. Daily cadence +
     40h means one missed or failed day trips it."""
-    enabled = str(os.environ.get("TCGCSV_SYNC_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
     row = connection.execute(
         """
         SELECT completed_at FROM provider_sync_runs
@@ -1511,11 +1510,11 @@ def tcgcsv_price_sync_health(
         except ValueError:
             hours_since = None
     return {
-        "enabled": enabled,
+        "enabled": True,
         "lastSucceededAt": last_succeeded_at,
         "hoursSinceSuccess": hours_since,
         "maxAgeHours": max_age_hours,
-        "fresh": (not enabled) or (hours_since is not None and hours_since <= max_age_hours),
+        "fresh": hours_since is not None and hours_since <= max_age_hours,
         "latestRun": latest_provider_sync_run(connection, provider="tcgcsv", sync_scope="raw-main"),
     }
 

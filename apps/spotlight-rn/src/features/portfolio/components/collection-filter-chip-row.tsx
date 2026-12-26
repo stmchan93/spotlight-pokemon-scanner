@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Eye } from 'iconoir-react-native';
+import { ArrowDown, ArrowUp } from 'iconoir-react-native';
 
 import {
   type CardGame,
@@ -24,8 +24,7 @@ export type CollectionFilterKey =
   | 'az'
   | 'price'
   | 'date'
-  | 'favorites'
-  // New tab layout: the unowned watchlist cards, in place of 'favorites'.
+  // The unowned watchlist cards (Figma 6977:4457).
   | 'watchlist'
   | 'ungraded'
   | 'graded'
@@ -35,7 +34,7 @@ export type CollectionFilterKey =
 /** The fixed chips, in order. Game chips are inserted after these — see below. */
 export const COLLECTION_FILTER_ORDER: CollectionFilterKey[] = [
   'all',
-  'favorites',
+  'watchlist',
   'az',
   'price',
   'date',
@@ -74,7 +73,6 @@ const FILTER_LABELS: Record<Exclude<CollectionFilterKey, GameFilterKey>, string>
   az: 'A-Z',
   price: 'Price',
   date: 'Date',
-  favorites: 'Watched',
   watchlist: 'Watchlist',
   ungraded: 'Ungraded',
   graded: 'Graded',
@@ -105,8 +103,6 @@ type CollectionFilterChipRowProps = {
    * tap would apply, which is always descending.
    */
   sortDirection?: CollectionSortDirection;
-  /** New tab layout: a WATCHLIST chip takes the 'Watched' chip's slot (Figma 6977:4457). */
-  watchlistChip?: boolean;
   testID?: string;
 };
 
@@ -115,7 +111,6 @@ export function CollectionFilterChipRow({
   games = [],
   onFilterChange,
   sortDirection = 'desc',
-  watchlistChip = false,
   testID = 'collection-filter-chip-row',
 }: CollectionFilterChipRowProps) {
   const theme = useSpotlightTheme();
@@ -124,14 +119,11 @@ export function CollectionFilterChipRow({
     : [];
   // Game chips sit after the lane chips and before the rarity buckets: "which
   // game" is a coarser cut than "which rarity", so it reads left of it.
-  const order = watchlistChip
-    ? COLLECTION_FILTER_ORDER.map((key) => (key === 'favorites' ? 'watchlist' : key))
-    : COLLECTION_FILTER_ORDER;
-  const rarityStart = order.indexOf(RARITY_FILTER_BUCKETS[0]);
+  const rarityStart = COLLECTION_FILTER_ORDER.indexOf(RARITY_FILTER_BUCKETS[0]);
   const keys = [
-    ...order.slice(0, rarityStart),
+    ...COLLECTION_FILTER_ORDER.slice(0, rarityStart),
     ...gameKeys,
-    ...order.slice(rarityStart),
+    ...COLLECTION_FILTER_ORDER.slice(rarityStart),
   ];
 
   const items: FilterChipItem<CollectionFilterKey>[] = keys.map((key) => {
@@ -139,9 +131,6 @@ export function CollectionFilterChipRow({
     return {
       key,
       label: chipLabel(key),
-      leading: key === 'favorites'
-        ? (selected) => <Eye color={glyphColor(selected)} height={16} width={16} />
-        : undefined,
       trailing: isDirectionalSortKey(key)
         ? (selected) => {
           const SortArrow = selected && sortDirection === 'asc' ? ArrowUp : ArrowDown;

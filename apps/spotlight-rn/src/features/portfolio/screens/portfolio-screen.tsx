@@ -58,7 +58,6 @@ import {
 import { PortfolioBalanceHeader } from '@/features/portfolio/components/portfolio-balance-header';
 import {
   HIDDEN_VALUE_MASK,
-  UNKNOWN_VALUE_MASK,
   formatAbbreviatedCurrency,
 } from '@/features/portfolio/components/portfolio-formatting';
 import { SalePriceEditSheet } from '@/features/portfolio/components/sale-price-edit-sheet';
@@ -140,7 +139,6 @@ import { prefetchCardDetail } from '@/features/cards/card-detail-prefetch';
 import { claimCardDetailOpen } from '@/features/cards/card-detail-open-guard';
 import { getCardImageUrl } from '@/lib/card-images';
 import { withLoadDeadline } from '@/lib/load-deadline';
-import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 import type { HomeProfileTabParam } from '@/lib/home-profile-tab';
 import { useAuth } from '@/providers/auth-provider';
 import { LiveShowChip, LiveShowPill } from '@/features/events/components/live-show-pill';
@@ -159,17 +157,21 @@ const COLLECTION_EMPTY_MESSAGE = 'Let’s build your collection';
 // Figma nav-glyph size, shared with the bottom tab bar (node 1313:7454).
 const SCAN_GLYPH_SIZE = 22;
 
-// Home's profile tabs (Figma 6775:16424): COLLECTION | MASTER SET. Watchlist and
-// Market Analytics live on the WATCHLIST bottom tab in both layouts. For Sale
-// still renders a gated "Coming soon" behind its flag.
-type ProfileTab = 'collection' | 'masterset' | 'forsale' | 'post' | 'events';
+// Your profile's tabs (Figma 6977:2159; this screen is the PROFILE tab). For
+// Sale still renders a gated "Coming soon" behind its flag.
+type ProfileTab = 'collection' | 'post' | 'masterset' | 'events' | 'forsale';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
+  // No Watchlist here: it is its own bottom tab (owner, 2026-12-10).
+  { value: 'post', label: 'Post' },
+  // Figma 7104:36196 labels, but MASTER SET stays two words (owner 2026-12-06);
+  // values stay for /profile?tab= links.
   { value: 'masterset', label: 'Master Set' },
+  { value: 'events', label: 'Card Shows' },
   { value: 'forsale', label: 'For Sale' },
 ];
-// Mounts on first visit rather than with Home, so its set-catalog reads are
-// paid only once you open it.
+// Mounts on first visit rather than with the screen, so its set-catalog reads
+// are paid only once you open it.
 const LAZY_PROFILE_TABS: ReadonlySet<ProfileTab> = new Set(['masterset', 'post', 'events']);
 // For Sale is hidden until the feature exists — see `FOR_SALE_TAB_ENABLED` for
 // why this is a filter rather than a deleted line. Every For Sale render path
@@ -180,20 +182,7 @@ const PROFILE_TABS = ALL_PROFILE_TABS.filter(
 // Left→right order the horizontal page swipe walks. Derived from PROFILE_TABS so
 // the two can never disagree about which tab is "next".
 const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
-// New tab layout (Figma 6977:2159): this screen is the PROFILE tab.
-const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
-  { value: 'collection', label: 'Collection' },
-  // No Watchlist here: it is its own bottom tab again (owner, 2026-12-10).
-  { value: 'post', label: 'Post' },
-  // Figma 7104:36196 labels, but MASTER SET stays two words (owner 2026-12-06);
-  // values stay for /profile?tab= links.
-  { value: 'masterset', label: 'Master Set' },
-  { value: 'events', label: 'Card Shows' },
-];
-const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
 const EMPTY_FAVORITES: CardFavoriteEntry[] = [];
-// Old layout never reads the watchlist store, so it never re-renders on it.
-const subscribeNever = () => () => {};
 
 // Press-and-hold duration before a card's actions menu opens — a standard
 // long-press (iOS context menus sit around here).
@@ -386,14 +375,6 @@ export function applyCollectionFilter(
       });
     case 'date':
       return [...items].sort((a, b) => sign * (timestampMs(b.addedAt) - timestampMs(a.addedAt)));
-    case 'favorites':
-      // Recently favorited first (falls back to addedAt until favoritedAt is
-      // populated by the backend).
-      return items
-        .filter((entry) => entry.isFavorite === true)
-        .sort((a, b) => (
-          timestampMs(b.favoritedAt ?? b.addedAt) - timestampMs(a.favoritedAt ?? a.addedAt)
-        ));
     case 'watchlist':
       // Swaps the grid's SOURCE (the screen does that), so no-op here.
       return items;
@@ -424,10 +405,6 @@ export function PortfolioScreen({
   const router = useRouter();
   const auth = useAuth();
   const currentUser = auth.currentUser;
-  const newTabLayout = isNewTabLayoutEnabled();
-  const profileTabs = newTabLayout ? NEW_LAYOUT_PROFILE_TABS : PROFILE_TABS;
-  const profileTabOrder = newTabLayout ? NEW_LAYOUT_PROFILE_TAB_ORDER : PROFILE_TAB_ORDER;
-  // Home's profile tab (Collection / Master Set).
   const [activeProfileTab, setActiveProfileTab] = useState<ProfileTab>('collection');
   const [activeFilter, setActiveFilter] = useState<CollectionFilterKey>('all');
   const [sortDirection, setSortDirection] = useState<CollectionSortDirection>('desc');
@@ -443,17 +420,17 @@ export function PortfolioScreen({
     }
     // Watchlist / Market links belong to the WATCHLIST bottom tab (the routes
     // forward them); this screen ignores a tab it doesn't have.
-    const requested = profileTabOrder.find((tab) => tab === requestedProfileTab);
+    const requested = PROFILE_TAB_ORDER.find((tab) => tab === requestedProfileTab);
     if (requested) {
       setActiveProfileTab(requested);
     }
     onRequestedProfileTabHandled?.();
-  }, [onRequestedProfileTabHandled, profileTabOrder, requestedProfileTab]);
+  }, [onRequestedProfileTabHandled, requestedProfileTab]);
   useInPageTabViewed(AnalyticsEvent.profileTabViewed, activeProfileTab);
   // The bottom-tab pager reads this to hand a drag past the last tab to the outer strip.
   useTabPagerInnerPosition({
-    count: profileTabOrder.length,
-    index: profileTabOrder.indexOf(activeProfileTab),
+    count: PROFILE_TAB_ORDER.length,
+    index: PROFILE_TAB_ORDER.indexOf(activeProfileTab),
   });
   const profileName = currentUser ? getResolvedDisplayName(currentUser) : 'Portfolio';
   const profileInitials = currentUser ? getUserInitials(currentUser) : 'P';
@@ -723,12 +700,6 @@ export function PortfolioScreen({
       dash. That case is exactly `!isLoadingDashboard`.
     */
     || (model.dashboard.inventoryItems.length > 0 && !model.isLoadingDashboard);
-
-  const collectionTotalLabel = isSummaryHidden
-    ? HIDDEN_VALUE_MASK
-    : isTotalKnown
-      ? formatAbbreviatedCurrency(summary.currentValue)
-      : UNKNOWN_VALUE_MASK;
 
   // Name shown on the picker. Falls back to "All Collections" for the aggregate,
   // and to the plain label until the collections read lands.
@@ -1004,11 +975,11 @@ export function PortfolioScreen({
     return applyInventorySearch(filtered, model.searchQuery);
   }, [baseInventory, effectiveFilter, model.searchQuery, removedIds, sortDirection]);
 
-  // ── WATCHLIST chip (new tab layout) ────────────────────────────────────────
+  // ── WATCHLIST chip ─────────────────────────────────────────────────────────
   // The grid's source swaps to your unowned watches from the shared store.
-  const isWatchlistView = newTabLayout && effectiveFilter === 'watchlist';
+  const isWatchlistView = effectiveFilter === 'watchlist';
   const watchlistSnapshot = useSyncExternalStore(
-    newTabLayout ? watchlistStore.subscribe : subscribeNever,
+    watchlistStore.subscribe,
     watchlistStore.getSnapshot,
   );
   const watchlistFavorites = watchlistSnapshot.entries ?? EMPTY_FAVORITES;
@@ -1598,8 +1569,8 @@ export function PortfolioScreen({
   );
 
   /*
-    The profile toolbar (Figma 6731:9875): the Chat pill on the left, a gear
-    bubble on the right that opens Settings. Same `HomeHeader` Social draws,
+    The profile toolbar (Figma 6977:2159): the menu bubble on the left opens
+    Settings, the badged bell sits on the right. Same `HomeHeader` Social draws,
     same geometry; only the controls differ. Edit profile is the avatar tap.
   */
   // Mirrors the header's contrast flip (white-over-cover vs dark-when-pinned)
@@ -1623,7 +1594,6 @@ export function PortfolioScreen({
   );
   const homeHeader = (
     <ProfileHomeHeader
-      newTabLayout={newTabLayout}
       onOpenNotifications={handleOpenNotifications}
       onOpenSettings={handleOpenSettings}
       belowRow={liveShowPill.visible ? <LiveShowPill pill={liveShowPill} testID="portfolio-live-show-pill" /> : null}
@@ -1632,13 +1602,11 @@ export function PortfolioScreen({
         <>
           <LiveShowChip pill={liveShowPill} testID="portfolio-live-show-chip" />
           {/* Share your public collection link (PROFILE tab only; hidden until you have a @handle). */}
-          {newTabLayout ? (
-            <ProfileShareBubble
-              displayName={profileName}
-              handle={currentUser?.handle}
-              testID="portfolio-header-share"
-            />
-          ) : null}
+          <ProfileShareBubble
+            displayName={profileName}
+            handle={currentUser?.handle}
+            testID="portfolio-header-share"
+          />
         </>
       }
       onOverCoverChange={setIsBarOverCover}
@@ -1704,7 +1672,7 @@ export function PortfolioScreen({
         onAddBioPress={handleEditProfilePress}
         // Your own avatar opens Edit profile (the bar's edit pencil is gone).
         onAvatarPress={handleEditProfilePress}
-        showAvatarEditBadge={newTabLayout}
+        showAvatarEditBadge
         onFollowersPress={handleOpenFollowers}
         onFollowingPress={handleOpenFollowing}
         onSocialLinkPress={handleSocialLinkPress}
@@ -1732,7 +1700,7 @@ export function PortfolioScreen({
       onLayout={(event) => {
         tabBarHeightRef.current = event.nativeEvent.layout.height;
       }}
-      tabs={profileTabs}
+      tabs={PROFILE_TABS}
       testID="portfolio-profile-tabs"
       value={activeProfileTab}
     />
@@ -1767,12 +1735,12 @@ export function PortfolioScreen({
               activeChartPoint={isChartScrubbing ? activeChartPoint : null}
               isSummaryHidden={isSummaryHidden}
               isValueKnown={isTotalKnown}
-              onPressLabel={newTabLayout ? handleOpenCollectionPicker : undefined}
+              onPressLabel={handleOpenCollectionPicker}
               onToggleHidden={toggleSummaryHidden}
             />
           </View>
 
-          <View style={[styles.chartWrap, newTabLayout ? styles.chartWrapNewLayout : null]}>
+          <View style={styles.chartWrap}>
             <PortfolioChartCard
               chartMode="portfolio"
               dashboard={model.dashboard}
@@ -1822,17 +1790,13 @@ export function PortfolioScreen({
 
           <View onLayout={handleSearchRowLayout} style={styles.searchRowWrap}>
             <CollectionSearchRow
-              collectionName={activeCollectionName}
               inputRef={searchInputRef}
               onChangeQuery={model.setSearchQuery}
               onFocus={handleSearchFocus}
-              onPressCollection={handleOpenCollectionPicker}
               onToggleSelect={handleToggleSelectMode}
               onToggleViewMode={toggleViewMode}
               query={model.searchQuery}
               selecting={editMode}
-              showSummary={!newTabLayout}
-              totalValueLabel={collectionTotalLabel}
               viewMode={viewMode}
             />
           </View>
@@ -1846,7 +1810,6 @@ export function PortfolioScreen({
               games={availableGames}
               onFilterChange={handleFilterChange}
               sortDirection={sortDirection}
-              watchlistChip={newTabLayout}
             />
           </PageSwipeGuard>
         </>
@@ -2194,7 +2157,7 @@ export function PortfolioScreen({
         headerFadeDistance={insets.top + HOME_HEADER_ROW_HEIGHT + livePillOffset}
         onChange={setActiveProfileTab}
         onPageScroll={handlePageScroll}
-        order={profileTabOrder}
+        order={PROFILE_TAB_ORDER}
         pageRefs={pageScrollRefs}
         // Park the tab bar under the floating bubbles instead of at y=0, where
         // the profile tabs ended up drawn behind the clock.
@@ -2391,28 +2354,15 @@ export function PortfolioScreen({
 }
 
 type ProfileHomeHeaderProps = Omit<Parameters<typeof HomeHeader>[0], 'trailing'> & {
-  newTabLayout: boolean;
   onOpenNotifications: () => void;
   onOpenSettings: () => void;
 };
 
 /**
- * The profile toolbar. Today: Chat pill + menu (Figma 6731:9875). New tab
- * layout: menu left, badged bell right (Figma 6977:2159). Split so only the new
- * layout reads the unread count.
+ * The profile toolbar: menu left, badged bell right (Figma 6977:2159). Its own
+ * component so an unread-count change re-renders only the bar.
  */
-function ProfileHomeHeader({ newTabLayout, onOpenNotifications, onOpenSettings, ...props }: ProfileHomeHeaderProps) {
-  if (newTabLayout) {
-    return <NewLayoutProfileHomeHeader {...props} onOpenNotifications={onOpenNotifications} onOpenSettings={onOpenSettings} />;
-  }
-  return <HomeHeader {...props} trailing={{ kind: 'profile', onOpenSettings }} />;
-}
-
-function NewLayoutProfileHomeHeader({
-  onOpenNotifications,
-  onOpenSettings,
-  ...props
-}: Omit<ProfileHomeHeaderProps, 'newTabLayout'>) {
+function ProfileHomeHeader({ onOpenNotifications, onOpenSettings, ...props }: ProfileHomeHeaderProps) {
   const unreadCount = useUnreadNotificationCount();
   return (
     <HomeHeader
@@ -2429,14 +2379,9 @@ function NewLayoutProfileHomeHeader({
 const styles = StyleSheet.create({
 
   chartWrap: {
-    // 24 from the % change line to the time filter and from the plot's bottom
-    // edge to the collection summary (chrome's gap is 16).
-    marginBottom: spacing.xxs,
+    // 24 from the % change line to the time filter; 16 from the plot to the
+    // search is chrome's gap alone (Figma 7104:36196).
     marginTop: spacing.xxs,
-  },
-  // Figma 7104:36196: 16 from the plot to the search (chrome's gap alone).
-  chartWrapNewLayout: {
-    marginBottom: 0,
   },
   searchRowWrap: {
     marginBottom: SEARCH_TO_CHIPS_GAP - 16,

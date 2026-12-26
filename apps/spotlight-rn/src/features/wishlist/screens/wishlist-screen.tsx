@@ -243,7 +243,7 @@ function WatchlistView({ embedding }: { embedding?: WatchlistPageEmbedding } = {
   const isRouteFocused = useIsFocused();
   // Embedded, "in view" means Home is focused AND this is its active tab.
   const isFocused = isRouteFocused && (embedding?.isActive ?? true);
-  // Guests never reach this screen: the route renders GuestScannerRedirect.
+  // Guests never reach this screen: the route renders GuestTabSignIn.
   const { spotlightRepository, dataVersion, watchlistStore } = useAppServices();
   // Your own identity, for the `spotlight://` link the share message carries.
   // A caught deal, as a message. Separate from the wishlist share above: that

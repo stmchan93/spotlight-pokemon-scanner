@@ -65,6 +65,20 @@ jest.mock('@/features/social/social-service', () => ({
   fetchUnreadNotificationCount: jest.fn(async () => 0),
 }));
 
+// RollingNumberText is a slot-machine display (each digit is a column rendering
+// 0-9), so its text content isn't the literal value. Same swap as
+// portfolio-screen-test.
+jest.mock('@spotlight/design-system', () => {
+  const actual = jest.requireActual('@spotlight/design-system');
+  const React = require('react');
+  const { Text: RNText } = require('react-native');
+  return {
+    ...actual,
+    RollingNumberText: ({ value, testID, style }: { value: string; testID?: string; style?: unknown }) =>
+      React.createElement(RNText, { testID, style }, value),
+  };
+});
+
 // `AppProviders` falls back to this when no session owner is supplied, which is
 // every test render — and it is the key both persisted envelopes are stamped
 // with, so a snapshot seeded under anything else is correctly refused.
@@ -147,11 +161,6 @@ function renderPortfolio(
   );
 }
 
-function totalValueText(): string {
-  const node = screen.getByTestId('collection-search-row-total-value');
-  return String(node.props.children);
-}
-
 beforeEach(async () => {
   __resetPortfolioSummaryVisibilityForTests();
   __resetPortfolioViewModeForTests();
@@ -193,9 +202,9 @@ describe('opening Collection before the live dashboard lands', () => {
     renderPortfolio(repository);
 
     await waitFor(() => {
-      expect(totalValueText()).toContain('424');
+      expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent(/424/);
     });
-    expect(totalValueText()).not.toContain('—');
+    expect(screen.getByTestId('portfolio-summary-value')).not.toHaveTextContent(/—/);
   });
 
   it('does not re-read the slow dashboard just because the tab regained focus', async () => {
@@ -237,6 +246,6 @@ describe('opening Collection before the live dashboard lands', () => {
 
     expect(dashboardLoads).toBe(afterFirstLoad);
     // And the balance the user came back to look at is still on screen.
-    expect(totalValueText()).toContain('424');
+    expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent(/424/);
   });
 });

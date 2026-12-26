@@ -67,7 +67,7 @@ describe('collection game filter', () => {
 
   it('reads a game back out of its filter key, and ignores keys that are not games', () => {
     expect(gameFromFilterKey(gameFilterKey('lorcana'))).toBe('lorcana');
-    expect(gameFromFilterKey('favorites')).toBeNull();
+    expect(gameFromFilterKey('watchlist')).toBeNull();
     // Namespaced so a rarity bucket can never be mistaken for a game.
     expect(gameFromFilterKey('shiny')).toBeNull();
   });

@@ -29,16 +29,7 @@ set +a
 # Card news + videos poller. Hourly at :17 via the deploy_to_vm.sh crontab
 # (off the :00 mark, clear of the :05/:35 TCGCSV and :50 deal-scan minutes).
 #
-# Same flag as the endpoint: the job is a no-op until the env turns the feature on,
-# so installing the cron line early costs nothing. YOUTUBE_API_KEY is optional —
-# without it the YouTube half logs once and skips.
-case "$(printf '%s' "${NEWS_FEED_ENABLED:-}" | tr '[:upper:]' '[:lower:]')" in
-  1|true|yes|on) ;;
-  *)
-    echo "$(date -u +%FT%TZ) news-feed: NEWS_FEED_ENABLED is off — skipping."
-    exit 0
-    ;;
-esac
+# YOUTUBE_API_KEY is optional: without it the YouTube half logs once and skips.
 
 PYTHON_BIN="${SPOTLIGHT_VM_PYTHON:-$SCRIPT_DIR/.venv/bin/python}"
 DATABASE_PATH="${SPOTLIGHT_DATABASE_PATH:-$SCRIPT_DIR/data/spotlight_scanner.sqlite}"

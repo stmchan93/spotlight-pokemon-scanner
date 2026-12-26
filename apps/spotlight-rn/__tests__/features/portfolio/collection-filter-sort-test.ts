@@ -40,26 +40,6 @@ describe('applyCollectionFilter', () => {
     expect(items.map((e) => e.id)).toEqual(before);
   });
 
-  it('Favorites keeps only favorites, most-recently-favorited first', () => {
-    const items = [
-      entry({ id: 'favEarlier', isFavorite: true, favoritedAt: '2026-01-05T00:00:00.000Z', addedAt: '2026-03-01T00:00:00.000Z' }),
-      entry({ id: 'notFav', isFavorite: false, addedAt: '2026-04-01T00:00:00.000Z' }),
-      entry({ id: 'favLater', isFavorite: true, favoritedAt: '2026-02-10T00:00:00.000Z', addedAt: '2026-01-01T00:00:00.000Z' }),
-    ];
-    const result = applyCollectionFilter(items, 'favorites');
-    // favLater was favorited after favEarlier → it comes first; non-favorite excluded.
-    expect(result.map((e) => e.id)).toEqual(['favLater', 'favEarlier']);
-    expect(result.every((e) => e.isFavorite === true)).toBe(true);
-  });
-
-  it('Favorites falls back to addedAt when favoritedAt is missing', () => {
-    const items = [
-      entry({ id: 'a', isFavorite: true, addedAt: '2026-01-01T00:00:00.000Z' }),
-      entry({ id: 'b', isFavorite: true, addedAt: '2026-05-01T00:00:00.000Z' }),
-    ];
-    expect(applyCollectionFilter(items, 'favorites').map((e) => e.id)).toEqual(['b', 'a']);
-  });
-
   it('a rarity chip keeps only entries whose served bucket matches', () => {
     const items = [
       entry({ id: 'sirCard', rarityBucket: 'sir' }),

@@ -33,8 +33,6 @@ from catalog_tools import (  # noqa: E402
 from request_auth import RequestAuthError, RequestIdentity  # noqa: E402
 from server import SpotlightRequestHandler, SpotlightScanService  # noqa: E402
 
-FLAGS = ("META_PULSE_ENABLED", "HOT_CARDS_ENABLED", "SET_SPOTLIGHT_ENABLED", "NEWS_FEED_ENABLED")
-
 META_PULSE_KEYS = {
     "game", "windowDays", "lane", "availableWindows", "availableGames", "computedAt",
     "asOfDate", "headline", "summary", "groups", "ladders",
@@ -63,23 +61,20 @@ class MetaFeedRoutesTests(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"SPOTLIGHT_PAYLOAD_CACHE_DIR": ""})
         env.start()
         self.addCleanup(env.stop)
-        for flag in FLAGS:
-            os.environ.pop(flag, None)
         self.service = SpotlightScanService(database_path, REPO_ROOT)
         self.addCleanup(lambda: self.service.connection.close())
         self.conn = self.service.connection
 
     # --- harness ------------------------------------------------------------
 
-    def _get(self, path: str, *, flags: tuple[str, ...] = FLAGS) -> tuple[HTTPStatus, dict[str, Any]]:
+    def _get(self, path: str) -> tuple[HTTPStatus, dict[str, Any]]:
         handler = SpotlightRequestHandler.__new__(SpotlightRequestHandler)
         handler.path = path
         handler.headers = {}
         handler.service = self.service
         writes: list[tuple[HTTPStatus, dict[str, Any]]] = []
         handler._write_json = lambda status, payload: writes.append((status, payload))  # type: ignore[method-assign]
-        with mock.patch.dict(os.environ, {flag: "1" for flag in flags}):
-            handler.do_GET()
+        handler.do_GET()
         self.assertEqual(len(writes), 1, writes)
         return writes[0]
 
@@ -144,22 +139,6 @@ class MetaFeedRoutesTests(unittest.TestCase):
             [(*row, utc_now()) for row in rows],
         )
         self.conn.commit()
-
-    # --- flags --------------------------------------------------------------
-
-    def test_every_route_is_404_disabled_when_its_flag_is_off(self) -> None:
-        paths = {
-            "/api/v1/market/meta": "META_PULSE_ENABLED",
-            "/api/v1/market/hot": "HOT_CARDS_ENABLED",
-            "/api/v1/market/set-spotlight": "SET_SPOTLIGHT_ENABLED",
-            "/api/v1/market/sets/sv8/spotlight": "SET_SPOTLIGHT_ENABLED",
-            "/api/v1/feed/news": "NEWS_FEED_ENABLED",
-        }
-        for path, flag in paths.items():
-            with self.subTest(path=path):
-                # Every OTHER flag on: only its own flag gates it.
-                others = tuple(f for f in FLAGS if f != flag)
-                self.assertEqual(self._get(path, flags=others), (HTTPStatus.NOT_FOUND, {"error": "disabled"}))
 
     def test_startup_creates_feed_tables(self) -> None:
         tables = {
@@ -243,12 +222,6 @@ class MetaFeedRoutesTests(unittest.TestCase):
             )
         with resolver, mock.patch.object(self.service, "access_allowed", return_value=True):
             return self._get(path)
-
-    def test_meta_v4_routes_are_404_disabled_when_flag_off(self) -> None:
-        others = tuple(f for f in FLAGS if f != "META_PULSE_ENABLED")
-        for path in ("/api/v1/market/meta/groups/vintage:raw", "/api/v1/market/meta/me"):
-            with self.subTest(path=path):
-                self.assertEqual(self._get(path, flags=others), (HTTPStatus.NOT_FOUND, {"error": "disabled"}))
 
     def test_meta_group_detail_route(self) -> None:
         self._seed_meta_v4()
@@ -389,24 +362,22 @@ class MetaFeedRoutesTests(unittest.TestCase):
 
     # --- calendar -----------------------------------------------------------
 
-    def test_calendar_flag_params_and_contract_shape(self) -> None:
+    def test_calendar_params_and_contract_shape(self) -> None:
         import calendar_feed
 
         calendar_feed.clear_cache()
         self.addCleanup(calendar_feed.clear_cache)
         path = "/api/v1/market/calendar"
-        self.assertEqual(self._get(path, flags=FLAGS), (HTTPStatus.NOT_FOUND, {"error": "disabled"}))
-        on = ("CALENDAR_ENABLED",)
         for query in ("game=bogus", "limit=abc", "limit=0", "limit=101"):
             with self.subTest(query=query):
-                status, payload = self._get(f"{path}?{query}", flags=on)
+                status, payload = self._get(f"{path}?{query}")
                 self.assertEqual(status, HTTPStatus.BAD_REQUEST)
                 self.assertIn("error", payload)
         upsert_expansion(self.conn, expansion_id="far", name="Far Set", release_date="2099/01/02", game="pokemon")
         upsert_expansion(self.conn, expansion_id="gone", name="Gone Set", release_date="2001/01/02", game="pokemon")
         self.conn.commit()
         with mock.patch.object(calendar_feed, "load_events", return_value=[]):
-            status, payload = self._get(f"{path}?game=pokemon&limit=5", flags=on)
+            status, payload = self._get(f"{path}?game=pokemon&limit=5")
         self.assertEqual(status, HTTPStatus.OK)
         self.assertEqual(set(payload), {"items"})
         self.assertEqual([i["id"] for i in payload["items"]], ["release:far"])

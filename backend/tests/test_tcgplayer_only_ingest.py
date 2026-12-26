@@ -1,5 +1,5 @@
 """TCGplayer-only catalog, phase P1 (+ Pokémon P2 supertypes): with
-TCGCSV_TCGPLAYER_ONLY_INGEST=on the nightly TCGCSV sync turns every missing card
+The nightly TCGCSV sync turns every missing card
 into a real `cards` row in a synthetic per-group set, prices it in the same run,
 and nothing about it may ever reach Scrydex.
 See docs/tcgplayer-only-catalog-plan-2026-09-29.md."""
@@ -139,8 +139,8 @@ class IngestTestCase(unittest.TestCase):
             product_rows_out.extend(crawl)
             return prices, {}
 
-        env = {"TCGCSV_TCGPLAYER_ONLY_INGEST": mode, "TCGCSV_SEALED_INGEST": "off"}
-        with mock.patch.dict(os.environ, env), \
+        with mock.patch.dict(os.environ, {"TCGCSV_SEALED_INGEST": "off"}), \
+                mock.patch.object(tpo, "ingest_mode", return_value=mode), \
                 mock.patch.object(sync_tcgcsv_prices, "build_price_and_number_maps", side_effect=fake_build), \
                 mock.patch.object(tpo, "default_fetch_image", side_effect=self._fetch):
             return sync_tcgcsv_prices.run_tcgcsv_price_sync(
@@ -474,20 +474,11 @@ class ScrydexGuardTests(_ServiceCase):
 
 
 class DeployConfigTests(unittest.TestCase):
-    def _env_value(self, name: str) -> str | None:
-        for line in (BACKEND_ROOT / name).read_text().splitlines():
-            if line.startswith("TCGCSV_TCGPLAYER_ONLY_INGEST="):
-                return line.split("=", 1)[1].strip()
-        return None
-
-    def test_staging_and_production_both_ingest(self):
-        # Production was switched on with the 2026-09-29 release (user decision).
-        self.assertEqual(self._env_value(".env.staging"), "on")
-        self.assertEqual(self._env_value(".env.production"), "on")
+    def test_nightly_sync_creates_missing_cards(self):
+        self.assertEqual(tpo.ingest_mode(), tpo.MODE_ON)
 
     def test_tcgcsv_cron_refreshes_the_visual_index_when_ingesting(self):
         script = (BACKEND_ROOT / "run_tcgcsv_sync_vm.sh").read_text()
-        self.assertIn("TCGCSV_TCGPLAYER_ONLY_INGEST", script)
         self.assertIn("/api/v1/ops/refresh-visual-index", script)
         # The TCGCSV write invalidates every cache, so it re-warms them too.
         self.assertIn("/api/v1/ops/prewarm-portfolio", script)

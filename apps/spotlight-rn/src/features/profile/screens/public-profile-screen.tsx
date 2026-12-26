@@ -57,17 +57,9 @@ import {
 } from '@/features/profile/components/profile-header';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
-import { PostCard } from '@/features/social/components/post-card';
-import { RepostAttribution } from '@/features/social/components/repost-attribution';
-import {
-  type AuthorActivityItem,
-  type FeedPost,
-  fetchAuthorActivity,
-} from '@/features/social/social-service';
-import { resolveRepositoryBaseUrl, useAppServices } from '@/providers/app-providers';
+import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
 import { usePageBottomPadding } from '@/lib/tab-bar-insets';
-import { isNewTabLayoutEnabled } from '@/lib/new-tab-layout';
 
 const GRID_TEST_ID = 'public-profile-collection-grid';
 // The pager mounts every page at once, so the Wishlist grid needs its own
@@ -78,15 +70,15 @@ const WISHLIST_GRID_TEST_ID = 'public-profile-wishlist-grid';
 // first paint quick and lets onEndReached pull the rest.
 const COLLECTION_PAGE_SIZE = 200;
 
-// Collection, Wishlist ("what they're hunting"), and Activity are live; For Sale
-// is still the gated "Coming soon" state. Wishlist is public by the same rule
+// Someone else's profile shows only what they own and what they're hunting
+// (owner, 2026-12-20): Post / Master Set / Card Shows stay on your own Profile.
+// For Sale is still the gated "Coming soon" state. Wishlist is public by the same rule
 // Collection already follows — any signed-in visitor may read it.
-type ProfileTab = 'collection' | 'wishlist' | 'forsale' | 'activity';
+type ProfileTab = 'collection' | 'wishlist' | 'forsale';
 const ALL_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
   { value: 'collection', label: 'Collection' },
   { value: 'wishlist', label: 'Watchlist' },
   { value: 'forsale', label: 'For Sale' },
-  { value: 'activity', label: 'Activity' },
 ];
 // For Sale is hidden until the feature exists — see `FOR_SALE_TAB_ENABLED` for
 // why this is a filter rather than a deleted line. Every For Sale render path
@@ -97,15 +89,6 @@ const PROFILE_TABS = ALL_PROFILE_TABS.filter(
 // Left→right order the horizontal page swipe walks. Derived from PROFILE_TABS so
 // the two can never disagree about which tab is "next".
 const PROFILE_TAB_ORDER = PROFILE_TABS.map((tab) => tab.value);
-// New tab layout: someone else's profile shows only what they own and what
-// they're hunting (owner, 2026-12-20). Post / Master Set / Card Shows stay on
-// your own Profile; the visitor versions had no public data behind them.
-const NEW_LAYOUT_PROFILE_TABS: readonly PageTab<ProfileTab>[] = [
-  { value: 'collection', label: 'Collection' },
-  { value: 'wishlist', label: 'Watchlist' },
-];
-const NEW_LAYOUT_PROFILE_TAB_ORDER = NEW_LAYOUT_PROFILE_TABS.map((tab) => tab.value);
-
 /** Has the profile row itself resolved? */
 type ProfileStatus = 'loading' | 'ready' | 'not-found';
 /** Has the visitor-visible collection loaded? */
@@ -127,12 +110,7 @@ type PublicCollectionRow =
       /** Closes the grid's bottom edge — only the final row carries it. */
       isLastRow: boolean;
     }
-  | { kind: 'grid-single'; key: string; entry: InventoryCardEntry }
-  /** `repostedAt` set = this collector passed the post on rather than wrote it. */
-  | { kind: 'post'; key: string; post: FeedPost; repostedAt: string | null };
-
-/** Has this profile's Activity posts loaded? */
-type ActivityStatus = 'idle' | 'loading' | 'ready' | 'error';
+  | { kind: 'grid-single'; key: string; entry: InventoryCardEntry };
 
 /**
  * Initials for a profile we only know from `user_profiles` (no auth user, so no
@@ -203,18 +181,12 @@ export function PublicProfileScreen({
   // The signed-in viewer. Used to hide the Follow button on your own profile
   // (you can't follow yourself) and to seed the initial isFollowing read.
   const viewerId = auth.currentUser?.id ?? null;
-  // Backend proxy base + bearer for the authed post-media images (Phase 3a).
-  const accessToken = auth.accessToken;
-  const apiBaseUrl = resolveRepositoryBaseUrl();
-  const newTabLayout = isNewTabLayoutEnabled();
-  const profileTabs = newTabLayout ? NEW_LAYOUT_PROFILE_TABS : PROFILE_TABS;
-  const profileTabOrder = newTabLayout ? NEW_LAYOUT_PROFILE_TAB_ORDER : PROFILE_TAB_ORDER;
 
   // A deep link may name the opening tab. Fall back to Collection when it names
   // one that isn't currently offered — `PROFILE_TABS` filters out gated tabs, and
   // landing on a page with no tab in the bar would strand the visitor.
   const [activeTab, setActiveTab] = useState<ProfileTab>(
-    initialTab && profileTabOrder.includes(initialTab) ? initialTab : 'collection',
+    initialTab && PROFILE_TAB_ORDER.includes(initialTab) ? initialTab : 'collection',
   );
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('loading');
@@ -239,7 +211,6 @@ export function PublicProfileScreen({
   const collectionScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
   const wishlistScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
   const forSaleScrollRef = useRef<ScrollView>(null);
-  const activityScrollRef = useRef<FlatList<PublicCollectionRow>>(null);
   const pageScrollRefs = useMemo<
     Partial<Record<ProfileTab, { readonly current: CollapsibleScrollTarget | null }>>
   >(
@@ -247,7 +218,6 @@ export function PublicProfileScreen({
       collection: collectionScrollRef,
       wishlist: wishlistScrollRef,
       forsale: forSaleScrollRef,
-      activity: activityScrollRef,
     }),
     [],
   );
@@ -256,8 +226,8 @@ export function PublicProfileScreen({
   const [hasMoreEntries, setHasMoreEntries] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const loadingMoreRef = useRef(false);
-  // Wishlist tab: the cards this collector is hunting. Same lazy-on-first-open
-  // contract as Activity below — the read is the same expensive per-owner
+  // Wishlist tab: the cards this collector is hunting. Loaded lazily on first
+  // open: the read is the same expensive per-owner
   // inventory computation as Collection, so it is not paid for until asked for.
   const [wishlistEntries, setWishlistEntries] = useState<InventoryCardEntry[]>([]);
   const [wishlistStatus, setWishlistStatus] = useState<CollectionStatus>('idle');
@@ -265,14 +235,6 @@ export function PublicProfileScreen({
   const [wishlistLoadingMore, setWishlistLoadingMore] = useState(false);
   const wishlistLoadingMoreRef = useRef(false);
   const wishlistLoadedRef = useRef<string | null>(null);
-  // Activity tab (Phase 3a): this collector's posts. Fetched lazily the first
-  // time the tab is opened, then cached for the rest of the visit.
-  const [activityPosts, setActivityPosts] = useState<AuthorActivityItem[]>([]);
-  const [activityStatus, setActivityStatus] = useState<ActivityStatus>('idle');
-  // Which user's Activity posts have already been requested this visit, so
-  // re-selecting the tab doesn't refetch. Reset when the profile changes.
-  const activityLoadedRef = useRef<string | null>(null);
-
   // Resolve the profile from Supabase first (handle, then user-id fallback), and
   // only then ask the backend for their holdings — so a profile we can't see
   // never triggers a card read.
@@ -296,9 +258,6 @@ export function PublicProfileScreen({
     setWishlistLoadingMore(false);
     wishlistLoadedRef.current = null;
     wishlistLoadingMoreRef.current = false;
-    setActivityPosts([]);
-    setActivityStatus('idle');
-    activityLoadedRef.current = null;
     loadingMoreRef.current = false;
     messagePendingRef.current = false;
 
@@ -410,7 +369,7 @@ export function PublicProfileScreen({
   }, [canFollow, targetUserId]);
 
   // Lazily load this collector's wishlist the first time the Wishlist tab opens.
-  // Same guard shape as Activity: keyed on the profile so switching collectors
+  // Keyed on the profile so switching collectors
   // refetches, and ref-guarded so re-selecting the tab doesn't re-hit the network.
   useEffect(() => {
     if (activeTab !== 'wishlist' || !targetUserId || wishlistLoadedRef.current === targetUserId) {
@@ -479,32 +438,6 @@ export function PublicProfileScreen({
       }
     })();
   }, [spotlightRepository, targetUserId, wishlistEntries.length, wishlistHasMore, wishlistStatus]);
-
-  // Lazily load this collector's posts the first time the Activity tab opens.
-  // Keyed on the profile so switching profiles refetches; guarded so re-selecting
-  // the tab doesn't re-hit the network.
-  useEffect(() => {
-    if (activeTab !== 'activity' || !targetUserId || activityLoadedRef.current === targetUserId) {
-      return;
-    }
-
-    activityLoadedRef.current = targetUserId;
-    let cancelled = false;
-    setActivityStatus('loading');
-    void (async () => {
-      // Activity = what they wrote AND what they passed on, newest act first.
-      const loaded = await fetchAuthorActivity(targetUserId);
-      if (cancelled) {
-        return;
-      }
-      setActivityPosts(loaded);
-      setActivityStatus('ready');
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, targetUserId]);
 
   // Optimistically flip the button AND the header follower count, then reconcile:
   // roll both back if the write returns false. The screen stays interactive — only
@@ -690,57 +623,11 @@ export function PublicProfileScreen({
     }));
   }, [wishlistEntries]);
 
-  const activityData = useMemo<PublicCollectionRow[]>(
-    () =>
-      activityPosts.map((item) => ({
-        kind: 'post',
-        key: item.post.id,
-        post: item.post,
-        repostedAt: item.repostedAt,
-      })),
-    [activityPosts],
-  );
-
-  const handleOpenCard = useCallback(
-    (cardId: string) => {
-      router.push({ pathname: '/cards/[cardId]', params: { cardId } });
-    },
-    [router],
-  );
-
   // Shared row renderer. The grid testID is a PARAMETER because the pager mounts
   // Collection and Wishlist at the same time — one shared root would emit two
   // tiles per card id.
   const renderRow = useCallback(
     (item: PublicCollectionRow, gridTestID: string, showQuantity = true) => {
-      if (item.kind === 'post') {
-        // Full-bleed post card (Figma 2903-7128): the card owns its inner padding
-        // and its image spans edge-to-edge, so no page-gutter wrapper here.
-        return (
-          <>
-            {/*
-              A reposted card carries the ORIGINAL author's name and avatar, so
-              without this line it reads as though this collector posted someone
-              else's photo. It says whose act put the post here, not whose post
-              it is.
-            */}
-            {item.repostedAt ? (
-              <RepostAttribution
-                name={viewerId && viewerId === targetUserId ? null : profile?.displayName}
-                testID={`${testID}-repost-attribution`}
-              />
-            ) : null}
-            <PostCard
-              accessToken={accessToken}
-              apiBaseUrl={apiBaseUrl}
-              feedLayout
-              onPressCard={handleOpenCard}
-              post={item.post}
-              testID={`${testID}-post`}
-            />
-          </>
-        );
-      }
       if (item.kind === 'grid-single') {
         return (
           <CollectionGridSingleRow
@@ -762,16 +649,7 @@ export function PublicProfileScreen({
         />
       );
     },
-    [
-      accessToken,
-      apiBaseUrl,
-      handleOpenCard,
-      handlePressEntry,
-      profile?.displayName,
-      targetUserId,
-      testID,
-      viewerId,
-    ],
+    [handlePressEntry],
   );
 
   const renderItem = useCallback(
@@ -864,7 +742,7 @@ export function PublicProfileScreen({
 
   // ── The PINNED chrome ──────────────────────────────────────────────────────
   // Profile block + follow/message row + tab bar are rendered ONCE, above all
-  // three pages. The profile block still scrolls away (the pager translates it
+  // the pages. The profile block still scrolls away (the pager translates it
   // up with the active page's offset); the tab bar stops at the top and pins.
   // Both need an opaque background — page content scrolls UNDER them.
   // FOLLOW is the light pill (reads on the dark cover), MESSAGE the dark fill —
@@ -937,7 +815,7 @@ export function PublicProfileScreen({
   const pagerTabBar = (
     <ProfileTabRail
       onChange={setActiveTab}
-      tabs={profileTabs}
+      tabs={PROFILE_TABS}
       testID={`${testID}-tabs`}
       value={activeTab}
     />
@@ -993,21 +871,6 @@ export function PublicProfileScreen({
   );
 
   // Loading is a chromeless spinner; only the settled empty state earns a card.
-  const activityEmpty =
-    activityStatus === 'ready' ? (
-      <View style={{ paddingHorizontal: theme.layout.pageGutter }}>
-        <StateCard
-          message="This collector has no posts yet."
-          style={styles.stateCard}
-          testID={`${testID}-activity-empty`}
-          title="No posts yet"
-          variant="field"
-        />
-      </View>
-    ) : (
-      <InlineLoader label="Fetching posts" testID={`${testID}-activity-empty`} />
-    );
-
   const collectionEmpty =
     collectionStatus === 'error' ? null : collectionStatus === 'loading' ? (
       <InlineLoader label="Fetching cards" testID={`${testID}-collection-empty`} />
@@ -1124,33 +987,6 @@ export function PublicProfileScreen({
       );
     }
 
-    if (tab === 'activity') {
-      return (
-        <AnimatedFlatList
-          ref={activityScrollRef}
-          contentContainerStyle={contentContainerStyle}
-          data={activityData}
-          keyExtractor={(item) => item.key}
-          ListEmptyComponent={activityEmpty}
-          onScroll={page.onScroll}
-          renderItem={renderItem}
-          scrollEventThrottle={page.scrollEventThrottle}
-          // RN clamps a NEGATIVE scrollTo target to 0 unless this is set
-          // (RCTScrollViewComponentView.mm), and it clamps against
-          // `contentInset` — which is empty here, because
-          // `contentInsetAdjustmentBehavior="automatic"` puts the safe area
-          // in `adjustedContentInset` instead. Without it every "go to the
-          // top" the pager or the FAB performs lands `insets.top` short.
-          // `handled` so the comment sheet below gets the FIRST tap while its
-          // keyboard is up. Unset, a ScrollView claims that touch in the capture
-          // phase to dismiss the keyboard, costing send/⋯/like/reply a tap each.
-          keyboardShouldPersistTaps="handled"
-          scrollToOverflowEnabled={page.scrollToOverflowEnabled}
-          testID={`${testID}-activity-page`}
-        />
-      );
-    }
-
     return (
       <AnimatedFlatList
         ref={collectionScrollRef}
@@ -1197,7 +1033,7 @@ export function PublicProfileScreen({
       <CollapsibleTabPager
         header={pagerHeader}
         onChange={setActiveTab}
-        order={profileTabOrder}
+        order={PROFILE_TAB_ORDER}
         pageRefs={pageScrollRefs}
         renderPage={renderProfilePage}
         scrollY={pagerScrollY}

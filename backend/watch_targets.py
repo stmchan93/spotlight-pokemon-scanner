@@ -68,7 +68,6 @@ UNDER_MARKET_PCT = 10.0
 SIDE_ABOVE = "above"
 SIDE_BELOW = "below"
 
-ENABLED_ENV = "WATCH_TARGET_ALERTS_ENABLED"
 
 
 # --- schema -------------------------------------------------------------------
@@ -831,10 +830,3 @@ def mark_pushed(
             "WHERE id = ? AND owner_user_id = ? AND push_sent_at IS NULL",
             (stamp, alert_id, str(owner_user_id)),
         )
-
-
-def is_enabled(environ: Mapping[str, str] | None = None) -> bool:
-    import os
-
-    value = (environ if environ is not None else os.environ).get(ENABLED_ENV)
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}

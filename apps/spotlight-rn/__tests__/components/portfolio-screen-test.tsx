@@ -267,7 +267,7 @@ function createCollectionScopedRepository({
 
 async function openCollectionPicker() {
   await act(async () => {
-    fireEvent.press(screen.getByTestId('collection-search-row-collection'));
+    fireEvent.press(screen.getByTestId('portfolio-balance-label-picker'));
   });
   await screen.findByTestId('collection-picker-sheet');
 }
@@ -367,7 +367,7 @@ describe('PortfolioScreen', () => {
     expect(screen.getByTestId('collection-filter-chip-row-all')).toBeTruthy();
     expect(screen.getByTestId('collection-filter-chip-row-az')).toBeTruthy();
     expect(screen.getByTestId('collection-filter-chip-row-price')).toBeTruthy();
-    expect(screen.getByTestId('collection-filter-chip-row-favorites')).toBeTruthy();
+    expect(screen.getByTestId('collection-filter-chip-row-watchlist')).toBeTruthy();
     expect(screen.getByTestId('collection-filter-chip-row-ungraded')).toBeTruthy();
     expect(screen.getByTestId('collection-filter-chip-row-graded')).toBeTruthy();
 
@@ -388,33 +388,29 @@ describe('PortfolioScreen', () => {
     expect(screen.queryByTestId('collection-grading-actions')).toBeNull();
   });
 
-  it('renders the collection summary line in place of the old "My Portfolio" title', async () => {
+  it('names the collection above its balance, in place of the old "My Portfolio" title', async () => {
     renderPortfolioScreen();
 
     await screen.findByTestId('collection-search-row');
 
-    // Figma 2749:4749 — collection picker on the left, running total on the right.
-    expect(screen.getByTestId('collection-search-row-collection')).toBeTruthy();
-    expect(within(screen.getByTestId('collection-search-row-collection')).getByText('MAIN COLLECTION')).toBeTruthy();
+    // Figma 7104:36196: the collection picker is the balance eyebrow.
+    expect(within(screen.getByTestId('portfolio-balance-label-picker')).getByText('MAIN COLLECTION')).toBeTruthy();
     /*
       The total is a PLACEHOLDER until it is real, and only then a number. The
       old assertion allowed either, because `$0` satisfies a currency pattern —
       which is exactly how "$0" shipped as the thing shown for the seconds
       between switching collections and the refetch landing.
     */
-    expect(screen.getByTestId('collection-search-row-total-value').props.children)
-      .toBe('TOTAL: —');
+    expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('—');
     await waitFor(() => {
-      expect(screen.getByTestId('collection-search-row-total-value').props.children).toMatch(
-        /^TOTAL: \$[\d.,]+K?$/,
-      );
+      expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent(/^\$[\d.,]+$/);
     });
     expect(screen.queryByText('My Portfolio')).toBeNull();
     // The Select / Done edit-mode toggle was removed from the search row.
     expect(screen.queryByTestId('portfolio-select-toggle')).toBeNull();
   });
 
-  it('opens the collection picker from the summary line and walks ADD → CREATE', async () => {
+  it('opens the collection picker from the balance eyebrow and walks ADD → CREATE', async () => {
     // Deliberately NOT stubbing createCollection/listCollections: the mock
     // repository's own implementations keep them consistent with each other, so
     // this exercises the real create → re-read → switch sequence. A stub that
@@ -429,7 +425,7 @@ describe('PortfolioScreen', () => {
     await screen.findByTestId('collection-search-row');
 
     // The picker used to be inert — tapping it is the entry point to the flow.
-    fireEvent.press(screen.getByTestId('collection-search-row-collection'));
+    fireEvent.press(screen.getByTestId('portfolio-balance-label-picker'));
     expect(await screen.findByTestId('collection-picker-sheet')).toBeTruthy();
 
     fireEvent.press(screen.getByTestId('collection-picker-sheet-add'));
@@ -441,7 +437,7 @@ describe('PortfolioScreen', () => {
     });
     // Creating switches the tab to the new (empty) collection.
     await waitFor(() => {
-      expect(within(screen.getByTestId('collection-search-row-collection')).getByText('GRAILS')).toBeTruthy();
+      expect(within(screen.getByTestId('portfolio-balance-label-picker')).getByText('GRAILS')).toBeTruthy();
     });
   });
 
@@ -465,7 +461,7 @@ describe('PortfolioScreen', () => {
         expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$42.00');
       });
       // The name and the money have to agree — that is the whole complaint.
-      expect(within(screen.getByTestId('collection-search-row-collection')).getByText('GRAILS')).toBeTruthy();
+      expect(within(screen.getByTestId('portfolio-balance-label-picker')).getByText('GRAILS')).toBeTruthy();
     });
 
     it('drops the old collection\'s money the moment you switch, not when the refetch lands', async () => {
@@ -569,7 +565,7 @@ describe('PortfolioScreen', () => {
       });
 
       renderPortfolioScreen({ repository });
-      await screen.findByTestId('collection-search-row-collection');
+      await screen.findByTestId('portfolio-balance-label-picker');
 
       // Switch away while the first collection's reads are still outstanding.
       await openCollectionPicker();
@@ -593,7 +589,7 @@ describe('PortfolioScreen', () => {
       });
 
       // Its money must not reappear under the name of the collection you picked.
-      expect(within(screen.getByTestId('collection-search-row-collection')).getByText('GRAILS')).toBeTruthy();
+      expect(within(screen.getByTestId('portfolio-balance-label-picker')).getByText('GRAILS')).toBeTruthy();
       expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$42.00');
       // Its cards must not either — the late read merged them in even when the
       // headline number happened to survive.
@@ -648,11 +644,11 @@ describe('PortfolioScreen', () => {
       });
 
       // Once the collections read lands, the scope is the default collection —
-      // its name on the summary line, its money in the header.
+      // its name on the balance eyebrow, its money in the header.
       await waitFor(() => {
         expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$42.00');
       });
-      expect(within(screen.getByTestId('collection-search-row-collection')).getByText('GRAILS')).toBeTruthy();
+      expect(within(screen.getByTestId('portfolio-balance-label-picker')).getByText('GRAILS')).toBeTruthy();
     });
 
     it('fetches the dashboard ONCE on a cold start, under the resolved collection', async () => {
@@ -972,47 +968,31 @@ describe('PortfolioScreen', () => {
     });
   });
 
-  it('masks the collection total too when the balance is hidden', async () => {
-    renderPortfolioScreen();
-
-    const totalValue = await screen.findByTestId('collection-search-row-total-value');
-    expect(totalValue.props.children).not.toContain('*****');
-
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('portfolio-summary-visibility-toggle'));
-    });
-
-    // Otherwise hiding the big balance would leak the same number one row down.
-    await waitFor(() =>
-      expect(
-        screen.getByTestId('collection-search-row-total-value').props.children,
-      ).toBe('TOTAL: *****'),
-    );
-  });
-
   /*
-    THE TOP BAR IS ONE GEAR (Figma 6642:5964). Search, edit, share, the menu
-    and Ask Ekalight all left it: Search is a bottom tab, Settings replaced the
-    drawer, the assistant is an app-wide floating bubble, and Edit profile is
-    the avatar tap. Exclusions matter as much as the gear.
+    THE TOP BAR IS MENU + SHARE + BELL (Figma 6977:2159). Search, edit and Ask
+    Ekalight all left it: Search is Home's pill, Settings replaced the drawer,
+    the assistant is the CHAT tab, and Edit profile is the avatar tap.
+    Exclusions matter as much as what is there.
   */
-  it('draws only the settings gear in the top bar, and opens Settings from it', async () => {
+  it('draws only the menu, share and bell in the top bar, and opens Settings from the menu', async () => {
     renderPortfolioScreen();
 
     const gear = await screen.findByTestId('portfolio-header-settings');
     expect(gear.props.accessibilityLabel).toBe('Settings');
     for (const testID of [
+      'portfolio-header-chat',
       'portfolio-header-menu',
       'portfolio-header-assistant',
       'portfolio-header-search',
       'portfolio-header-edit',
-      'portfolio-header-share',
-      'portfolio-header-notifications',
       'portfolio-header-add',
       'portfolio-header-title-edit',
     ]) {
       expect(screen.queryByTestId(testID)).toBeNull();
     }
+    const trailing = within(screen.getByTestId('portfolio-header-trailing'));
+    expect(trailing.getByTestId('portfolio-header-share')).toBeTruthy();
+    expect(trailing.getByTestId('portfolio-header-notifications')).toBeTruthy();
 
     await act(async () => {
       fireEvent.press(gear);
@@ -1453,38 +1433,6 @@ describe('PortfolioScreen', () => {
       expect(screen.getByTestId('portfolio-stale-hint')).toBeTruthy();
     });
     expect(screen.getByTestId('portfolio-summary-value')).toHaveTextContent('$100.00');
-  });
-
-  it('filters to favorites only when the Favorites chip is tapped', async () => {
-    const inventory = [
-      buildInventoryEntry({ id: 'fav-1', name: 'Favorited Card', isFavorite: true, marketPrice: 5 }),
-      buildInventoryEntry({ id: 'fav-2', name: 'Plain Card', isFavorite: false, marketPrice: 3 }),
-      buildInventoryEntry({ id: 'fav-3', name: 'Other Card', marketPrice: 7 }),
-    ];
-    const dashboard = buildDashboardWithInventory(inventory);
-    const repository = createTestSpotlightRepository({
-      loadInventoryEntries: async () => ({ state: 'success', data: inventory, errorMessage: null }),
-      loadPortfolioDashboard: async () => ({ state: 'success', data: dashboard, errorMessage: null }),
-    });
-
-    renderPortfolioScreen({ repository });
-
-    await screen.findByTestId('portfolio-header-title');
-    await waitFor(() => {
-      expect(screen.getByTestId('collection-masonry-grid-tile-fav-1')).toBeTruthy();
-    });
-    expect(screen.getByTestId('collection-masonry-grid-tile-fav-2')).toBeTruthy();
-    expect(screen.getByTestId('collection-masonry-grid-tile-fav-3')).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.press(screen.getByTestId('collection-filter-chip-row-favorites'));
-    });
-
-    await waitFor(() => {
-      expect(screen.queryByTestId('collection-masonry-grid-tile-fav-2')).not.toBeOnTheScreen();
-    });
-    expect(screen.getByTestId('collection-masonry-grid-tile-fav-1')).toBeTruthy();
-    expect(screen.queryByTestId('collection-masonry-grid-tile-fav-3')).toBeNull();
   });
 
   // Since added, dated (owner 2026-12-08): card view "▲ $142.00 (31%) SINCE
@@ -2564,11 +2512,11 @@ describe('PortfolioScreen', () => {
   });
 
   // Figma 6775:16424: Watchlist and Market Analytics moved to the WATCHLIST bottom tab.
-  it('shows only COLLECTION · MASTER SET', async () => {
+  it('shows only COLLECTION · POST · MASTER SET · CARD SHOWS', async () => {
     renderPortfolioScreen();
     await screen.findByTestId('portfolio-header-title');
 
-    ['collection', 'masterset'].forEach((tab) => {
+    ['collection', 'post', 'masterset', 'events'].forEach((tab) => {
       expect(screen.getByTestId(`portfolio-profile-tabs-tab-${tab}`)).toBeTruthy();
     });
     expect(screen.getByText('COLLECTION')).toBeTruthy();
@@ -2624,7 +2572,7 @@ describe('PortfolioScreen', () => {
 
   // Figma 6775:16424: fixed 136pt art slot, flush tiles rounded only toward the centre gap,
   // and outlined (white, gray-200 stroke) filter chips.
-  it('draws the Home card grid and filter chips per the Figma', async () => {
+  it('draws the Collection card grid and filter chips per the Figma', async () => {
     const inventory = [
       buildInventoryEntry({ id: 'left', cardId: 'left', name: 'Left Card' }),
       buildInventoryEntry({ id: 'right', cardId: 'right', name: 'Right Card' }),
@@ -2651,8 +2599,8 @@ describe('PortfolioScreen', () => {
     expect(leftCellStyle).toMatchObject({ borderTopRightRadius: cardGrid.tileRadius });
     expect(leftCellStyle.borderTopLeftRadius).toBeUndefined();
 
-    const likes = StyleSheet.flatten(screen.getByTestId('collection-filter-chip-row-favorites').props.style);
-    expect(likes).toMatchObject({ backgroundColor: colors.gray0, borderColor: colors.gray200 });
+    const chip = StyleSheet.flatten(screen.getByTestId('collection-filter-chip-row-watchlist').props.style);
+    expect(chip).toMatchObject({ backgroundColor: colors.gray0, borderColor: colors.gray200 });
   });
 
   it('lists owned sets on MASTERSET, closest to complete first, and opens the set', async () => {
@@ -2817,7 +2765,7 @@ describe('PortfolioScreen', () => {
       return StyleSheet.flatten(screen.getByTestId('portfolio-header-title-content').props.style).paddingTop as number;
     }
 
-    it('sits under the Chat pill and gear while a show runs today, with the profile pushed below it', async () => {
+    it('sits under the top bubbles while a show runs today, with the profile pushed below it', async () => {
       const quiet = renderPortfolioScreen();
       await waitFor(() => expect(screen.getByTestId('portfolio-header-title-content')).toBeTruthy());
       expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
@@ -2834,12 +2782,12 @@ describe('PortfolioScreen', () => {
       fireEvent.press(screen.getByTestId('portfolio-live-show-pill-open'));
       expect(push).toHaveBeenCalledWith({ pathname: '/events/[eventId]', params: { eventId: 'live-show' } });
 
-      // ✕: the red chip just left of the gear, profile back at its normal offset.
+      // ✕: the red chip in the trailing group, left of the bell, profile back at its normal offset.
       fireEvent.press(screen.getByTestId('portfolio-live-show-pill-dismiss'));
       expect(screen.queryByTestId('portfolio-live-show-pill')).toBeNull();
       const trailing = within(screen.getByTestId('portfolio-header-trailing'));
       expect(trailing.getByTestId('portfolio-live-show-chip')).toBeTruthy();
-      expect(trailing.getByTestId('portfolio-header-settings')).toBeTruthy();
+      expect(trailing.getByTestId('portfolio-header-notifications')).toBeTruthy();
       expect(avatarPaddingTop()).toBe(basePadding);
 
       push.mockClear();

@@ -1282,8 +1282,8 @@ export async function signInAnonymously(): Promise<Session> {
 
   // The ONE hook point for the anonymous-identity churn metric. This function is
   // the only place an anonymous user is ever minted (the provider calls it from
-  // both the deferred `ensureGuestSession()` and the eager rollback path), so
-  // instrumenting here cannot double-count or miss a lane. Never throws.
+  // `ensureGuestSession()`), so instrumenting here cannot double-count or miss a
+  // lane. Never throws.
   await recordAnonymousIdentityMint(data.session.user.id);
 
   return data.session;

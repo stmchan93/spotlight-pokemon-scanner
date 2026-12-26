@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import sys
+import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -11,6 +14,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+import raw_visual_matcher  # noqa: E402
 from raw_visual_index import RawVisualSearchMatch  # noqa: E402
 from raw_visual_matcher import RawVisualMatcher  # noqa: E402
 
@@ -68,6 +72,32 @@ class ProtectUncoveredTests(unittest.TestCase):
         ranked, debug = self.rank([("a", 0.60), ("b", 0.58), ("c", 0.50)], {"b": 0.90, "a": 0.90}, protect=True)
         self.assertEqual(ranked, ["a", "b", "c"])
         self.assertEqual(debug["boostsCapped"], 0)
+
+
+class PoolLoadTests(unittest.TestCase):
+    """A pool built for another encoder must be skipped, not crash the scan."""
+
+    def loaded_pool(self, *, pool_dim: int):
+        here = Path(__file__)
+        matcher = object.__new__(RawVisualMatcher)
+        matcher._runtime_ready = False
+        matcher._runtime_lock = threading.Lock()
+        matcher.model_id = "test"
+        matcher.adapter_checkpoint_path = None
+        matcher.user_photo_rerank_enabled = True
+        matcher.user_photo_rerank_npz_path = matcher.user_photo_rerank_manifest_path = here
+        matcher._user_photo_rerank_pool = None
+        pool = SimpleNamespace(load=lambda: None, embedding_dim=pool_dim)
+        with patch.object(raw_visual_matcher, "RawVisualFrozenEncoder", return_value=SimpleNamespace(embedding_dim=768)), \
+                patch.object(raw_visual_matcher, "RawVisualUserPhotoRerankPool", return_value=pool):
+            matcher._ensure_runtime()
+        return matcher._user_photo_rerank_pool
+
+    def test_matching_pool_is_used(self) -> None:
+        self.assertIsNotNone(self.loaded_pool(pool_dim=768))
+
+    def test_pool_from_another_encoder_is_skipped(self) -> None:
+        self.assertIsNone(self.loaded_pool(pool_dim=512))
 
 
 if __name__ == "__main__":

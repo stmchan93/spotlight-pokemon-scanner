@@ -304,14 +304,6 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(tpo.proposed_card_id("pokemon", 552137), "tcgplayer-552137")
         self.assertEqual(tpo.proposed_card_id("gundam", "1"), "gundam~tcgplayer-1")
 
-    def test_ingest_mode_defaults_to_shadow(self):
-        for value, expected in ((None, "shadow"), ("off", "off"), ("shadow", "shadow"), ("on", "on")):
-            env = {} if value is None else {"TCGCSV_TCGPLAYER_ONLY_INGEST": value}
-            with self.subTest(value=value), mock.patch.dict(os.environ, env, clear=False):
-                if value is None:
-                    os.environ.pop("TCGCSV_TCGPLAYER_ONLY_INGEST", None)
-                self.assertEqual(tpo.ingest_mode(), expected)
-
     def test_shipped_overrides_file_is_empty(self):
         self.assertEqual(tpo.load_overrides(), {})
 
@@ -345,8 +337,8 @@ class SyncHookTests(TcgplayerOnlyTestCase):
             product_rows_out.extend(crawl)
             return self.PRICES, {}
 
-        env = {"TCGCSV_TCGPLAYER_ONLY_INGEST": mode, "TCGCSV_SEALED_INGEST": "off"}
-        with mock.patch.dict(os.environ, env), \
+        with mock.patch.dict(os.environ, {"TCGCSV_SEALED_INGEST": "off"}), \
+                mock.patch.object(tpo, "ingest_mode", return_value=mode), \
                 mock.patch.object(sync_tcgcsv_prices, "build_price_and_number_maps", side_effect=fake_build):
             return sync_tcgcsv_prices.run_tcgcsv_price_sync(
                 self.connection, product_price_map=None, price_date="2026-09-29",

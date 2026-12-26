@@ -228,9 +228,7 @@ class SharedAnswerTests(SharedAnswerCase):
         self.ask(QUESTION, user=USER_A)
         self.assertEqual(self.shared_rows(), 0)
 
-    def test_kill_switch(self) -> None:
-        with mock.patch.dict(os.environ, {"ASSISTANT_SHARED_ANSWERS": "0"}):
-            self.assertFalse(AssistantConfig.from_env().shared_answers)
+    def test_config_off_answers_each_user_fresh(self) -> None:
         self.assertTrue(AssistantConfig.from_env().shared_answers)
         self.build(shared_answers=False)
         self.queue_market()

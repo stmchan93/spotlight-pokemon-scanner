@@ -146,7 +146,7 @@ export type AssistantScreenProps = {
    * `sheet` (the app's route): a native form sheet — no status bar above it, the
    * grabber in the top margin, and the sheet's own swipe down closes it.
    * `page` (dev screenshots, tests): a full-screen page under the status bar.
-   * `tab` (the CHAT bottom tab, new tab layout): `page` with no close button.
+   * `tab` (the CHAT bottom tab): `page` with no close button.
    */
   presentation?: 'sheet' | 'page' | 'tab';
   /** Sign-in for a guest's gated action; the sheet route closes itself first. */

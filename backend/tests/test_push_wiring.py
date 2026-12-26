@@ -240,7 +240,8 @@ class PushWiringTestCase(unittest.TestCase):
 
     def _register(self, owner: str, token: str = TOKEN_A) -> dict:
         with self._as(owner):
-            return self.service.register_push_token(expo_push_token=token)
+            # NOW is noon UTC: outside the market-alert limiter's quiet hours.
+            return self.service.register_push_token(expo_push_token=token, time_zone="UTC")
 
     def _run_scan(self, push_transport: object | None = None, **kwargs: object) -> dict:
         with patch.dict("os.environ", BROWSE_ENV, clear=False):
@@ -538,13 +539,15 @@ class DealPushSendTests(PushWiringTestCase):
         self.assertEqual(summary["push"]["deals"]["sent"], 1)
         message = push_transport.messages[0]
         self.assertEqual(message["to"], TOKEN_A)
-        self.assertIn(CARD_NAME, message["body"])
+        self.assertIn(CARD_NAME, f'{message["title"]} {message["body"]}')
         self.assertEqual(message["data"]["type"], "deal_alert")
 
         row = self.connection.execute("SELECT * FROM deal_alerts").fetchone()
         self.assertIsNotNone(row["push_sent_at"])
-        self.assertEqual(row["push_ticket_id"], "ticket-1")
-        self.assertEqual(json.loads(row["push_tickets_json"]), {"ticket-1": TOKEN_A})
+        # The limiter's ledger owns the ticket; its own sweep checks the receipt.
+        push = self.connection.execute("SELECT * FROM market_alert_pushes").fetchone()
+        self.assertEqual(push["push_ticket_id"], "ticket-1")
+        self.assertEqual(json.loads(push["push_tickets_json"]), {"ticket-1": TOKEN_A})
 
     def test_one_alert_fans_out_to_every_live_device(self) -> None:
         self._armed()
@@ -554,13 +557,13 @@ class DealPushSendTests(PushWiringTestCase):
 
         summary = self._run_scan(push_transport)
 
-        self.assertEqual(summary["push"]["deals"]["sent"], 2)
+        self.assertEqual(summary["push"]["deals"]["sent"], 1)
         self.assertEqual(
             {message["to"] for message in push_transport.messages}, {TOKEN_A, TOKEN_B}
         )
         # One row, one claim, two tickets: the {ticketId: token} map is what the
         # next run's receipt sweep needs to revoke the RIGHT device.
-        row = self.connection.execute("SELECT * FROM deal_alerts").fetchone()
+        row = self.connection.execute("SELECT * FROM market_alert_pushes").fetchone()
         self.assertEqual(
             set(json.loads(row["push_tickets_json"]).values()), {TOKEN_A, TOKEN_B}
         )
@@ -575,9 +578,7 @@ class DealPushSendTests(PushWiringTestCase):
         summary = self._run_scan(push_transport)
 
         self.assertEqual(push_transport.sends, [])
-        self.assertEqual(
-            summary["push"]["deals"]["skippedByReason"].get(expo_push.SKIP_PREFS_OFF), 1
-        )
+        self.assertEqual(summary["push"]["deals"]["sent"], 0)
         # The alert still exists in the feed; only the PUSH was suppressed.
         self.assertEqual(
             int(self.connection.execute("SELECT COUNT(*) FROM deal_alerts").fetchone()[0]),
@@ -596,36 +597,6 @@ class DealPushSendTests(PushWiringTestCase):
         self._run_scan(push_transport)
 
         self.assertEqual(len(push_transport.messages), 1)
-
-    def test_the_claim_stamps_commits_and_wins_exactly_once(self) -> None:
-        """The structural at-most-once contract: claim() must persist
-        push_sent_at, COMMIT it, and return True only for the winner."""
-        self._armed()
-        self._register("owner-a")
-        captured: dict[str, object] = {}
-
-        def _capture(pushes, **kwargs):
-            captured["claim"] = kwargs["claim"]
-            captured["alert_ids"] = [push.alert_id for push in pushes]
-            return expo_push.PushResult()
-
-        with patch.object(expo_push, "send_deal_alert_pushes", _capture):
-            self._run_scan(_PushTransport())
-
-        claim = captured["claim"]
-        alert_id = captured["alert_ids"][0]  # type: ignore[index]
-        self.assertTrue(claim(alert_id))
-        # Committed, not just staged: a separate connection must see the stamp.
-        other = connect(self.database_path)
-        try:
-            stamped = other.execute(
-                "SELECT push_sent_at FROM deal_alerts WHERE id = ?", (alert_id,)
-            ).fetchone()[0]
-        finally:
-            other.close()
-        self.assertIsNotNone(stamped)
-        # The second caller loses; expo_push dispatches nothing it has not claimed.
-        self.assertFalse(claim(alert_id))
 
     def test_a_dead_token_from_the_ticket_is_revoked(self) -> None:
         self._armed()
@@ -741,9 +712,7 @@ class ReceiptSweepTests(PushWiringTestCase):
         # account registered on it, so both rows are retired.
         self.assertEqual(summary["push"]["receipts"]["tokensRevoked"], 2)
         self.assertEqual(push_transport.sends, [])
-        self.assertEqual(
-            summary["push"]["deals"]["skippedByReason"].get(expo_push.SKIP_NO_TOKENS), 1
-        )
+        self.assertEqual(summary["push"]["deals"]["sent"], 0)
 
 
 class OpsPushTests(PushWiringTestCase):

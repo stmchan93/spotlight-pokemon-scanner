@@ -504,21 +504,15 @@ describe('misc route wrappers', () => {
     expect(mockBack).toHaveBeenCalledTimes(1);
   });
 
-  it('redirects /portfolio and /you to Collection at the tabs root', () => {
-    // `page` params are gone with the pager: Collection and Scan are real tab
-    // routes now, so /portfolio is a plain alias and /scan is a SCREEN, not a
-    // redirect (which is why it is no longer asserted here).
-    //
-    // Both aliases point at `/`, which is Collection again now that the feed
-    // has moved to `/social`. The load-bearing part is that neither may point
-    // at `/social`: `/portfolio` and `/you` have always meant "my collection",
+  it('redirects /portfolio and /you to the collection, which is Profile', () => {
+    // Neither may point at the feed: both have always meant "my collection",
     // and aiming them at the feed would silently break every old link.
     render(<PortfolioRedirect />);
-    expect(screen.getByTestId('redirect-target').props.children).toBe(JSON.stringify('/'));
+    expect(screen.getByTestId('redirect-target').props.children).toBe(JSON.stringify('/profile'));
     screen.unmount();
 
     render(<YouRedirect />);
-    expect(screen.getByTestId('redirect-target').props.children).toBe(JSON.stringify('/'));
+    expect(screen.getByTestId('redirect-target').props.children).toBe(JSON.stringify('/profile'));
   });
 
   it('wires inventory back and card detail navigation', () => {

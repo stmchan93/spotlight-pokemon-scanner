@@ -153,7 +153,7 @@ export const OverviewPage = memo(function OverviewPage({
     },
     [router, spotlightRepository],
   );
-  // TODO(new-tab-layout): point these at Profile → Collection and Search RESULTS once those routes exist.
+  // TODO: point these at Profile → Collection and Search RESULTS once those routes exist.
   const openCollection = onOpenCollection ?? (() => router.push('/portfolio' as never));
   const viewAllCards = () => {
     trackTrendingViewAllTapped();

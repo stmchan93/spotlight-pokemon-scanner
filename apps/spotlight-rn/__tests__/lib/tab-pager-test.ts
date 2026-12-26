@@ -1,5 +1,7 @@
 import {
   COMMIT_VELOCITY,
+  SCAN_PAGE_INDEX,
+  TAB_PAGE_COUNT,
   TAB_PAGER_ORDER,
   clampWithRubberBand,
   isPageLive,
@@ -12,23 +14,28 @@ import {
   scanProximity,
   swipeDirectionFromDx,
   guestBlockedPages,
+  guestLaunchBlockedPages,
 } from '@/lib/tab-pager';
 
 describe('tab pager order and route <-> page mapping', () => {
-  it('lays the strip out Home | Search | Scan | Watchlist | Social (Figma 6775:16938)', () => {
-    expect(TAB_PAGER_ORDER).toEqual(['index', 'search', 'scan', 'wishlist', 'social']);
+  it('lays the strip out Home | Chat | Scan | Watchlist | Profile, Scan in the middle', () => {
+    expect(TAB_PAGER_ORDER).toEqual(['index', 'chat', 'scan', 'wishlist', 'profile']);
+    expect(TAB_PAGE_COUNT).toBe(5);
+    expect(SCAN_PAGE_INDEX).toBe(2);
   });
 
   it('maps each tab route to its strip index and redirect routes to none', () => {
     expect(pageIndexForRoute('index')).toBe(0);
-    expect(pageIndexForRoute('search')).toBe(1);
+    expect(pageIndexForRoute('chat')).toBe(1);
     expect(pageIndexForRoute('scan')).toBe(2);
     // The WATCHLIST tab keeps its internal route name.
     expect(pageIndexForRoute('wishlist')).toBe(3);
-    expect(pageIndexForRoute('social')).toBe(4);
-    // Settings is a pushed screen behind Home's gear.
+    expect(pageIndexForRoute('profile')).toBe(4);
+    // Settings is a pushed screen behind Profile's menu bubble.
     expect(pageIndexForRoute('settings')).toBe(-1);
-    // Events is a page of Social; `/events` only redirects.
+    // The old tab routes only redirect.
+    expect(pageIndexForRoute('search')).toBe(-1);
+    expect(pageIndexForRoute('social')).toBe(-1);
     expect(pageIndexForRoute('events')).toBe(-1);
     expect(pageIndexForRoute('you')).toBe(-1);
     expect(pageIndexForRoute('portfolio')).toBe(-1);
@@ -36,7 +43,7 @@ describe('tab pager order and route <-> page mapping', () => {
   });
 
   it('reads the focused page off navigator state, whatever order the routes are in', () => {
-    const routes = [{ name: 'you' }, { name: 'social' }, { name: 'index' }, { name: 'scan' }];
+    const routes = [{ name: 'you' }, { name: 'profile' }, { name: 'index' }, { name: 'scan' }];
     expect(pageIndexForState({ index: 1, routes })).toBe(4);
     expect(pageIndexForState({ index: 3, routes })).toBe(2);
     expect(pageIndexForState({ index: 0, routes })).toBe(-1);
@@ -45,26 +52,26 @@ describe('tab pager order and route <-> page mapping', () => {
 
 describe('resolveOuterSwipe (inner -> outer hand-off)', () => {
   const HOME = 0;
-  const SEARCH = 1;
+  const CHAT = 1;
   const SCAN = 2;
   const WATCHLIST = 3;
-  const SOCIAL = 4;
+  const PROFILE = 4;
 
   it('leaves a swipe the inner pager can still take to the inner pager', () => {
-    // Collection -> Activity.
+    // FOR YOU -> CARD SHOWS.
     expect(resolveOuterSwipe(HOME, 'next', { count: 2, index: 0 })).toEqual({ owner: 'inner' });
-    // News -> Social feed, and News -> Market.
-    expect(resolveOuterSwipe(SOCIAL, 'previous', { count: 3, index: 1 })).toEqual({ owner: 'inner' });
-    expect(resolveOuterSwipe(SOCIAL, 'next', { count: 3, index: 1 })).toEqual({ owner: 'inner' });
+    // POST -> COLLECTION, and POST -> MASTER SET.
+    expect(resolveOuterSwipe(PROFILE, 'previous', { count: 3, index: 1 })).toEqual({ owner: 'inner' });
+    expect(resolveOuterSwipe(PROFILE, 'next', { count: 3, index: 1 })).toEqual({ owner: 'inner' });
   });
 
   it('hands a swipe past the inner edge to the outer strip', () => {
-    // Home's last profile tab -> Search.
-    expect(resolveOuterSwipe(HOME, 'next', { count: 2, index: 1 })).toEqual({ owner: 'outer', target: SEARCH });
-    // Social's first page -> Watchlist.
-    expect(resolveOuterSwipe(SOCIAL, 'previous', { count: 3, index: 0 })).toEqual({ owner: 'outer', target: WATCHLIST });
-    // MARKET ANALYTICS -> Social; WATCHLIST -> Scan.
-    expect(resolveOuterSwipe(WATCHLIST, 'next', { count: 2, index: 1 })).toEqual({ owner: 'outer', target: SOCIAL });
+    // Home's CARD SHOWS -> Chat.
+    expect(resolveOuterSwipe(HOME, 'next', { count: 2, index: 1 })).toEqual({ owner: 'outer', target: CHAT });
+    // Profile's COLLECTION -> Watchlist.
+    expect(resolveOuterSwipe(PROFILE, 'previous', { count: 3, index: 0 })).toEqual({ owner: 'outer', target: WATCHLIST });
+    // MARKET ANALYTICS -> Profile; WATCHLIST -> Scan.
+    expect(resolveOuterSwipe(WATCHLIST, 'next', { count: 2, index: 1 })).toEqual({ owner: 'outer', target: PROFILE });
     expect(resolveOuterSwipe(WATCHLIST, 'previous', { count: 2, index: 0 })).toEqual({ owner: 'outer', target: SCAN });
     // WATCHLIST -> MARKET ANALYTICS stays inside the page.
     expect(resolveOuterSwipe(WATCHLIST, 'next', { count: 2, index: 0 })).toEqual({ owner: 'inner' });
@@ -72,17 +79,17 @@ describe('resolveOuterSwipe (inner -> outer hand-off)', () => {
 
   it('takes the drag at the ends of the chain too, as a rubber-band with no target', () => {
     expect(resolveOuterSwipe(HOME, 'previous', { count: 2, index: 0 })).toEqual({ owner: 'outer', target: null });
-    expect(resolveOuterSwipe(SOCIAL, 'next', { count: 3, index: 2 })).toEqual({ owner: 'outer', target: null });
+    expect(resolveOuterSwipe(PROFILE, 'next', { count: 3, index: 2 })).toEqual({ owner: 'outer', target: null });
   });
 
   it('treats pages without inner pages (or a single one) as plain pages', () => {
     expect(resolveOuterSwipe(SCAN, 'next', null)).toEqual({ owner: 'outer', target: WATCHLIST });
-    expect(resolveOuterSwipe(SCAN, 'previous', undefined)).toEqual({ owner: 'outer', target: SEARCH });
-    expect(resolveOuterSwipe(SEARCH, 'next', { count: 1, index: 0 })).toEqual({ owner: 'outer', target: SCAN });
+    expect(resolveOuterSwipe(SCAN, 'previous', undefined)).toEqual({ owner: 'outer', target: CHAT });
+    expect(resolveOuterSwipe(CHAT, 'next', { count: 1, index: 0 })).toEqual({ owner: 'outer', target: SCAN });
   });
 
   it('clamps an out-of-range inner index instead of trusting it', () => {
-    expect(resolveOuterSwipe(HOME, 'next', { count: 2, index: 9 })).toEqual({ owner: 'outer', target: SEARCH });
+    expect(resolveOuterSwipe(HOME, 'next', { count: 2, index: 9 })).toEqual({ owner: 'outer', target: CHAT });
   });
 
   it('reads the direction off the finger: right-to-left is next', () => {
@@ -166,9 +173,15 @@ describe('isPageLive (camera / data-load gating)', () => {
 });
 
 describe('guest tabs', () => {
-  it('keeps guests off Home, Search and Watchlist', () => {
+  it('keeps guests off Chat, Watchlist and Profile', () => {
     const blocked = guestBlockedPages(true);
-    expect(TAB_PAGER_ORDER.filter((_, page) => !blocked[page])).toEqual(['scan', 'social']);
+    expect(TAB_PAGER_ORDER.filter((_, page) => !blocked[page])).toEqual(['index', 'scan']);
     expect(guestBlockedPages(false).every((value) => !value)).toBe(true);
+  });
+
+  it('still lands a launching guest on Scan, never on Home', () => {
+    const blocked = guestLaunchBlockedPages(true);
+    expect(TAB_PAGER_ORDER.filter((_, page) => !blocked[page])).toEqual(['scan']);
+    expect(guestLaunchBlockedPages(false).every((value) => !value)).toBe(true);
   });
 });

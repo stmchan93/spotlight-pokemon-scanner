@@ -1,7 +1,6 @@
 import type { CatalogSearchResult } from '@spotlight/api-client';
 
 import { buildTcgPlayerProductImageUrl } from '@/features/cards/marketplace-urls';
-import { resolveShowMatchedVariantImage } from '@/lib/runtime-config';
 
 /**
  * How a scan candidate's matched art version (backend `matchedVariant`, e.g.
@@ -10,18 +9,6 @@ import { resolveShowMatchedVariantImage } from '@/lib/runtime-config';
  * candidate shows the version's image and names it — otherwise a correct
  * alt-art match reads as a wrong scan.
  */
-
-// Read once: the flag is build/OTA config, and this runs on every row render.
-let matchedVariantImageFlag: boolean | null = null;
-export function matchedVariantImageEnabled() {
-  matchedVariantImageFlag ??= resolveShowMatchedVariantImage();
-  return matchedVariantImageFlag;
-}
-
-/** Test hook: re-read the flag on the next call. */
-export function resetMatchedVariantImageFlagForTests() {
-  matchedVariantImageFlag = null;
-}
 
 function normalizePrintingLabel(label: string): string {
   return label.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -40,10 +27,9 @@ export function matchedVersionLabel(candidate: CatalogSearchResult | null | unde
 /** The matched version's image (its TCGplayer product image), when showable. */
 export function matchedVersionImageUrl(
   candidate: CatalogSearchResult | null | undefined,
-  enabled: boolean = matchedVariantImageEnabled(),
 ): string | null {
   const matched = candidate?.matchedVariant;
-  if (!enabled || !matched || !matchedVersionLabel(candidate)) {
+  if (!matched || !matchedVersionLabel(candidate)) {
     return null;
   }
   return matched.imageUrl || buildTcgPlayerProductImageUrl(matched.tcgplayerProductId);
@@ -95,14 +81,13 @@ export function versionLabelForPrinting(
 export function candidatePrintingArtUrl(
   candidate: CatalogSearchResult | null | undefined,
   printingLabel: string | null | undefined,
-  options: { preferSmall?: boolean; enabled?: boolean } = {},
+  options: { preferSmall?: boolean } = {},
 ): string | null {
-  const enabled = options.enabled ?? matchedVariantImageEnabled();
-  if (!candidate || !enabled) {
+  if (!candidate) {
     return null;
   }
   if (isMatchedVersionShown(candidate, printingLabel)) {
-    const versionImage = matchedVersionImageUrl(candidate, enabled);
+    const versionImage = matchedVersionImageUrl(candidate);
     if (versionImage) {
       return versionImage;
     }
@@ -122,7 +107,7 @@ export function candidatePrintingArtUrl(
 export function candidateImageForPrinting(
   candidate: CatalogSearchResult | null | undefined,
   printingLabel: string | null | undefined,
-  options: { preferSmall?: boolean; enabled?: boolean } = {},
+  options: { preferSmall?: boolean } = {},
 ): string | null {
   if (!candidate) {
     return null;
@@ -151,10 +136,8 @@ export function printingImagesForCandidate(
   const label = matchedVersionLabel(candidate);
   const imageUrl = matchedVersionImageUrl(candidate);
   const images: PrintingImage[] = label && imageUrl ? [{ label, imageUrl }] : [];
-  if (matchedVariantImageEnabled()) {
-    for (const entry of candidate?.printingImages ?? []) {
-      images.push({ label: entry.label, imageUrl: entry.imageUrl });
-    }
+  for (const entry of candidate?.printingImages ?? []) {
+    images.push({ label: entry.label, imageUrl: entry.imageUrl });
   }
   return images.length > 0 ? images : undefined;
 }

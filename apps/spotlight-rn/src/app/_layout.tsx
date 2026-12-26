@@ -60,8 +60,6 @@ import {
   resolveSessionOwnerKey,
   useAuth,
 } from '@/providers/auth-provider';
-// Side-effect import: stamps the app start time at launch (see app-start-time).
-import '@/lib/app-start-time';
 import {
   ASSISTANT_SHEET_OPTIONS,
   SLIDE_UP_DURATION_MS,

@@ -170,7 +170,6 @@ class RouteTests(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"SPOTLIGHT_PAYLOAD_CACHE_DIR": ""})
         env.start()
         self.addCleanup(env.stop)
-        os.environ.pop("SEARCH_TRENDS_ENABLED", None)
         self.service = SpotlightScanService(database_path, REPO_ROOT)
         self.addCleanup(lambda: self.service.connection.close())
 
@@ -188,22 +187,16 @@ class RouteTests(unittest.TestCase):
         handler._write_json = lambda status, payload: writes.append((status, payload))  # type: ignore[method-assign]
         return handler, writes
 
-    def _post(self, payload: Any, *, enabled: bool = True, raw: bytes | None = None) -> tuple[HTTPStatus, dict[str, Any]]:
+    def _post(self, payload: Any, *, raw: bytes | None = None) -> tuple[HTTPStatus, dict[str, Any]]:
         body = raw if raw is not None else json.dumps(payload).encode()
         handler, writes = self._handler("/api/v1/search/events", body)
-        with mock.patch.dict(os.environ, {"SEARCH_TRENDS_ENABLED": "1"} if enabled else {}):
-            handler.do_POST()
+        handler.do_POST()
         return writes[-1]
 
-    def _get(self, path: str, *, enabled: bool = True) -> tuple[HTTPStatus, dict[str, Any]]:
+    def _get(self, path: str) -> tuple[HTTPStatus, dict[str, Any]]:
         handler, writes = self._handler(path)
-        with mock.patch.dict(os.environ, {"SEARCH_TRENDS_ENABLED": "1"} if enabled else {}):
-            handler.do_GET()
+        handler.do_GET()
         return writes[-1]
-
-    def test_flag_off_is_404(self) -> None:
-        self.assertEqual(self._post({"query": "Mew"}, enabled=False)[0], HTTPStatus.NOT_FOUND)
-        self.assertEqual(self._get("/api/v1/search/trending", enabled=False)[0], HTTPStatus.NOT_FOUND)
 
     def test_post_then_get(self) -> None:
         self.assertEqual(self._post({"query": "Mew ex", "game": "pokemon"}), (HTTPStatus.OK, {"ok": True, "recorded": True}))
