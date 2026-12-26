@@ -33,7 +33,7 @@ import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-av
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
 import { InsightsScreen } from '@/features/insights/screens/insights-screen';
-import { clearProEntitlements } from '@/features/monetization/pro-entitlement-store';
+import { clearProEntitlements, setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
 import { PaywallScreen, type PaywallServices } from '@/features/monetization/screens/paywall-screen';
 import { InventoryBrowserScreen } from '@/features/inventory/screens/inventory-browser-screen';
 import { ComingUpBlock } from '@/features/meta-feed/components/coming-up-block';
@@ -382,6 +382,13 @@ const devScreens: Record<string, () => ReactElement> = {
   // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): the paywall's
   // states with mock store packages, and gated surfaces with the flag on.
   'paywall': () => <PaywallScreen onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
+  'paywall-pro': () => (
+    <PaywallScreen
+      onClose={noop}
+      services={{ ...DEV_PAYWALL_SERVICES, managementUrl: async () => 'https://apps.apple.com/account/subscriptions' }}
+      source="settings"
+    />
+  ),
   'paywall-guest': () => <PaywallScreen forceGuest onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
   'paywall-preview': () => (
     <PaywallScreen onClose={noop} services={DEV_PAYWALL_UNAVAILABLE('staging')} source="settings" />
@@ -681,6 +688,9 @@ export function DevScreenHost({ screen }: { screen: string }) {
     clearCardDetailCache();
     // Each dev screen's mock decides the paywall flag; never reuse another's.
     clearProEntitlements(DEV_SESSION_OWNER_KEY);
+    if (screen === 'paywall-pro') {
+      setRevenueCatPro(DEV_SESSION_OWNER_KEY, true);
+    }
     void createDevRepository({
       rawPricingMatrices: devScannerPricingMatrices,
       seedFavorites: screen !== 'watchlist-empty',

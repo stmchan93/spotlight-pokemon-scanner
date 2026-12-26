@@ -1,4 +1,4 @@
-import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
+import { Bell, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,7 +19,7 @@ import {
 } from '@spotlight/design-system';
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
-import { EkalightAiSparkle } from '@/components/ekalight-ai-glyph';
+import { EkalightMark } from '@/components/ekalight-mark';
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL, openLegalUrl } from '@/features/auth/legal-links';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
@@ -44,11 +44,12 @@ import { useAppServices } from '@/providers/app-providers';
 export const PAYWALL_SUBTITLE =
   'Unlimited alerts, grading plans and AI.';
 
-/** The short checklist under the plans. */
+/** The short checklist under the plans: same lines as the paywall designed in RevenueCat. */
 export const PRO_HIGHLIGHTS: readonly string[] = [
   'Alerts on every card',
   'eBay deals under your price',
-  'Every grader, every card',
+  'Grade my collection, up to 1,000 cards',
+  'Compare every grader',
   'Unlimited Ask Ekalight',
 ];
 
@@ -274,14 +275,11 @@ function CheckLine({ label }: { label: string }) {
   const theme = useSpotlightTheme();
   return (
     <View style={styles.checkLine}>
-      <View style={[styles.checkBadge, { backgroundColor: theme.colors.gray100 }]}>
-        <Check
-          color={theme.colors.gray900}
-          height={layout.paywallCheckIconSize}
-          strokeWidth={2}
-          width={layout.paywallCheckIconSize}
-        />
-      </View>
+      <CheckCircle
+        color={theme.colors.gray900}
+        height={layout.paywallFeatureIconSize}
+        width={layout.paywallFeatureIconSize}
+      />
       <Text style={[theme.typography.body, styles.flex, { color: theme.colors.gray900 }]}>{label}</Text>
     </View>
   );
@@ -559,11 +557,22 @@ export function PaywallScreen({
   let cta: ReactNode = null;
   if (entitlement.isPro) {
     offer = (
-      <View style={[styles.activeCard, { backgroundColor: theme.colors.gray100 }]} testID={`${testID}-active`}>
-        <Text style={[theme.typography.titleSmall, styles.centered, { color: theme.colors.gray900 }]}>{"You’re on Pro"}</Text>
-        <Text style={[theme.typography.caption, styles.centered, { color: theme.colors.gray600 }]}>
-          Thanks for supporting Ekalight. Everything below is unlocked.
-        </Text>
+      // The black card of the selected plan on the RevenueCat paywall.
+      <View style={[styles.activeCard, { backgroundColor: theme.colors.gray900 }]} testID={`${testID}-active`}>
+        <View style={[styles.flex, styles.featureCopy]}>
+          <Text style={[theme.typography.titleSmall, { color: theme.colors.gray0 }]}>{"You’re on Pro"}</Text>
+          <Text style={[theme.typography.caption, { color: theme.colors.gray300 }]}>
+            Thanks for supporting Ekalight. Everything below is unlocked.
+          </Text>
+        </View>
+        <View style={[styles.radioOn, { backgroundColor: theme.colors.gray0 }]}>
+          <Check
+            color={theme.colors.gray900}
+            height={layout.paywallCheckIconSize}
+            strokeWidth={2}
+            width={layout.paywallCheckIconSize}
+          />
+        </View>
       </View>
     );
     cta = managementUrl ? (
@@ -703,7 +712,7 @@ export function PaywallScreen({
       >
         <View style={styles.intro}>
           <View style={[styles.glyphBadge, { backgroundColor: theme.colors.gray100 }]}>
-            <EkalightAiSparkle size={layout.paywallGlyphSize} />
+            <EkalightMark height={layout.paywallMarkHeight} width={layout.paywallMarkWidth} />
           </View>
           <Text style={[theme.typography.display, styles.centered, { color: theme.colors.gray900 }]} testID={`${testID}-title`}>
             Ekalight Pro
@@ -718,7 +727,7 @@ export function PaywallScreen({
           ) : null}
         </View>
         {offer}
-        <View style={styles.checklist} testID={`${testID}-benefits`}>
+        <View style={[styles.checklist, { borderColor: theme.colors.gray200 }]} testID={`${testID}-benefits`}>
           {PRO_HIGHLIGHTS.map((label) => (
             <CheckLine key={label} label={label} />
           ))}
@@ -786,9 +795,11 @@ export function PaywallScreen({
 
 const styles = StyleSheet.create({
   activeCard: {
+    alignItems: 'center',
     borderCurve: 'continuous',
     borderRadius: radii.lg,
-    gap: spacing.xxxs,
+    flexDirection: 'row',
+    gap: spacing.xs,
     padding: spacing.sm,
   },
   body: {
@@ -804,21 +815,17 @@ const styles = StyleSheet.create({
   centered: {
     textAlign: 'center',
   },
-  checkBadge: {
-    alignItems: 'center',
-    borderCurve: 'continuous',
-    borderRadius: radii.pill,
-    height: layout.paywallCheckBadgeSize,
-    justifyContent: 'center',
-    width: layout.paywallCheckBadgeSize,
-  },
   checkLine: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.xs,
   },
   checklist: {
+    borderCurve: 'continuous',
+    borderRadius: radii.lg,
+    borderWidth: borderWidths.containerRule,
     gap: spacing.xs,
+    padding: spacing.sm,
   },
   expander: {
     alignItems: 'center',

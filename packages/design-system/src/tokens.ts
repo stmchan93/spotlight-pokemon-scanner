@@ -359,10 +359,11 @@ export const layout = {
   recentSaleHeight: 96,
   recentSaleImageWidth: 72,
   recentSaleImageHeight: 96,
-  // Ekalight Pro paywall: the gray glyph circle at the top, the small check
-  // circle on each benefit line, and the icon circle in the full feature list.
+  // Ekalight Pro paywall: the gray circle at the top with the Ekalight mark
+  // (56:52), the small check circle on each benefit line, and the icon circle in the full feature list.
   paywallGlyphBadgeSize: 56,
-  paywallGlyphSize: 28,
+  paywallMarkWidth: 39,
+  paywallMarkHeight: 36,
   paywallCheckBadgeSize: 22,
   paywallCheckIconSize: 14,
   paywallFeatureIconBadgeSize: 36,
