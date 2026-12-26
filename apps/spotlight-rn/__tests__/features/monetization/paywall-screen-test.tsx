@@ -94,7 +94,7 @@ describe('PaywallScreen', () => {
     renderPaywall(services());
     await screen.findByTestId('paywall-ready');
     expect(screen.getByText('Ekalight Pro')).toBeTruthy();
-    expect(screen.getByText('See which grader could make you the most')).toBeTruthy();
+    expect(screen.getByText('Find the best grader')).toBeTruthy();
     expect(screen.getByTestId('paywall-package-annual-price').props.children).toBe('$29.99');
     expect(screen.getByTestId('paywall-package-annual-billing').props.children).toBe('Billed yearly');
     expect(screen.getByTestId('paywall-package-monthly-price').props.children).toBe('$3.99');
@@ -320,7 +320,7 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     await screen.findByTestId('paywall-hosted');
     expect(screen.queryByTestId('paywall-ready')).toBeNull();
     // The dashboard design's title follows what opened the paywall (here: Settings).
-    expect(native.options?.customVariables.headline).toEqual({ type: 'string', value: "Don't waste money grading the wrong cards" });
+    expect(native.options?.customVariables.headline).toEqual({ type: 'string', value: 'Stop grading the wrong cards' });
     act(() => native.onDismiss?.());
     expect(onClose).toHaveBeenCalledTimes(1);
   });

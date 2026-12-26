@@ -89,6 +89,16 @@ const proListeners = new Set<(active: boolean) => void>();
 const packagesById = new Map<string, PurchasesPackageLike>();
 const trialById = new Map<string, boolean>();
 
+/** Why a plan's free trial does or doesn't show: what the store sent, and what it says about this buyer. */
+export type TrialStatus = { offered: boolean; eligibility: 'eligible' | 'ineligible' | 'no_offer' | 'unknown' };
+const ELIGIBILITY: Record<number, TrialStatus['eligibility']> = { 1: 'ineligible', 2: 'eligible', 3: 'no_offer' };
+let yearlyTrialStatus: TrialStatus | null = null;
+
+/** The yearly plan's, from the last loadPaywallPackages(). */
+export function lastYearlyTrialStatus(): TrialStatus | null {
+  return yearlyTrialStatus;
+}
+
 function loadPurchasesModule(): PurchasesModule | null {
   if (moduleOverride !== undefined) {
     return moduleOverride;
@@ -313,9 +323,14 @@ export async function loadPaywallPackages(): Promise<PaywallPackage[] | null> {
         .catch(() => ({}));
     }
     const INELIGIBLE = 1;
+    yearlyTrialStatus = null;
     return packages
       .map((pkg) => {
-        const display = toPaywallPackage(pkg, eligibility[pkg.product.identifier]?.status !== INELIGIBLE);
+        const status = eligibility[pkg.product.identifier]?.status;
+        const display = toPaywallPackage(pkg, status !== INELIGIBLE);
+        if (display.kind === 'annual') {
+          yearlyTrialStatus = { offered: freeTrialText(pkg.product) != null, eligibility: ELIGIBILITY[status ?? 0] ?? 'unknown' };
+        }
         trialById.set(display.id, display.trialText != null);
         return display;
       })

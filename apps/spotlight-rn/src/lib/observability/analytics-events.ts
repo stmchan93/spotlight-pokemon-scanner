@@ -155,6 +155,8 @@ export const AnalyticsEvent = {
   // {source}; purchase_started {package}; purchase_completed {package, trial};
   // purchase_failed {reason}; pro_gate_hit {gate}. `package` = annual | monthly | …
   paywallViewed: 'paywall_viewed',
+  // {source, plans, trial_offered, trial_eligibility}: whether the yearly free trial could show.
+  paywallPlansLoaded: 'paywall_plans_loaded',
   purchaseStarted: 'purchase_started',
   purchaseCompleted: 'purchase_completed',
   purchaseFailed: 'purchase_failed',

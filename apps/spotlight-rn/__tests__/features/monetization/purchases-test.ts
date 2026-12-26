@@ -5,6 +5,7 @@ import {
   getPurchasesPro,
   identifyPurchasesUser,
   isPurchasesAvailable,
+  lastYearlyTrialStatus,
   loadPaywallPackages,
   logOutPurchasesUser,
   onPurchasesProChange,
@@ -174,6 +175,8 @@ describe('purchases with the module and a key', () => {
     await identifyPurchasesUser('user-1');
     const packages = await loadPaywallPackages();
     expect(packages?.[0]).toMatchObject({ kind: 'annual', trialText: null });
+    // The store has the offer; this buyer can't use it.
+    expect(lastYearlyTrialStatus()).toEqual({ offered: true, eligibility: 'ineligible' });
   });
 
   it('purchases a loaded package and reports pro + trial', async () => {

@@ -29,6 +29,7 @@ import {
   purchasePaywallPackage,
   purchasesAvailability,
   restorePurchases,
+  lastYearlyTrialStatus,
   type PaywallPackage,
   type PurchaseOutcome,
   type PurchasesAvailability,
@@ -43,16 +44,15 @@ import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
 import { useAppServices } from '@/providers/app-providers';
 
 export const PAYWALL_SUBTITLE =
-  "Don't waste money grading the wrong cards.";
+  'Stop grading the wrong cards.';
 
 /** The short checklist under the plans: same lines as the paywall designed in RevenueCat. */
 export const PRO_HIGHLIGHTS: readonly string[] = [
-  'Check any card before you pay to grade it',
-  'Find the cards you own that are worth grading',
-  'See which grader could make you the most',
-  "Snap a pile of cards, see what they're worth",
-  'Know when a card drops to your price',
-  'Ask anything about your cards, 100 times a day',
+  'Know what to grade',
+  'Find the best grader',
+  'Price a pile in one photo',
+  'Alerts at your price',
+  'Ask anything about your cards',
 ];
 
 /** One row of "See everything included" (the Pro column of the Free vs Pro table). */
@@ -392,6 +392,8 @@ export function PaywallScreen({
     capturePostHogEvent(AnalyticsEvent.paywallPackageSelected, { source, package: pkg.kind });
   }, [source]);
 
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const loadPackages = useCallback(() => {
     setPackages({ kind: 'loading' });
     void servicesRef.current.loadPackages().then((loaded) => {
@@ -400,6 +402,13 @@ export function PaywallScreen({
         return;
       }
       setPackages({ kind: 'ready', packages: loaded });
+      const trial = lastYearlyTrialStatus();
+      capturePostHogEvent(AnalyticsEvent.paywallPlansLoaded, {
+        source: sourceRef.current,
+        plans: loaded.length,
+        trial_offered: trial?.offered ?? null,
+        trial_eligibility: trial?.eligibility ?? null,
+      });
       setSelectedId((current) => current ?? loaded[0]?.id ?? null);
     });
   }, []);
