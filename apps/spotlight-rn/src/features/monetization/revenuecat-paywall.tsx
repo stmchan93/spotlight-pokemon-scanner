@@ -20,6 +20,8 @@ type NativePaywallProps = {
   onPurchaseCompleted?: (event: { customerInfo: CustomerInfoLike }) => void;
   onPurchaseError?: (event: { error: unknown }) => void;
   onPurchaseCancelled?: () => void;
+  onRestoreStarted?: () => void;
+  onRestoreError?: () => void;
   onRestoreCompleted?: (event: { customerInfo: CustomerInfoLike }) => void;
   onDismiss?: () => void;
 };
@@ -28,7 +30,9 @@ export type RevenueCatPaywallProps = {
   onPurchaseStarted: (plan: { kind: string; trial: boolean }) => void;
   onPurchaseCompleted: (pro: boolean) => void;
   onPurchaseFailed: (reason: string) => void;
+  onRestoreStarted: () => void;
   onRestored: (pro: boolean) => void;
+  onRestoreFailed: () => void;
   onDismiss: () => void;
 };
 
@@ -54,7 +58,9 @@ export function createRevenueCatPaywall(
     onPurchaseStarted,
     onPurchaseCompleted,
     onPurchaseFailed,
+    onRestoreStarted,
     onRestored,
+    onRestoreFailed,
     onDismiss,
   }: RevenueCatPaywallProps) {
     return (
@@ -71,6 +77,8 @@ export function createRevenueCatPaywall(
         }}
         onPurchaseStarted={({ packageBeingPurchased }) =>
           onPurchaseStarted(describePurchasesPackage(packageBeingPurchased))}
+        onRestoreStarted={onRestoreStarted}
+        onRestoreError={onRestoreFailed}
         onRestoreCompleted={({ customerInfo }) => onRestored(hasProEntitlement(customerInfo))}
         style={styles.fill}
       />

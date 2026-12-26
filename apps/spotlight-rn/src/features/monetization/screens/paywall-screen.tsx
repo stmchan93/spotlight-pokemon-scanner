@@ -398,7 +398,10 @@ export function PaywallScreen({
   const selected = packages.kind === 'ready' ? packages.packages.find((pkg) => pkg.id === selectedId) ?? null : null;
   // Not entitlement.isPro alone: a purchase that hasn't unlocked yet needs our notice.
   const [hostedDone, setHostedDone] = useState(false);
-  const showHosted = HostedPaywall != null && canSell && !hostedDone
+  // RevenueCat's live `pro` can land before the SDK view reports the purchase or restore:
+  // unmounting it then would drop that event (and the server re-check it triggers).
+  const [hostedBusy, setHostedBusy] = useState(false);
+  const showHosted = HostedPaywall != null && (canSell || hostedBusy) && !hostedDone
     && packages.kind === 'ready' && packages.packages.length > 0;
   // The hosted paywall keeps its own selection: only the plan someone tried to buy is known.
   if (!HostedPaywall) {
@@ -474,9 +477,11 @@ export function PaywallScreen({
       setNotice('Your purchase went through. Pro will switch on in a moment.');
     }
     setHostedDone(true);
+    setHostedBusy(false);
     void entitlement.refresh({ recheck: true });
   };
   const hostedRestored = (pro: boolean) => {
+    setHostedBusy(false);
     capturePostHogEvent(AnalyticsEvent.purchaseRestored, { pro });
     setRevenueCatPro(sessionOwnerKey, pro);
     void entitlement.refresh({ recheck: pro });
@@ -658,12 +663,18 @@ export function PaywallScreen({
             }
           }}
           onPurchaseCompleted={hostedPurchaseCompleted}
-          onPurchaseFailed={(reason) => capturePostHogEvent(AnalyticsEvent.purchaseFailed, { reason })}
+          onPurchaseFailed={(reason) => {
+            setHostedBusy(false);
+            capturePostHogEvent(AnalyticsEvent.purchaseFailed, { reason });
+          }}
           onPurchaseStarted={({ kind, trial }) => {
+            setHostedBusy(true);
             selectedKindRef.current = kind;
             hostedTrialRef.current = trial;
             capturePostHogEvent(AnalyticsEvent.purchaseStarted, { package: kind });
           }}
+          onRestoreFailed={() => setHostedBusy(false)}
+          onRestoreStarted={() => setHostedBusy(true)}
           onRestored={hostedRestored}
         />
       </View>

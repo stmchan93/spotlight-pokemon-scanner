@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 
 import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
 import { openLegalUrl } from '@/features/auth/legal-links';
-import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
+import { __resetProEntitlementsForTests, setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
 import type { PaywallPackage } from '@/features/monetization/purchases';
 import { createRevenueCatPaywall } from '@/features/monetization/revenuecat-paywall';
 import {
@@ -324,6 +324,17 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     expect(mockCapture).toHaveBeenCalledWith('purchase_completed', { package: 'annual', trial: false });
     view.unmount();
     expect(mockCapture).toHaveBeenCalledWith('paywall_dismissed', expect.objectContaining({ package: 'annual', purchased: true }));
+  });
+
+  it('keeps listening when live Pro lands before the purchase is reported', async () => {
+    renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    act(() => native.onPurchaseStarted?.({ packageBeingPurchased: annual }));
+    act(() => setRevenueCatPro('anonymous', true));
+    expect(screen.getByTestId('paywall-hosted')).toBeTruthy();
+    await act(async () => native.onPurchaseCompleted?.(customer(true)));
+    await screen.findByTestId('paywall-active');
+    expect(mockCapture).toHaveBeenCalledWith('purchase_completed', { package: 'annual', trial: false });
   });
 
   it('logs a cancel once and a store error by reason, granting nothing', async () => {

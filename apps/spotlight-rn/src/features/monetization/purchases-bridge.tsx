@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
+import type { SpotlightRepository } from '@spotlight/api-client';
+
 import {
   getPurchasesPro,
   identifyPurchasesUser,
@@ -10,12 +12,24 @@ import {
 import {
   clearProEntitlements,
   loadProEntitlements,
+  recheckProEntitlements,
   setRevenueCatPro,
 } from '@/features/monetization/pro-entitlement-store';
 import { useProEntitlement } from '@/features/monetization/use-pro-entitlement';
 import { setPostHogPersonProperties } from '@/lib/observability/posthog';
 import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
+
+/**
+ * RevenueCat says Pro but the server doesn't (missed or missing webhook): have the
+ * server ask RevenueCat, so limits it enforces lift too. Throttled server-side.
+ */
+async function reconcileServerPro(repository: SpotlightRepository, ownerKey: string) {
+  const server = await loadProEntitlements(repository, ownerKey);
+  if (server && !server.pro) {
+    await recheckProEntitlements(repository, ownerKey);
+  }
+}
 
 // Module-level: the provider tree (and this bridge) remounts on every account
 // change, so the user to log out has to outlive the instance that logged in.
@@ -56,9 +70,12 @@ export function PurchasesBridge() {
     return onPurchasesProChange((active) => {
       if (signedInUserId) {
         setRevenueCatPro(ownerRef.current, active);
+        if (active) {
+          void reconcileServerPro(spotlightRepository, ownerRef.current);
+        }
       }
     });
-  }, []);
+  }, [spotlightRepository]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +84,9 @@ export function PurchasesBridge() {
       void identifyPurchasesUser(userId).then((pro) => {
         if (!cancelled && pro != null) {
           setRevenueCatPro(sessionOwnerKey, pro);
+          if (pro) {
+            void reconcileServerPro(spotlightRepository, sessionOwnerKey);
+          }
         }
       });
     } else if (signedInUserId) {
@@ -78,7 +98,7 @@ export function PurchasesBridge() {
     return () => {
       cancelled = true;
     };
-  }, [sessionOwnerKey, userId]);
+  }, [sessionOwnerKey, spotlightRepository, userId]);
 
   useEffect(() => {
     let previous = AppState.currentState;

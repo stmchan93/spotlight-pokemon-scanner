@@ -6,11 +6,13 @@ import { identifyPurchasesUser, logOutPurchasesUser } from '@/features/monetizat
 
 let mockAuth: { currentSession: { user: { id: string } } | null; isGuest: boolean } = { currentSession: null, isGuest: false };
 let mockOwnerKey = 'signed-out';
-const mockGetEntitlements = jest.fn(async () => null);
+const mockGetEntitlements = jest.fn<Promise<{ pro: boolean } | null>, []>(async () => null);
+const mockRefreshEntitlements = jest.fn(async () => ({ pro: true }));
+const mockRepository = { getEntitlements: mockGetEntitlements, refreshEntitlements: mockRefreshEntitlements };
 
 jest.mock('@/providers/auth-provider', () => ({ useAuth: () => mockAuth }));
 jest.mock('@/providers/app-providers', () => ({
-  useAppServices: () => ({ sessionOwnerKey: mockOwnerKey, spotlightRepository: { getEntitlements: mockGetEntitlements } }),
+  useAppServices: () => ({ sessionOwnerKey: mockOwnerKey, spotlightRepository: mockRepository }),
 }));
 jest.mock('@/features/monetization/purchases', () => ({
   getPurchasesPro: jest.fn(async () => null),
@@ -33,6 +35,17 @@ describe('PurchasesBridge', () => {
     await waitFor(() => expect(identifyPurchasesUser).toHaveBeenCalledWith('user-1'));
     await waitFor(() => expect(getProEntitlementEntry('user-1').revenueCatPro).toBe(true));
     expect(mockGetEntitlements).toHaveBeenCalled();
+  });
+
+  it.each([[false, 1], [true, 0]])('RevenueCat Pro with server pro=%p re-checks the server %d time(s)', async (serverPro, times) => {
+    mockGetEntitlements.mockResolvedValue({ pro: serverPro });
+    mockAuth = { currentSession: { user: { id: 'user-1' } }, isGuest: false };
+    mockOwnerKey = 'user-1';
+    render(<PurchasesBridge />);
+    await waitFor(() => expect(getProEntitlementEntry('user-1').revenueCatPro).toBe(true));
+    await act(async () => undefined);
+    expect(mockRefreshEntitlements).toHaveBeenCalledTimes(times);
+    expect(getProEntitlementEntry('user-1').server?.pro).toBe(true);
   });
 
   it('never identifies a guest', async () => {
