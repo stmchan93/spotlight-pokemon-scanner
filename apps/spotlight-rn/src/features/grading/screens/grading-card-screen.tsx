@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 
 import type { CardGame, CardGradingPlan, GradingPrefer } from '@spotlight/api-client';
@@ -135,15 +136,40 @@ export function GradingCardScreen({
     capturePostHogEvent(AnalyticsEvent.gradingPlanOpened, { source: sourceRef.current });
   }, []);
 
-  // Ekalight Pro: Compare graders. Bought on the paywall → reload the full list.
-  const { gateActive, isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
-  const wasProRef = useRef(isPro);
+  // Ekalight Pro: Compare graders. Bought on the paywall → reload once the server knows.
+  const { gateActive, isPro, noteWouldHit, openGate, paywallEnabled, serverPro } = useProGate();
+  const wasProRef = useRef(serverPro);
   useEffect(() => {
-    if (isPro && !wasProRef.current) {
+    if (serverPro && !wasProRef.current) {
       load();
     }
-    wasProRef.current = isPro;
-  }, [isPro, load]);
+    wasProRef.current = serverPro;
+  }, [load, serverPro]);
+
+  // Out of free checks: straight to the paywall, no card in between. Closing it without
+  // buying closes this screen too (there is nothing to show); buying reloads the check.
+  const needsPro = state.kind === 'limit' && gateActive;
+  // Just bought: the server is still catching up, and the reload above follows.
+  const unlocking = state.kind === 'limit' && isPro && !serverPro;
+  const needsProRef = useRef(needsPro);
+  needsProRef.current = needsPro;
+  const paywallShownRef = useRef(false);
+  useEffect(() => {
+    if (!needsPro) {
+      paywallShownRef.current = false;
+    } else if (!paywallShownRef.current) {
+      paywallShownRef.current = true;
+      openGate('grading_checks');
+    }
+  }, [needsPro, openGate]);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const navigation = useContext(NavigationContext);
+  useEffect(() => navigation?.addListener('focus', () => {
+    if (needsProRef.current && paywallShownRef.current) {
+      onCloseRef.current();
+    }
+  }), [navigation]);
 
   const plan = state.kind === 'ready' ? state.plan : null;
   const actions = useGradingCardActions(plan, { cardName: name, setName, cardNumber, game });
@@ -164,7 +190,7 @@ export function GradingCardScreen({
         setName={setName}
         testID="grading-card-summary"
       />
-      {state.kind === 'loading' ? (
+      {state.kind === 'loading' || unlocking ? (
         <AssistantThinkingIndicator label="Checking sales, fees and graders…" testID="grading-card-loading" />
       ) : null}
       {state.kind === 'error' ? (
@@ -177,18 +203,11 @@ export function GradingCardScreen({
           title="Couldn’t load the plan"
         />
       ) : null}
-      {state.kind === 'limit' ? (
+      {state.kind === 'limit' && !needsPro && !unlocking ? (
         <StateCard
-          {...(gateActive
-            ? {
-              actionLabel: 'Get Ekalight Pro',
-              actionTestID: 'grading-card-limit-pro',
-              onActionPress: () => openGate('grading_checks'),
-            }
-            : {})}
-          message={gateActive ? `${state.message} Pro has no monthly limit.` : state.message}
+          message={state.message}
           testID="grading-card-limit"
-          title={gateActive ? "That's all for this month" : "That's all for today"}
+          title="That's all for today"
           variant="muted"
         />
       ) : null}

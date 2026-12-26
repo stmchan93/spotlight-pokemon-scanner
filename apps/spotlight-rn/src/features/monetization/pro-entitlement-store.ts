@@ -117,6 +117,11 @@ export function clearProEntitlements(ownerKey: string) {
 export type ProEntitlementState = {
   /** Server ∪ RevenueCat. False for guests and whenever nothing has answered. */
   isPro: boolean;
+  /**
+   * The server itself says Pro. Right after a purchase RevenueCat says so first, and the
+   * server still applies free limits until this turns true: reload on this, not on isPro.
+   */
+  serverPro: boolean;
   /** Server flag; false until the server says otherwise (or when it can't be read). */
   paywallEnabled: boolean;
   /** paywallEnabled && !isPro: the one switch every paywall moment reads. */
@@ -131,6 +136,7 @@ export function resolveProEntitlementState(entry: ProEntitlementEntry, isGuest: 
   const paywallEnabled = entry.server?.paywallEnabled === true;
   return {
     isPro,
+    serverPro: !isGuest && entry.server?.pro === true,
     paywallEnabled,
     gateActive: paywallEnabled && !isPro,
     limits: entry.server?.limits ?? null,

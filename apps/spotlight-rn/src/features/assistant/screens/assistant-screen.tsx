@@ -4,6 +4,7 @@ import { ClockRotateRight } from 'iconoir-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -53,7 +54,6 @@ import {
   assistantGreeting,
   assistantPagePrompts,
   assistantScanTrayPrompts,
-  assistantRemainingCaption,
   assistantStarterPrompts,
 } from '@/features/assistant/assistant-prompts';
 import { assistantPageKey } from '@/features/assistant/page-context/assistant-page-context';
@@ -314,14 +314,42 @@ export function AssistantScreen({
   // Never while the server's paywall flag is off: no Pro UI at all then.
   const {
     gateActive: proGateActive,
+    isPro,
     limits: proLimits,
     noteWouldHit,
     openGate: openProGate,
     paywallEnabled,
     refresh: refreshPro,
+    serverPro,
     usage: proUsage,
   } = useProGate();
-  const proLimited = chat.isLimitReached && !isGuestLimited && paywallEnabled && (chat.limitPaywall || proGateActive);
+  const proLimited =
+    chat.isLimitReached && !isGuestLimited && paywallEnabled && !isPro && (chat.limitPaywall || proGateActive);
+  // Out of free questions: the composer stays, and asking opens the paywall. The limit
+  // card is only for limits Pro can't lift (and guests).
+  // Just bought: the server is still catching up, so the old free count doesn't block either.
+  const composerBlocked = limitReached && !proLimited && !(isPro && !serverPro);
+  // Bought Pro: read the Pro count once the server knows.
+  const refreshChatUsage = chat.refreshUsage;
+  const wasProRef = useRef(serverPro);
+  useEffect(() => {
+    if (serverPro && !wasProRef.current) {
+      void refreshChatUsage();
+    }
+    wasProRef.current = serverPro;
+  }, [refreshChatUsage, serverPro]);
+  // A question the server refused opens the paywall as soon as we know it is the free
+  // limit (the entitlement can answer after the chat does).
+  const [paywallDue, setPaywallDue] = useState(false);
+  useEffect(() => {
+    if (paywallDue && proLimited) {
+      setPaywallDue(false);
+      Keyboard.dismiss();
+      openProGate('chat_limit');
+    }
+  }, [openProGate, paywallDue, proLimited]);
+  // The composer's photo behind the last question, to give back if it is refused.
+  const lastSentPhotoRef = useRef<ComposerPhoto | null>(null);
   // Paywall off: the first question past the free daily count, once per screen.
   const freeChatPerDay = proLimits?.chatPerDay ?? null;
   const usedToday = chat.usage?.usedToday ?? null;
@@ -526,7 +554,14 @@ export function AssistantScreen({
     const question = typed || (photo?.status === 'ready' ? PHOTO_ONLY_QUESTION : '');
     // The photo-only question is the app's words, not the user's.
     const questionOrigin: AssistantMessageOrigin = typed ? origin : 'app_prompt';
-    if (!question || chat.pending?.status === 'sending' || limitReached || photo?.status === 'identifying') {
+    if (!question || chat.pending?.status === 'sending' || composerBlocked || photo?.status === 'identifying') {
+      return;
+    }
+    if (proLimited) {
+      // The question waits in the composer, ready to send after buying.
+      setDraft(question);
+      Keyboard.dismiss();
+      openProGate('chat_limit');
       return;
     }
     const toAttachment = (photoUri: string, cards: AssistantPhotoCard[]): AssistantPhotoAttachment => ({
@@ -539,6 +574,8 @@ export function AssistantScreen({
       ? toAttachment(sentPhoto.photoUri, sentPhoto.cards)
       : undefined;
     setDraft('');
+    setPaywallDue(false);
+    lastSentPhotoRef.current = sentPhoto;
     if (attachment) {
       // The file now belongs to the sent bubble.
       setPhoto(null);
@@ -564,22 +601,43 @@ export function AssistantScreen({
       if (sentPhoto) {
         setPhoto(sentPhoto);
       }
+      setPaywallDue(true);
     }
-  }, [activePage, chat, handleRemovePhoto, limitReached, photo, source]);
+  }, [activePage, chat, composerBlocked, handleRemovePhoto, openProGate, photo, proLimited, source]);
+
+  const handleRetry = useCallback(async () => {
+    const question = chat.pending?.text ?? '';
+    const hadPhoto = chat.pending?.attachment != null;
+    if ((await chat.retry()) === 'limit') {
+      setDraft((current) => current || question);
+      const sentPhoto = lastSentPhotoRef.current;
+      if (hadPhoto && sentPhoto) {
+        setPhoto((current) => current ?? sentPhoto);
+      }
+      setPaywallDue(true);
+    }
+  }, [chat]);
 
   // A tapped candidate printing: ask for the add/update of exactly that card, or (intent "pick")
   // name it so the pending question carries on for it.
   const handlePickCard = useCallback(async (card: AssistantCardRef, message: AssistantMessage) => {
-    if (!message.choice || chat.pending?.status === 'sending' || limitReached) {
+    if (!message.choice || chat.pending?.status === 'sending' || composerBlocked) {
+      return;
+    }
+    if (proLimited) {
+      openProGate('chat_limit');
       return;
     }
     void Haptics.selectionAsync().catch(() => undefined);
     capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, { source, origin: 'app_prompt' });
-    await chat.send(assistantPrintingChoiceMessage(message.choice, card).slice(0, MAX_QUESTION_LENGTH), {
+    const outcome = await chat.send(assistantPrintingChoiceMessage(message.choice, card).slice(0, MAX_QUESTION_LENGTH), {
       cardIds: [card.cardId],
       origin: 'app_prompt',
     });
-  }, [chat, limitReached, source]);
+    if (outcome === 'limit') {
+      setPaywallDue(true);
+    }
+  }, [chat, composerBlocked, openProGate, proLimited, source]);
 
   const handleCopy = useCallback((text: string) => {
     void Clipboard.setStringAsync(text)
@@ -666,12 +724,12 @@ export function AssistantScreen({
       return;
     }
     promptSentRef.current = true;
-    if (limitReached) {
+    if (composerBlocked) {
       setDraft(question);
       return;
     }
     void handleSend(question, initialPromptOrigin);
-  }, [limitReached, chat.isLoadingThread, handleSend, initialPrompt, initialPromptOrigin]);
+  }, [composerBlocked, chat.isLoadingThread, handleSend, initialPrompt, initialPromptOrigin]);
 
   const openHistory = useCallback(() => {
     setView('history');
@@ -822,7 +880,7 @@ export function AssistantScreen({
   // Follow-ups belong to the conversation's newest reply only, and only while
   // the user can still ask.
   const latestMessage = chat.messages[chat.messages.length - 1];
-  const followUps = !chat.pending && !limitReached && latestMessage?.role === 'assistant'
+  const followUps = !chat.pending && !composerBlocked && latestMessage?.role === 'assistant'
     ? latestMessage.suggestions ?? []
     : [];
 
@@ -905,7 +963,7 @@ export function AssistantScreen({
             <Button
               label="Retry"
               labelStyleVariant="control"
-              onPress={() => void chat.retry()}
+              onPress={() => void handleRetry()}
               size="xs"
               testID="assistant-retry"
               variant="outline"
@@ -925,7 +983,6 @@ export function AssistantScreen({
     strokeWidth: glassNavBubbleGlyphStrokeWidth,
     width: glassNavBubbleGlyphSize,
   };
-  const remainingCaption = assistantRemainingCaption(chat.usage);
   // Bubble opens: chips about the page (the scan tray still uses the tray set via source).
   // The tray header's chip: chips about the scanned cards and what the chat can do with them.
   const fromScanTray = source === 'scanner' && cardIds.length > 0 && page?.params.view === ASSISTANT_TRAY_VIEW;
@@ -978,7 +1035,7 @@ export function AssistantScreen({
           </Text>
         ) : null}
       </View>
-      {limitReached || isComposing ? null : (
+      {composerBlocked || isComposing ? null : (
         <AssistantPromptChips
           layout="stack"
           onSelect={(prompt) => void handleSend(prompt, 'app_prompt')}
@@ -1004,16 +1061,7 @@ export function AssistantScreen({
     />
   ) : (
     <StateCard
-      {...(proLimited
-        ? {
-          actionLabel: 'Get Ekalight Pro',
-          actionTestID: 'assistant-limit-pro',
-          onActionPress: () => openProGate('chat_limit'),
-        }
-        : {})}
-      message={proLimited
-        ? `You've used today's ${chat.usage?.limit ?? 0} free ${chat.usage?.limit === 1 ? 'question' : 'questions'}. More ${resetTimeLabel(chat.usage?.resetsAt ?? null)}, or ask without limits with Pro.`
-        : assistantLimitCopy(chat.usage?.limit ?? 0, chat.usage?.resetsAt ?? null)}
+      message={assistantLimitCopy(chat.usage?.limit ?? 0, chat.usage?.resetsAt ?? null)}
       testID="assistant-limit"
       title="That's all for today"
       variant="muted"
@@ -1174,18 +1222,10 @@ iosGlyphs="iconoir"
               { paddingBottom: keyboardVisible ? spacing.xxs : Math.max(insets.bottom, spacing.xxs) },
             ]}
           >
-            {limitReached ? (
+            {composerBlocked ? (
               limitBlock
             ) : (
               <>
-                {remainingCaption ? (
-                  <Text
-                    style={[theme.typography.caption, styles.remaining, { color: theme.colors.gray600 }]}
-                    testID="assistant-remaining"
-                  >
-                    {remainingCaption}
-                  </Text>
-                ) : null}
                 <AssistantComposer
                   attachment={photo ? (
                     <AssistantPhotoChip
@@ -1299,9 +1339,5 @@ const styles = StyleSheet.create({
   composer: {
     paddingHorizontal: layout.pageGutter,
     paddingTop: spacing.xxs,
-  },
-  remaining: {
-    paddingBottom: spacing.xxs,
-    textAlign: 'center',
   },
 });

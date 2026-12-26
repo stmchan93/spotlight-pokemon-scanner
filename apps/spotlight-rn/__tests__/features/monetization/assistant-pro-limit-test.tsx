@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import {
   AssistantRequestError,
@@ -7,7 +7,7 @@ import {
   type ProEntitlements,
 } from '@spotlight/api-client';
 import { AssistantScreen } from '@/features/assistant/screens/assistant-screen';
-import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
+import { __resetProEntitlementsForTests, recheckProEntitlements, setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
@@ -24,6 +24,7 @@ jest.mock('@/features/auth/use-guest-gate', () => ({
     openLogin: jest.fn(),
   }),
 }));
+const mockSend = jest.fn();
 const mockCapture = jest.fn();
 jest.mock('@/lib/observability/posthog', () => ({
   ...jest.requireActual('@/lib/observability/posthog'),
@@ -45,7 +46,7 @@ function renderAssistant(options: { paywall: boolean; flag: boolean; pro?: boole
   const repository = createTestSpotlightRepository({
     listAssistantThreads: async () => ({ threads: [], nextCursor: null }),
     getEntitlements: async () => entitlements(options.flag, options.pro),
-    sendAssistantMessage: jest.fn(async () => {
+    sendAssistantMessage: mockSend.mockImplementation(async () => {
       throw new AssistantRequestError('daily_limit', 'daily_limit', 429, mockAssistantUsage(3), options.paywall);
     }),
   });
@@ -62,18 +63,51 @@ async function ask() {
 beforeEach(() => {
   __resetProEntitlementsForTests();
   mockPush.mockClear();
+  mockSend.mockReset();
   mockCapture.mockClear();
 });
 
 describe('Ask Ekalight daily limit (Ekalight Pro)', () => {
-  it('a free user whose limit carries paywall:true gets "Get Ekalight Pro"', async () => {
+  it('past the free questions, sending opens the paywall and keeps the question in the composer', async () => {
     renderAssistant({ paywall: true, flag: true });
     await ask();
-    const limit = await screen.findByTestId('assistant-limit');
-    expect(limit).toHaveTextContent(/today's 3 free questions/);
-    fireEvent.press(screen.getByTestId('assistant-limit-pro'));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'chat_limit' } }));
     expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'chat_limit' });
-    expect(mockPush).toHaveBeenCalledWith({ pathname: '/pro', params: { source: 'chat_limit' } });
+    expect(screen.queryByTestId('assistant-limit')).toBeNull();
+    expect(screen.getByTestId('assistant-input').props.value).toBe('one more?');
+    // Known to be out now: the next send opens it without asking the server.
+    fireEvent.press(screen.getByTestId('assistant-send'));
+    expect(mockPush).toHaveBeenCalledTimes(2);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('just bought: the composer never turns into the limit card, and the Pro count loads once the server knows', async () => {
+    let usage = mockAssistantUsage(3);
+    const getAssistantUsage = jest.fn(async () => usage);
+    const repository = createTestSpotlightRepository({
+      listAssistantThreads: async () => ({ threads: [], nextCursor: null }),
+      getEntitlements: async () => entitlements(true),
+      refreshEntitlements: async () => entitlements(true, true),
+      getAssistantUsage,
+      sendAssistantMessage: mockSend,
+    });
+    renderWithProviders(<AssistantScreen onBack={jest.fn()} onOpenCard={jest.fn()} source="home" />, {
+      spotlightRepository: repository,
+    });
+    await screen.findByTestId('assistant-input');
+    await act(async () => {});
+    getAssistantUsage.mockClear();
+    // RevenueCat answers first; the server still counts the free questions.
+    act(() => setRevenueCatPro('anonymous', true));
+    expect(screen.queryByTestId('assistant-limit')).toBeNull();
+    expect(screen.getByTestId('assistant-input')).toBeTruthy();
+    expect(getAssistantUsage).not.toHaveBeenCalled();
+    usage = mockAssistantUsage(3, 100);
+    await act(async () => {
+      await recheckProEntitlements(repository, 'anonymous');
+    });
+    expect(getAssistantUsage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('assistant-limit')).toBeNull();
   });
 
   it('flag off: the plain limit card, no paywall', async () => {

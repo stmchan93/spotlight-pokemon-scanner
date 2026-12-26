@@ -109,7 +109,8 @@ class LimitRuleTests(CapsBase):
             self.assertEqual(caps.question_limit(self.conn, "alice"), 100)
             self.assertIsNone(caps.collection_limit(self.conn, "alice"))
             self.assertEqual(caps.question_limit(self.conn, "bob"), 10)
-            self.assertEqual(caps.collection_limit(self.conn, "bob"), 1)
+            # Free with the paywall on: the top rows are the limit, not one run a day.
+            self.assertEqual(caps.collection_limit(self.conn, "bob"), 10)
             # The allowlist stays unlimited with the paywall on.
             self.assertIsNone(caps.question_limit(self.conn, "founder"))
             # ASSISTANT_UNLIMITED_ALL doesn't lift the free cap while the paywall is on.

@@ -15,7 +15,6 @@ import {
 import {
   ASSISTANT_MARKET_PROMPTS,
   assistantGreeting,
-  assistantRemainingCaption,
 } from '@/features/assistant/assistant-prompts';
 import { AssistantScreen, assistantLimitCopy, resetTimeLabel } from '@/features/assistant/screens/assistant-screen';
 
@@ -97,17 +96,15 @@ beforeEach(() => {
 });
 
 describe('AssistantScreen', () => {
-  it('sends a question, renders text + tappable card tiles, and shows the low-remaining caption only at 2 or fewer', async () => {
+  it('sends a question, renders text + tappable card tiles, and never says how many questions are left', async () => {
     const getAssistantUsage = jest.fn(async () => mockAssistantUsage(0));
     const { onOpenCard } = renderScreen({ getAssistantUsage });
     await waitFor(() => expect(getAssistantUsage).toHaveBeenCalled());
-    // 3 left: no caption.
-    expect(screen.queryByTestId('assistant-remaining')).not.toBeOnTheScreen();
     expect(mockCapture).toHaveBeenCalledWith('assistant_opened', { source: 'home' });
 
     await ask("What's my collection worth?");
     expect(await screen.findByTestId('assistant-card-xyp-111')).toBeTruthy();
-    expect(screen.getByTestId('assistant-remaining')).toHaveTextContent('2 questions left today');
+    expect(screen.queryByText(/left today/i)).not.toBeOnTheScreen();
     // The tile keeps its name and USD price under the art.
     expect(within(screen.getByTestId('assistant-card-xyp-111')).getByText('Celebi')).toBeTruthy();
     expect(screen.getByText('$37.54')).toBeTruthy();
@@ -115,22 +112,6 @@ describe('AssistantScreen', () => {
 
     fireEvent.press(screen.getByTestId('assistant-card-xyp-111'));
     expect(onOpenCard).toHaveBeenCalledWith('xyp-111');
-  });
-
-  it('never shows the remaining caption when unlimited', async () => {
-    const getAssistantUsage = jest.fn(async () => mockAssistantUsage(5, null));
-    renderScreen({ getAssistantUsage });
-    await waitFor(() => expect(getAssistantUsage).toHaveBeenCalled());
-    expect(screen.queryByTestId('assistant-remaining')).not.toBeOnTheScreen();
-  });
-
-  it('remaining caption copy: only 1 or 2 left on a limited plan', () => {
-    expect(assistantRemainingCaption(mockAssistantUsage(0))).toBeNull();
-    expect(assistantRemainingCaption(mockAssistantUsage(1))).toBe('2 questions left today');
-    expect(assistantRemainingCaption(mockAssistantUsage(2))).toBe('1 question left today');
-    expect(assistantRemainingCaption(mockAssistantUsage(3))).toBeNull();
-    expect(assistantRemainingCaption(mockAssistantUsage(9, null))).toBeNull();
-    expect(assistantRemainingCaption(null)).toBeNull();
   });
 
   it('header: close left, history + NEW CHAT right, no title and no usage badge', async () => {

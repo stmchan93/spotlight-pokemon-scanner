@@ -1,14 +1,16 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { NavigationContext } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 
 import { MockSpotlightRepository, SpotlightRepositoryRequestError, type ProEntitlements } from '@spotlight/api-client';
+import { GradingAnalysisSheet, clearGradingAnalysisCache } from '@/features/cards/components/grading-analysis-sheet';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
 import { setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen, unlockRowLabel } from '@/features/grading/screens/grading-plan-screen';
 import { isPastFreePhotos } from '@/features/monetization/pro-gates';
-import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
+import { __resetProEntitlementsForTests, recheckProEntitlements, setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
 import { AlertSettingsSection } from '@/features/notifications/components/alert-settings-section';
 
 import { renderWithProviders } from '../../test-utils';
@@ -73,6 +75,7 @@ afterEach(() => {
   setPlanGradingPrefer('psa');
   resetGradingPlanAvailability();
   resetGradingPlanJobs();
+  clearGradingAnalysisCache();
   jest.clearAllMocks();
 });
 
@@ -175,11 +178,45 @@ function renderCard(flag: 'on' | 'off') {
 }
 
 describe('Monthly grading checks', () => {
-  it.each([['on', true], ['off', false]] as const)('flag %s: past the allowance, the Pro button shows = %p', async (flag, offered) => {
+  function limited(flag: 'on' | 'off') {
     const mock = repository(flag);
     mock.getCardGradingPlan = async () => {
       throw LIMIT_ERROR;
     };
+    return mock;
+  }
+
+  it('paywall on: past the allowance, the card screen goes straight to the paywall and closes behind it', async () => {
+    const onClose = jest.fn();
+    const listeners: Record<string, () => void> = {};
+    const navigation = {
+      isFocused: () => true,
+      addListener: (event: string, listener: () => void) => {
+        listeners[event] = listener;
+        return () => undefined;
+      },
+    };
+    renderWithProviders(
+      <NavigationContext.Provider value={navigation as never}>
+        <GradingCardScreen
+          cardId="swsh7-215" cardNumber="215/203" imageUrl={null} name="Umbreon VMAX" onClose={onClose}
+          setName="Evolving Skies" source="card" variant="Holofoil"
+        />
+      </NavigationContext.Provider>,
+      { spotlightRepository: limited('on') },
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith(paywall('grading_checks')));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'grading_checks' });
+    expect(screen.queryByTestId('grading-card-limit')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    // Back from the paywall without buying.
+    act(() => listeners.focus?.());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('just bought: the card screen waits for the server, then loads the check', async () => {
+    const mock = limited('on');
     renderWithProviders(
       <GradingCardScreen
         cardId="swsh7-215" cardNumber="215/203" imageUrl={null} name="Umbreon VMAX" onClose={jest.fn()}
@@ -187,15 +224,44 @@ describe('Monthly grading checks', () => {
       />,
       { spotlightRepository: mock },
     );
-    expect(await screen.findByTestId('grading-card-limit')).toHaveTextContent(/3 free grading checks this month/);
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    act(() => setRevenueCatPro('anonymous', true));
+    expect(screen.queryByTestId('grading-card-limit')).toBeNull();
+    expect(screen.getByTestId('grading-card-loading')).toBeTruthy();
+    const plan = await repository('pro').getCardGradingPlan({ cardId: 'swsh7-215', variant: 'Holofoil' });
+    mock.getCardGradingPlan = async () => plan;
+    mock.proEntitlements = { ...FLAG_ON, pro: true, source: 'revenuecat' };
+    await act(async () => {
+      await recheckProEntitlements(mock, 'anonymous');
+    });
+    expect(await screen.findByTestId('grading-plan-card-graders-toggle')).toBeTruthy();
+  });
+
+  it('paywall on: the card page sheet closes and opens the paywall', async () => {
+    const onClose = jest.fn();
+    renderWithProviders(
+      <GradingAnalysisSheet
+        animated={false} cardId="swsh7-215" cardName="Umbreon VMAX" cardNumber="215/203" game="pokemon"
+        onClose={onClose} setName="Evolving Skies" variant="Holofoil" visible
+      />,
+      { spotlightRepository: limited('on') },
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith(paywall('grading_checks')));
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.queryByTestId('grading-analysis-sheet-limit')).toBeNull();
+  });
+
+  it('paywall off: the plain limit card, no paywall', async () => {
+    renderWithProviders(
+      <GradingCardScreen
+        cardId="swsh7-215" cardNumber="215/203" imageUrl={null} name="Umbreon VMAX" onClose={jest.fn()}
+        setName="Evolving Skies" source="card" variant="Holofoil"
+      />,
+      { spotlightRepository: limited('off') },
+    );
+    await screen.findByTestId('grading-card-limit');
     await act(async () => {});
-    const button = screen.queryByTestId('grading-card-limit-pro');
-    expect(button != null).toBe(offered);
-    if (button) {
-      fireEvent.press(button);
-      expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'grading_checks' });
-      expect(push).toHaveBeenCalledWith(paywall('grading_checks'));
-    }
+    expect(push).not.toHaveBeenCalled();
   });
 });
 

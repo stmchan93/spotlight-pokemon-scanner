@@ -284,7 +284,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every open starts on PSA; Best Value Grader is a per-visit choice.
   const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
-  const { isPro, limits: proLimits, noteWouldHit, openGate, paywallEnabled, requirePro } = useProGate();
+  const { isPro, limits: proLimits, noteWouldHit, openGate, paywallEnabled, requirePro, serverPro } = useProGate();
   useEffect(() => {
     setPlanGradingPrefer(prefer);
   }, [prefer]);
@@ -494,14 +494,14 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     setPrefer(next);
   }, [prefer, requirePro]);
 
-  // Bought Pro on the paywall: rebuild without the free cut.
-  const wasProRef = useRef(isPro);
+  // Bought Pro on the paywall: rebuild without the free cut, once the server knows.
+  const wasProRef = useRef(serverPro);
   useEffect(() => {
-    if (isPro && !wasProRef.current) {
+    if (serverPro && !wasProRef.current) {
       load();
     }
-    wasProRef.current = isPro;
-  }, [isPro, load]);
+    wasProRef.current = serverPro;
+  }, [load, serverPro]);
   // No Pro UI unless the server's paywall flag is on.
   const locked = plan?.locked && !isPro && paywallEnabled ? plan.locked : null;
 

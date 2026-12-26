@@ -1,4 +1,4 @@
-import type { AssistantPageContext, AssistantUsage } from '@spotlight/api-client';
+import type { AssistantPageContext } from '@spotlight/api-client';
 
 // Owner-picked (2026-11-20): every entry point without specific cards gets exactly these.
 export const ASSISTANT_MARKET_PROMPTS = [
@@ -110,15 +110,4 @@ export function assistantCardContextLine(trayCardCount: number): string | null {
     return null;
   }
   return trayCardCount === 1 ? 'Ask about this card' : `Ask about these ${trayCardCount} cards`;
-}
-
-/** Only shown when running low: 1 or 2 left on a limited plan. 0 shows the limit block instead. */
-export const ASSISTANT_LOW_REMAINING_THRESHOLD = 2;
-
-export function assistantRemainingCaption(usage: AssistantUsage | null): string | null {
-  const remaining = usage?.remainingToday;
-  if (!usage || usage.limit == null || remaining == null || remaining <= 0 || remaining > ASSISTANT_LOW_REMAINING_THRESHOLD) {
-    return null;
-  }
-  return `${remaining} ${remaining === 1 ? 'question' : 'questions'} left today`;
 }

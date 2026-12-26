@@ -20,7 +20,9 @@ Limits come from the environment (the assistant's own variables, so chat and the
 can't drift): ASSISTANT_DAILY_LIMIT / ASSISTANT_GUEST_DAILY_LIMIT / ASSISTANT_PRO_DAILY_LIMIT,
 ASSISTANT_UNLIMITED_USER_IDS and ASSISTANT_UNLIMITED_ALL exempt, and
 GRADING_COLLECTION_DAILY_LIMIT (default 1; 0 or below = no cap). While the Ekalight Pro
-paywall flag is on, Pro gets the Pro chat ceiling and no collection cap.
+paywall flag is on, Pro gets the Pro chat ceiling and no collection cap; everyone else
+is limited by the top rows they see (PRO_FREE_GRADING_PLAN_ROWS), so their runs only have
+a cost ceiling (PRO_FREE_COLLECTION_RUNS_PER_DAY, owner 2026-12-26).
 
 While the paywall applies to someone who isn't Pro, card grading checks have their own
 MONTHLY allowance instead (PRO_FREE_GRADING_CHECKS_PER_MONTH, owner 2026-12-26) and no
@@ -53,6 +55,7 @@ DEFAULT_QUESTION_LIMIT = 10  # mirrors AssistantConfig.daily_limit
 DEFAULT_GUEST_QUESTION_LIMIT = 3
 DEFAULT_PRO_QUESTION_LIMIT = 100
 DEFAULT_COLLECTION_LIMIT = 1
+DEFAULT_PAYWALLED_COLLECTION_LIMIT = 10
 # grading_collection_runs row that counts the day's runs across every mode; the per-mode
 # rows only hold that mode's plan.
 ALL_MODES = "*"
@@ -220,7 +223,10 @@ def collection_limit(
         paywall = False
     if not paywall and _env_flag(env, "ASSISTANT_UNLIMITED_ALL"):
         return None
-    limit = _env_int(env, "GRADING_COLLECTION_DAILY_LIMIT", DEFAULT_COLLECTION_LIMIT)
+    if paywall:
+        limit = _env_int(env, "PRO_FREE_COLLECTION_RUNS_PER_DAY", DEFAULT_PAYWALLED_COLLECTION_LIMIT)
+    else:
+        limit = _env_int(env, "GRADING_COLLECTION_DAILY_LIMIT", DEFAULT_COLLECTION_LIMIT)
     return limit if limit > 0 else None
 
 

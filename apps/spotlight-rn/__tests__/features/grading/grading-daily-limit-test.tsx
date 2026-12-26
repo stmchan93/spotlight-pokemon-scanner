@@ -165,7 +165,7 @@ describe('daily caps (no paywall)', () => {
   });
 
   it('the grading limit messages say "Try again tomorrow."', () => {
-    expect(COLLECTION_PLAN_LIMIT_COPY).toBe('You can plan your collection once a day. Try again tomorrow.');
+    expect(COLLECTION_PLAN_LIMIT_COPY).toBe("You've used today's grading plans. Try again tomorrow.");
     expect(GRADING_CHECKS_LIMIT_COPY).toMatch(/Try again tomorrow\.$/);
     // The chat's copy (assistantLimitCopy) is covered in assistant-screen-test.tsx.
   });

@@ -28,6 +28,7 @@ import { assistantHref } from '@/features/assistant/assistant-route';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
 import { gradingCheckLimitMessage } from '@/features/grading/grading-format';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
+import { PAYWALL_AFTER_SHEET_MS } from '@/features/monetization/pro-gates';
 import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
@@ -255,9 +256,15 @@ export function GradingAnalysisSheet({
     return () => clearTimeout(timer);
   }, [theatrics, visible]);
   const requestRef = useRef(0);
+  const openedAtRef = useRef(0);
 
+  const { gateActive, isPro, noteWouldHit, openGate, paywallEnabled, serverPro } = useProGate();
   const load = useCallback((force: boolean) => {
     const key = cacheKey(cardId, variant);
+    // Fetched while free (PSA only): Pro gets every grader.
+    if (serverPro && planCache.get(key)?.gradersLocked) {
+      planCache.delete(key);
+    }
     const request = ++requestRef.current;
     // The grading plan wins when the server has one; otherwise today's PSA analysis.
     if (!force && planCache.get(key)) {
@@ -304,7 +311,7 @@ export function GradingAnalysisSheet({
           setState(limit ? { kind: 'limit', message: limit } : { kind: 'error' });
         }
       });
-  }, [cardId, spotlightRepository, variant]);
+  }, [cardId, serverPro, spotlightRepository, variant]);
 
   const openedPropsRef = useRef({ cardId, game });
   openedPropsRef.current = { cardId, game };
@@ -319,23 +326,37 @@ export function GradingAnalysisSheet({
     if (!visible) {
       requestRef.current += 1;
       setShowDetails(false);
+      // A limit from last time must not reopen the paywall before this open has loaded.
+      setState({ kind: 'loading' });
       return;
     }
+    openedAtRef.current = Date.now();
     load(false);
   }, [load, visible]);
 
   const plan = state.kind === 'plan' ? state.plan : null;
   const planActions = useGradingCardActions(plan, { cardName, setName, cardNumber, game }, onClose);
   // Ekalight Pro: Compare graders. The paywall can't open over this Modal, so close first.
-  const { gateActive, isPro, noteWouldHit, openGate, paywallEnabled } = useProGate();
   const unlockCompare = useCallback(() => {
     onClose();
     openGate('compare_graders');
   }, [onClose, openGate]);
-  const unlockChecks = useCallback(() => {
+  // Out of free checks: straight to the paywall, no message in between. iOS drops a sheet's
+  // close while it is still sliding in, and a page pushed while it slides out.
+  const needsPro = visible && state.kind === 'limit' && gateActive;
+  const unlockChecksRef = useRef<() => void>(() => undefined);
+  unlockChecksRef.current = () => {
     onClose();
-    openGate('grading_checks');
-  }, [onClose, openGate]);
+    setTimeout(() => openGate('grading_checks'), PAYWALL_AFTER_SHEET_MS);
+  };
+  useEffect(() => {
+    if (!needsPro) {
+      return undefined;
+    }
+    const wait = Math.max(0, openedAtRef.current + PAYWALL_AFTER_SHEET_MS - Date.now());
+    const timer = setTimeout(() => unlockChecksRef.current(), wait);
+    return () => clearTimeout(timer);
+  }, [needsPro]);
   const planShown = visible && plan != null;
   useEffect(() => {
     if (planShown) {
@@ -370,7 +391,7 @@ export function GradingAnalysisSheet({
   }
 
   const renderBody = () => {
-    if (state.kind === 'loading' || ((state.kind === 'result' || state.kind === 'plan') && !beatDone)) {
+    if (state.kind === 'loading' || needsPro || ((state.kind === 'result' || state.kind === 'plan') && !beatDone)) {
       return <CalculatingSteps testID={`${testID}-calculating`} />;
     }
     switch (state.kind) {
@@ -403,14 +424,9 @@ export function GradingAnalysisSheet({
         );
       case 'limit':
         return (
-          <View style={styles.block}>
-            <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-limit`}>
-              {gateActive ? `${state.message} Pro has no monthly limit.` : state.message}
-            </Text>
-            {gateActive ? (
-              <Button label="Get Ekalight Pro" onPress={unlockChecks} testID={`${testID}-limit-pro`} variant="dark" />
-            ) : null}
-          </View>
+          <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-limit`}>
+            {state.message}
+          </Text>
         );
       case 'empty':
         return (
