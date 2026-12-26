@@ -5163,10 +5163,10 @@
     },
     "0.1.8": {
       "ios": {
-        "gitCommit": "0a981dc03aee53d79f97a294cfecc6642eb23dd4",
-        "hash": "8b3a58d0c5625edd6aa82cc789a3bdc845d2f365",
+        "gitCommit": "f9d019a753dc88d221c058e07d58922984405aa4",
+        "hash": "2f0bed4e02882a14b2d5566aac4a9c5fcd91ae52",
         "method": 2,
-        "recordedAt": "2026-12-26T07:26:20+00:00",
+        "recordedAt": "2026-12-26T20:15:44+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:ios": "f58e1a236e2eaf0c74fa5c1e2499ac20cf2abf93",
           "contents:expoConfig": "6845061f45a49ab9c32db84ddcd593b3d1ca6dfc",
@@ -5221,7 +5221,7 @@
           "dir:../../node_modules/posthog-react-native-session-replay": "9cfda587d0d31d85015d4fffb04d30aa409d1d62",
           "dir:../../node_modules/react-native-gesture-handler": "1ddd56da5895d97850ab7a87c7f6c522345dd34f",
           "dir:../../node_modules/react-native-image-colors/ios": "0b2f1b3ab37697259d74791b2e40796c3c231ce9",
-          "dir:../../node_modules/react-native-maps": "919126d965639c231823f8d7c5aad42c8ec1f22f",
+          "dir:../../node_modules/react-native-maps": "430c3b560821b7c7a5f9ce17b2ec6728d48ba9f6",
           "dir:../../node_modules/react-native-nitro-image": "eed12ef0f93783c03bb9fd1f7ad3bada769606c7",
           "dir:../../node_modules/react-native-nitro-modules": "9d657f44ca08ef3932432e9b574509a628038a69",
           "dir:../../node_modules/react-native-purchases": "1aca48c04d73533c06774d6ffb477553460be409",
@@ -5234,6 +5234,7 @@
           "dir:../../node_modules/react-native-webview": "f28820a28f83e8b9c4979ff6f6844a28ab557be4",
           "dir:../../node_modules/react-native-worklets": "5d1da42bbd71585e3c8834a5be357ef269f07b29",
           "dir:assets/ekalight.icon": "a70c0c174b27c2e7a4052739aa005e166095998a",
+          "dir:ios": null,
           "dir:modules/spotlight-slab-scanner/ios": "a27af5916779256b50cec9535da6c46fd0cb878d",
           "dir:targets": "f1bfbf2846e8ebd4374cdfe744014ea54474a5c0",
           "file:../../node_modules/@bacons/apple-targets/app.plugin.js": "4209d5b8a78ddabbc489b6d5e5b244a3ebe98bf3",
@@ -5398,7 +5399,7 @@
           "file:assets/images/splash-icon.png": "4cc803f1fb13cc395f2f42dea1321783470fe9d3",
           "file:eas.json": "4dfb1a11340a29a864972de76714142c4d8731b2"
         },
-        "via": "build"
+        "via": "manual"
       }
     }
   }
