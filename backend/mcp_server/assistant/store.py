@@ -384,6 +384,8 @@ class AssistantStore:
                     item["attached"] = [str(card_id) for card_id in attached if card_id]
                     if isinstance(context.get("attached_printings"), dict):
                         item["attached_printings"] = context["attached_printings"]
+                    if isinstance(context.get("attached_unsure"), list):
+                        item["attached_unsure"] = [str(card_id) for card_id in context["attached_unsure"]]
             history.append(item)
         return history
 

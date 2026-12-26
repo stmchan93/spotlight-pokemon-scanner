@@ -26,7 +26,7 @@ import re
 import sqlite3
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic
 from typing import Any, Callable, Mapping
@@ -49,6 +49,8 @@ MAX_TIMEOUT_SECONDS = 12.0
 # Time for the reader to close the stream and add up the cost after the limit.
 FINISH_GRACE_SECONDS = 0.25
 MAX_CARDS = 30
+# A photo is sent soon after it is read; an older limit says nothing about it.
+LIMIT_NOTE_MINUTES = 30
 MIN_BOX_PX = 8
 
 # High-resolution tier limits (Claude 4.7 and later). Larger images are shrunk by the
@@ -240,10 +242,18 @@ def reserve(
             "FROM assistant_photo_reads WHERE day = ?",
             (owner_user_id, day),
         ).fetchone()
-        if calls >= settings.user_daily_limit:
-            return None, "user_limit"
-        if spent + usd > settings.daily_cap_usd:
-            return None, "daily_cap"
+        refused = (
+            "user_limit" if calls >= settings.user_daily_limit
+            else "daily_cap" if spent + usd > settings.daily_cap_usd else None
+        )
+        if refused:
+            connection.execute(
+                "INSERT OR REPLACE INTO assistant_photo_limits (owner_user_id, reason, created_at) VALUES (?, ?, ?)",
+                (owner_user_id, refused, (now or datetime.now(timezone.utc)).isoformat()),
+            )
+            connection.commit()
+            return None, refused
+        connection.execute("DELETE FROM assistant_photo_limits WHERE owner_user_id = ?", (owner_user_id,))
         connection.execute(
             "INSERT INTO assistant_photo_reads (day, model, owner_user_id, calls, usd) VALUES (?, ?, ?, 1, ?) "
             "ON CONFLICT (day, model, owner_user_id) DO UPDATE SET calls = calls + 1, usd = usd + excluded.usd",
@@ -276,6 +286,45 @@ def settle(database_path: Path | str, reservation: Reservation, usd: float, *, c
     finally:
         if connection is not None:
             connection.close()
+
+
+def usd_today(database_path: Path | str, *, now: datetime | None = None) -> float | None:
+    connection = None
+    try:
+        connection = connect(database_path, timeout_seconds=1.0)
+        return round(float(connection.execute(
+            "SELECT COALESCE(SUM(usd), 0) FROM assistant_photo_reads WHERE day = ?",
+            ((now or datetime.now(timezone.utc)).strftime("%Y-%m-%d"),),
+        ).fetchone()[0]), 6)
+    except sqlite3.Error:
+        return None
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def limit_message(connection: sqlite3.Connection, owner_user_id: str, *, now: datetime | None = None) -> str | None:
+    """What to tell someone whose photo just now went past a limit; None when it didn't."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        row = connection.execute(
+            "SELECT reason FROM assistant_photo_limits WHERE owner_user_id = ? AND created_at >= ?",
+            (owner_user_id, (now - timedelta(minutes=LIMIT_NOTE_MINUTES)).isoformat()),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return None
+    if row[0] == "user_limit":
+        limit = ReaderSettings.from_env().user_daily_limit
+        what = f"You've used your {limit} detailed photo {'read' if limit == 1 else 'reads'} for today"
+    else:
+        what = "Ekalight has reached today's limit for detailed photo reads"
+    hours = 24 - now.astimezone(timezone.utc).hour
+    return (
+        f"**{what}.** This photo got a simpler check, so cards may be missing or wrong. "
+        f"The limit resets in about {hours} {'hour' if hours == 1 else 'hours'}."
+    )
 
 
 # --- the answer ----------------------------------------------------------------------------

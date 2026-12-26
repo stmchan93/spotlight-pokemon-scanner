@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from typing import Any
 
 import httpx
@@ -17,6 +18,7 @@ logger = logging.getLogger("ekalight.assistant")
 
 EVENT_TURN = "assistant_turn_cost"
 EVENT_FEEDBACK = "assistant_feedback"
+EVENT_PHOTO_READ = "assistant_photo_read"
 
 
 class TurnAnalytics:
@@ -55,6 +57,23 @@ class TurnAnalytics:
             return
         self._tasks.add(task)  # keep a reference so the task isn't GC'd mid-flight
         task.add_done_callback(self._tasks.discard)
+
+    def capture_from_thread(self, distinct_id: str, properties: dict[str, Any], event: str) -> None:
+        """For callers without an event loop: sends from a thread of its own, never waits, never raises."""
+        if not self.enabled:
+            return
+        body = self.payload(distinct_id, properties, event)
+
+        def send() -> None:
+            try:
+                httpx.post(f"{self.host}/i/v0/e/", json=body, timeout=5.0)
+            except Exception as error:  # noqa: BLE001 - analytics must never break a photo
+                logger.info("assistant analytics send failed: %s", type(error).__name__)
+
+        try:
+            threading.Thread(target=send, name="photo-analytics", daemon=True).start()
+        except RuntimeError:  # no thread to be had
+            pass
 
     async def _send(self, body: dict[str, Any]) -> None:
         try:

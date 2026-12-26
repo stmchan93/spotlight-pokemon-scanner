@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 import sys
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,7 +21,7 @@ import photo_card_choice as choice  # noqa: E402
 import photo_card_reader as reader  # noqa: E402
 import photo_printing as printing  # noqa: E402
 from catalog_tools import upsert_catalog_card, utc_now  # noqa: E402
-from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, message, text, tool_use  # noqa: E402
+from test_mcp_assistant import HAVE_DEPS, USER_A, AssistantCase, bearer, message, text, tool_use  # noqa: E402
 from test_photo_card_reader import (  # noqa: E402
     REPO_ROOT, NamedMatcher, ServerCase, ai_card, catalog_card, entry, events, raw_payload, read,
 )
@@ -374,6 +375,78 @@ class ChatPrintingTests(AssistantCase):
         self.conn.commit()
         add("add_to_collection", {"cards": [{"card_id": "swsh4-91"}]}, bulk=True)
         self.assertEqual(owned(), ["Reverse Holofoil"])
+
+    def ask_app(self, question: str, thread_id: str | None = None, *, origin: str = "typed", **context) -> dict:
+        body = {
+            "thread_id": thread_id, "client_message_id": f"cm-{time.monotonic_ns()}", "text": question, "origin": origin,
+            "context": {"source": "home", **context}, "capabilities": ["direct_add", "bulk_actions"],
+        }
+        response = self.http.post("/api/v1/assistant/messages", json=body, headers=bearer(USER_A))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def owned(self) -> list[tuple]:
+        return [tuple(row) for row in self.conn.execute(
+            "SELECT card_id, variant_name, quantity FROM deck_entries WHERE owner_user_id = ? "
+            "AND card_id IN ('swsh4-91', 'svp-189') ORDER BY card_id", (USER_A,)
+        )]
+
+    def test_the_suggestion_adds_the_whole_photo_without_a_model_call(self) -> None:
+        self.scanned("swsh4-91", "Reverse Holofoil")
+        self.scanned("svp-189", None)
+        self.conn.execute("UPDATE scan_events SET confidence = 'low' WHERE predicted_card_id = 'svp-189'")
+        self.conn.commit()
+        self.client.queue(message([text(
+            "**Drilbur**, reverse holo: **$0.55**. **N's Zorua**: **$7.61**."
+            "\n<followups>\nAdd these to my collection\nWhich is worth grading?\n</followups>"
+        )]))
+        first = self.ask_app("What cards are in this photo?", attached_card_ids=["swsh4-91", "svp-189"])
+        self.assertEqual(first["message"]["suggestions"], ["Add all 2 to my collection", "Which is worth grading?"])
+        self.assertEqual(self.owned(), [])
+        calls = len(self.client.messages.calls)
+        added = self.ask_app("Add all 2 to my collection", first["thread_id"], origin="app_prompt")["message"]
+        self.assertEqual(len(self.client.messages.calls), calls)
+        self.assertEqual([row[0] for row in self.owned()], ["svp-189", "swsh4-91"])
+        self.assertEqual(self.owned()[1][1:], ("Reverse Holofoil", 1))
+        self.assertEqual(
+            added["text"], "Added 2 cards to your Collection, as Near Mint. I wasn't certain about **N's Zorua**, so please check it."
+        )
+        self.assertEqual({card["card_id"] for card in added["cards"]}, {"swsh4-91", "svp-189"})
+        self.assertEqual((added["actions"][0]["state"], added["actions"][0]["undo"]["count"]), ("done", 2))
+
+    def test_an_older_app_gets_no_add_suggestion(self) -> None:
+        self.scanned("swsh4-91", None)
+        self.client.queue(message([text("**Drilbur**: **$0.17**.")]))
+        reply = self.send("What cards are in this photo?", ["swsh4-91"])["message"]
+        self.assertNotIn("Add it to my collection", reply["suggestions"])
+
+    def test_only_the_photos_own_count_or_a_clear_pointer_adds_everything(self) -> None:
+        photo = photo_followup.PhotoFollowup(["a", "b"], False, False, {"a": ["", CENTER]})
+        for question, wanted in (
+            ("Add all 3 to my collection", True), ("add all 2 to my collection", False), ("Add these to my collection!", True),
+            ("add them all to my collection", True), ("add all the cards to my collection", True),
+            ("add it to my collection", False), ("add Drilbur to my collection", False), ("add all to my watchlist", False),
+            ("don't add these to my collection", False),
+        ):
+            self.assertEqual(photo_followup.wants_all_added(photo, question), wanted, question)
+        moved = photo_followup.PhotoFollowup(["a", "b"], False, True)
+        self.assertTrue(photo_followup.wants_all_added(moved, "Add all 2 to my collection"))
+        self.assertFalse(photo_followup.wants_all_added(moved, "add these to my collection"))
+
+    def test_a_photo_past_the_limit_says_so(self) -> None:
+        for reason, words in (("daily_cap", "Ekalight has reached today's limit"), ("user_limit", "You've used your 3 detailed photo reads")):
+            self.conn.execute(
+                "INSERT OR REPLACE INTO assistant_photo_limits VALUES (?, ?, ?)",
+                (USER_A, reason, datetime.now(timezone.utc).isoformat()),
+            )
+            self.conn.commit()
+            self.client.queue(message([text("**Drilbur**: **$0.17**.")]))
+            self.assertIn(words, self.send("What cards are in this photo?", ["swsh4-91"])["message"]["text"], reason)
+        self.client.queue(message([text("It is a common.")]))
+        self.assertNotIn("limit", self.ask_app("is Drilbur a common card")["message"]["text"])
+        self.assertIsNone(reader.limit_message(self.conn, "someone-else"))
+        later = datetime.now(timezone.utc) + timedelta(minutes=reader.LIMIT_NOTE_MINUTES + 1)
+        self.assertIsNone(reader.limit_message(self.conn, USER_A, now=later))
 
 
 if __name__ == "__main__":

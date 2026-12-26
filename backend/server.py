@@ -12205,6 +12205,7 @@ class SpotlightScanService:
         ("assistant_feedback", "owner_user_id = :owner"),
         ("assistant_chat_photos", "owner_user_id = :owner"),
         ("assistant_photo_reads", "owner_user_id = :owner"),
+        ("assistant_photo_limits", "owner_user_id = :owner"),
     )
 
     # ------------------------------------------------------------------
@@ -18881,7 +18882,9 @@ class SpotlightScanService:
             settings,
             photo_card_reader.estimate_usd(settings.model, width, height),
         )
+        owner_user_id = self._current_owner_user_id()
         if reservation is None:
+            self._track_photo_read(owner_user_id, settings, {"outcome": refused, "cost_usd": 0.0})
             return None, refused
 
         def settle(result: photo_card_reader.ReadResult) -> None:
@@ -18889,6 +18892,12 @@ class SpotlightScanService:
                 self.database_path, reservation, result.usd, count=not result.rejected
             ):
                 self._emit_structured_log({"severity": "WARNING", "event": "photo_ai_settle_failed"})
+            self._track_photo_read(owner_user_id, settings, {
+                "outcome": result.outcome,
+                "cost_usd": round(result.usd, 6),
+                "card_count": len(result.cards),
+                "seconds": result.seconds,
+            })
 
         read = photo_card_reader.PhotoRead(
             rgb,
@@ -18902,6 +18911,21 @@ class SpotlightScanService:
         except RuntimeError:  # no thread to be had
             photo_card_reader.settle(self.database_path, reservation, 0.0, count=False)
             return None, "error"
+
+    def _track_photo_read(
+        self, owner_user_id: str, settings: photo_card_reader.ReaderSettings, properties: dict[str, Any]
+    ) -> None:
+        """One PostHog event per photo: what it cost, or which limit turned it down. Nothing read from it."""
+        from mcp_server.assistant.analytics import EVENT_PHOTO_READ, TurnAnalytics  # noqa: PLC0415 - as CollectionTools
+
+        analytics = TurnAnalytics.from_env()
+        if analytics.enabled:
+            analytics.capture_from_thread(owner_user_id, {
+                "model": settings.model,
+                "day_cost_usd": photo_card_reader.usd_today(self.database_path),
+                "daily_cap_usd": settings.daily_cap_usd,
+                **properties,
+            }, EVENT_PHOTO_READ)
 
     def _save_chat_photo_in_background(
         self, photo: Any, width: int, height: int, boxes: list[dict[str, Any]]

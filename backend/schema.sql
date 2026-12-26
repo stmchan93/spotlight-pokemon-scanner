@@ -1147,6 +1147,13 @@ CREATE TABLE IF NOT EXISTS assistant_photo_reads (
     usd REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (day, model, owner_user_id)
 );
+-- The user's last photo was not read by the AI because a limit was reached (user_limit |
+-- daily_cap); the chat says so. The next photo that is read removes it.
+CREATE TABLE IF NOT EXISTS assistant_photo_limits (
+    owner_user_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 
 -- Removal batches the assistant asked the user to confirm ("Type okay to continue"); one per thread, short-lived.
 CREATE TABLE IF NOT EXISTS assistant_pending_removals (

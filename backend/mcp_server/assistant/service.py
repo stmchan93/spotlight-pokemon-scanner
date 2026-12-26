@@ -13,7 +13,7 @@ from typing import Any
 from mcp_server.assistant.analytics import EVENT_FEEDBACK, TurnAnalytics
 from mcp_server.assistant.config import AssistantConfig
 from mcp_server.assistant import help_actions
-from mcp_server.assistant.direct_add import UndoUnavailable, undo_expired
+from mcp_server.assistant.direct_add import TurnWrites, UndoUnavailable, undo_expired
 from mcp_server.assistant import shared_answers
 from mcp_server.assistant.engine import (
     SYSTEM_PROMPT,
@@ -42,6 +42,7 @@ from mcp_server.assistant.store import (
 from mcp_server.assistant.tools import AssistantToolbox
 
 import client_day
+import photo_card_reader
 import pro_entitlements
 from request_auth import RequestIdentity
 
@@ -367,6 +368,10 @@ class AssistantService:
                 return 429, {"error": "daily_limit", "usage": usage}
 
         history = await asyncio.to_thread(self.store.history, user_id, thread_id) if thread_id else []
+        if request.get("bulk") and not (request["card_ids"] or request.get("attached_card_ids") or request.get("tray_rows")):
+            whole_photo = photo_followup.find(history, request["text"])
+            if whole_photo and photo_followup.wants_all_added(whole_photo, request["text"]):
+                return await self._add_photo_cards(caller, request, thread_id, whole_photo)
         thread_refs = await asyncio.to_thread(self.store.thread_card_refs, user_id, thread_id) if thread_id else []
         # card_ids that are a tap on the last reply's choice tiles are a pick, not the scan tray.
         choice_ids = last_choice_card_ids(history)
@@ -464,6 +469,7 @@ class AssistantService:
             "attached": list(attached_ids),
             "page": page_ids,
             **({"attached_printings": photo_printings} if photo_printings else {}),
+            **({"attached_unsure": list(photo.unsure_ids)} if photo.unsure_ids else {}),
         }
         if last_photo and photo_note and (whole_photo_ids or not last_photo.moved_on):
             photo_printings = last_photo.printings
@@ -510,6 +516,17 @@ class AssistantService:
                  "question": request["text"][:ANALYTICS_QUESTION_CHARS], "thread_id": thread_id},
             )
             return 502, {"error": "assistant_failed"}
+
+        photo_ids = [] if candidate_ids else attached_ids or whole_photo_ids
+        if photo_ids and request.get("bulk") and turn.status == "ok" and not turn.actions and turn.choice is None:
+            chip = photo_followup.add_suggestion(len(photo_followup.copies(photo_ids, photo_printings)))
+            turn.suggestions = [chip, *(item for item in turn.suggestions if "collection" not in item.casefold())][:3]
+        if request.get("attached_card_ids") and turn.status == "ok":
+            limit_message = await asyncio.to_thread(
+                lambda: photo_card_reader.limit_message(self.store.conn, user_id)
+            )
+            if limit_message:
+                turn.text = f"{turn.text}\n\n{limit_message}"
 
         try:
             flags = flag_turn(request["text"], turn, request)
@@ -786,11 +803,12 @@ class AssistantService:
         return 200, payload
 
     def _no_model_turn_sync(
-        self, caller: Caller, request: dict[str, Any], thread_id: str, text: str, actions: list[dict[str, Any]]
+        self, caller: Caller, request: dict[str, Any], thread_id: str, text: str, actions: list[dict[str, Any]],
+        *, cards: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Saves a reply the server wrote itself (no model call, not counted)."""
         reply = {
-            "flags": [], "text": text, "cards": [], "cards_label": None, "cards_view_all": None, "actions": actions,
+            "flags": [], "text": text, "cards": cards or [], "cards_label": None, "cards_view_all": None, "actions": actions,
             "suggestions": [], "charts": [], "sets": [], "choice": None, "verdicts": [], "status": "ok",
             "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0,
             "tools_used": [], "tool_calls": [],
@@ -800,6 +818,40 @@ class AssistantService:
             question=request["text"], reply=reply, counted=False, day=caller.day,
         )
         return {"thread_id": thread_id, "user_message": question, "message": message}
+
+    def _add_photo_cards_sync(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, photo: photo_followup.PhotoFollowup
+    ) -> dict[str, Any]:
+        """Every card of the photo, in the printing it shows, with one Undo. No model call, not counted."""
+        user_id = caller.user_id
+        writes = TurnWrites(
+            client_message_id=request["client_message_id"], question=request["text"],
+            context_card_ids=tuple(photo.card_ids), bulk=True,
+        )
+        cards = photo_followup.copies(photo.card_ids, photo.printings)[: bulk_actions.MAX_BULK_CARDS]
+        outcome = self.toolbox.run(bulk_actions.ADD_COLLECTION_TOOL, {"cards": cards}, owner_user_id=user_id, turn=writes)
+        if outcome.action is None:
+            return self._no_model_turn_sync(
+                caller, request, thread_id, "I couldn't add those cards. Nothing was saved, so please try again.", []
+            )
+        summaries = self.toolbox.tools._summaries(photo.unsure_ids) if photo.unsure_ids else {}
+        text = photo_followup.added_text(
+            str(outcome.action["summary"]),
+            [str(summaries[card_id].get("name")) for card_id in photo.unsure_ids if card_id in summaries],
+            len(outcome.content.get("not_added") or []),
+        )
+        tiles, *_ = self.toolbox.build_tiles(
+            owner_user_id=user_id, turn_refs=outcome.cards, selection=outcome.cards, label=None, text=text, charts=[],
+            watchlist_ids=set(), watchlist_total=None, sparkline_windows={}, fixed=True,
+        )
+        return self._no_model_turn_sync(caller, request, thread_id, text, [outcome.action], cards=tiles)
+
+    async def _add_photo_cards(
+        self, caller: Caller, request: dict[str, Any], thread_id: str, photo: photo_followup.PhotoFollowup
+    ) -> tuple[int, dict[str, Any]]:
+        payload = await asyncio.to_thread(self._add_photo_cards_sync, caller, request, thread_id, photo)
+        payload["usage"] = await asyncio.to_thread(self._usage_sync, caller)
+        return 200, payload
 
     def _confirm_create_sync(
         self, caller: Caller, request: dict[str, Any], thread_id: str, pending: dict[str, Any]

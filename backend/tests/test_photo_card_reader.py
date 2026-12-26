@@ -728,6 +728,33 @@ class LedgerTests(ServerCase):
         self.assertIsNone(reserve(SONNET, 1, "other"))
         self.assertIsNone(reserve(SONNET, 2))
 
+    def test_a_refusal_is_remembered_until_a_photo_is_read(self) -> None:
+        def limits() -> list[tuple]:
+            return [tuple(row) for row in self.service.connection.execute(
+                "SELECT owner_user_id, reason FROM assistant_photo_limits"
+            )]
+
+        reader.reserve(self.database_path, "u", reader.ReaderSettings(SONNET, daily_cap_usd=0.001), 0.01)
+        self.assertEqual(limits(), [("u", "daily_cap")])
+        self.assertIsNotNone(reader.reserve(self.database_path, "u", reader.ReaderSettings(SONNET), 0.01)[0])
+        self.assertEqual(limits(), [])
+        self.assertAlmostEqual(reader.usd_today(self.database_path), 0.01)
+
+    def test_each_photo_is_one_cost_event(self) -> None:
+        sent: list = []
+        with patch.dict("os.environ", {"ASSISTANT_POSTHOG_API_KEY": "k"}), patch(
+            "mcp_server.assistant.analytics.TurnAnalytics.capture_from_thread",
+            lambda _self, owner, properties, event: sent.append((event, properties)),
+        ):
+            self.answer(events([ai_card()]))
+            self.prepare()
+            with patch.dict("os.environ", {"PHOTO_AI_USER_DAILY_LIMIT": "0"}):
+                self.prepare()
+        self.assertEqual([(event, item["outcome"], item["cost_usd"]) for event, item in sent],
+                         [("assistant_photo_read", "ok", 0.014), ("assistant_photo_read", "user_limit", 0.0)])
+        self.assertEqual((sent[0][1]["day_cost_usd"], sent[0][1]["daily_cap_usd"]), (0.014, 1.0))
+        self.assertNotIn("Charizard", json.dumps(sent))
+
     def test_settling_a_deleted_account_adds_no_row(self) -> None:
         reservation, _ = reader.reserve(self.database_path, "gone", reader.ReaderSettings(SONNET), 0.05)
         self.service.connection.execute("DELETE FROM assistant_photo_reads")

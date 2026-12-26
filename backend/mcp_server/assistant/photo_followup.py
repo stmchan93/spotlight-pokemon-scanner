@@ -29,6 +29,7 @@ class PhotoFollowup:
     whole: bool  # the message asks for all of the photo's cards and nothing else
     moved_on: bool  # a later answer showed other cards
     printings: dict[str, list[str]] = field(default_factory=dict)  # photo_scan.photo_printings
+    unsure_ids: list[str] = field(default_factory=list)  # read, but not certain which card
 
 
 def _words(text: str) -> list[str]:
@@ -61,9 +62,52 @@ def find(history: list[dict[str, Any]], question: str) -> PhotoFollowup | None:
         )
         names_photo = bool(_PHOTO_WORDS & set(_words(question)))
         return PhotoFollowup(
-            ids, _asks_for_all(question) and (names_photo or not moved_on), moved_on, item.get("attached_printings") or {}
+            ids, _asks_for_all(question) and (names_photo or not moved_on), moved_on, item.get("attached_printings") or {},
+            item.get("attached_unsure") or [],
         )
     return None
+
+
+# --- "Add all 12 to my collection" ------------------------------------------------------------
+
+_ADD_COUNT = re.compile(r"add all (\d+) to my collection")
+_ADD_THESE = re.compile(r"add (?:(?:all )?(?:of )?(?:them|these|the)(?: all)?(?: cards)?|all(?: cards)?) to my collection")
+
+
+def copies(card_ids: list[str], printings: dict[str, list[str]]) -> list[dict[str, Any]]:
+    """One add per card the photo shows; a card seen in two printings is two."""
+    return [
+        {"card_id": card_id, **({"variant_name": printing} if printing else {})}
+        for card_id in card_ids for printing in printings.get(card_id) or [""]
+    ]
+
+
+def add_suggestion(count: int) -> str:
+    return "Add it to my collection" if count == 1 else f"Add all {count} to my collection"
+
+
+def wants_all_added(followup: PhotoFollowup, question: str) -> bool:
+    """The suggestion was tapped (or typed): the server adds exactly the photo's cards, no model call."""
+    text = " ".join(_words(question))
+    count = len(copies(followup.card_ids, followup.printings))
+    counted = _ADD_COUNT.fullmatch(text)
+    if counted:
+        return int(counted.group(1)) == count
+    if followup.moved_on:
+        return False
+    return text == "add it to my collection" if count == 1 else _ADD_THESE.fullmatch(text) is not None
+
+
+def added_text(summary: str, unsure_names: list[str], not_added: int) -> str:
+    parts = [f"{summary}, as Near Mint."]
+    if not_added:
+        parts.append(f"{not_added} couldn't be added.")
+    if unsure_names:
+        names = [f"**{name}**" for name in unsure_names[:5]]
+        more = len(unsure_names) - len(names)
+        listed = ", ".join(names) + (f" and {more} more" if more else "")
+        parts.append(f"I wasn't certain about {listed}, so please check {'it' if len(unsure_names) == 1 else 'those'}.")
+    return " ".join(parts)
 
 
 def note(followup: PhotoFollowup, card_lines: str | None) -> str | None:
