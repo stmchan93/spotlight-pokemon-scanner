@@ -17,7 +17,7 @@ import { Platform } from 'react-native';
 export const PRO_ENTITLEMENT_ID = 'pro';
 
 // Just the slice of the SDK this file uses (structural, so tests can fake it).
-type CustomerInfoLike = {
+export type CustomerInfoLike = {
   entitlements?: { active?: Record<string, unknown> };
   managementURL?: string | null;
 };
@@ -331,6 +331,20 @@ function errorReason(error: unknown): string {
   return typeof code === 'string' && code ? `code_${code}` : 'unknown';
 }
 
+/** Why a store purchase failed, in `purchase_failed.reason` terms. */
+export function purchaseErrorReason(error: unknown): string {
+  const raw = error as { code?: unknown; userCancelled?: boolean | null } | null;
+  if (raw?.userCancelled || raw?.code === '1') {
+    return 'cancelled';
+  }
+  return raw?.code === '20' ? 'pending' : errorReason(error);
+}
+
+/** Plan kind + whether this user gets its trial (known once the offering has loaded). */
+export function describePurchasesPackage(pkg: PurchasesPackageLike): { kind: PaywallPackageKind; trial: boolean } {
+  return { kind: toPaywallPackage(pkg).kind, trial: trialById.get(pkg.identifier) ?? false };
+}
+
 export async function purchasePaywallPackage(packageId: string): Promise<PurchaseOutcome> {
   const purchases = ready();
   const pkg = packagesById.get(packageId);
@@ -348,14 +362,8 @@ export async function purchasePaywallPackage(packageId: string): Promise<Purchas
     }
     return { status: 'purchased', pro, trial: trialById.get(packageId) ?? false };
   } catch (error) {
-    const raw = error as { code?: unknown; userCancelled?: boolean | null } | null;
-    if (raw?.userCancelled || raw?.code === '1') {
-      return { status: 'cancelled' };
-    }
-    if (raw?.code === '20') {
-      return { status: 'pending' };
-    }
-    return { status: 'error', reason: errorReason(error) };
+    const reason = purchaseErrorReason(error);
+    return reason === 'cancelled' || reason === 'pending' ? { status: reason } : { status: 'error', reason };
   }
 }
 

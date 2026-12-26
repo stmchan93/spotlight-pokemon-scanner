@@ -1,5 +1,5 @@
 import { Bell, ChatBubble, Check, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -34,6 +34,7 @@ import {
   type PurchasesAvailability,
   type RestoreOutcome,
 } from '@/features/monetization/purchases';
+import { revenueCatPaywall, type RevenueCatPaywallProps } from '@/features/monetization/revenuecat-paywall';
 import { useProEntitlement, type ProPaywallSource } from '@/features/monetization/use-pro-entitlement';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
@@ -158,6 +159,8 @@ export type PaywallServices = {
   purchase: (packageId: string) => Promise<PurchaseOutcome>;
   restore: () => Promise<RestoreOutcome>;
   managementUrl: () => Promise<string | null>;
+  /** The paywall designed in RevenueCat; null = this binary can't draw it, so ours shows. */
+  hostedPaywall: () => ComponentType<RevenueCatPaywallProps> | null;
   /** 'staging' | 'development' builds preview the paywall without the native module. */
   appEnv: () => string;
 };
@@ -168,6 +171,7 @@ const defaultServices: PaywallServices = {
   purchase: purchasePaywallPackage,
   restore: restorePurchases,
   managementUrl: getManagementUrl,
+  hostedPaywall: revenueCatPaywall,
   appEnv: resolveRuntimeAppEnv,
 };
 
@@ -312,6 +316,10 @@ function FeatureRow({ feature, first }: { feature: ProFeature; first: boolean })
  * reference). Prices, periods and trial text come from the store via
  * RevenueCat; nothing is hard-coded. Without the native module or key it never
  * sells (and never grants) anything.
+ *
+ * Once the offering has loaded, the offer itself is the paywall designed in the
+ * RevenueCat dashboard (`hostedPaywall`). This screen still draws every other
+ * state (guest, loading, no plans, already Pro) and the offer on older binaries.
  */
 export function PaywallScreen({
   source,
@@ -337,6 +345,8 @@ export function PaywallScreen({
   const [busy, setBusy] = useState<'purchase' | 'restore' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [managementUrl, setManagementUrl] = useState<string | null>(null);
+  const [HostedPaywall] = useState(() => services.hostedPaywall());
+  const hostedTrialRef = useRef(false);
 
   // paywall_dismissed on the way out (✕ or swipe down): how long it was open,
   // the plan selected at the time, and whether they bought.
@@ -386,7 +396,14 @@ export function PaywallScreen({
   }, [availability, entitlement.isPro]);
 
   const selected = packages.kind === 'ready' ? packages.packages.find((pkg) => pkg.id === selectedId) ?? null : null;
-  selectedKindRef.current = selected?.kind ?? null;
+  // Not entitlement.isPro alone: a purchase that hasn't unlocked yet needs our notice.
+  const [hostedDone, setHostedDone] = useState(false);
+  const showHosted = HostedPaywall != null && canSell && !hostedDone
+    && packages.kind === 'ready' && packages.packages.length > 0;
+  // The hosted paywall keeps its own selection: only the plan someone tried to buy is known.
+  if (!HostedPaywall) {
+    selectedKindRef.current = selected?.kind ?? null;
+  }
 
   const purchase = useCallback(async () => {
     if (!selected || busy) {
@@ -444,6 +461,26 @@ export function PaywallScreen({
       setBusy(null);
     }
   }, [busy, entitlement, sessionOwnerKey]);
+
+  const hostedPurchaseCompleted = (pro: boolean) => {
+    capturePostHogEvent(AnalyticsEvent.purchaseCompleted, {
+      package: selectedKindRef.current,
+      trial: hostedTrialRef.current,
+    });
+    purchasedRef.current = true;
+    if (pro) {
+      setRevenueCatPro(sessionOwnerKey, true);
+    } else {
+      setNotice('Your purchase went through. Pro will switch on in a moment.');
+    }
+    setHostedDone(true);
+    void entitlement.refresh({ recheck: true });
+  };
+  const hostedRestored = (pro: boolean) => {
+    capturePostHogEvent(AnalyticsEvent.purchaseRestored, { pro });
+    setRevenueCatPro(sessionOwnerKey, pro);
+    void entitlement.refresh({ recheck: pro });
+  };
 
   const [expanded, setExpanded] = useState(false);
   const showRestore = !isGuest && availability === 'available' && !entitlement.isPro;
@@ -607,6 +644,29 @@ export function PaywallScreen({
         testID={`${testID}-purchase`}
         variant="dark"
       />
+    );
+  }
+
+  if (showHosted) {
+    return (
+      <View style={[styles.root, { backgroundColor: theme.colors.gray0 }]} testID={`${testID}-hosted`}>
+        <HostedPaywall
+          onDismiss={() => {
+            // The SDK also dismisses after a purchase; stay to show "You're on Pro".
+            if (!purchasedRef.current) {
+              onClose();
+            }
+          }}
+          onPurchaseCompleted={hostedPurchaseCompleted}
+          onPurchaseFailed={(reason) => capturePostHogEvent(AnalyticsEvent.purchaseFailed, { reason })}
+          onPurchaseStarted={({ kind, trial }) => {
+            selectedKindRef.current = kind;
+            hostedTrialRef.current = trial;
+            capturePostHogEvent(AnalyticsEvent.purchaseStarted, { package: kind });
+          }}
+          onRestored={hostedRestored}
+        />
+      </View>
     );
   }
 

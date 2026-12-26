@@ -5,6 +5,7 @@ import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client
 import { openLegalUrl } from '@/features/auth/legal-links';
 import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import type { PaywallPackage } from '@/features/monetization/purchases';
+import { createRevenueCatPaywall } from '@/features/monetization/revenuecat-paywall';
 import {
   PaywallScreen,
   annualSavingsPercent,
@@ -279,6 +280,83 @@ describe('PaywallScreen', () => {
     );
     await screen.findByTestId('paywall-unavailable');
     await waitFor(() => expect(screen.queryByTestId('paywall-active')).not.toBeOnTheScreen());
+  });
+});
+
+describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
+  type NativeProps = Parameters<typeof createRevenueCatPaywall>[0] extends import('react').ComponentType<infer P> ? P : never;
+  let native: NativeProps = {};
+  const Hosted = createRevenueCatPaywall((props: NativeProps) => {
+    native = props;
+    return null;
+  });
+  const annual = { identifier: 'annual', packageType: 'ANNUAL', product: { identifier: 'p', priceString: '$59.99' } };
+  const customer = (pro: boolean) => ({ customerInfo: { entitlements: { active: pro ? { pro: {} } : {} } } });
+
+  function renderHosted(overrides: Partial<PaywallServices> = {}) {
+    const onClose = jest.fn();
+    const view = renderWithProviders(
+      <PaywallScreen onClose={onClose} services={services({ hostedPaywall: () => Hosted, ...overrides })} source="settings" />,
+      { spotlightRepository: createTestSpotlightRepository({ getEntitlements: async () => entitlements() }) },
+    );
+    return { onClose, view };
+  }
+
+  it('replaces our offer once plans load, and its close button closes the screen', async () => {
+    const { onClose } = renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    expect(screen.queryByTestId('paywall-ready')).toBeNull();
+    act(() => native.onDismiss?.());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a purchase is logged and lands on "on Pro", not closed by the SDK dismissing itself', async () => {
+    const { onClose, view } = renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    act(() => native.onPurchaseStarted?.({ packageBeingPurchased: annual }));
+    await act(async () => {
+      native.onPurchaseCompleted?.(customer(true));
+      native.onDismiss?.();
+    });
+    await screen.findByTestId('paywall-active');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockCapture).toHaveBeenCalledWith('purchase_started', { package: 'annual' });
+    expect(mockCapture).toHaveBeenCalledWith('purchase_completed', { package: 'annual', trial: false });
+    view.unmount();
+    expect(mockCapture).toHaveBeenCalledWith('paywall_dismissed', expect.objectContaining({ package: 'annual', purchased: true }));
+  });
+
+  it('logs a cancel once and a store error by reason, granting nothing', async () => {
+    renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    act(() => {
+      native.onPurchaseCancelled?.();
+      native.onPurchaseError?.({ error: { code: '1', userCancelled: true } });
+      native.onPurchaseError?.({ error: { code: '2' } });
+    });
+    const failures = mockCapture.mock.calls.filter(([event]) => event === 'purchase_failed').map(([, props]) => props);
+    expect(failures).toEqual([{ reason: 'cancelled' }, { reason: 'store_problem' }]);
+    expect(screen.queryByTestId('paywall-active')).toBeNull();
+  });
+
+  it('a restore that finds Pro unlocks; one that finds nothing stays on the offer', async () => {
+    renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    await act(async () => native.onRestoreCompleted?.(customer(false)));
+    expect(screen.getByTestId('paywall-hosted')).toBeTruthy();
+    await act(async () => native.onRestoreCompleted?.(customer(true)));
+    await screen.findByTestId('paywall-active');
+  });
+
+  it('never opens for guests or when the store has no plans', async () => {
+    const { view } = renderHosted({ loadPackages: jest.fn(async () => []) });
+    await screen.findByTestId('paywall-no-plans');
+    expect(screen.queryByTestId('paywall-hosted')).toBeNull();
+    view.unmount();
+    mockAuth(true);
+    renderHosted();
+    await screen.findByTestId('paywall-sign-in');
+    expect(screen.queryByTestId('paywall-hosted')).toBeNull();
   });
 });
 

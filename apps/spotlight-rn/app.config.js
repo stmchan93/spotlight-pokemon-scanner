@@ -321,6 +321,8 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-11-30: production 1.3.3 -> 1.3.5 (store version 1.3.5) picks up react-native-purchases + native Google sign-in.
 // 2026-12-08: production 1.3.5 -> 1.5.0 (store version 1.5.0; iOS already shipped 1.4.0): Dec 1-8 work.
 // 2026-12-22: production 1.5.0 -> 1.5.1 (store version 1.5.1): Dec 9-22 work, no native change.
+// 2026-12-26: react-native-purchases-ui (RevenueCat dashboard paywall) moved staging 0.1.7 -> 0.1.8.
+// Production moves with its next store build.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
   production: "1.5.1",
 };

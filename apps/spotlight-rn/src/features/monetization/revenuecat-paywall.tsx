@@ -1,0 +1,96 @@
+import type { ComponentType } from 'react';
+import { NativeModules, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+
+import {
+  describePurchasesPackage,
+  hasProEntitlement,
+  purchaseErrorReason,
+  type CustomerInfoLike,
+  type PurchasesPackageLike,
+} from '@/features/monetization/purchases';
+
+/**
+ * The paywall designed in the RevenueCat dashboard (Flows and Paywalls), drawn by
+ * react-native-purchases-ui. Same rule as purchases.ts: a NATIVE module, so it is
+ * lazy-required and a binary without it gets null (the screen keeps our own paywall).
+ */
+type NativePaywallProps = {
+  style?: StyleProp<ViewStyle>;
+  onPurchaseStarted?: (event: { packageBeingPurchased: PurchasesPackageLike }) => void;
+  onPurchaseCompleted?: (event: { customerInfo: CustomerInfoLike }) => void;
+  onPurchaseError?: (event: { error: unknown }) => void;
+  onPurchaseCancelled?: () => void;
+  onRestoreCompleted?: (event: { customerInfo: CustomerInfoLike }) => void;
+  onDismiss?: () => void;
+};
+
+export type RevenueCatPaywallProps = {
+  onPurchaseStarted: (plan: { kind: string; trial: boolean }) => void;
+  onPurchaseCompleted: (pro: boolean) => void;
+  onPurchaseFailed: (reason: string) => void;
+  onRestored: (pro: boolean) => void;
+  onDismiss: () => void;
+};
+
+function loadNativePaywall(): ComponentType<NativePaywallProps> | null {
+  // Checked before the require: the package builds its event emitters on import.
+  if (process.env.NODE_ENV === 'test' || !NativeModules.RNPaywalls) {
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('react-native-purchases-ui') as { default?: { Paywall?: ComponentType<NativePaywallProps> } };
+    return mod.default?.Paywall ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Wraps the SDK's view so the screen deals in plan kinds and `pro`, not SDK objects. */
+export function createRevenueCatPaywall(
+  NativePaywall: ComponentType<NativePaywallProps>,
+): ComponentType<RevenueCatPaywallProps> {
+  return function RevenueCatPaywall({
+    onPurchaseStarted,
+    onPurchaseCompleted,
+    onPurchaseFailed,
+    onRestored,
+    onDismiss,
+  }: RevenueCatPaywallProps) {
+    return (
+      <NativePaywall
+        onDismiss={onDismiss}
+        onPurchaseCancelled={() => onPurchaseFailed('cancelled')}
+        onPurchaseCompleted={({ customerInfo }) => onPurchaseCompleted(hasProEntitlement(customerInfo))}
+        onPurchaseError={({ error }) => {
+          const reason = purchaseErrorReason(error);
+          // A cancel has its own callback; don't log it twice.
+          if (reason !== 'cancelled') {
+            onPurchaseFailed(reason);
+          }
+        }}
+        onPurchaseStarted={({ packageBeingPurchased }) =>
+          onPurchaseStarted(describePurchasesPackage(packageBeingPurchased))}
+        onRestoreCompleted={({ customerInfo }) => onRestored(hasProEntitlement(customerInfo))}
+        style={styles.fill}
+      />
+    );
+  };
+}
+
+let cached: ComponentType<RevenueCatPaywallProps> | null | undefined;
+
+/** The dashboard paywall, or null on a binary built without react-native-purchases-ui. */
+export function revenueCatPaywall(): ComponentType<RevenueCatPaywallProps> | null {
+  if (cached === undefined) {
+    const native = loadNativePaywall();
+    cached = native ? createRevenueCatPaywall(native) : null;
+  }
+  return cached;
+}
+
+const styles = StyleSheet.create({
+  fill: {
+    flex: 1,
+  },
+});
