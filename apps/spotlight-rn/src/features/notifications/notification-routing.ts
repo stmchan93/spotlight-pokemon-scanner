@@ -97,6 +97,7 @@ export type PushOpenedKind =
   | 'deal'
   | 'target_hit'
   | 'show_doors_open'
+  | 'trial_ending'
   | 'other';
 
 const PUSH_KIND_BY_DATA_TYPE: Record<string, PushOpenedKind> = {
@@ -106,6 +107,7 @@ const PUSH_KIND_BY_DATA_TYPE: Record<string, PushOpenedKind> = {
   weekly_summary: 'weekly_summary',
   // backend/show_doors_push.py; its url is the show page, /events/<id>.
   show_doors_open: 'show_doors_open',
+  trial_ending: 'trial_ending',
 };
 
 /**

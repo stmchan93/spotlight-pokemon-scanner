@@ -39,6 +39,9 @@ The limiter (all silent; nothing is ever surfaced to the user)
    celebrates only the highest. Dips and re-crossings do nothing. An owner's
    first evaluation records their current milestone WITHOUT pushing. The value
    is read at most once per local day per owner (it is a full portfolio replay).
+6. The free-trial reminder (24-48 hours before the trial becomes a paid plan) is
+   sent once per trial, comes first and, like the summary, ignores rule 2. It has
+   no toggle: it is about being charged. Someone who cancelled gets nothing.
 
 Every claim is a UNIQUE ledger row committed BEFORE any message is assembled
 (``market_alert_pushes.dedupe_key``), so a crash or an overlapping run loses a
@@ -107,12 +110,16 @@ KIND_MILESTONE = "milestone"
 # Market price crossed a watch's target (watch_targets.py). The LISTING twin is
 # a deal_alerts row of kind "target_hit" and travels as a KIND_DEAL push.
 KIND_TARGET_HIT = "target_hit"
-ALL_KINDS = (KIND_PRICE_MOVE, KIND_WEEKLY_SUMMARY, KIND_DEAL, KIND_MILESTONE, KIND_TARGET_HIT)
+KIND_TRIAL_ENDING = "trial_ending"
+ALL_KINDS = (
+    KIND_PRICE_MOVE, KIND_WEEKLY_SUMMARY, KIND_DEAL, KIND_MILESTONE, KIND_TARGET_HIT, KIND_TRIAL_ENDING,
+)
 
 DATA_TYPE_PRICE_MOVE = "price_move"
 DATA_TYPE_WEEKLY_SUMMARY = "weekly_summary"
 DATA_TYPE_MILESTONE = "collection_milestone"
 DATA_TYPE_TARGET_HIT = "target_hit"
+DATA_TYPE_TRIAL_ENDING = "trial_ending"
 
 MILESTONES_USD = (
     100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000,
@@ -123,6 +130,7 @@ MILESTONES_USD = (
 MARKET_CHANNEL_ID = "market"
 
 COLLECTION_DEEP_LINK = "/"
+PRO_DEEP_LINK = "/pro"  # the "You're on Pro" screen, with Manage subscription
 WATCHLIST_DEEP_LINK = expo_push.WATCHLIST_DEEP_LINK
 
 Sender = Callable[[Sequence[expo_push.PushMessage]], expo_push.PushResult]
@@ -504,6 +512,8 @@ class PlannedPush:
     # The card whose art rides along as the notification image (Android shows
     # it now; iOS once the app ships a Notification Service Extension).
     image_card_id: str | None = None
+    # Overrides the one-per-local-day claim (the trial reminder: once per trial).
+    dedupe_key: str | None = None
 
 
 def format_pct(pct: float) -> str:
@@ -805,6 +815,24 @@ def build_target_push(
     )
 
 
+def trial_dedupe_key(ends_at: datetime) -> str:
+    return f"trial:{ends_at.astimezone(timezone.utc).date().isoformat()}"
+
+
+def build_trial_ending_push(ends_at: datetime, local: datetime) -> PlannedPush:
+    ends_local = ends_at.astimezone(local.tzinfo)
+    days = (ends_local.date() - local.date()).days
+    when = "tomorrow" if days <= 1 else f"in {days} days"
+    return PlannedPush(
+        KIND_TRIAL_ENDING,
+        f"Your free trial ends {when}",
+        f"Your paid plan starts {ends_local:%b} {ends_local.day}. Don't want it? Cancel at least 24 hours before.",
+        {"type": DATA_TYPE_TRIAL_ENDING, "url": PRO_DEEP_LINK},
+        MARKET_CHANNEL_ID,
+        dedupe_key=trial_dedupe_key(ends_at),
+    )
+
+
 @dataclass
 class OwnerPlanInput:
     prefs: Mapping[str, Any]
@@ -816,6 +844,7 @@ class OwnerPlanInput:
     weekly: WeeklySummary | None = None
     milestone: MilestoneCrossing | None = None
     targets: Sequence[watch_targets.PendingTargetHit] = ()
+    trial_ends_at: datetime | None = None
 
 
 def plan_push(item: OwnerPlanInput, kinds: Iterable[str] = ALL_KINDS) -> PlannedPush | None:
@@ -823,6 +852,8 @@ def plan_push(item: OwnerPlanInput, kinds: Iterable[str] = ALL_KINDS) -> Planned
     allowed = set(kinds)
     if in_quiet_hours(item.local):
         return None  # deferred, not dropped: the 09:00 run re-plans
+    if KIND_TRIAL_ENDING in allowed and item.trial_ends_at is not None:
+        return build_trial_ending_push(item.trial_ends_at, item.local)  # exempt from the daily cap (rule 6)
     if (
         KIND_WEEKLY_SUMMARY in allowed
         and item.prefs.get("weeklySummaryEnabled", True)
@@ -913,6 +944,18 @@ def price_move_pushed_recently(connection: sqlite3.Connection, owner: str, local
         (owner, KIND_PRICE_MOVE, since),
     ).fetchone()
     return row is not None
+
+
+def pending_trial_end(connection: sqlite3.Connection, owner: str, now_utc: datetime) -> datetime | None:
+    """The trial end this owner still needs a reminder for, else None."""
+    ends_at = pro_entitlements.trial_ending_at(connection, owner, now=now_utc)
+    if ends_at is None:
+        return None
+    sent = connection.execute(
+        "SELECT 1 FROM market_alert_pushes WHERE owner_user_id = ? AND dedupe_key = ? LIMIT 1",
+        (owner, trial_dedupe_key(ends_at)),
+    ).fetchone()
+    return None if sent else ends_at
 
 
 def _pushes_on(connection: sqlite3.Connection, owner: str, local_date: str) -> set[str]:
@@ -1289,7 +1332,7 @@ def _claim(
 ) -> str | None:
     """Commit the ledger row FIRST. Returns its id, or None when another run
     already owns this (owner, day/week) slot."""
-    dedupe = f"{'week' if plan.kind == KIND_WEEKLY_SUMMARY else 'day'}:{local_date}"
+    dedupe = plan.dedupe_key or f"{'week' if plan.kind == KIND_WEEKLY_SUMMARY else 'day'}:{local_date}"
     push_id = f"mkt-{uuid.uuid4().hex}"
     cursor = connection.execute(
         """
@@ -1478,6 +1521,8 @@ def run_market_alerts(
             prefs=prefs, local=local, pushed_today=bool(sent_kinds), weekly_sent_today=weekly_sent,
         )
         # Lazy loads: only compute what the limiter could actually send.
+        if KIND_TRIAL_ENDING in kinds:
+            item.trial_ends_at = pending_trial_end(connection, owner, now_utc)
         if (
             KIND_WEEKLY_SUMMARY in kinds and prefs["weeklySummaryEnabled"]
             and weekly_due(local) and not weekly_sent
@@ -1485,7 +1530,7 @@ def run_market_alerts(
             item.weekly = weekly_summary_for_owner(
                 connection, owner, ref_date=ref_date, window_days=summary_window_days(local_date),
             )
-        if not item.pushed_today:
+        if not item.pushed_today and item.trial_ends_at is None:
             if (
                 KIND_DEAL in kinds and prefs["dealAlertsEnabled"]
                 and deal_pushes_this_week(connection, owner, local_date) < DEAL_WEEKLY_CAP

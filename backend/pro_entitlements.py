@@ -331,6 +331,44 @@ def is_pro(connection: sqlite3.Connection, owner_user_id: str | None, *, now: da
     return bool(entitlement(connection, owner_user_id, now=now)["pro"])
 
 
+TRIAL_REMINDER_WINDOW = timedelta(hours=48)
+# The stores need a cancellation at least 24 hours before the trial ends, so a later
+# reminder would arrive too late to act on.
+TRIAL_REMINDER_CUTOFF = timedelta(hours=24)
+
+
+def trial_ending_at(
+    connection: sqlite3.Connection, owner_user_id: str, *, now: datetime | None = None
+) -> datetime | None:
+    """When this owner's free trial turns into a paid plan, if that is 24 to 48 hours away.
+    None when they already cancelled the trial or own lifetime."""
+    moment = _now(now)
+    try:
+        rows = {
+            str(row[0]): row
+            for row in connection.execute(
+                "SELECT source, active, expires_at, period_type FROM pro_entitlements WHERE owner_user_id = ?",
+                (str(owner_user_id),),
+            ).fetchall()
+        }
+        trial, lifetime = rows.get(SOURCE_REVENUECAT), rows.get(SOURCE_LIFETIME)
+        if trial is None or not trial[1] or trial[3] != "trial" or (lifetime is not None and lifetime[1]):
+            return None
+        expires = _parse(trial[2])
+        if expires is None or not TRIAL_REMINDER_CUTOFF < expires - moment <= TRIAL_REMINDER_WINDOW:
+            return None
+        # From the event log, not the row: a re-check overwrites the row's last event.
+        latest = connection.execute(
+            "SELECT event_type FROM revenuecat_webhook_events WHERE app_user_id = ? "
+            "AND event_type IN ('INITIAL_PURCHASE', 'CANCELLATION', 'UNCANCELLATION') "
+            "ORDER BY event_at DESC, received_at DESC LIMIT 1",
+            (str(owner_user_id),),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    return None if latest is not None and latest[0] == "CANCELLATION" else expires
+
+
 def pro_owner_ids(connection: sqlite3.Connection, *, now: datetime | None = None) -> set[str]:
     """Every owner who is Pro right now (the table is tiny: one row per subscriber)."""
     moment = _now(now)

@@ -73,6 +73,12 @@ describe('parseNotificationRoute', () => {
     expect(pushOpenedAnalyticsProps(data)).toEqual({ kind: 'show_doors_open' });
   });
 
+  it('routes a free-trial reminder to the Pro screen', () => {
+    const data = { type: 'trial_ending', url: '/pro' };
+    expect(parseNotificationRoute(data)).toEqual({ alertId: null, cardId: null, url: '/pro' });
+    expect(pushOpenedAnalyticsProps(data)).toEqual({ kind: 'trial_ending' });
+  });
+
   it('returns null when there is no data object at all', () => {
     expect(parseNotificationRoute(undefined)).toBeNull();
     expect(parseNotificationRoute(null)).toBeNull();

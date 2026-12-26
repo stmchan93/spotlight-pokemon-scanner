@@ -22,6 +22,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 import expo_push  # noqa: E402
 import market_alerts as ma  # noqa: E402
+import pro_entitlements as pro  # noqa: E402
 from catalog_tools import apply_schema, connect, upsert_card, utc_now  # noqa: E402
 from request_auth import RequestIdentity  # noqa: E402
 from server import SpotlightScanService, _apply_watch_deal_radar_schema_patch  # noqa: E402
@@ -466,6 +467,83 @@ class PriceMoveTests(MarketAlertsTestCase):
         self.assertEqual(len(summary["planned"]), 1)
         self.assertEqual(self.sender.messages, [])
         self.assertEqual(self.ledger(), [])
+
+
+class TrialEndingTests(MarketAlertsTestCase):
+    """NOW is Tue Sep 22, 11:00 in Los Angeles."""
+
+    def trial(self, owner: str, ends_at: datetime, *events: str, period: str = "TRIAL") -> None:
+        for index, event_type in enumerate(("INITIAL_PURCHASE", *events)):
+            at = NOW - timedelta(days=5) + timedelta(hours=index)
+            pro.apply_webhook(self.connection, {"event": {
+                "id": f"{owner}-{index}", "type": event_type, "app_user_id": owner,
+                "entitlement_ids": ["pro"], "product_id": "ekalight_pro_annual", "period_type": period,
+                "event_timestamp_ms": int(at.timestamp() * 1000),
+                "expiration_at_ms": int(ends_at.timestamp() * 1000),
+            }})
+
+    def test_reminds_once_two_days_before_and_opens_the_pro_screen(self) -> None:
+        self.token("u1")
+        self.trial("u1", NOW + timedelta(hours=47))
+        self.run_job()
+        self.run_job(NOW + timedelta(hours=1))
+        self.assertEqual(len(self.sender.messages), 1)
+        message = self.sender.messages[0]
+        self.assertEqual(message.title, "Your free trial ends in 2 days")
+        self.assertEqual(
+            message.body, "Your paid plan starts Sep 24. Don't want it? Cancel at least 24 hours before."
+        )
+        self.assertEqual(message.data, {"type": "trial_ending", "url": "/pro"})
+
+    def test_too_early_too_late_or_already_paid_sends_nothing(self) -> None:
+        for owner, hours, period in (("early", 49, "TRIAL"), ("late", 23, "TRIAL"), ("paid", 47, "NORMAL")):
+            self.token(owner, f"ExponentPushToken[{owner}]")
+            self.trial(owner, NOW + timedelta(hours=hours), period=period)
+        self.run_job()
+        self.assertEqual(self.sender.messages, [])
+
+    def test_a_cancelled_trial_is_silent_even_after_a_recheck_and_resuming_brings_it_back(self) -> None:
+        self.token("u1")
+        self.trial("u1", NOW + timedelta(hours=47), "CANCELLATION")
+        self.connection.execute("UPDATE pro_entitlements SET last_event_type = 'RECHECK'")
+        self.connection.commit()
+        self.run_job()
+        self.assertEqual(self.sender.messages, [])
+        self.token("u2", TOKEN_B)
+        self.trial("u2", NOW + timedelta(hours=47), "CANCELLATION", "UNCANCELLATION")
+        self.run_job()
+        self.assertEqual([m.to for m in self.sender.messages], [TOKEN_B])
+
+    def test_lifetime_owner_gets_no_reminder(self) -> None:
+        self.token("u1")
+        self.trial("u1", NOW + timedelta(hours=47), "NON_RENEWING_PURCHASE")
+        self.run_job()
+        self.assertEqual(self.sender.messages, [])
+
+    def test_quiet_hours_wait_until_morning_and_say_tomorrow(self) -> None:
+        self.token("u1")
+        # Ends Thu 14:00 local. Wed 01:00 is quiet hours; Wed 09:00 sends.
+        ends_at = datetime(2026, 9, 24, 21, 0, tzinfo=timezone.utc)
+        self.trial("u1", ends_at)
+        self.run_job(datetime(2026, 9, 23, 8, 0, tzinfo=timezone.utc))
+        self.assertEqual(self.sender.messages, [])
+        self.run_job(datetime(2026, 9, 23, 16, 0, tzinfo=timezone.utc))
+        self.assertEqual([m.title for m in self.sender.messages], ["Your free trial ends tomorrow"])
+
+    def test_it_ignores_the_daily_cap_but_uses_up_the_day(self) -> None:
+        self.token("u1")
+        self.move("c1", 100.0, 150.0)
+        self.own("u1", "c1")
+        self.run_job()
+        self.trial("u1", NOW + timedelta(hours=47))
+        self.run_job(NOW + timedelta(hours=1))
+        self.assertEqual([m.data["type"] for m in self.sender.messages], ["price_move", "trial_ending"])
+        self.token("u2", TOKEN_B)
+        self.own("u2", "c1")
+        self.trial("u2", NOW + timedelta(hours=47))
+        self.run_job(NOW + timedelta(hours=1))
+        self.run_job(NOW + timedelta(hours=2))
+        self.assertEqual([m.data["type"] for m in self.sender.messages if m.to == TOKEN_B], ["trial_ending"])
 
 
 class OwnerScopingTests(MarketAlertsTestCase):
