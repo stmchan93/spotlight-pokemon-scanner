@@ -920,8 +920,16 @@ ATTACHED_CARDS_MULTI_HEADER = (
 ATTACHED_CARDS_MULTI_RULE = (
     '"These", "them" and "the cards" mean the attached cards. Asked what they are or what they\'re worth: '
     'the total first, then one "- " bullet for EVERY attached card (not just 3), most valuable first: '
-    '"- **Flareon-GX** (SM Black Star Promos SM171): **$15.18**". Then call show_cards with all of their ids.'
+    '"- **Flareon-GX** (SM Black Star Promos SM171): **$15.18**". Then call show_cards with all of their ids. '
+    'These cards are in a photo: say "in your photo", never "scan tray".'
 )
+
+_SCAN_TRAY = re.compile(r"\b(?:the |your )?scan(?:ner)? tray\b", re.IGNORECASE)
+
+
+def photo_wording(text: str) -> str:
+    """An answer about a chat photo that calls it the scan tray (prod 2026-12-26: "the 9 cards in your scan tray")."""
+    return _SCAN_TRAY.sub(lambda match: "Your photo" if match.group(0)[0].isupper() and match.start() == 0 else "your photo", text)
 
 
 

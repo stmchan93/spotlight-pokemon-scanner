@@ -24,6 +24,7 @@ from mcp_server.assistant.engine import (
     attached_cards_context,
     cache_hit_ratio,
     last_choice_card_ids,
+    photo_wording,
     picked_cards_context,
 )
 from mcp_server.assistant.flags import flag_turn
@@ -518,6 +519,8 @@ class AssistantService:
             return 502, {"error": "assistant_failed"}
 
         photo_ids = [] if candidate_ids else attached_ids or whole_photo_ids
+        if (request.get("attached_card_ids") or whole_photo_ids) and not (request["card_ids"] or tray_rows):
+            turn.text = photo_wording(turn.text)
         if photo_ids and request.get("bulk") and turn.status == "ok" and not turn.actions and turn.choice is None:
             chip = photo_followup.add_suggestion(len(photo_followup.copies(photo_ids, photo_printings)))
             turn.suggestions = [chip, *(item for item in turn.suggestions if "collection" not in item.casefold())][:3]

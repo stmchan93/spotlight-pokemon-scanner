@@ -414,6 +414,14 @@ class ChatPrintingTests(AssistantCase):
         self.assertEqual({card["card_id"] for card in added["cards"]}, {"swsh4-91", "svp-189"})
         self.assertEqual((added["actions"][0]["state"], added["actions"][0]["undo"]["count"]), ("done", 2))
 
+    def test_a_photo_is_never_called_the_scan_tray(self) -> None:
+        self.client.queue(message([text("Of the 2 cards in your scan tray, the total is **$8.16**.")]))
+        reply = self.send("What are these worth?", ["swsh4-91", "svp-189"])["message"]
+        self.assertTrue(reply["text"].startswith("Of the 2 cards in your photo, the total"), reply["text"])
+        self.client.queue(message([text("Of the 2 cards in your scan tray, the total is **$8.16**.")]))
+        tray = self.ask("What are these worth?", context={"source": "scanner", "card_ids": ["swsh4-91", "svp-189"]})
+        self.assertIn("scan tray", tray.json()["message"]["text"])
+
     def test_an_older_app_gets_no_add_suggestion(self) -> None:
         self.scanned("swsh4-91", None)
         self.client.queue(message([text("**Drilbur**: **$0.17**.")]))

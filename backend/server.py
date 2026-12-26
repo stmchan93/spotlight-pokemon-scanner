@@ -196,6 +196,7 @@ import price_quality
 from duplicate_cards import canonical_ids
 import photo_card_choice
 import photo_card_reader
+import photo_crop_embeddings
 import photo_printing
 from ebay_comps import (
     DEFAULT_RESULT_LIMIT as DEFAULT_EBAY_LISTING_LIMIT,
@@ -536,6 +537,23 @@ def _mark_scan_inference_slot_held(delta: int) -> None:
     global _scan_inference_held
     with _scan_inference_held_lock:
         _scan_inference_held = max(0, _scan_inference_held + delta)
+
+
+@contextmanager
+def _background_scan_inference_slot(wait_s: float = 20.0) -> Iterator[bool]:
+    """A scan slot for work no request waits on yet (a chat photo's crops while the AI still
+    reads). False when none came free: the scan that needs the crop embeds it itself."""
+    semaphore = _scan_inference_semaphore  # the pool can be rebuilt meanwhile
+    if not semaphore.acquire(timeout=wait_s):
+        yield False
+        return
+    _mark_scan_inference_slot_held(1)
+    try:
+        yield True
+    finally:
+        _mark_scan_inference_slot_held(-1)
+        semaphore.release()
+
 
 # Dedicated concurrency pool for LLM-proxy endpoints ("Who's That Pokemon").
 # Claude vision calls take seconds, so they get their OWN small pool — they
@@ -18763,11 +18781,24 @@ class SpotlightScanService:
             raise ValueError(f"pageImage could not be decoded: {exc}") from exc
         height, width = rgb.shape[:2]
         # The reader works in its own thread while the finder runs here.
-        ai_read, fallback_reason = self._start_photo_ai_read(rgb, started_at)
+        embedder = self._photo_crop_embedder()
+
+        def crop_jpeg(card: dict[str, Any], turn: int) -> bytes:
+            out = io.BytesIO()
+            quad = photo_card_reader.box_quad(card["box"], width, height, 0.0)
+            Image.fromarray(photo_card_reader.cut(rgb, quad, turn)).save(out, format="JPEG", quality=85)
+            return out.getvalue()
+
+        def embed_early(card: dict[str, Any]) -> None:
+            for turn in photo_card_reader.card_turns(card, width, height):
+                embedder.add((tuple(card["box"]), turn), lambda card=card, turn=turn: crop_jpeg(card, turn))
+
+        ai_read, fallback_reason = self._start_photo_ai_read(rgb, started_at, on_card=embed_early if embedder else None)
         found = find_photo_cards(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
         pockets: list[bytes] = []
         needs_confident_match: list[bool] = []
         readers: list[dict[str, Any] | None] = []
+        crop_jobs: dict[int, photo_crop_embeddings.CropJob] = {}
         sideways: list[bool] = []
         cards: list[dict[str, Any]] = []
 
@@ -18782,6 +18813,8 @@ class SpotlightScanService:
         if ai_read is not None:
             ai_result = ai_read.result()
             ai_cards = photo_card_reader.pick_cards(ai_result.cards, width, height)
+            if embedder:
+                embedder.close()
             if not ai_cards:
                 fallback_reason = "no_cards" if ai_result.outcome == "ok" else ai_result.outcome
             ai_log = {
@@ -18802,7 +18835,13 @@ class SpotlightScanService:
                 )},
                 "cardWidth": photo_card_reader.card_width_px(card, width, height),
             }
-            indexes = [store_crop(photo_card_reader.cut(rgb, quad, turn)) for turn in turns]
+            indexes = []
+            for turn in turns:
+                indexes.append(len(pockets))
+                pockets.append(crop_jpeg(card, turn))
+                job = embedder.get((tuple(card["box"]), turn)) if embedder else None
+                if job is not None:
+                    crop_jobs[indexes[-1]] = job
             readers += [context] * len(indexes)
             needs_confident_match += [False] * len(indexes)
             sideways.append(turns[0] in (1, 3))
@@ -18849,7 +18888,8 @@ class SpotlightScanService:
             "seconds": round(monotonic() - started_at, 2),
         })
         token = self._store_binder_pockets(
-            pockets, [None] * len(pockets), needs_confident_match=needs_confident_match, readers=readers
+            pockets, [None] * len(pockets), needs_confident_match=needs_confident_match, readers=readers,
+            crop_jobs=crop_jobs,
         )
         response = {
             "pageToken": token,
@@ -18865,8 +18905,25 @@ class SpotlightScanService:
         self._save_chat_photo_in_background(image_bytes if plain_jpeg else rgb, width, height, boxes)
         return response
 
+    def _photo_crop_embedder(self) -> photo_crop_embeddings.CropEmbedder | None:
+        """None until the encoder is loaded: a photo must not be what loads it."""
+        matcher = self._raw_visual_matcher
+        if matcher is None or not getattr(matcher, "_runtime_ready", False):
+            return None
+
+        def embed(jpeg: bytes) -> tuple[Any, dict[str, float]]:
+            prepared = matcher.prepare_queries_batch([{"image": {"jpegBase64": base64.b64encode(jpeg).decode("ascii")}}])[0][0]
+            if isinstance(prepared, Exception):
+                raise prepared
+            return prepared.base_embedding, prepared.embedding_timing  # not the decoded picture: these are kept for minutes
+
+        # One slot stays free for people scanning, where there is more than one.
+        return photo_crop_embeddings.CropEmbedder(
+            embed, _background_scan_inference_slot, workers=max(1, SCAN_INFERENCE_MAX_CONCURRENCY - 1)
+        )
+
     def _start_photo_ai_read(
-        self, rgb: Any, started_at: float
+        self, rgb: Any, started_at: float, *, on_card: Callable[[dict[str, Any]], None] | None = None
     ) -> tuple[photo_card_reader.PhotoRead | None, str | None]:
         """The running read, or (None, why today's finder is used). The money is counted
         first and corrected by the reader's own thread, so no request waits for that."""
@@ -18905,6 +18962,7 @@ class SpotlightScanService:
             deadline=started_at + settings.timeout_seconds,
             client_factory=self.photo_ai_client_factory,
             on_finish=settle,
+            on_card=on_card,
         )
         try:
             return read.start(), None
@@ -19087,6 +19145,7 @@ class SpotlightScanService:
         *,
         needs_confident_match: list[bool] | None = None,
         readers: list[dict[str, Any] | None] | None = None,
+        crop_jobs: dict[int, photo_crop_embeddings.CropJob] | None = None,
     ) -> str:
         token = uuid.uuid4().hex
         now = monotonic()
@@ -19131,6 +19190,7 @@ class SpotlightScanService:
                 "needs_confident_match": list(needs_confident_match or []),
                 # What the AI reader read on each crop; empty for every other page.
                 "readers": list(readers or []),
+                "crop_jobs": dict(crop_jobs or {}),
             }
         return token
 
@@ -19179,6 +19239,7 @@ class SpotlightScanService:
             )
             readers = entry.get("readers") or []
             reader = readers[pocket_index] if pocket_index < len(readers) else None
+            crop_job = (entry.get("crop_jobs") or {}).get(pocket_index)
         payload["image"] = {
             **image_payload,
             "jpegBase64": base64.b64encode(pocket_jpeg).decode("ascii"),
@@ -19191,13 +19252,19 @@ class SpotlightScanService:
             "energyMedian": energy_median,
             "needsConfidentMatch": pocket_needs_confident_match,
             **({"reader": reader} if reader else {}),
+            **({"cropJob": crop_job} if crop_job is not None else {}),
         }
 
-    def _prepare_photo_reader_query(self, payload: dict[str, Any]) -> Any | None:
-        """The crop embedded once, for the normal match and the by-name one. None (the
-        normal match embeds it itself) when that fails."""
+    def _prepare_photo_reader_query(self, payload: dict[str, Any], crop_job: Any | None = None) -> Any | None:
+        """The crop embedded once, for the normal match and the by-name one; often done already
+        (photo_crop_embeddings). None (the normal match embeds it itself) when that fails."""
         try:
-            prepared = self._raw_visual_matcher_instance().prepare_queries_batch([payload])[0][0]
+            matcher = self._raw_visual_matcher_instance()
+            early = crop_job.take() if crop_job is not None else None
+            prepared = (
+                matcher.prepared_query(payload, *early) if early is not None
+                else matcher.prepare_queries_batch([payload])[0][0]
+            )
         except Exception as error:  # noqa: BLE001 - the scan goes on without the name
             prepared = error
         if isinstance(prepared, Exception):
@@ -19402,7 +19469,7 @@ class SpotlightScanService:
         pre_visual_setup_ms = (match_started - handler_started_at) * 1000.0
         try:
             if photo_reader:
-                prepared = self._prepare_photo_reader_query(payload)
+                prepared = self._prepare_photo_reader_query(payload, binder_pocket_context.get("cropJob"))
             matches, debug, visual_match_ms, other_language_matches = self._run_raw_visual_phase(
                 payload, requested_top_k=SCAN_CANDIDATE_POOL_SIZE, prepared=prepared
             )

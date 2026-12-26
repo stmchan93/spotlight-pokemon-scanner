@@ -470,6 +470,7 @@ class PhotoRead:
         deadline: float,
         client_factory: Callable[[], Any] = default_client,
         on_finish: Callable[[ReadResult], None] | None = None,
+        on_card: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         assert settings.model is not None
         self._rgb = rgb
@@ -477,6 +478,7 @@ class PhotoRead:
         self._deadline = deadline
         self._client_factory = client_factory
         self._on_finish = on_finish
+        self._on_card = on_card  # called in this read's thread as each card arrives; must not wait
         self._started = monotonic()
         self._lock = threading.Lock()
         self._cards: list[dict[str, Any]] = []
@@ -554,6 +556,8 @@ class PhotoRead:
                             if card is not None:
                                 with self._lock:
                                     self._cards.append(card)
+                                if self._on_card is not None:
+                                    self._on_card(card)
                     elif event.type == "message_delta":
                         stop_reason = event.delta.stop_reason
                         tokens_out = int(event.usage.output_tokens or 0)

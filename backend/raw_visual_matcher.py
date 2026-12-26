@@ -1721,6 +1721,14 @@ class RawVisualMatcher:
         merged_matches.sort(key=lambda item: item.similarity, reverse=True)
         return merged_matches[:top_k]
 
+    def prepared_query(
+        self, payload: dict[str, Any], base_embedding: np.ndarray, embedding_timing: dict[str, float]
+    ) -> "PreparedRawVisualQuery":
+        """The payload's picture with an embedding made earlier from the same bytes."""
+        return PreparedRawVisualQuery(
+            decoded=self._load_query_image(payload), base_embedding=base_embedding, embedding_timing=dict(embedding_timing)
+        )
+
     def prepare_queries_batch(
         self,
         payloads: list[dict[str, Any]],
