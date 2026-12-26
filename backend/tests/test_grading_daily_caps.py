@@ -197,10 +197,14 @@ class MonthlyFreeCheckTests(CapsBase):
 
     def setUp(self) -> None:
         super().setUp()
-        env = patch.dict(os.environ, {"PRO_FREE_GRADING_CHECKS_PER_MONTH": "2"})
-        env.start()
-        self.addCleanup(env.stop)
+        self.month_env = patch.dict(os.environ, {"PRO_FREE_GRADING_CHECKS_PER_MONTH": "2"})
+        self.month_env.start()
         pro_entitlements.set_paywall_tester(self.conn, "alice", enabled=True)
+
+    def tearDown(self) -> None:
+        # Before the base's: patch.dict restores a whole snapshot, so the order matters.
+        self.month_env.stop()
+        super().tearDown()
 
     def used_this_month(self) -> int:
         return pro_entitlements.grading_checks_this_month(self.conn, "alice")
