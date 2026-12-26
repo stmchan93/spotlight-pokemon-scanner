@@ -196,6 +196,7 @@ import price_quality
 from duplicate_cards import canonical_ids
 import photo_card_choice
 import photo_card_reader
+import photo_printing
 from ebay_comps import (
     DEFAULT_RESULT_LIMIT as DEFAULT_EBAY_LISTING_LIMIT,
     MAX_RESULT_LIMIT as MAX_EBAY_LISTING_LIMIT,
@@ -18795,7 +18796,9 @@ class SpotlightScanService:
             turns = photo_card_reader.card_turns(card, width, height)
             quad = photo_card_reader.box_quad(card["box"], width, height, 0.0)
             context = {
-                **{key: card[key] for key in ("name", "english", "number", "language", "confidence")},
+                **{key: card[key] for key in (
+                    "name", "english", "number", "language", "confidence", "finish", "finishUnsure",
+                )},
                 "cardWidth": photo_card_reader.card_width_px(card, width, height),
             }
             indexes = [store_crop(photo_card_reader.cut(rgb, quad, turn)) for turn in turns]
@@ -19185,6 +19188,8 @@ class SpotlightScanService:
     ) -> tuple[list[Any], dict[str, Any]]:
         """Cards with the AI's name first (photo_card_choice.py), plus what happened, for
         the scan's debug data. The name itself is not kept there."""
+        everything = matches
+        matches = [match for match in matches if not photo_card_choice.is_digital(match.entry)]
         top = matches[0] if matches else None
         name_match, error_name = "none", None
         try:
@@ -19239,6 +19244,8 @@ class SpotlightScanService:
                 {"severity": "WARNING", "event": "photo_reader_match_failed", "error": error_name}
             )
             choice = photo_card_choice.Choice(matches, photo_card_choice.ASK, "error")
+        if everything and not choice.matches:
+            choice = photo_card_choice.Choice(everything, photo_card_choice.UNREADABLE, "digital_only")
         return choice.matches, {
             "outcome": choice.outcome,
             "reason": choice.reason,
@@ -19248,10 +19255,71 @@ class SpotlightScanService:
             "language": reader.get("language"),
             "aiConfidence": reader.get("confidence"),
             "cardWidthPx": reader.get("cardWidth"),
+            "finish": reader.get("finish"),
+            "finishUnsure": bool(reader.get("finishUnsure")),
             "scannerTopCardId": photo_card_choice.match_id(top) if top is not None else None,
             "scannerTopScore": round(float(top.similarity), 4) if top is not None else None,
             **({"error": error_name} if error_name else {}),
         }
+
+    def photo_printing_pricing(
+        self, card_id: str, printing: str | None, *, snapshot_row: Any = None, base: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """The TCGplayer price of one named printing, as the card page shows it; None without one."""
+        row = snapshot_row if snapshot_row is not None else price_snapshot_row(self.connection, card_id)
+        if row is None or resolve_main_raw_summary_from_row(row) is None:  # flag + freshness gated
+            return None
+        entries = photo_printing.printing_entries(_cell_field(row, "main_raw_printings_json"))
+        label = watch_printings.canonical_printing(printing, entries)
+        if label is None:
+            return None
+        cell = {**entries[label], "date": _cell_field(row, "main_raw_updated_at")}
+        summary = watch_printings.printing_pricing_summary(
+            cell, label=label, base=base or {"id": card_id, "cardID": card_id}
+        )
+        summary["mainPriceSource"] = RAW_MAIN_PRICE_SOURCE_TCGCSV
+        return summary
+
+    def _apply_photo_printing(
+        self, response: dict[str, Any], scored_candidates: list[dict[str, Any]], reader_debug: dict[str, Any]
+    ) -> None:
+        """Name and price the first match as the printing the AI saw, when that is one of its own
+        printings and not the main one. A big price change on an unclear look is unsure."""
+        top = (response.get("topCandidates") or [None])[0]
+        # An art version the scanner matched by picture says more than the finish.
+        if reader_debug["outcome"] == photo_card_choice.UNREADABLE or not top or top.get("matchedVariant"):
+            return
+        candidate = top["candidate"]
+        row = price_snapshot_row(self.connection, str(candidate.get("id") or ""))
+        if row is None:
+            return
+        printing = photo_printing.visible_printing(
+            reader_debug.get("finish"),
+            photo_printing.printing_entries(_cell_field(row, "main_raw_printings_json")),
+            served_main_printing_alias(row)[1] or _cell_field(row, "main_raw_variant"),
+        )
+        main = candidate.get("pricing") if isinstance(candidate.get("pricing"), dict) else None
+        pricing = (
+            self.photo_printing_pricing(str(candidate["id"]), printing, snapshot_row=row, base=main) if printing else None
+        )
+        if pricing is None:
+            return
+        # The same dict sits in the stored candidates, so they get the printing too.
+        candidate["pricing"] = pricing
+        matched = {"label": printing, "tcgplayerProductId": None, "imageUrl": None, "source": "photo"}
+        top["matchedVariant"] = matched
+        if scored_candidates:
+            scored_candidates[0]["matchedVariant"] = matched
+        reader_debug["printing"] = printing
+        unclear = reader_debug["finishUnsure"] or (
+            float(reader_debug.get("aiConfidence") or 0.0) < photo_printing.SURE_CONFIDENCE
+        )
+        if (
+            unclear
+            and reader_debug["outcome"] == photo_card_choice.CONFIRMED
+            and photo_printing.big_difference(pricing["market"], (main or {}).get("market"))
+        ):
+            reader_debug.update(outcome=photo_card_choice.ASK, reason="printing_unsure")
 
     @staticmethod
     def _apply_photo_reader_confidence(response: dict[str, Any], outcome: str) -> None:
@@ -19316,6 +19384,9 @@ class SpotlightScanService:
             )
             if photo_reader:
                 matches, photo_reader_debug = self._apply_photo_reader(payload, photo_reader, matches, prepared)
+                other_language_matches = [
+                    match for match in other_language_matches or [] if not photo_card_choice.is_digital(match.entry)
+                ]
                 debug = {**debug, "photoReader": photo_reader_debug}
         except Exception as exc:
             response = self._unsupported_match_response(
@@ -19350,6 +19421,7 @@ class SpotlightScanService:
             other_language_matches=other_language_matches,
         )
         if photo_reader:
+            self._apply_photo_printing(response, scored_candidates, debug["photoReader"])
             self._apply_photo_reader_confidence(response, debug["photoReader"]["outcome"])
         build_response_total_ms = (perf_counter() - build_response_started_at) * 1000.0
         store_pending_started_at = perf_counter()

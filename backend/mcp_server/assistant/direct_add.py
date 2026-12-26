@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -47,6 +47,8 @@ class TurnWrites:
     batch: bool = False
     # Cards attached to this message (scan tray / photo): check_deal's default cards.
     context_card_ids: tuple[str, ...] = ()
+    # Card id -> the one printing the photo shows: an add that names no printing is that one.
+    photo_printings: dict[str, str] = field(default_factory=dict)
     # The scan tray's rows (context.tray_rows): what the tray tools act on, by row number.
     tray_rows: tuple[dict[str, Any], ...] = ()
     # The app renders batch results (bulk_actions.BULK_CAPABILITY): adds write in the turn, removals wait for "okay".
@@ -114,6 +116,9 @@ def resolve_variant(service: Any, card_id: str, variant_name: str | None) -> tup
     for label in printings:
         if _variant_match_key(_normalized_variant_label(label)) == wanted:
             return label, None
+    priced = service.photo_printing_pricing(card_id, variant_name)
+    if priced is not None:
+        return priced["variant"], None  # TCGplayer prices it, Scrydex does not list it
     return None, f"no printing named {variant_name!r} (printings: {', '.join(printings[:4])})"
 
 

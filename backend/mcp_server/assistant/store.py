@@ -349,7 +349,7 @@ class AssistantStore:
     def history(self, owner_user_id: str, thread_id: str) -> list[dict[str, Any]]:
         """Last HISTORY_MESSAGES messages of the thread, oldest first: text and time plus,
         for assistant rows, the tool calls and tiles behind the answer, and for a question
-        sent with a photo, that photo's card ids (`attached`)."""
+        sent with a photo, that photo's card ids (`attached`) and any printings seen (`attached_printings`)."""
         rows = self.conn.execute(
             """
             SELECT role, text, tools_used, tool_calls_json, cards_json, choice_json, context_cards_json, created_at
@@ -378,9 +378,12 @@ class AssistantStore:
                 if choice:
                     item["choice"] = choice
             else:
-                attached = _json_dict(row["context_cards_json"]).get("attached")
+                context = _json_dict(row["context_cards_json"])
+                attached = context.get("attached")
                 if isinstance(attached, list) and attached:
                     item["attached"] = [str(card_id) for card_id in attached if card_id]
+                    if isinstance(context.get("attached_printings"), dict):
+                        item["attached_printings"] = context["attached_printings"]
             history.append(item)
         return history
 

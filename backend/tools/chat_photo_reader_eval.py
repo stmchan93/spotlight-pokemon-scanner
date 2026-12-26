@@ -387,7 +387,7 @@ def production_entry(
             "name": card["name"] or "", "name_english": card["english"], "number": card["number"], "set": None,
             "game": "pokemon", "language": _LANGUAGE_NAMES.get(card["language"] or "", card["language"]),
             "graded_slab": False, "box": card["box"], "confidence": card["confidence"], "partly_hidden": False,
-            "top": card["top"],
+            "top": card["top"], "finish": (card["finish"] or "") + ("?" if card["finishUnsure"] else "") or None,
         }
         for card in photo_card_reader.pick_cards(result.cards, *image.size)
     ]
@@ -598,10 +598,10 @@ def render_report(result: dict[str, Any]) -> str:
             elif entry["cards"]:
                 lines += [f"### {model}", ""]
                 lines += _table(
-                    ["Name", "Number", "Set", "Language", "Slab", "Hidden", "Confidence", "Catalog"],
+                    ["Name", "Number", "Set", "Language", "Finish", "Slab", "Hidden", "Confidence", "Catalog"],
                     [
                         [
-                            card["name"], card["number"], card["set"], card["language"],
+                            card["name"], card["number"], card["set"], card["language"], card.get("finish"),
                             "yes" if card["graded_slab"] else "no",
                             "yes" if card["partly_hidden"] else "no",
                             card["confidence"], card.get("catalog"),

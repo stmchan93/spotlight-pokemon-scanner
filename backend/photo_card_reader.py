@@ -2,7 +2,7 @@
 
 PHOTO_AI_READER=off|sonnet|opus     (off)
 PHOTO_AI_TIMEOUT_SECONDS            (12, also the most: the app gives up at 20 s, upload included)
-PHOTO_AI_DAILY_CAP_USD              (5, everyone together, UTC day)
+PHOTO_AI_DAILY_CAP_USD              (1, everyone together, UTC day)
 PHOTO_AI_USER_DAILY_LIMIT           (3 photos per user, UTC day)
 PHOTO_AI_EFFORT=low|medium|high|xhigh|max  (low)
 
@@ -35,6 +35,7 @@ import numpy as np
 
 from anthropic_adapter import anthropic_api_key
 from catalog_tools import connect
+from photo_printing import parse_finish
 
 MODELS = {"sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
 # USD per million tokens, (input, output). Checked against the docs 2026-12-25.
@@ -80,6 +81,9 @@ _CARD_PROPERTIES: dict[str, Any] = {
         {"type": "string", "enum": list(_TURNS)}, "Side of the photo the card's top edge faces; up = upright"
     ),
     "box": {"type": "array", "items": {"type": "integer"}, "description": "[x0, y0, x1, y1] in pixels"},
+    "finish": _nullable(
+        {"type": "string"}, "reverse, holo, regular, 1st, or stamp: which one. ? after it when not certain"
+    ),
     "sure": {"type": "integer", "description": "0 to 100, that name and number are right"},
 }
 RESPONSE_SCHEMA: dict[str, Any] = {
@@ -117,6 +121,12 @@ def reader_prompt(width: int, height: int) -> str:
         "Pokédex number: copy that with its No., as in No.013.\n"
         "- top is the side of the photo the card's top edge faces: up for an upright card, down for an "
         "upside-down one, left or right for one lying on its side. Null if you cannot tell.\n"
+        "- finish is the printing you can see. reverse: the foil pattern is outside the picture box. holo: "
+        "the picture, or all of a full-art card, is foil. regular: no foil. 1st: a 1st Edition stamp. stamp: any "
+        "other stamp added on the card, with a few words for which, as in stamp: Pokemon Center, stamp: "
+        "Prerelease or stamp: set logo. A stamp comes before the foil. The usual set symbol, rarity mark and "
+        "regulation letter are not stamps. Say only what shows on this card in this photo, never what the card "
+        "usually is. Null if you cannot tell. Add ? if you see it but are not certain, as in reverse?\n"
         f"- The image is {width}x{height} pixels. Give each box as the card's outer edge in pixel "
         "coordinates, [x0, y0, x1, y1], top left then bottom right.\n"
         f"- With more than {MAX_CARDS} cards, list the {MAX_CARDS} easiest to read.\n"
@@ -132,7 +142,7 @@ def reader_prompt(width: int, height: int) -> str:
 class ReaderSettings:
     model: str | None  # None = off
     timeout_seconds: float = MAX_TIMEOUT_SECONDS
-    daily_cap_usd: float = 5.0
+    daily_cap_usd: float = 1.0
     user_daily_limit: int = 3
     effort: str = "low"
 
@@ -151,7 +161,7 @@ class ReaderSettings:
         return cls(
             model=MODELS.get(str(env.get("PHOTO_AI_READER") or "").strip().lower()),
             timeout_seconds=min(MAX_TIMEOUT_SECONDS, max(1.0, number("PHOTO_AI_TIMEOUT_SECONDS", MAX_TIMEOUT_SECONDS))),
-            daily_cap_usd=number("PHOTO_AI_DAILY_CAP_USD", 5.0),
+            daily_cap_usd=number("PHOTO_AI_DAILY_CAP_USD", 1.0),
             user_daily_limit=int(number("PHOTO_AI_USER_DAILY_LIMIT", 3)),
             effort=effort if effort in EFFORTS else "low",
         )
@@ -334,6 +344,7 @@ def parse_card(item: Any, width: int, height: int) -> dict[str, Any] | None:
         return None
     number = _text(item.get("number"), 24)
     sure = item.get("sure")
+    finish, finish_unsure = parse_finish(item.get("finish"))
     return {
         "name": name,
         "english": english,
@@ -341,6 +352,8 @@ def parse_card(item: Any, width: int, height: int) -> dict[str, Any] | None:
         "language": item.get("lang") if item.get("lang") in ("en", "ja", "other") else None,
         "top": item.get("top") if item.get("top") in _TURNS else None,
         "box": [round(x0 / width, 4), round(y0 / height, 4), round(x1 / width, 4), round(y1 / height, 4)],
+        "finish": finish,
+        "finishUnsure": finish_unsure,
         "confidence": min(1.0, max(0.0, sure / 100)) if isinstance(sure, (int, float)) else 0.0,
     }
 

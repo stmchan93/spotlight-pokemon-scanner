@@ -404,13 +404,22 @@ class AssistantService:
         candidate_ids = [card["card_id"] for card in photo.candidates]
         if photo.resolved_id:
             attached_ids = [photo.resolved_id]
+        photo_printings: dict[str, list[str]] = {}
+        if attached_ids and not candidate_ids:
+            photo_printings = await asyncio.to_thread(
+                lambda: photo_scan.photo_printings(self.toolbox.conn, user_id, attached_ids)
+            )
         attached = None
         if candidate_ids:
             attached = photo_scan.unsure_context(
                 await asyncio.to_thread(self.toolbox.scanner_context, candidate_ids), earlier
             )
         elif attached_ids:
-            attached = attached_cards_context(await asyncio.to_thread(self.toolbox.scanner_context, attached_ids))
+            attached = attached_cards_context(
+                await asyncio.to_thread(self.toolbox.scanner_context, attached_ids, photo_printings)
+            )
+            if attached and photo_printings:
+                attached += "\n" + photo_scan.PRINTING_RULE
             if attached and photo.unsure_ids:
                 attached += "\n" + photo_scan.hedge_note(photo.unsure_ids)
         shown_ids = {str(card["card_id"]) for item in history for card in item.get("cards") or []}
@@ -426,9 +435,14 @@ class AssistantService:
         # A photo from the last few messages is still what "all the cards" means (photo_followup.py).
         last_photo = photo_followup.find(history, request["text"]) if typed_only else None
         photo_note = (
-            photo_followup.note(last_photo, await asyncio.to_thread(self.toolbox.scanner_context, last_photo.card_ids))
+            photo_followup.note(
+                last_photo,
+                await asyncio.to_thread(self.toolbox.scanner_context, last_photo.card_ids, last_photo.printings),
+            )
             if last_photo else None
         )
+        if last_photo and photo_note and last_photo.printings:
+            photo_note += "\n" + photo_scan.PRINTING_RULE
         whole_photo_ids = last_photo.card_ids if last_photo and photo_note and last_photo.whole else []
         if gold or whole_photo_ids:
             followup, thread_refs = None, []  # the note names the cards; older ones only invite a wrong match
@@ -449,7 +463,10 @@ class AssistantService:
             "picked" if picked else "scanned": list(request["card_ids"]),
             "attached": list(attached_ids),
             "page": page_ids,
+            **({"attached_printings": photo_printings} if photo_printings else {}),
         }
+        if last_photo and photo_note and (whole_photo_ids or not last_photo.moved_on):
+            photo_printings = last_photo.printings
         assert self.engine is not None
         if deadline is None:
             deadline = time.monotonic() + self.config.turn_deadline_seconds
@@ -467,7 +484,10 @@ class AssistantService:
                     deadline=deadline,
                     thread_refs=thread_refs,
                     tray_rows=tray_rows,
-                    photo_card_count=len(attached_ids) or len(whole_photo_ids),
+                    photo_card_count=sum(
+                        len(photo_printings.get(card_id) or [""]) for card_id in attached_ids or whole_photo_ids
+                    ),
+                    **({"photo_printings": photo_printings} if photo_printings else {}),
                     **({"photo_followup_ids": whole_photo_ids} if whole_photo_ids else {}),
                     **({"photo_candidate_ids": candidate_ids} if candidate_ids else {}),
                 ),

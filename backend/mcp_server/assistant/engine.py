@@ -1253,6 +1253,7 @@ class AssistantEngine:
         photo_card_count: int = 0,
         photo_candidate_ids: list[str] | None = None,
         photo_followup_ids: list[str] | None = None,
+        photo_printings: dict[str, list[str]] | None = None,
         bulk: bool = False,
         link_actions: bool = False,
     ) -> TurnResult:
@@ -1260,15 +1261,20 @@ class AssistantEngine:
         `photo_card_count`: cards found in an attached photo; 2+ lifts the length guard to one bullet each.
         `photo_candidate_ids`: the closest matches of one photo the scanner wasn't sure about (photo_scan.py);
         the reply asks which one it is, with these as the tap-to-pick tiles.
-        `photo_followup_ids`: "all the cards" about an earlier photo (photo_followup.py): exactly these tiles."""
+        `photo_followup_ids`: "all the cards" about an earlier photo (photo_followup.py): exactly these tiles.
+        `photo_printings`: the printings seen in the photo (photo_scan.photo_printings)."""
         started = time.monotonic()
         if deadline is None:
             deadline = started + self.config.turn_deadline_seconds
         messages = with_history_breakpoint(build_messages(history, question, context))
         result = TurnResult(text="", status="ok")
+        # A card seen in two printings keeps its main tile: the reply can show one tile per card.
+        one_printing = {
+            card_id: seen[0] for card_id, seen in (photo_printings or {}).items() if len(seen) == 1 and seen[0]
+        }
         writes = TurnWrites(
             client_message_id=client_message_id, question=question, context_card_ids=tuple(context_card_ids or ()),
-            tray_rows=tuple(tray_rows or ()), bulk=bulk, link_actions=link_actions,
+            tray_rows=tuple(tray_rows or ()), bulk=bulk, link_actions=link_actions, photo_printings=one_printing,
         )
         executed_refs: list[dict[str, Any]] = []
         # Cards from proposals and get_card first (the specific answer), then the rest.
@@ -1280,7 +1286,7 @@ class AssistantEngine:
         # Beyond this turn's results, show_cards may use scanned cards and earlier tiles.
         # thread_refs: older answers' tiles and earlier scanned / photo cards (store.thread_card_refs).
         extra_refs = (
-            [{"card_id": card_id} for card_id in context_card_ids or []] + _history_refs(history)
+            self.toolbox.photo_refs(context_card_ids or [], photo_printings) + _history_refs(history)
             + thread_memory_refs(thread_refs)
         )
         photo_refs: list[dict[str, Any]] = []
@@ -1292,7 +1298,7 @@ class AssistantEngine:
         photo_tiles: list[dict[str, Any]] = []
         if photo_followup_ids:
             photo_tiles = [ref for ref in await asyncio.to_thread(
-                self.toolbox._named_extra_refs, [{"card_id": card_id} for card_id in photo_followup_ids]
+                self.toolbox._named_extra_refs, self.toolbox.photo_refs(photo_followup_ids, photo_printings)
             ) if ref.get("name")]
         printing_settled = False  # a lookup named the printing to use (the owned or default one)
         selection: list[dict[str, Any]] | None = None
@@ -1634,6 +1640,7 @@ class AssistantEngine:
                     language_pairs=language_pairs,
                     tools_used=set(result.tools_used),
                     art_search=art_search,
+                    photo_printings={} if listed else one_printing,
                 ),
                 fallback=([], None, None, []),
             )

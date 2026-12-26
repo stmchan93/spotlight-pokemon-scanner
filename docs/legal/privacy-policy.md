@@ -12,7 +12,7 @@
 > the user base grows.
 
 **Effective date:** August 12, 2026
-**Last updated:** October 14, 2026
+**Last updated:** December 25, 2026
 
 This policy supersedes the earlier Ekalight privacy policy (June 2026), which predates the
 social features described below.
@@ -118,6 +118,14 @@ identifier; the link between you and a scan lives in our database.
 
 **Multi-angle labelling captures.** If you use the deliberate card-labelling flow, the
 photographs from each angle are stored the same way and are explicitly collected for training.
+
+**Photos you attach in the AI chat.** When you attach a photo in the chat so we can find the
+cards in it, we send the photo to Anthropic, whose Claude model reads which cards are in it. We
+also save a private copy of the photo, along with its size, where we found cards in it, and your
+account identifier. We use that copy only to investigate and fix problems with reading cards from
+photos. We do not use these saved copies to train our card-recognition models, and other users
+cannot see them. We delete each photo automatically 90 days after you send it (allow up to a day
+for the deletion to run), and we delete all of them when you delete your account.
 
 ### 3.5 Your collection and financial records
 
@@ -226,6 +234,7 @@ Supabase retains them for a limited period under its own policies.
 | **Train and improve our card-recognition models** | Scan images and confirmed labels | Legitimate interests — see Section 11 for how to object |
 | Run the social features | Profile, posts, comments, likes, follows, DMs | Performance of a contract |
 | Keep the Service safe: moderation, anti-abuse, rate limiting, enforcing our Terms | Content you submit, reports, moderation records | Legitimate interests; legal obligation |
+| Find the cards in photos you attach in the AI chat, and fix problems with reading them | Photos you attach in the AI chat | Performance of a contract; legitimate interests |
 | "Who's That Pokémon" | Your photo (transient) | Consent — you choose to use the feature |
 | Understand and improve the product | Analytics, session replay, crash data | Legitimate interests |
 | Support and communication with you | Account info, your messages to us | Performance of a contract; legitimate interests |
@@ -244,9 +253,9 @@ each has its own privacy policy.
 | Provider | What they receive | Purpose |
 |---|---|---|
 | **Supabase** | Account and authentication data; profiles; posts, comments, likes, follows, DMs; moderation records | Authentication and primary social database |
-| **Google Cloud Platform** | Scan images, post images, avatar and cover images, transaction photos; our backend server and database | Hosting and storage |
+| **Google Cloud Platform** | Scan images, photos attached in the AI chat, post images, avatar and cover images, transaction photos; our backend server and database | Hosting and storage |
 | **OpenAI** | The **text** of posts and comments, and the **image bytes** of images attached to posts | Automated content moderation (`omni-moderation-latest`) |
-| **Anthropic** | The photo you take in "Who's That Pokémon" | Determining your Pokémon lookalike (Claude vision model) |
+| **Anthropic** | The photo you take in "Who's That Pokémon"; photos you attach in the AI chat | Determining your Pokémon lookalike; reading which cards are in a chat photo (Claude models) |
 | **PostHog** | Analytics events, device/app context, display name, account UUID, session replays (images and text inputs masked), crash reports | Product analytics and error tracking |
 | **Resend** | Your email address and the contents of authentication emails | Sending sign-up, verification, and password-reset emails, as the mail relay configured behind our authentication provider |
 | **Apple / Google** | Sign-in requests, if you use those methods | Authentication |
@@ -335,6 +344,7 @@ against abuse of the reporting system.
 |---|---|
 | Account, profile, collection, scans | Until you delete your account (see Section 9) |
 | **Card scan images** | Retained while you keep your account, and used for model training; they move to cold storage after 60 days. Deleted when you delete your account (see Section 9) |
+| Photos attached in the AI chat | Stored privately and deleted automatically after 90 days, or when you delete your account, whichever comes first |
 | Post images of a deleted post | Deleted 30 days after you delete the post. The delay is a moderation window, so that content cannot be posted and then erased before a human can look at it |
 | Images uploaded but never published | Deleted after 14 days |
 | Posts, comments, and direct messages you delete | **Soft-deleted**: the row is marked deleted and hidden, and the text of a deleted comment is moved to a restricted archive that only our backend service can read. This is done so that a deleted comment does not break the replies underneath it and so that evidence behind an open report survives. This archive is not automatically purged today |
@@ -364,8 +374,8 @@ You can delete your account inside the app: **Account → Delete Account**. You 
   blocks, mutes, direct messages you sent, conversation memberships, and notifications.
 - Your collection and holdings, sale records, transaction ledger, wishlist, card-view records,
   scan events, scan artifact records, and portfolio imports.
-- **Your stored image files** — scan photographs and normalised crops, transaction photos,
-  post images, and your avatar and cover images. The deletion sweep removes the files
+- **Your stored image files** — scan photographs and normalised crops, photos attached in
+  the AI chat, transaction photos, post images, and your avatar and cover images. The deletion sweep removes the files
   themselves, not just the records that point at them. For very large accounts the sweep is
   bounded per request; anything it could not reach is recorded and removed by us afterwards.
 

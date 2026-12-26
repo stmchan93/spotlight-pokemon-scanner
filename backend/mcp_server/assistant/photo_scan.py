@@ -150,6 +150,48 @@ def photo_match(
     return PhotoMatch(candidates=candidates[:MAX_PHOTO_CANDIDATES])
 
 
+def photo_printings(
+    conn: sqlite3.Connection, owner_user_id: str, card_ids: list[str], now: datetime | None = None
+) -> dict[str, list[str]]:
+    """card id -> the printings the AI reader saw of it in its latest photo ("" = the main one).
+    Cards seen only as their main printing are left out. The app sends each id once, so two
+    copies in different printings show up here as two entries of one card."""
+    if not card_ids:
+        return {}
+    since = ((now or datetime.now(timezone.utc)) - timedelta(minutes=RECENT_SCAN_MINUTES)).isoformat()
+    try:
+        rows = conn.execute(
+            "SELECT predicted_card_id, json_extract(request_json, '$.binderPage.pageToken'), "
+            "json_extract(response_json, '$.rawDecisionDebug.visualOnly.photoReader.printing') FROM scan_events "
+            "WHERE owner_user_id = ? AND created_at >= ? "
+            f"AND predicted_card_id IN ({','.join('?' for _ in card_ids)}) "
+            "AND COALESCE(json_extract(response_json, '$.rawDecisionDebug.visualOnly.photoReader.outcome'), '') "
+            "!= 'unreadable' ORDER BY created_at DESC LIMIT ?",
+            (owner_user_id, since, *card_ids, MAX_RECENT_SCANS),
+        ).fetchall()
+    except sqlite3.Error:
+        logger.exception("assistant photo printing lookup failed")
+        return {}
+    photo: dict[str, Any] = {}
+    seen: dict[str, list[str]] = {}
+    for card_id, token, printing in rows:
+        first = card_id not in photo
+        if photo.setdefault(card_id, token) != token or (token is None and not first):
+            continue  # an older photo
+        label = str(printing or "")
+        if label not in seen.setdefault(card_id, []):
+            seen[card_id].append(label)
+    return {card_id: sorted(labels) for card_id, labels in seen.items() if any(labels)}
+
+
+PRINTING_RULE = (
+    'Where a line names a printing, that is the one in their photo and the price is for it: name it ("Drilbur, reverse '
+    'holo: $0.55") and use that price (get_card and search_cards price the main printing). To add the card, pass the '
+    "variant on its line. A card listed twice is two copies in different printings: give each its own bullet and count "
+    "both in the total."
+)
+
+
 UNSURE_HEADER = (
     "The user attached a photo of one card to this message. The scanner is NOT sure which card it is. "
     "Its closest matches (the user did not review them):"

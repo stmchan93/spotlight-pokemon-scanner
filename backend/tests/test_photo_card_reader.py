@@ -53,7 +53,7 @@ def wire(card):
     names = [name for name in (card["name"], card["english"]) if name is not None]
     return {
         "name": " | ".join(names) if names else None, "number": card["number"], "lang": card["language"],
-        "top": card["top"], "box": card["box"], "sure": round(card["confidence"] * 100),
+        "top": card["top"], "box": card["box"], "finish": card.get("finish"), "sure": round(card["confidence"] * 100),
     }
 
 
@@ -241,7 +241,7 @@ class SettingsTests(unittest.TestCase):
         settings = reader.ReaderSettings.from_env({})
         self.assertEqual(
             (settings.model, settings.timeout_seconds, settings.daily_cap_usd, settings.user_daily_limit, settings.effort),
-            (None, 12.0, 5.0, 3, "low"),
+            (None, 12.0, 1.0, 3, "low"),
         )
         bad = {"PHOTO_AI_READER": "gpt", "PHOTO_AI_TIMEOUT_SECONDS": "60", "PHOTO_AI_DAILY_CAP_USD": "nan",
                "PHOTO_AI_USER_DAILY_LIMIT": "x", "PHOTO_AI_EFFORT": "ultra"}

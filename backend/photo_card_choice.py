@@ -54,6 +54,11 @@ def species_key(value: Any) -> str:
     return normalize_name("".join(kept or words))
 
 
+def is_digital(entry: dict[str, Any]) -> bool:
+    """A TCG Pocket card exists only in the app: a photo of real cards never shows one."""
+    return str(entry.get("providerCardId") or "").rpartition("~")[2].startswith("tcgp-")
+
+
 def _entry_names(entry: dict[str, Any]) -> set[str]:
     return {str(name) for name in [entry.get("name"), *(entry.get("titleAliases") or [])] if name}
 
@@ -70,6 +75,8 @@ class NameLookup:
         exact: dict[str, list[int]] = {}
         species: dict[str, list[int]] = {}
         for row, entry in enumerate(entries):
+            if is_digital(entry):
+                continue
             names = _entry_names(entry)
             for key in {normalize_name(name) for name in names} - {""}:
                 exact.setdefault(key, []).append(row)

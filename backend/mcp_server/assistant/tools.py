@@ -45,6 +45,7 @@ from mcp_server.assistant.direct_add import (
 from mcp_server.assistant.store import new_id
 from mcp_server.assistant import bulk_actions, collection_moves, followups, help_actions, mover_pages, tray_actions
 from mcp_server.assistant.finish import with_finish
+from photo_printing import spoken_printing
 from mcp_server.assistant.verdicts import VerdictTools, deal_card, grading_card, trade_card
 from mcp_server.tools import (
     DECK_CONDITION_CODES,
@@ -1752,6 +1753,14 @@ def movers_only(summary: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def with_photo_printing(spec: dict[str, Any], turn: TurnWrites) -> dict[str, Any]:
+    """An add of a photo's card that names no printing gets the one the photo shows."""
+    printing = turn.photo_printings.get(str(spec.get("card_id") or ""))
+    if not printing or spec.get("variant_name") or spec.get("grader") or spec.get("grade"):
+        return spec
+    return {**spec, "variant_name": printing}
+
+
 class AssistantToolbox:
     """Sync tool execution; the engine runs each call in a worker thread."""
 
@@ -1767,6 +1776,8 @@ class AssistantToolbox:
         self, name: str, arguments: dict[str, Any], *, owner_user_id: str, turn: TurnWrites | None = None
     ) -> ToolOutcome:
         identity = RequestIdentity(user_id=owner_user_id, auth_source="assistant")
+        if turn is not None and name in ("propose_add_to_collection", ADD_NOW_TOOL):
+            arguments = with_photo_printing(dict(arguments or {}), turn)
         try:
             with self.tools.service.request_identity_context(identity):
                 if name in READ_TOOLS:
@@ -2301,6 +2312,8 @@ class AssistantToolbox:
             return self._bulk_match(name, args, owner_user_id, turn, bulk=bulk)
         if name == bulk_actions.ADD_COLLECTION_TOOL:
             cards = [item if isinstance(item, dict) else {"card_id": item} for item in self._bulk_items(args, "cards")]
+            if turn is not None:
+                cards = [with_photo_printing(card, turn) for card in cards]
             if bulk:
                 assert turn is not None
                 return self._bulk_add_collection(cards, owner_user_id, turn)
@@ -2871,7 +2884,8 @@ class AssistantToolbox:
                     if not ref.get(key):
                         ref[key] = summary.get(key)
                 if ref.get("price_usd") is None and not (ref.get("grader") or ref.get("grade")):
-                    ref["price_usd"] = summary.get("price_usd")
+                    printing_price = self.printing_price(ref["card_id"], ref.get("variant"))
+                    ref["price_usd"] = summary.get("price_usd") if printing_price is None else printing_price
         # A scanned/earlier id that no longer resolves has no name: no tile.
         return [
             ref for ref in out
@@ -2901,6 +2915,7 @@ class AssistantToolbox:
         tools_used: set[str] | frozenset[str] = frozenset(),
         art_search: bool = False,
         collapse_art: bool = True,
+        photo_printings: dict[str, str] | None = None,
     ) -> tuple[list[dict[str, Any]], str | None, dict[str, Any] | None, list[dict[str, Any]]]:
         """(cards, cards_label, cards_view_all, charts). fixed=True (an executed
         direct add, a movers list) shows the selection as is; otherwise choose_tiles decides,
@@ -2934,6 +2949,13 @@ class AssistantToolbox:
         cards = self.finalize_cards(
             self._fresh_owned_counts(owner_user_id, tiles), keep_imageless=keep, collapse_art=collapse_art
         )
+        for card in cards:
+            # A lookup's ref carries the main printing's price; the photo shows this one.
+            printing = (photo_printings or {}).get(str(card["card_id"]))
+            if printing and not card.get("grader") and card.get("variant") in (None, "", printing):
+                printing_price = self.printing_price(card["card_id"], printing)
+                if printing_price is not None:
+                    card.update(variant=printing, price_usd=printing_price)
         view_all = None
         if on_watchlist and watchlist_total and watchlist_total > len(cards):
             view_all = {"screen": "watchlist", "total": int(watchlist_total)}
@@ -3031,6 +3053,19 @@ class AssistantToolbox:
             "release_year": ref.get("release_year"),
         }
 
+    def printing_price(self, card_id: str, printing: Any) -> float | None:
+        if not printing:
+            return None
+        pricing = self.tools.service.photo_printing_pricing(str(card_id), str(printing))
+        return pricing["market"] if pricing is not None else None
+
+    def photo_refs(self, card_ids: list[str], printings: dict[str, list[str]] | None) -> list[dict[str, Any]]:
+        """Bare refs of a photo's cards, one per printing seen (photo_scan.photo_printings)."""
+        return [
+            {"card_id": card_id, **({"variant": printing} if printing else {})}
+            for card_id in card_ids for printing in (printings or {}).get(card_id) or [""]
+        ]
+
     def _named_extra_refs(self, refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Scanned-card refs arrive as bare ids: add name/set/number so the
         answer's text can name them (and they become tiles)."""
@@ -3047,6 +3082,9 @@ class AssistantToolbox:
             out.append({**ref, **{key: summary.get(key) for key in (
                 "name", "set", "number", "language", "price_usd", "image_small_url", "app_url",
             )}})
+            printing_price = self.printing_price(ref["card_id"], ref.get("variant"))
+            if printing_price is not None:
+                out[-1]["price_usd"] = printing_price
         return out
 
     def sparkline(
@@ -3078,8 +3116,9 @@ class AssistantToolbox:
             "change_pct": round((last - first) / first * 100, 1) if first else None,
         }
 
-    def scanner_context(self, card_ids: list[str]) -> str | None:
-        """The scan tray lines for the model ("The user's scan tray contains: …")."""
+    def scanner_context(self, card_ids: list[str], printings: dict[str, list[str]] | None = None) -> str | None:
+        """The scan tray lines for the model ("The user's scan tray contains: …"). `printings`: the
+        ones a photo shows (photo_scan.photo_printings), one line and price each."""
         summaries = self.tools._summaries(card_ids)
         if not summaries:
             return None
@@ -3088,11 +3127,18 @@ class AssistantToolbox:
             summary = summaries.get(card_id)
             if summary is None:
                 continue
-            price = summary.get("price_usd")
-            lines.append(
-                f"- {summary.get('name')} · {summary.get('set') or '?'} · #{summary.get('number') or '?'} · "
-                f"{'$' + format(price, ',.2f') if price is not None else 'no price'} (card_id: {card_id})"
-            )
+            seen = (printings or {}).get(card_id) or [""]
+            for printing in seen:
+                price, note = summary.get("price_usd"), ""
+                if printing:
+                    price = self.printing_price(card_id, printing)
+                    note = f'{spoken_printing(printing)} (variant "{printing}") · '
+                elif len(seen) > 1:
+                    note = "main printing · "
+                lines.append(
+                    f"- {summary.get('name')} · {summary.get('set') or '?'} · #{summary.get('number') or '?'} · {note}"
+                    f"{'$' + format(price, ',.2f') if price is not None else 'no price'} (card_id: {card_id})"
+                )
         if not lines:
             return None
         return "The user's scan tray contains:\n" + "\n".join(lines)

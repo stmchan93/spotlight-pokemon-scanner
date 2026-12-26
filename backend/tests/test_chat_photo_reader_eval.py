@@ -208,7 +208,7 @@ class RunTests(unittest.TestCase):
         clients: list[FakeClient] = []
 
         def factory() -> FakeClient:
-            clients.append(FakeClient(events([ai_card("Magikarp", number="203/193")])))
+            clients.append(FakeClient(events([ai_card("Magikarp", number="203/193", finish="reverse?")])))
             return clients[-1]
 
         labels = {"a.png": [{"name": "Magikarp", "number": "203/193"}]}
@@ -219,7 +219,8 @@ class RunTests(unittest.TestCase):
         self.assertEqual(clients[0].requests[0]["output_config"]["effort"], "low")
         entry = result["photos"][0]["models"][SONNET]
         self.assertEqual((entry["outcome"], entry["usd"], entry["score"]["right"]), ("ok", 0.014, 1))
-        self.assertIn("Magikarp", reader.render_report(result))
+        self.assertEqual(entry["cards"][0]["finish"], "reverse?")
+        self.assertIn("| reverse? |", reader.render_report(result))
         stopped = self._run(
             self._client, models=[SONNET], max_usd=0.01, production_timeout=5.0, production_client=factory
         )

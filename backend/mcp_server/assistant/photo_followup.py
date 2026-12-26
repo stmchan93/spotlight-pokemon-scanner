@@ -7,8 +7,10 @@ A photo's card ids ride only the message it was sent with, so "all the cards" ty
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
+
+from photo_printing import spoken_printing
 
 from mcp_server.assistant.tools import named_refs
 
@@ -26,6 +28,7 @@ class PhotoFollowup:
     card_ids: list[str]
     whole: bool  # the message asks for all of the photo's cards and nothing else
     moved_on: bool  # a later answer showed other cards
+    printings: dict[str, list[str]] = field(default_factory=dict)  # photo_scan.photo_printings
 
 
 def _words(text: str) -> list[str]:
@@ -57,7 +60,9 @@ def find(history: list[dict[str, Any]], question: str) -> PhotoFollowup | None:
             str(card.get("card_id")) not in ids for reply in replies[1:] for card in reply.get("cards") or []
         )
         names_photo = bool(_PHOTO_WORDS & set(_words(question)))
-        return PhotoFollowup(ids, _asks_for_all(question) and (names_photo or not moved_on), moved_on)
+        return PhotoFollowup(
+            ids, _asks_for_all(question) and (names_photo or not moved_on), moved_on, item.get("attached_printings") or {}
+        )
     return None
 
 
@@ -103,7 +108,8 @@ def listing(cards: list[dict[str, Any]]) -> str:
 
     def label(card: dict[str, Any]) -> str:
         where = " ".join(str(card[key]) for key in ("set", "number") if card.get(key))
-        return f"**{card['name']}** ({where}): {price(card)}" if where else f"**{card['name']}**: {price(card)}"
+        printing = f", {spoken_printing(card['variant'])}" if card.get("variant") else ""
+        return f"**{card['name']}**{f' ({where})' if where else ''}{printing}: {price(card)}"
 
     if len(cards) == 1:
         return f"I could read 1 card in your photo: {label(cards[0])}."
