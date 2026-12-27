@@ -3046,10 +3046,10 @@
     },
     "1.6.0": {
       "ios": {
-        "gitCommit": "26d793f363e991bb75bd2951c7e271246b3103cf",
+        "gitCommit": "9a22ada54839d343a5caa6c7ee44aa946479702d",
         "hash": "62cee3afd2037ab09f84c9a277411aa8151884d2",
         "method": 2,
-        "recordedAt": "2026-12-27T07:29:57+00:00",
+        "recordedAt": "2026-12-27T08:11:24+00:00",
         "sources": {
           "contents:expoAutolinkingConfig:ios": "f58e1a236e2eaf0c74fa5c1e2499ac20cf2abf93",
           "contents:expoConfig": "bf9441831f68de3bb58bde8b0bccfb50a740a500",
