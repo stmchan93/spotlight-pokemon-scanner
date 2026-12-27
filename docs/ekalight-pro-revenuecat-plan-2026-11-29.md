@@ -18,7 +18,7 @@ guarded so OTA'd JS on a binary without the native module never crashes), remove
 | Price alerts | 3 cards | no limit | `PRO_FREE_PRICE_ALERT_CARDS` |
 | eBay deal alerts | no | yes | |
 
-Prices: $6.99/mo, $39.99/yr with a 7-day trial. Lifetime was dropped 2026-12-26 (the code still supports it).
+Prices: $6.99/mo, $39.99/yr, no free trial. The trial and lifetime were dropped 2026-12-26 (the code still supports both).
 Always free: single-card scanning, deal %, collection, prices, search, export, marketplace links.
 
 ## Free vs Pro (original, 2026-11-29)
