@@ -88,6 +88,8 @@ export function useAssistantChat({
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [pending, setPending] = useState<AssistantPendingQuestion | null>(null);
   const [usage, setUsage] = useState<AssistantUsage | null>(null);
+  // The usage read on open has finished (or there was none to do).
+  const [usageChecked, setUsageChecked] = useState(!canReadOnOpen);
   // Ekalight Pro: the server marked the daily limit as the free tier's.
   const [limitPaywall, setLimitPaywall] = useState(false);
   const [isLoadingThread, setIsLoadingThread] = useState(Boolean(initialThreadId));
@@ -111,6 +113,8 @@ export function useAssistantChat({
       setUsage(await repository.getAssistantUsage());
     } catch {
       // Usage is decoration; a failed read just hides the pill.
+    } finally {
+      setUsageChecked(true);
     }
   }, [repository]);
 
@@ -301,6 +305,7 @@ export function useAssistantChat({
     messages,
     pending,
     usage,
+    usageChecked,
     isLimitReached,
     limitPaywall,
     isLoadingThread,

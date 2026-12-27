@@ -322,9 +322,9 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-12-08: production 1.3.5 -> 1.5.0 (store version 1.5.0; iOS already shipped 1.4.0): Dec 1-8 work.
 // 2026-12-22: production 1.5.0 -> 1.5.1 (store version 1.5.1): Dec 9-22 work, no native change.
 // 2026-12-26: react-native-purchases-ui (RevenueCat dashboard paywall) moved staging 0.1.7 -> 0.1.8.
-// Production moves with its next store build.
+// 2026-12-26: production 1.5.1 -> 1.6.0 (store version 1.6.0): react-native-purchases-ui + Ekalight Pro launch.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
-  production: "1.5.1",
+  production: "1.6.0",
 };
 
 function resolveSpotlightRuntimeVersionForEnv(
@@ -430,6 +430,23 @@ function buildExpoConfigForEnv(
     const { NSAppTransportSecurity: _ats, ...productionInfoPlist } =
       ios.infoPlist ?? {};
     ios.infoPlist = productionInfoPlist;
+    // Ekalight Pro: RevenueCat stores purchases under the account id. Production only, so
+    // staging's native fingerprint (and its OTAs) stay as they are until its next build.
+    ios.privacyManifests = {
+      ...(ios.privacyManifests ?? {}),
+      NSPrivacyCollectedDataTypes: [
+        ...(ios.privacyManifests?.NSPrivacyCollectedDataTypes ?? []),
+        {
+          NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypePurchaseHistory",
+          NSPrivacyCollectedDataTypeLinked: true,
+          NSPrivacyCollectedDataTypeTracking: false,
+          NSPrivacyCollectedDataTypePurposes: [
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeAnalytics",
+          ],
+        },
+      ],
+    };
   }
   // Extra schemes (after the primary) exist so sign-in can return on a link no
   // other installed Ekalight build answers: staging and production both register

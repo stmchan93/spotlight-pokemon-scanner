@@ -29,6 +29,7 @@ import {
 import { ChromeBackButton, chromeBackButtonSize } from '@/components/chrome-back-button';
 import { loadNativeImagePicker } from '@/lib/native-image-picker';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
+import { requestAiConsent } from '@/features/assistant/ai-consent';
 import { useVisionCameraCapture } from '@/features/scanner/use-vision-camera-capture';
 import { useAppServices } from '@/providers/app-providers';
 import { useAuth } from '@/providers/auth-provider';
@@ -390,7 +391,7 @@ function delay(ms: number) {
 export function WhosThatPokemonScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { spotlightRepository } = useAppServices();
+  const { sessionOwnerKey, spotlightRepository } = useAppServices();
   const { currentUser } = useAuth();
   // Front by default; the flip button swaps to the back camera for a photo of
   // someone else (the backend cuts the person out either way).
@@ -545,13 +546,18 @@ export function WhosThatPokemonScreen() {
 
   // A retake replaces the previous selfie — drop its temp file first.
   const acceptSelfie = useCallback(
-    (nextSelfie: SelfieCapture) => {
+    async (nextSelfie: SelfieCapture) => {
+      // The photo goes to the AI provider: without a yes it is dropped here, unsent.
+      if (!(await requestAiConsent(sessionOwnerKey)) || !mountedRef.current) {
+        deleteTempFile(nextSelfie.uri);
+        return;
+      }
       deleteSelfieFile();
       selfieUriRef.current = nextSelfie.uri;
       setSelfie(nextSelfie);
       void runMatch(nextSelfie);
     },
-    [deleteSelfieFile, runMatch],
+    [deleteSelfieFile, runMatch, sessionOwnerKey],
   );
 
   const handleCapture = useCallback(async () => {
@@ -594,7 +600,7 @@ export function WhosThatPokemonScreen() {
         deleteTempFile(result.uri);
       }
 
-      acceptSelfie(nextSelfie);
+      await acceptSelfie(nextSelfie);
     } catch {
       if (mountedRef.current) {
         Alert.alert('Capture failed', 'Could not take the photo. Please try again.');
@@ -644,7 +650,7 @@ export function WhosThatPokemonScreen() {
         Alert.alert('Photo failed', 'Could not read that photo. Please try another.');
         return;
       }
-      acceptSelfie(baked);
+      await acceptSelfie(baked);
     } catch {
       if (mountedRef.current) {
         Alert.alert('Photo failed', 'Could not open your photos. Please try again.');

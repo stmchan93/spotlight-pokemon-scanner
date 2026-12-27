@@ -44,6 +44,7 @@ import {
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import { EkalightMark } from '@/components/ekalight-mark';
+import { hasAiConsent, loadAiConsent, requestAiConsent } from '@/features/assistant/ai-consent';
 import {
   refreshAfterExecutedAdd,
   runAssistantAction,
@@ -213,7 +214,7 @@ export function AssistantScreen({
   const insets = useSafeAreaInsets();
   const keyboardVisible = useKeyboardVisible();
   const services = useAppServices();
-  const { spotlightRepository: repository } = services;
+  const { sessionOwnerKey, spotlightRepository: repository } = services;
   const { ensureGuestSession, isGuest, openLogin: pushLogin } = useGuestGate();
   const openLogin = onOpenLogin ?? pushLogin;
   const isSheet = presentation === 'sheet';
@@ -259,6 +260,21 @@ export function AssistantScreen({
     // Don't read usage for a not-yet-minted guest: there is no identity yet.
     canReadOnOpen: !isGuest || Boolean(getAccessToken()),
   });
+
+  // Guests keep their own flow (chat is sign-in only).
+  const needsAiConsent = useCallback(() => !isGuest && !hasAiConsent(sessionOwnerKey), [isGuest, sessionOwnerKey]);
+  const [consentLoaded, setConsentLoaded] = useState(() => !needsAiConsent());
+  useEffect(() => {
+    let cancelled = false;
+    void loadAiConsent(sessionOwnerKey).then(() => {
+      if (!cancelled) {
+        setConsentLoaded(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionOwnerKey]);
 
   const [draft, setDraft] = useState('');
   const [photo, setPhoto] = useState<ComposerPhoto | null>(null);
@@ -498,6 +514,10 @@ export function AssistantScreen({
       openProGate('chat_photos');
       return;
     }
+    // Asked before the picker opens: a picked photo uploads straight away.
+    if (needsAiConsent() && !(await requestAiConsent(sessionOwnerKey))) {
+      return;
+    }
     try {
       const picked = await pickAssistantPhoto(photoSource);
       if (picked.kind === 'unavailable') {
@@ -529,7 +549,7 @@ export function AssistantScreen({
     } catch {
       Alert.alert('Photo failed', 'Could not open the camera or your photos. Please try again.');
     }
-  }, [discardComposerPhoto, identifyPhoto, openProGate, photosNeedPro, source]);
+  }, [discardComposerPhoto, identifyPhoto, needsAiConsent, openProGate, photosNeedPro, sessionOwnerKey, source]);
 
   const handleRemovePhoto = useCallback(() => {
     discardComposerPhoto(photo);
@@ -547,6 +567,8 @@ export function AssistantScreen({
     setPhoto((current) => (current?.status === 'ready' ? { ...current, cards: remaining } : current));
   }, [handleRemovePhoto, photo]);
 
+  // The newest handleSend: the chat can change while the AI permission prompt is up.
+  const handleSendRef = useRef<(text: string, origin?: AssistantMessageOrigin) => Promise<void>>(async () => undefined);
   const handleSend = useCallback(async (text: string, origin: AssistantMessageOrigin = 'typed') => {
     // A photo sent on its own asks what's in it.
     // Nothing sends until the photo's cards are found (owner 2026-12-07).
@@ -562,6 +584,15 @@ export function AssistantScreen({
       setDraft(question);
       Keyboard.dismiss();
       openProGate('chat_limit');
+      return;
+    }
+    if (needsAiConsent()) {
+      if (await requestAiConsent(sessionOwnerKey)) {
+        await handleSendRef.current(text, origin);
+      } else {
+        // A question from a chip or search waits in the composer.
+        setDraft((current) => current || typed);
+      }
       return;
     }
     const toAttachment = (photoUri: string, cards: AssistantPhotoCard[]): AssistantPhotoAttachment => ({
@@ -603,9 +634,13 @@ export function AssistantScreen({
       }
       setPaywallDue(true);
     }
-  }, [activePage, chat, composerBlocked, handleRemovePhoto, openProGate, photo, proLimited, source]);
+  }, [activePage, chat, composerBlocked, handleRemovePhoto, needsAiConsent, openProGate, photo, proLimited, sessionOwnerKey, source]);
+  handleSendRef.current = handleSend;
 
   const handleRetry = useCallback(async () => {
+    if (needsAiConsent() && !(await requestAiConsent(sessionOwnerKey))) {
+      return;
+    }
     const question = chat.pending?.text ?? '';
     const hadPhoto = chat.pending?.attachment != null;
     if ((await chat.retry()) === 'limit') {
@@ -616,7 +651,7 @@ export function AssistantScreen({
       }
       setPaywallDue(true);
     }
-  }, [chat]);
+  }, [chat, needsAiConsent, sessionOwnerKey]);
 
   // A tapped candidate printing: ask for the add/update of exactly that card, or (intent "pick")
   // name it so the pending question carries on for it.
@@ -628,6 +663,9 @@ export function AssistantScreen({
       openProGate('chat_limit');
       return;
     }
+    if (needsAiConsent() && !(await requestAiConsent(sessionOwnerKey))) {
+      return;
+    }
     void Haptics.selectionAsync().catch(() => undefined);
     capturePostHogEvent(AnalyticsEvent.assistantQuestionSent, { source, origin: 'app_prompt' });
     const outcome = await chat.send(assistantPrintingChoiceMessage(message.choice, card).slice(0, MAX_QUESTION_LENGTH), {
@@ -637,7 +675,7 @@ export function AssistantScreen({
     if (outcome === 'limit') {
       setPaywallDue(true);
     }
-  }, [chat, composerBlocked, openProGate, proLimited, source]);
+  }, [chat, composerBlocked, needsAiConsent, openProGate, proLimited, sessionOwnerKey, source]);
 
   const handleCopy = useCallback((text: string) => {
     void Clipboard.setStringAsync(text)
@@ -723,13 +761,22 @@ export function AssistantScreen({
     if (!question || promptSentRef.current || chat.isLoadingThread) {
       return;
     }
+    // About to ask for AI permission: wait for the usage read, so someone out of
+    // questions gets the paywall and not the prompt.
+    if (needsAiConsent() && (!consentLoaded || !chat.usageChecked)) {
+      return;
+    }
     promptSentRef.current = true;
     if (composerBlocked) {
       setDraft(question);
+      setPaywallDue(true);
       return;
     }
     void handleSend(question, initialPromptOrigin);
-  }, [composerBlocked, chat.isLoadingThread, handleSend, initialPrompt, initialPromptOrigin]);
+  }, [
+    composerBlocked, chat.isLoadingThread, chat.usageChecked, consentLoaded, handleSend, initialPrompt,
+    initialPromptOrigin, needsAiConsent,
+  ]);
 
   const openHistory = useCallback(() => {
     setView('history');

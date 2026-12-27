@@ -650,6 +650,12 @@ beforeEach(() => {
   require('@/features/catalog/hooks/use-smart-catalog-search').resetSmartResultCacheForTests();
 });
 
+// Tests start with the AI permission given (the test owner is 'anonymous');
+// ai-consent-test covers the prompt itself.
+beforeEach(() => {
+  require('@/features/assistant/ai-consent').resetAiConsentForTests(['anonymous']);
+});
+
 // A card-page open claims its card until the page appears; with a mocked
 // router no page ever does, so every test starts unclaimed.
 beforeEach(() => {
