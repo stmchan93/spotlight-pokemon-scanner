@@ -14,6 +14,11 @@ export function isPastFreePhotos(photosToday: number | null | undefined, photosP
   return photosToday != null && photosPerDay != null && photosToday >= photosPerDay;
 }
 
+/** Binder pages: the month's free scans are used. False when the server didn't say. */
+export function isPastFreeBinderScans(scansThisMonth: number | null | undefined, scansPerMonth: number | null | undefined): boolean {
+  return scansThisMonth != null && scansPerMonth != null && scansThisMonth >= scansPerMonth;
+}
+
 /**
  * True when a NEW target (none before, one now) lands past the free alert
  * cards. The server's `alertsLocked` on the row decides when it was sent (it

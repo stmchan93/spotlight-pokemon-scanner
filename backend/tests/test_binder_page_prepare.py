@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,8 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from catalog_tools import apply_schema, connect, upsert_catalog_card  # noqa: E402
 from request_auth import RequestIdentity  # noqa: E402
+import binder_scan_caps  # noqa: E402
+import pro_entitlements  # noqa: E402
 import server as server_module  # noqa: E402
 from server import (  # noqa: E402
     BinderPageTokenError,
@@ -511,7 +514,7 @@ class BinderPagePrepareRouteTests(unittest.TestCase):
             captured["payload"] = payload
 
         handler._read_json_body = lambda: body  # type: ignore[method-assign]
-        handler._require_request_identity = lambda: object()  # type: ignore[method-assign]
+        handler._require_request_identity = lambda: RequestIdentity(user_id="dev", auth_source="test", is_anonymous=True)  # type: ignore[method-assign]
         handler._write_json = write_json  # type: ignore[method-assign]
         return handler
 
@@ -572,6 +575,59 @@ class BinderPagePrepareRouteTests(unittest.TestCase):
                 "errorType": "BinderPageTokenUnknown",
             },
         )
+
+
+class BinderScanMonthlyLimitTests(BinderPageStoreTestCase):
+    """The Pro paywall's free binder scans: a month's allowance, counted on prepare."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.conn = self.service.connection
+        env = patch.dict(os.environ, {"PRO_FREE_BINDER_SCANS_PER_MONTH": "2", "ASSISTANT_UNLIMITED_USER_IDS": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        pro_entitlements.set_paywall_tester(self.conn, "alice", enabled=True)
+
+    def scan(self, owner: str = "alice", *, page: bytes | None = None, **body: object) -> tuple[HTTPStatus, dict]:
+        captured: dict[str, object] = {}
+        payload = {"pageImage": {"jpegBase64": base64.b64encode(page or _color_page_jpeg()).decode("ascii")}, **body}
+        handler = BinderPagePrepareRouteTests._handler(captured, payload, server_module.BINDER_PAGE_PREPARE_PATH)
+        handler.service = self.service
+        handler._require_request_identity = lambda: RequestIdentity(  # type: ignore[method-assign]
+            user_id=owner, auth_source="test", is_anonymous=False
+        )
+        handler.do_POST()
+        return captured["status"], captured["payload"]  # type: ignore[return-value]
+
+    def used(self, owner: str = "alice") -> int:
+        return pro_entitlements.binder_scans_this_month(self.conn, owner)
+
+    def test_refused_past_the_free_scans_with_the_paywall_marker(self) -> None:
+        self.assertEqual([self.scan()[0] for _ in range(2)], [HTTPStatus.OK] * 2)
+        status, body = self.scan()
+        self.assertEqual(status, HTTPStatus.TOO_MANY_REQUESTS)
+        self.assertEqual((body["errorType"], body["paywall"]), ("binder_monthly_limit", True))
+        self.assertEqual(body["error"], "You've used your 2 free binder scans this month.")
+        self.assertEqual(self.used(), 2)
+
+    def test_blank_bad_and_chat_photos_are_free(self) -> None:
+        self.assertEqual(self.scan(page=_color_page_jpeg(empty_cells=frozenset(range(9))))[0], HTTPStatus.OK)
+        self.assertEqual(self.scan(page=b"not-a-jpeg")[0], HTTPStatus.BAD_REQUEST)
+        with patch.object(self.service, "prepare_binder_page", return_value={"pageToken": "t"}):
+            self.assertEqual(self.scan(detectCards=True)[0], HTTPStatus.OK)
+        self.assertEqual(self.used(), 0)
+
+    def test_only_free_users_behind_the_paywall_are_limited(self) -> None:
+        self.assertEqual([self.scan("bob")[0] for _ in range(3)], [HTTPStatus.OK] * 3)
+        self.assertEqual(self.used("bob"), 0)
+        pro_entitlements.grant(self.conn, "alice", days=None)
+        self.assertEqual([self.scan()[0] for _ in range(3)], [HTTPStatus.OK] * 3)
+
+    def test_a_new_month_starts_over(self) -> None:
+        for _ in range(2):
+            self.assertTrue(binder_scan_caps.admit(self.conn, "alice", limit=2, month="2026-01"))
+        self.assertFalse(binder_scan_caps.admit(self.conn, "alice", limit=2, month="2026-01"))
+        self.assertTrue(binder_scan_caps.admit(self.conn, "alice", limit=2, month="2026-02"))
 
 
 class BinderPagePrepareMultipartTests(unittest.TestCase):

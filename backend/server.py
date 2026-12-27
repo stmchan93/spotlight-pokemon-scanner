@@ -229,6 +229,7 @@ import watch_printings
 import grading_analysis
 import grading_plan
 import grading_plan_jobs
+import binder_scan_caps
 import grading_daily_caps
 import client_day
 import grading_submissions
@@ -2790,6 +2791,7 @@ class SpotlightScanService:
             pro_entitlements.ensure_schema(bootstrap_connection)
             # Free-release daily caps: card checks served today + collection plan runs.
             grading_daily_caps.ensure_schema(bootstrap_connection)
+            binder_scan_caps.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
             # The vendor pricing + Bought log feature was deleted (owner, 2026-12-01); drop its tables.
@@ -12081,6 +12083,7 @@ class SpotlightScanService:
         *grading_submissions.OWNER_SCOPED_TABLES,
         *pro_entitlements.OWNER_SCOPED_TABLES,
         *grading_daily_caps.OWNER_SCOPED_TABLES,
+        *binder_scan_caps.OWNER_SCOPED_TABLES,
         ("card_views", "owner_user_id = :owner"),
         ("card_transactions", "owner_user_id = :owner"),
         ("collections", "owner_user_id = :owner"),
@@ -28819,6 +28822,25 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         else:
             grading_daily_caps.charge_card_check(connection, owner, key, day)
 
+    def _binder_scan_limit(
+        self, identity: RequestIdentity, payload: dict[str, Any], prepared: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Count this page against the free month; the 429 body once it is used up.
+        Chat photos and pages with no card in them are never counted."""
+        owner = self._grading_cap_owner(identity)
+        if (
+            owner is None
+            or payload.get("detectCards") is True
+            or len(prepared["emptyPocketIndexes"]) >= prepared["pocketCount"]
+        ):
+            return None
+        connection = self.service.connection
+        limit = binder_scan_caps.month_limit(connection, owner)
+        month = client_day.local_day(self._client_timezone())[:7]
+        if limit is None or binder_scan_caps.admit(connection, owner, limit=limit, month=month):
+            return None
+        return binder_scan_caps.limit_error(limit)
+
     def _optional_market_owner(self) -> tuple[str | None, bool]:
         """(owner user id or None for a guest, ok). Public market reads: no
         header (or a dev fallback-less server) is a guest, an anonymous (guest)
@@ -33550,10 +33572,12 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             # forward. The nine follow-up single scans each take their own slot.
             try:
                 with self.service.request_identity_context(identity):
-                    self._write_json(
-                        HTTPStatus.OK,
-                        self.service.prepare_binder_page(payload),
-                    )
+                    prepared = self.service.prepare_binder_page(payload)
+                    limited = self._binder_scan_limit(identity, payload, prepared)
+                    if limited is not None:
+                        self._write_json(HTTPStatus.TOO_MANY_REQUESTS, limited)
+                        return
+                    self._write_json(HTTPStatus.OK, prepared)
             except ValueError as error:
                 self._write_json(
                     HTTPStatus.BAD_REQUEST,

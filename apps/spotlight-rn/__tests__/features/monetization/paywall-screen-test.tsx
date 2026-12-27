@@ -8,6 +8,7 @@ import { AppState, Keyboard, Linking, type AppStateStatus } from 'react-native';
 import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
 import { openLegalUrl } from '@/features/auth/legal-links';
 import { __resetProEntitlementsForTests, setRevenueCatPro } from '@/features/monetization/pro-entitlement-store';
+import * as purchases from '@/features/monetization/purchases';
 import type { PaywallPackage } from '@/features/monetization/purchases';
 import { createRevenueCatPaywall, type RevenueCatPaywallProps } from '@/features/monetization/revenuecat-paywall';
 import {
@@ -351,6 +352,19 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     act(() => outer.emit('transitionEnd', { closing: false }));
     expect(screen.getByTestId('paywall-hosted')).toBeTruthy();
     dismiss.mockRestore();
+  });
+
+  it('logs a plan tapped on the hosted paywall, and which one was showing when it closed', async () => {
+    const kind = jest.spyOn(purchases, 'paywallPackageKind').mockReturnValue('monthly');
+    const { view } = renderHosted();
+    await screen.findByTestId('paywall-hosted');
+    act(() => native.onInteraction?.({ component_type: 'button' }));
+    expect(mockCapture).not.toHaveBeenCalledWith('paywall_package_selected', expect.anything());
+    act(() => native.onInteraction?.({ component_type: 'package', destination_package_id: '$rc_monthly' }));
+    expect(mockCapture).toHaveBeenCalledWith('paywall_package_selected', { source: 'settings', package: 'monthly' });
+    view.unmount();
+    expect(mockCapture).toHaveBeenCalledWith('paywall_dismissed', expect.objectContaining({ package: 'monthly' }));
+    kind.mockRestore();
   });
 
   it('a purchase is logged and lands on "on Pro", not closed by the SDK dismissing itself', async () => {

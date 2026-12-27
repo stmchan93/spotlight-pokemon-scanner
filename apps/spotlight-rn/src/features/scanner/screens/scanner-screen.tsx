@@ -172,6 +172,8 @@ import {
 } from '@/features/cards/card-detail-prefetch';
 import { saveCardDetailPreviewFromCatalogResult } from '@/features/cards/card-detail-preview-session';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { isPastFreeBinderScans } from '@/features/monetization/pro-gates';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { getAppTabBarHeight } from '@/components/tab-pager/app-tab-bar';
 import { usePagerTouchGuardGesture, useTabPagerHideBar, useTabPagerLock } from '@/components/tab-pager/tab-pager-page-context';
 import { CachedImage, imageCachePolicy } from '@/components/cached-image';
@@ -329,6 +331,7 @@ function buildInventoryEntryArgs(
 const trayClearSectionHeight = 104;
 // Expanded tray only: the "Binder page" group header above a page's nine rows.
 const binderPageHeaderHeight = 40;
+const binderPaywallRepeatMs = 3000;
 const traySwipeThreshold = 20;
 // Fling velocity that commits an expand/collapse. gesture-handler reports
 // velocity in px/s, so this is the px/s equivalent of the old ~0.22 px/ms.
@@ -1147,6 +1150,25 @@ export function ScannerScreen({
    * never renders in a store binary, so the flag can't be reached there.
    */
   const [isBinderPageMode, setIsBinderPageMode] = useState(devPreview?.mode === 'binder');
+  // Ekalight Pro: free users get a few binder pages a month, then the shutter opens the paywall.
+  const {
+    gateActive: proGateActive,
+    limits: proLimits,
+    openGate: openProGate,
+    refresh: refreshPro,
+    usage: proUsage,
+  } = useProGate();
+  const binderScansUsedUp = proGateActive
+    && isPastFreeBinderScans(proUsage?.binderScansThisMonth, proLimits?.binderScansPerMonth);
+  const binderPaywallOpenedAtRef = useRef(0);
+  const openBinderPaywall = useCallback(() => {
+    // Pages sent back to back are refused together: one paywall, not a stack of them.
+    const now = Date.now();
+    if (now - binderPaywallOpenedAtRef.current > binderPaywallRepeatMs) {
+      binderPaywallOpenedAtRef.current = now;
+      openProGate('binder_scans');
+    }
+  }, [openProGate]);
   // Which page framing is armed while in page mode: 9 / 12 / 18 pockets.
   const [binderPageLayoutId, setBinderPageLayoutId] = useState<BinderPageLayoutId>(defaultBinderPageLayoutId);
   const binderPageLayout = binderPageLayoutById(binderPageLayoutId);
@@ -2811,6 +2833,19 @@ export function ScannerScreen({
           await runBatchFallback();
           return;
         }
+        // The month's free binder scans are used up (server's count): nothing was scanned,
+        // so the page's rows go and the paywall opens.
+        if (
+          isSpotlightRepositoryRequestError(prepareOutcome.error)
+          && prepareOutcome.error.errorType === 'binder_monthly_limit'
+        ) {
+          trayStore.setItems((current) => current.filter((capture) => (
+            capture.id !== captureId && !capture.id.startsWith(`${captureId}-p`)
+          )));
+          void refreshPro();
+          openBinderPaywall();
+          return;
+        }
         // Any other prepare failure (timeout / 5xx / rejected page): fail the
         // rows retry-ably, like a whole-batch failure — re-uploading nine crops
         // against a backend that just failed the one-page upload helps nobody.
@@ -2841,6 +2876,9 @@ export function ScannerScreen({
         return;
       }
 
+      if (proGateActive) {
+        void refreshPro(); // This page counted: the next tap needs the new total.
+      }
       const { pageToken, emptyPocketIndexes } = prepareOutcome.prepared;
       // Empty pockets (no card — flat crop, judged server-side at prepare):
       // mark their rows "Empty pocket" right away and never spend a match on
@@ -2922,6 +2960,9 @@ export function ScannerScreen({
     applyMatchSuccessForCapture,
     binderPageLayout,
     enqueueBinderBatch,
+    openBinderPaywall,
+    proGateActive,
+    refreshPro,
     runMatchForCapture,
     scanLane,
     spotlightRepository,
@@ -3044,6 +3085,12 @@ export function ScannerScreen({
       // user still denies (no `canAskAgain` to branch on).
       const granted = await requestPermission();
       setCameraPermissionDenied(!granted);
+      return;
+    }
+
+    if (isBinderPageMode && binderScansUsedUp) {
+      clearShutterQueue();
+      openBinderPaywall();
       return;
     }
 
@@ -3455,8 +3502,11 @@ export function ScannerScreen({
       void triggerScannerProcessedHaptic();
     }
   }, [
+    binderScansUsedUp,
+    clearShutterQueue,
     ensureGuestSession,
     hasPermission,
+    openBinderPaywall,
     queueOrRejectShutterTap,
     isBinderPageMode,
     isCameraReady,

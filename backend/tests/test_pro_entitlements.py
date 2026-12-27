@@ -140,6 +140,7 @@ class FlagTests(DbCase):
     def test_limits_from_env(self) -> None:
         self.assertEqual(pe.free_limits({}), {
             "chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3, "gradingChecksPerMonth": 3, "photosPerDay": 1,
+            "binderScansPerMonth": 3,
         })
         self.assertEqual(pe.free_limits({"ASSISTANT_DAILY_LIMIT": "10", "PRO_FREE_CHAT_PER_DAY": "3"})["chatPerDay"], 3)
         env = {"ASSISTANT_DAILY_LIMIT": "5", "PRO_FREE_PRICE_ALERT_CARDS": "2", "PRO_FREE_GRADING_PLAN_ROWS": "x"}
@@ -376,12 +377,14 @@ class PayloadTests(DbCase):
         self.assertEqual(payload, {
             "pro": False, "source": None, "expiresAt": None, "paywallEnabled": False,
             "limits": {"chatPerDay": 3, "priceAlertCards": 3, "gradingPlanFreeRows": 3, "gradingChecksPerMonth": 3,
-                       "photosPerDay": 1},
-            "usage": {"chatToday": 2, "priceAlertCards": 4, "gradingChecksThisMonth": 0, "photosToday": 0},
+                       "photosPerDay": 1, "binderScansPerMonth": 3},
+            "usage": {"chatToday": 2, "priceAlertCards": 4, "gradingChecksThisMonth": 0, "photosToday": 0,
+                      "binderScansThisMonth": 0},
         })
         guest = pe.entitlements_payload(self.conn, None, is_guest=True, now=NOW, environ={})
         self.assertEqual((guest["pro"], guest["usage"], guest["limits"]["chatPerDay"]),
-                         (False, {"chatToday": 0, "priceAlertCards": 0, "gradingChecksThisMonth": 0, "photosToday": 0}, 1))
+                         (False, {"chatToday": 0, "priceAlertCards": 0, "gradingChecksThisMonth": 0, "photosToday": 0,
+                                  "binderScansThisMonth": 0}, 1))
         pe.grant(self.conn, "anon-1", days=None)
         self.assertFalse(pe.entitlements_payload(self.conn, "anon-1", is_guest=True)["pro"])
 

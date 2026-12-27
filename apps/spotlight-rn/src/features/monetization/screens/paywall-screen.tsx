@@ -1,4 +1,4 @@
-import { Bell, Camera, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
+import { Bell, Book, Camera, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,6 +52,7 @@ export const PRO_HIGHLIGHTS: readonly string[] = [
   'Grade the right cards',
   'Check your whole collection',
   'Compare every grader',
+  'Scan your whole binder',
   'Price a pile in one photo',
   'Price alerts and eBay deals',
 ];
@@ -82,6 +83,12 @@ export const PRO_FEATURES: readonly ProFeature[] = [
     Icon: Trophy,
     title: 'Compare graders',
     detail: 'PSA, CGC, BGS, TAG and SGC side by side.',
+  },
+  {
+    key: 'binder_scans',
+    Icon: Book,
+    title: 'Unlimited binder scans',
+    detail: 'A whole page in one photo. Free: 3 a month.',
   },
   {
     key: 'chat_photos',
@@ -444,7 +451,7 @@ export function PaywallScreen({
   useEffect(() => {
     Keyboard.dismiss();
   }, []);
-  // The hosted paywall keeps its own selection: only the plan someone tried to buy is known.
+  // The hosted paywall keeps its own selection and reports each plan tapped.
   if (!HostedPaywall) {
     selectedKindRef.current = selected?.kind ?? null;
   }
@@ -725,6 +732,10 @@ export function PaywallScreen({
             if (!purchasedRef.current) {
               onClose();
             }
+          }}
+          onPlanSelected={(kind) => {
+            selectedKindRef.current = kind;
+            capturePostHogEvent(AnalyticsEvent.paywallPackageSelected, { source, package: kind });
           }}
           onPurchaseCompleted={hostedPurchaseCompleted}
           onPurchaseFailed={(reason) => {

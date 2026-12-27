@@ -12,13 +12,14 @@ guarded so OTA'd JS on a binary without the native module never crashes), remove
 | "Worth grading?" card checks | 3 a month (re-opening a card is free) | no monthly limit | `PRO_FREE_GRADING_CHECKS_PER_MONTH` |
 | Grade my collection (button back on Collection) | top 3 rows | up to 1,000 cards | `PRO_FREE_GRADING_PLAN_ROWS` |
 | Compare graders, Best Value Grader | PSA | all graders | |
+| Binder scans (one page photo = one scan; blank pages, failed uploads and chat photos don't count) | 3 a month | no monthly limit | `PRO_FREE_BINDER_SCANS_PER_MONTH` |
 | AI-read chat photos | 1 a day | 50 a month, own $5/day cap | `PRO_FREE_PHOTOS_PER_DAY`, `PRO_PHOTOS_PER_MONTH`, `PHOTO_AI_PRO_DAILY_CAP_USD` |
 | Ask Ekalight | 3 a day | 100 a day | `PRO_FREE_CHAT_PER_DAY` |
 | Price alerts | 3 cards | no limit | `PRO_FREE_PRICE_ALERT_CARDS` |
 | eBay deal alerts | no | yes | |
 
-Prices: $6.99/mo, $39.99/yr with a 7-day trial, $99.99 lifetime (one-time, `NON_RENEWING_PURCHASE`).
-Always free: scanning, binder pages, deal %, collection, prices, search, export, marketplace links.
+Prices: $6.99/mo, $39.99/yr with a 7-day trial. Lifetime was dropped 2026-12-26 (the code still supports it).
+Always free: single-card scanning, deal %, collection, prices, search, export, marketplace links.
 
 ## Free vs Pro (original, 2026-11-29)
 | | Free | Pro |

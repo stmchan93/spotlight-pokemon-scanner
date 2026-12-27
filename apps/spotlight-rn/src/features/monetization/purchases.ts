@@ -365,6 +365,12 @@ export function describePurchasesPackage(pkg: PurchasesPackageLike): { kind: Pay
   return { kind: toPaywallPackage(pkg).kind, trial: trialById.get(pkg.identifier) ?? false };
 }
 
+/** The plan kind behind a loaded package id (`$rc_annual`); null when it isn't one of ours. */
+export function paywallPackageKind(packageId: string | null | undefined): PaywallPackageKind | null {
+  const pkg = packageId ? packagesById.get(packageId) : undefined;
+  return pkg ? toPaywallPackage(pkg).kind : null;
+}
+
 export async function purchasePaywallPackage(packageId: string): Promise<PurchaseOutcome> {
   const purchases = ready();
   const pkg = packagesById.get(packageId);

@@ -63,6 +63,7 @@ PAYWALLED_CHAT_PER_DAY_ENV = "PRO_FREE_CHAT_PER_DAY"  # the free cap once the pa
 FREE_GRADING_CHECKS_ENV = "PRO_FREE_GRADING_CHECKS_PER_MONTH"
 FREE_PHOTOS_PER_DAY_ENV = "PRO_FREE_PHOTOS_PER_DAY"
 DEFAULT_FREE_PHOTOS_PER_DAY = 1
+FREE_BINDER_SCANS_ENV = "PRO_FREE_BINDER_SCANS_PER_MONTH"
 GUEST_CHAT_PER_DAY_ENV = "ASSISTANT_GUEST_DAILY_LIMIT"
 DEFAULT_FREE_LIMIT = 3
 DEFAULT_GUEST_CHAT_PER_DAY = 1
@@ -330,6 +331,7 @@ def free_limits(environ: Mapping[str, str] | None = None, *, is_guest: bool = Fa
         "gradingPlanFreeRows": _env_int(FREE_GRADING_PLAN_ROWS_ENV, DEFAULT_FREE_LIMIT, environ),
         "gradingChecksPerMonth": _env_int(FREE_GRADING_CHECKS_ENV, DEFAULT_FREE_LIMIT, environ),
         "photosPerDay": _env_int(FREE_PHOTOS_PER_DAY_ENV, DEFAULT_FREE_PHOTOS_PER_DAY, environ),
+        "binderScansPerMonth": _env_int(FREE_BINDER_SCANS_ENV, DEFAULT_FREE_LIMIT, environ),
     }
 
 
@@ -690,6 +692,16 @@ def grading_checks_this_month(
     )
 
 
+def binder_scans_this_month(
+    connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None, time_zone: str | None = None
+) -> int:
+    """Binder pages scanned in the user's calendar month (written by binder_scan_caps)."""
+    return _count(
+        connection, "SELECT scans FROM binder_month_scans WHERE owner_user_id = ? AND month = ?",
+        (str(owner_user_id or ""), client_day.local_day(time_zone, now)[:7]),
+    )
+
+
 def photos_today(connection: sqlite3.Connection, owner_user_id: str | None, *, now: datetime | None = None) -> int:
     """Chat photos the AI read today (UTC, like the photo ledger)."""
     return _count(
@@ -724,6 +736,9 @@ def entitlements_payload(
                 connection, owner_user_id, now=now, time_zone=time_zone
             ),
             "photosToday": 0 if is_guest else photos_today(connection, owner_user_id, now=now),
+            "binderScansThisMonth": 0 if is_guest else binder_scans_this_month(
+                connection, owner_user_id, now=now, time_zone=time_zone
+            ),
         },
     }
 

@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { clearCardDetailCache } from '@/features/cards/card-detail-prefetch';
+import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import { ScannerScreen } from '@/features/scanner/screens/scanner-screen';
 import { clearScanCandidateReviewSessions } from '@/features/scanner/scan-candidate-review-session';
 import { __resetScannerTargetConfigForTests } from '@/features/scanner/use-scanner-target-config';
@@ -416,5 +417,63 @@ describe('scanner shutter tap queue', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(mockCapturePhoto).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('free binder scans (Ekalight Pro)', () => {
+  const entitlements = (used: number, pro = false) => async () => ({
+    pro,
+    source: null,
+    expiresAt: null,
+    paywallEnabled: true,
+    limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3, binderScansPerMonth: 3 },
+    usage: { chatToday: 0, priceAlertCards: 0, binderScansThisMonth: used },
+  });
+  const paywall = { pathname: '/pro', params: { source: 'binder_scans' } };
+
+  beforeEach(() => {
+    __resetProEntitlementsForTests();
+    mockPush.mockClear();
+    mockCapturePhoto.mockClear();
+    mockCapture.mockClear();
+    mockIsGuest = false;
+    mockCurrentSession = { access_token: 'real', user: { id: 'user-1', is_anonymous: false } };
+  });
+
+  async function armBinderMode() {
+    await waitForScannerReady();
+    fireEvent.press(screen.getByTestId('scanner-binder-mode-toggle'));
+    fireEvent.press(await screen.findByTestId('binder-layout-menu-pockets-9'));
+    await waitFor(() => {
+      expect(screen.getByTestId('scanner-binder-mode-toggle').props.accessibilityState?.selected).toBe(true);
+    });
+    await waitForScannerReady();
+  }
+
+  it('past the free scans the shutter opens the paywall and takes no photo; single cards still scan', async () => {
+    renderScanner({
+      spotlightRepository: createTestSpotlightRepository({ getEntitlements: entitlements(3) }),
+    });
+    await waitForScannerReady();
+    fireEvent.press(screen.getByTestId('scanner-preview'));
+    await waitFor(() => expect(mockCapturePhoto).toHaveBeenCalledTimes(1));
+    expect(mockPush).not.toHaveBeenCalledWith(paywall);
+    await armBinderMode();
+    fireEvent.press(screen.getByTestId('scanner-preview'));
+    fireEvent.press(screen.getByTestId('scanner-preview'));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith(paywall));
+    expect(mockPush.mock.calls.filter(([href]) => href?.params?.source === 'binder_scans')).toHaveLength(1);
+    expect(mockCapturePhoto).toHaveBeenCalledTimes(1);
+    expect(mockCapture).toHaveBeenCalledWith('pro_gate_hit', { gate: 'binder_scans' });
+  });
+
+  it('Pro keeps scanning pages past the free count', async () => {
+    renderScanner({
+      spotlightRepository: createTestSpotlightRepository({ getEntitlements: entitlements(9, true) }),
+    });
+    await armBinderMode();
+    fireEvent.press(screen.getByTestId('scanner-preview'));
+    await waitFor(() => expect(mockCapturePhoto).toHaveBeenCalledTimes(1));
+    expect(mockPush).not.toHaveBeenCalledWith(paywall);
   });
 });

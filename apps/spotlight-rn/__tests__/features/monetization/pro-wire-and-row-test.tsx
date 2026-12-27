@@ -30,8 +30,8 @@ const ENTITLEMENTS_WIRE = {
   source: null,
   expiresAt: null,
   paywallEnabled: true,
-  limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3, gradingChecksPerMonth: 3, photosPerDay: 1 },
-  usage: { chatToday: 2, priceAlertCards: 4, gradingChecksThisMonth: 1, photosToday: 0 },
+  limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3, gradingChecksPerMonth: 3, photosPerDay: 1, binderScansPerMonth: 3 },
+  usage: { chatToday: 2, priceAlertCards: 4, gradingChecksThisMonth: 1, photosToday: 0, binderScansThisMonth: 2 },
 };
 
 describe('entitlements wire', () => {

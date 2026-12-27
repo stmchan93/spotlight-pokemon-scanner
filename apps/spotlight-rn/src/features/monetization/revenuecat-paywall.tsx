@@ -4,6 +4,7 @@ import { NativeModules, StyleSheet, type StyleProp, type ViewStyle } from 'react
 import {
   describePurchasesPackage,
   hasProEntitlement,
+  paywallPackageKind,
   purchaseErrorReason,
   type CustomerInfoLike,
   type PurchasesPackageLike,
@@ -26,10 +27,12 @@ type NativePaywallProps = {
   onRestoreError?: () => void;
   onRestoreCompleted?: (event: { customerInfo: CustomerInfoLike }) => void;
   onDismiss?: () => void;
+  onInteraction?: (event: { component_type: string; destination_package_id?: string }) => void;
 };
 
 export type RevenueCatPaywallProps = {
   headline: string;
+  onPlanSelected: (kind: string) => void;
   onPurchaseStarted: (plan: { kind: string; trial: boolean }) => void;
   onPurchaseCompleted: (pro: boolean) => void;
   onPurchaseFailed: (reason: string) => void;
@@ -59,6 +62,7 @@ export function createRevenueCatPaywall(
 ): ComponentType<RevenueCatPaywallProps> {
   return function RevenueCatPaywall({
     headline,
+    onPlanSelected,
     onPurchaseStarted,
     onPurchaseCompleted,
     onPurchaseFailed,
@@ -76,6 +80,12 @@ export function createRevenueCatPaywall(
       <NativePaywall
         options={options}
         onDismiss={onDismiss}
+        onInteraction={(event) => {
+          const kind = event.component_type === 'package' ? paywallPackageKind(event.destination_package_id) : null;
+          if (kind) {
+            onPlanSelected(kind);
+          }
+        }}
         onPurchaseCancelled={() => onPurchaseFailed('cancelled')}
         onPurchaseCompleted={({ customerInfo }) => onPurchaseCompleted(hasProEntitlement(customerInfo))}
         onPurchaseError={({ error }) => {

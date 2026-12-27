@@ -4350,6 +4350,7 @@ export type ProEntitlementLimits = {
   /** Absent on servers before 2026-12-26. */
   gradingChecksPerMonth?: number | null;
   photosPerDay?: number | null;
+  binderScansPerMonth?: number | null;
 };
 
 export type ProEntitlementUsage = {
@@ -4357,6 +4358,7 @@ export type ProEntitlementUsage = {
   priceAlertCards: number | null;
   gradingChecksThisMonth?: number | null;
   photosToday?: number | null;
+  binderScansThisMonth?: number | null;
 };
 
 export type ProEntitlements = {

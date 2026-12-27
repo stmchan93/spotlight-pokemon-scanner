@@ -26,6 +26,7 @@ export type ProPaywallSource =
   | 'best_value_grader'
   | 'grading_checks'
   | 'chat_photos'
+  | 'binder_scans'
   | 'settings';
 
 const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
@@ -37,6 +38,7 @@ const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
   'best_value_grader',
   'grading_checks',
   'chat_photos',
+  'binder_scans',
   'settings',
 ];
 
@@ -50,6 +52,7 @@ export const PAYWALL_HEADLINES: Record<ProPaywallSource, string> = {
   listing_alerts: 'Never miss a deal',
   chat_limit: 'Got more questions?',
   chat_photos: 'Price the whole pile',
+  binder_scans: 'Scan your whole binder',
   settings: "Don't waste money grading the wrong cards",
 };
 
