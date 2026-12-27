@@ -15,8 +15,12 @@ export const SCREEN_TRANSITION_FALLBACK_MS = 700;
  * Driven by native-stack's `transitionEnd` (react-native-screens' didAppear;
  * the first screen of a nested stack gets it when the parent's animation ends,
  * on both platforms). Outside a navigator (tests, previews) it is true at once.
+ *
+ * `outerSlide`: when this is the first screen of a nested stack, wait for the PARENT's
+ * push instead. The nested stack can report "appeared" as that slide starts, too early
+ * for a native view that must not be added mid-transition.
  */
-export function useScreenTransitionSettled(): boolean {
+export function useScreenTransitionSettled({ outerSlide = false }: { outerSlide?: boolean } = {}): boolean {
   const navigation = useContext(NavigationContext);
   const [settled, setSettled] = useState(navigation == null);
 
@@ -26,7 +30,9 @@ export function useScreenTransitionSettled(): boolean {
     }
     const settle = () => setSettled(true);
     const timer = setTimeout(settle, SCREEN_TRANSITION_FALLBACK_MS);
-    const unsubscribe = navigation.addListener('transitionEnd' as never, (event: { data?: { closing?: boolean } }) => {
+    const isStackRoot = (navigation.getState?.()?.routes.length ?? 1) <= 1;
+    const owner = (outerSlide && isStackRoot ? navigation.getParent?.() : null) ?? navigation;
+    const unsubscribe = owner.addListener('transitionEnd' as never, (event: { data?: { closing?: boolean } }) => {
       if (!event?.data?.closing) {
         settle();
       }
@@ -35,7 +41,7 @@ export function useScreenTransitionSettled(): boolean {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [navigation, settled]);
+  }, [navigation, outerSlide, settled]);
 
   return settled;
 }

@@ -41,10 +41,8 @@ import { PAYWALL_HEADLINES, useProEntitlement, type ProPaywallSource } from '@/f
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
+import { useScreenTransitionSettled } from '@/lib/use-screen-transition-settled';
 import { useAppServices } from '@/providers/app-providers';
-
-/** Longest wait for the keyboard's hide event before showing the paywall anyway. */
-const KEYBOARD_WAIT_MS = 700;
 
 export const PAYWALL_SUBTITLE =
   "Don't waste money grading the wrong cards.";
@@ -435,24 +433,17 @@ export function PaywallScreen({
   // RevenueCat's live `pro` can land before the SDK view reports the purchase or restore:
   // unmounting it then would drop that event (and the server re-check it triggers).
   const [hostedBusy, setHostedBusy] = useState(false);
-  const showHosted = HostedPaywall != null && (canSell || hostedBusy) && !hostedDone
+  const wantsHosted = HostedPaywall != null && (canSell || hostedBusy) && !hostedDone
     && packages.kind === 'ready' && packages.packages.length > 0;
-  // Opened from the chat's composer the keyboard is still sliding away, and the SDK's view
-  // came up blank over it (2026-12-26): mount it only once the keyboard is gone.
-  const [keyboardGone, setKeyboardGone] = useState(() => !Keyboard.isVisible());
+  // iOS never tells a view controller added mid-slide that it appeared, and the SDK's page
+  // then draws nothing. With cached plans that was every other open (reproduced 2026-12-26),
+  // so "Loading plans…" stays up until the slide ends.
+  const slideDone = useScreenTransitionSettled({ outerSlide: true });
+  const showHosted = wantsHosted && slideDone;
+  // Opened from the chat's composer, the keyboard may still be up.
   useEffect(() => {
-    if (keyboardGone) {
-      return undefined;
-    }
-    const done = () => setKeyboardGone(true);
-    const hidden = Keyboard.addListener('keyboardDidHide', done);
-    const fallback = setTimeout(done, KEYBOARD_WAIT_MS);
     Keyboard.dismiss();
-    return () => {
-      hidden.remove();
-      clearTimeout(fallback);
-    };
-  }, [keyboardGone]);
+  }, []);
   // The hosted paywall keeps its own selection: only the plan someone tried to buy is known.
   if (!HostedPaywall) {
     selectedKindRef.current = selected?.kind ?? null;
@@ -672,7 +663,7 @@ export function PaywallScreen({
         variant="muted"
       />
     );
-  } else if (packages.kind === 'loading') {
+  } else if (packages.kind === 'loading' || (wantsHosted && !slideDone)) {
     offer = <InlineLoader label="Loading plans…" testID={`${testID}-loading`} />;
   } else if (packages.kind === 'ready' && packages.packages.length === 0) {
     offer = (
@@ -727,7 +718,6 @@ export function PaywallScreen({
             <Xmark color={theme.colors.gray900} height={iconButtonDefaultGlyphSize} width={iconButtonDefaultGlyphSize} />
           </IconButton>
         </View>
-        {keyboardGone ? (
         <HostedPaywall
           headline={PAYWALL_HEADLINES[source]}
           onDismiss={() => {
@@ -751,7 +741,6 @@ export function PaywallScreen({
           onRestoreStarted={() => setHostedBusy(true)}
           onRestored={hostedRestored}
         />
-        ) : null}
       </View>
     );
   }

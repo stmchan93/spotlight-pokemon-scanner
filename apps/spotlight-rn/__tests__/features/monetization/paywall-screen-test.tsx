@@ -1,3 +1,4 @@
+import { NavigationContext } from '@react-navigation/native';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
@@ -18,6 +19,7 @@ import {
 } from '@/features/monetization/screens/paywall-screen';
 import { useAuth } from '@/providers/auth-provider';
 
+import { fakeScreenNavigation } from '../../../test-support/fake-screen-navigation';
 import { createTestSpotlightRepository, renderWithProviders } from '../../test-utils';
 
 jest.mock('expo-router', () => ({ useRouter: jest.fn() }));
@@ -325,29 +327,30 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('opened from the chat composer: waits for the keyboard to go before showing the SDK view', async () => {
-    const visible = jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+  // iOS draws the SDK's page blank when it is added while the screen is still sliding up.
+  it('waits for the parent stack\'s slide to end before showing the SDK view, with a way out', async () => {
+    const outer = fakeScreenNavigation();
+    const inner = fakeScreenNavigation();
+    const navigation = { ...inner.navigation, getParent: () => outer.navigation, getState: () => ({ routes: [{}] }) };
     const dismiss = jest.spyOn(Keyboard, 'dismiss');
-    const hidden: (() => void)[] = [];
-    const listen = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, done: () => void) => {
-      if (event === 'keyboardDidHide') {
-        hidden.push(done);
-      }
-      return { remove: jest.fn() };
-    }) as never);
-    native = {};
-    const { onClose } = renderHosted();
-    await screen.findByTestId('paywall-hosted');
+    const onClose = jest.fn();
+    renderWithProviders(
+      <NavigationContext.Provider value={navigation as never}>
+        <PaywallScreen onClose={onClose} services={services({ hostedPaywall: () => Hosted })} source="chat_limit" />
+      </NavigationContext.Provider>,
+      { spotlightRepository: createTestSpotlightRepository({ getEntitlements: async () => entitlements() }) },
+    );
+    await waitFor(() => expect(mockCapture).toHaveBeenCalledWith('paywall_plans_loaded', expect.anything()));
     expect(dismiss).toHaveBeenCalled();
-    expect(native.onDismiss).toBeUndefined();
-    // Never a dead end while it waits.
-    fireEvent.press(screen.getByTestId('paywall-hosted-close'));
+    // The nested stack reports early; only the slide people see counts.
+    act(() => inner.emit('transitionEnd', { closing: false }));
+    expect(screen.getByTestId('paywall-loading')).toBeTruthy();
+    expect(screen.queryByTestId('paywall-hosted')).toBeNull();
+    fireEvent.press(screen.getByTestId('paywall-close'));
     expect(onClose).toHaveBeenCalledTimes(1);
-    act(() => hidden.forEach((done) => done()));
-    expect(native.onDismiss).toBeDefined();
-    visible.mockRestore();
+    act(() => outer.emit('transitionEnd', { closing: false }));
+    expect(screen.getByTestId('paywall-hosted')).toBeTruthy();
     dismiss.mockRestore();
-    listen.mockRestore();
   });
 
   it('a purchase is logged and lands on "on Pro", not closed by the SDK dismissing itself', async () => {
