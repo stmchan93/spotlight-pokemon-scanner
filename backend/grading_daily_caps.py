@@ -26,7 +26,8 @@ a cost ceiling (PRO_FREE_COLLECTION_RUNS_PER_DAY, owner 2026-12-26).
 
 While the paywall applies to someone who isn't Pro, card grading checks have their own
 MONTHLY allowance instead (PRO_FREE_GRADING_CHECKS_PER_MONTH, owner 2026-12-26) and no
-longer use up chat questions. A card already checked that month re-opens free.
+longer use up chat questions. A card already checked that month re-opens free. Pro card
+checks are unlimited and don't use up chat questions either.
 
 Reads fail open: a broken read never blocks a feature.
 """
@@ -277,8 +278,20 @@ def card_check_allowed(
     return questions_used(connection, owner_user_id, day) < limit
 
 
-def charge_card_check(connection: sqlite3.Connection, owner_user_id: str, key: str, day: str) -> bool:
+def card_checks_unlimited(connection: sqlite3.Connection, owner_user_id: str) -> bool:
+    """Pro behind the paywall: card checks are neither limited by nor counted as questions."""
+    try:
+        return pro_entitlements.tier(connection, owner_user_id) == "pro"
+    except Exception:  # noqa: BLE001 - fall back to the shared counter
+        logger.exception("pro grading checks read failed")
+        return False
+
+
+def charge_card_check(
+    connection: sqlite3.Connection, owner_user_id: str, key: str, day: str, *, count_question: bool = True
+) -> bool:
     """After a check was served: count it once per card + printing per day. True = counted.
+    ``count_question`` False (Pro) records the card without using a chat question.
     INSERT OR IGNORE keeps two concurrent opens of the same card (the sheet's two reads)
     to one charge."""
     try:
@@ -288,13 +301,14 @@ def charge_card_check(connection: sqlite3.Connection, owner_user_id: str, key: s
         )
         counted = cursor.rowcount == 1
         if counted:
-            connection.execute(
-                """
-                INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, 1, 0)
-                ON CONFLICT(owner_user_id, day) DO UPDATE SET questions = questions + 1
-                """,
-                (owner_user_id, day),
-            )
+            if count_question:
+                connection.execute(
+                    """
+                    INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd) VALUES (?, ?, 1, 0)
+                    ON CONFLICT(owner_user_id, day) DO UPDATE SET questions = questions + 1
+                    """,
+                    (owner_user_id, day),
+                )
             # Old days' rows are dead weight; the owner's own index keeps this cheap.
             cutoff = (datetime.fromisoformat(day) - timedelta(days=KEEP_DAYS)).date().isoformat()
             connection.execute("DELETE FROM grading_card_checks WHERE owner_user_id = ? AND day < ?", (owner_user_id, cutoff))

@@ -241,6 +241,35 @@ class MonthlyFreeCheckTests(CapsBase):
         self.assertEqual(out["payload"]["error"], "You've used your 2 free grading checks this month.")
 
 
+class ProCheckTests(CapsBase):
+    """Pro behind the paywall: card checks and chat questions don't touch each other."""
+
+    def check(self, card: str = "c1") -> dict:
+        with patch.object(anthropic_adapter, "anthropic_messages_request", _card_llm()):
+            return self.request(f"/api/v1/cards/{card}/grading-plan")
+
+    def test_pro_checks_ignore_and_leave_chat_questions(self) -> None:
+        pro_entitlements.set_paywall_tester(self.conn, "alice", enabled=True)
+        pro_entitlements.grant(self.conn, "alice", days=None)
+        self.set_used(100)  # the whole Pro chat day
+        self.assertEqual(self.check()["status"], HTTPStatus.OK)
+        self.assertEqual(self.used(), 100)
+        self.assertEqual(pro_entitlements.grading_checks_this_month(self.conn, "alice"), 0)
+        with patch.object(self.service, "card_grading_plan") as plan:
+            again = self.check()  # today's stored result
+        plan.assert_not_called()
+        self.assertEqual(again["status"], HTTPStatus.OK)
+        self.assertEqual(self.check("c2")["status"], HTTPStatus.OK)
+        self.assertEqual(self.used(), 100)
+
+    def test_pro_with_the_paywall_off_still_shares_the_counter(self) -> None:
+        pro_entitlements.grant(self.conn, "alice", days=None)
+        self.assertEqual(self.check()["status"], HTTPStatus.OK)
+        self.assertEqual(self.used(), 1)
+        self.set_used(10)
+        self.assertEqual(self.check("c2")["status"], HTTPStatus.TOO_MANY_REQUESTS)
+
+
 class CollectionRunTests(CapsBase):
     def test_second_new_run_refused_with_the_days_plan(self) -> None:
         self.jobs()

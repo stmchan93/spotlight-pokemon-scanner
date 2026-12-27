@@ -414,7 +414,10 @@ class _EvalStore:
     def __init__(self) -> None:
         self.spent_usd = 0.0
 
-    def spend_today(self, _day: str) -> float:
+    def spends_as_pro(self, _user_id: str) -> bool:
+        return False
+
+    def spend_today(self, _day: str, *, pro: bool = False) -> float:
         return self.spent_usd
 
     def record_spend(self, _user_id: str, _day: str, cost: float) -> None:

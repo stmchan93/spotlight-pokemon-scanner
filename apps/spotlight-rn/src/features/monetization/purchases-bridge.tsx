@@ -31,6 +31,22 @@ async function reconcileServerPro(repository: SpotlightRepository, ownerKey: str
   }
 }
 
+/** Foreground: RevenueCat's `pro` again, retrying the login if it failed last time. */
+async function refreshRevenueCatPro(repository: SpotlightRepository, ownerKey: string, userId: string) {
+  let pro = await getPurchasesPro();
+  // The account can change during each await: never log the old one back in or write its Pro.
+  if (pro == null && signedInUserId === userId) {
+    pro = await identifyPurchasesUser(userId);
+  }
+  if (pro == null || signedInUserId !== userId) {
+    return;
+  }
+  setRevenueCatPro(ownerKey, pro);
+  if (pro) {
+    await reconcileServerPro(repository, ownerKey);
+  }
+}
+
 // Module-level: the provider tree (and this bridge) remounts on every account
 // change, so the user to log out has to outlive the instance that logged in.
 let signedInUserId: string | null = null;
@@ -43,7 +59,7 @@ export function __resetPurchasesBridgeForTests() {
  * Renderless. Keeps Ekalight Pro in step with the session:
  * - signed in (not a guest) → RevenueCat configured / logged in as the Supabase user id;
  * - signed out → RevenueCat logOut, this owner's entitlement dropped;
- * - back to the foreground → server entitlement + RevenueCat re-read.
+ * - back to the foreground → server entitlement + RevenueCat re-read (login retried if it had failed).
  * Every RevenueCat call is a no-op without the native module or key.
  */
 export function PurchasesBridge() {
@@ -111,11 +127,7 @@ export function PurchasesBridge() {
       const owner = ownerRef.current;
       void loadProEntitlements(spotlightRepository, owner);
       if (signedInUserId) {
-        void getPurchasesPro().then((pro) => {
-          if (pro != null) {
-            setRevenueCatPro(owner, pro);
-          }
-        });
+        void refreshRevenueCatPro(spotlightRepository, owner, signedInUserId);
       }
     });
     return () => subscription?.remove?.();

@@ -9,12 +9,12 @@ guarded so OTA'd JS on a binary without the native module never crashes), remove
 ## Free vs Pro (2026-12-26, replaces the table below)
 | | Free | Pro | Enforced by |
 |---|---|---|---|
-| "Worth grading?" card checks | 3 a month (re-opening a card is free) | no monthly limit | `PRO_FREE_GRADING_CHECKS_PER_MONTH` |
+| "Worth grading?" card checks | 3 a month (re-opening a card is free) | no limit; never uses chat questions | `PRO_FREE_GRADING_CHECKS_PER_MONTH` |
 | Grade my collection (button back on Collection) | top 3 rows | up to 1,000 cards | `PRO_FREE_GRADING_PLAN_ROWS` |
 | Compare graders, Best Value Grader | PSA | all graders | |
 | Binder scans (one page photo = one scan; blank pages, failed uploads and chat photos don't count) | 3 a month | no monthly limit | `PRO_FREE_BINDER_SCANS_PER_MONTH` |
 | AI-read chat photos | 1 a day | 50 a month, own $5/day cap | `PRO_FREE_PHOTOS_PER_DAY`, `PRO_PHOTOS_PER_MONTH`, `PHOTO_AI_PRO_DAILY_CAP_USD` |
-| Ask Ekalight | 3 a day | 100 a day | `PRO_FREE_CHAT_PER_DAY` |
+| Ask Ekalight | 3 a day | 100 a day; own cost caps: $2 a person, $25 all Pro, per day | `PRO_FREE_CHAT_PER_DAY`, `ASSISTANT_PRO_DAILY_LIMIT`, `ASSISTANT_PRO_USER_DAILY_SPEND_CAP_USD`, `ASSISTANT_PRO_DAILY_SPEND_CAP_USD` |
 | Price alerts | 3 cards | no limit | `PRO_FREE_PRICE_ALERT_CARDS` |
 | eBay deal alerts | no | yes | |
 
@@ -160,9 +160,12 @@ Endpoints:
 - `POST /api/v1/webhooks/revenuecat`: `Authorization` must equal `REVENUECAT_WEBHOOK_AUTH` (constant-time);
   unset → 503, mismatch → 401. Always 200 for an accepted event: `{"ok": true, "duplicate": bool, "eventId",
   "outcome"?}`. INITIAL_PURCHASE/RENEWAL/PRODUCT_CHANGE/UNCANCELLATION → active until `expiration_at_ms`;
-  CANCELLATION → stays active until expiry; BILLING_ISSUE → active until max(expiration, grace period);
+  CANCELLATION → stays active until expiry, except a refund (`cancel_reason` CUSTOMER_SUPPORT): outcome
+  `refund_recheck`, then a background re-read of the subscriber decides what they still own (3 tries; if RevenueCat
+  can't be asked, only the refunded purchase ends); REFUND_REVERSED → active again if `expiration_at_ms` is in the
+  future; BILLING_ISSUE → active until max(expiration, grace period);
   EXPIRATION → inactive; TRANSFER → row copied from `transferred_from` to `transferred_to` (anonymous RC ids
-  skipped), source deactivated; SUBSCRIBER_ALIAS → logged only (appUserID is always the Supabase id). Events
+  skipped) unless the target already has live access that lasts as long or longer, source deactivated; SUBSCRIBER_ALIAS → logged only (appUserID is always the Supabase id). Events
   for another entitlement, `$RCAnonymousID:` users, unknown types (incl. TEST) are logged, not applied. An
   event older than the row's last applied event is logged as `stale` and not applied. Sandbox and production
   events are both honoured (TestFlight/App Review buy in sandbox); `environment` is stored.

@@ -11,7 +11,7 @@
  * (read as static `process.env.X` so Expo inlines them). appUserID = the
  * Supabase user id; guests never configure.
  */
-import { NativeModules, Platform } from 'react-native';
+import { Linking, NativeModules, Platform } from 'react-native';
 
 /** Must match the RevenueCat dashboard's entitlement identifier. */
 export const PRO_ENTITLEMENT_ID = 'pro';
@@ -84,6 +84,8 @@ export type RestoreOutcome =
 let moduleOverride: PurchasesModule | null | undefined;
 let configured = false;
 let identifiedUserId: string | null = null;
+/** Who is signed in to the app; differs from identifiedUserId after a failed logIn. */
+let currentUserId: string | null = null;
 let listenerAttached = false;
 const proListeners = new Set<(active: boolean) => void>();
 const packagesById = new Map<string, PurchasesPackageLike>();
@@ -172,6 +174,11 @@ function ready(): PurchasesModule | null {
   return purchases && apiKey && configured ? purchases : null;
 }
 
+/** RevenueCat is on the signed-in account, so what it reads or sells belongs to them. */
+function isIdentified(): boolean {
+  return currentUserId != null && identifiedUserId === currentUserId;
+}
+
 /**
  * Configure (first time) or switch RevenueCat to this signed-in user. Resolves
  * to their current `pro`, or null when unavailable / the call failed.
@@ -183,6 +190,7 @@ export async function identifyPurchasesUser(userId: string): Promise<boolean | n
   if (!purchases || !apiKey || !id) {
     return null;
   }
+  currentUserId = id;
   try {
     if (!configured) {
       purchases.configure({ apiKey, appUserID: id });
@@ -206,6 +214,7 @@ export async function identifyPurchasesUser(userId: string): Promise<boolean | n
 
 /** Sign-out: back to an anonymous RevenueCat user so the next account starts clean. */
 export async function logOutPurchasesUser(): Promise<void> {
+  currentUserId = null;
   const purchases = ready();
   if (!purchases || !identifiedUserId) {
     return;
@@ -222,7 +231,7 @@ export async function logOutPurchasesUser(): Promise<void> {
 /** The current user's `pro` per RevenueCat; null when unavailable/failed. */
 export async function getPurchasesPro(): Promise<boolean | null> {
   const purchases = ready();
-  if (!purchases || !identifiedUserId) {
+  if (!purchases || !isIdentified()) {
     return null;
   }
   try {
@@ -235,7 +244,7 @@ export async function getPurchasesPro(): Promise<boolean | null> {
 /** Where the store lets the user manage/cancel; null when unknown. */
 export async function getManagementUrl(): Promise<string | null> {
   const purchases = ready();
-  if (!purchases || !identifiedUserId) {
+  if (!purchases || !isIdentified()) {
     return null;
   }
   try {
@@ -243,6 +252,15 @@ export async function getManagementUrl(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** Open the store page to manage/cancel: RevenueCat's link, else the store's general one. */
+export async function openManageSubscription(knownUrl?: string | null): Promise<void> {
+  const fallback = Platform.OS === 'android'
+    ? 'https://play.google.com/store/account/subscriptions'
+    : 'https://apps.apple.com/account/subscriptions';
+  const url = knownUrl ?? (await getManagementUrl()) ?? fallback;
+  await Linking.openURL(url).catch(() => undefined);
 }
 
 const UNIT_WORDS: Record<string, string> = { DAY: 'day', WEEK: 'week', MONTH: 'month', YEAR: 'year' };
@@ -303,8 +321,12 @@ const STORE_PRODUCTS_UNAVAILABLE_CODE = '23';
  * for it; null when unavailable or the read failed.
  */
 export async function loadPaywallPackages(): Promise<PaywallPackage[] | null> {
+  // Never sell to an anonymous (or the previous) user: the server would ignore that purchase.
+  if (currentUserId && !isIdentified()) {
+    await identifyPurchasesUser(currentUserId);
+  }
   const purchases = ready();
-  if (!purchases) {
+  if (!purchases || !isIdentified()) {
     return null;
   }
   try {
@@ -374,7 +396,7 @@ export function paywallPackageKind(packageId: string | null | undefined): Paywal
 export async function purchasePaywallPackage(packageId: string): Promise<PurchaseOutcome> {
   const purchases = ready();
   const pkg = packagesById.get(packageId);
-  if (!purchases || !identifiedUserId) {
+  if (!purchases || !isIdentified()) {
     return { status: 'unavailable' };
   }
   if (!pkg) {
@@ -395,7 +417,7 @@ export async function purchasePaywallPackage(packageId: string): Promise<Purchas
 
 export async function restorePurchases(): Promise<RestoreOutcome> {
   const purchases = ready();
-  if (!purchases || !identifiedUserId) {
+  if (!purchases || !isIdentified()) {
     return { status: 'unavailable' };
   }
   try {
@@ -412,6 +434,7 @@ export function __setPurchasesModuleForTests(mod: PurchasesModule | null | undef
   moduleOverride = mod;
   configured = false;
   identifiedUserId = null;
+  currentUserId = null;
   listenerAttached = false;
   proListeners.clear();
   packagesById.clear();

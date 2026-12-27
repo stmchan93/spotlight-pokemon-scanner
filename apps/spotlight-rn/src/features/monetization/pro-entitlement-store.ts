@@ -124,6 +124,8 @@ export type ProEntitlementState = {
    * server still applies free limits until this turns true: reload on this, not on isPro.
    */
   serverPro: boolean;
+  /** Pro comes from a store purchase, not (only) a grant we gave them. */
+  storePro: boolean;
   /** Server flag; false until the server says otherwise (or when it can't be read). */
   paywallEnabled: boolean;
   /** paywallEnabled && !isPro: the one switch every paywall moment reads. */
@@ -139,6 +141,7 @@ export function resolveProEntitlementState(entry: ProEntitlementEntry, isGuest: 
   return {
     isPro,
     serverPro: !isGuest && entry.server?.pro === true,
+    storePro: isPro && (entry.revenueCatPro === true || entry.server?.source === 'revenuecat'),
     paywallEnabled,
     gateActive: paywallEnabled && !isPro,
     limits: entry.server?.limits ?? null,

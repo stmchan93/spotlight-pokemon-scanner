@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import secrets
 import sqlite3
 from datetime import datetime, timezone
@@ -15,10 +16,13 @@ from typing import Any
 
 import client_day
 import grading_daily_caps
+import pro_entitlements
 import user_ai_settings
 
 from mcp_server.assistant.shared_answers import SCHEMA_SQL as SHARED_ANSWERS_SCHEMA_SQL
 from mcp_server.assistant.bulk_actions import PENDING_SCHEMA_SQL as PENDING_REMOVALS_SCHEMA_SQL
+
+logger = logging.getLogger("ekalight.assistant")
 
 # Mirrors backend/schema.sql (the main server creates them from there).
 SCHEMA_SQL = """
@@ -104,6 +108,9 @@ COLUMN_PATCHES = (
     # Questions the app wrote for the user (origin app_prompt): their own daily cap, never
     # the typed-question limit (owner 2026-12-15).
     ("assistant_usage", "app_prompts", "INTEGER NOT NULL DEFAULT 0"),
+    # The Pro pool. usage: the part of cost_usd spent as Pro; daily: Pro spend, not in cost_usd.
+    ("assistant_usage", "pro_cost_usd", "REAL NOT NULL DEFAULT 0"),
+    ("assistant_spend_daily", "pro_cost_usd", "REAL NOT NULL DEFAULT 0"),
 )
 
 
@@ -293,34 +300,51 @@ class AssistantStore:
         ).fetchone()
         return int(row[0] or 0) if row else 0
 
-    def spend_today(self, day: str) -> float:
-        """Server-wide spend on UTC ``day``: the UTC ledger, or the per-user rows keyed by
+    def spends_as_pro(self, owner_user_id: str) -> bool:
+        """This caller's model spend uses the Pro pool (Pro, with the paywall on for them)."""
+        try:
+            return pro_entitlements.tier(self.conn, owner_user_id) == "pro"
+        except Exception:  # noqa: BLE001 - fall back to the ordinary caps
+            logger.exception("assistant pro spend read failed")
+            return False
+
+    def spend_today(self, day: str, *, pro: bool = False) -> float:
+        """One pool's (free by default, or Pro) server-wide spend on UTC ``day``: the UTC ledger, or the per-user rows keyed by
         that date when larger (rows written before the ledger existed; afterwards a close,
         conservative bound)."""
-        ledger = self.conn.execute("SELECT cost_usd FROM assistant_spend_daily WHERE day = ?", (day,)).fetchone()
-        rows = self.conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM assistant_usage WHERE day = ?", (day,)).fetchone()
+        ledger = self.conn.execute(
+            f"SELECT {'pro_cost_usd' if pro else 'cost_usd'} FROM assistant_spend_daily WHERE day = ?", (day,)
+        ).fetchone()
+        rows = self.conn.execute(
+            f"SELECT COALESCE(SUM({'pro_cost_usd' if pro else 'cost_usd - pro_cost_usd'}), 0) "
+            "FROM assistant_usage WHERE day = ?", (day,)
+        ).fetchone()
         return max(float(ledger[0] or 0.0) if ledger else 0.0, float(rows[0] or 0.0))
 
     def _add_usage(
         self, owner_user_id: str, day: str, *, questions: int, cost: float, app_prompts: int = 0
     ) -> None:
+        pro_cost = cost if cost > 0 and self.spends_as_pro(owner_user_id) else 0.0
         self.conn.execute(
             """
-            INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd, app_prompts) VALUES (?, ?, ?, ?, ?)
+            INSERT INTO assistant_usage (owner_user_id, day, questions, cost_usd, app_prompts, pro_cost_usd)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(owner_user_id, day) DO UPDATE SET
                 questions = questions + excluded.questions,
                 cost_usd = cost_usd + excluded.cost_usd,
-                app_prompts = COALESCE(app_prompts, 0) + excluded.app_prompts
+                app_prompts = COALESCE(app_prompts, 0) + excluded.app_prompts,
+                pro_cost_usd = pro_cost_usd + excluded.pro_cost_usd
             """,
-            (owner_user_id, day, questions, cost, app_prompts),
+            (owner_user_id, day, questions, cost, app_prompts, pro_cost),
         )
         if cost > 0:
             self.conn.execute(
                 """
-                INSERT INTO assistant_spend_daily (day, cost_usd) VALUES (?, ?)
-                ON CONFLICT(day) DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd
+                INSERT INTO assistant_spend_daily (day, cost_usd, pro_cost_usd) VALUES (?, ?, ?)
+                ON CONFLICT(day) DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd,
+                    pro_cost_usd = pro_cost_usd + excluded.pro_cost_usd
                 """,
-                (utc_day(), cost),
+                (utc_day(), cost - pro_cost, pro_cost),
             )
 
     def record_failed_cost(self, owner_user_id: str, day: str, cost: float) -> None:

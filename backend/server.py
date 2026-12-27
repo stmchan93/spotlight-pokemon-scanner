@@ -28794,6 +28794,8 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                 "code": "grading_monthly_limit",
                 "paywall": True,
             }
+        if grading_daily_caps.card_checks_unlimited(connection, owner):
+            return "go", None
         limit = grading_daily_caps.question_limit(connection, owner)
         if grading_daily_caps.card_check_allowed(connection, owner, key, limit=limit, day=day):
             return "go", None
@@ -28820,7 +28822,10 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         if grading_daily_caps.month_limit(connection, owner) is not None:
             grading_daily_caps.charge_month_check(connection, owner, key, day)
         else:
-            grading_daily_caps.charge_card_check(connection, owner, key, day)
+            grading_daily_caps.charge_card_check(
+                connection, owner, key, day,
+                count_question=not grading_daily_caps.card_checks_unlimited(connection, owner),
+            )
 
     def _binder_scan_limit(
         self, identity: RequestIdentity, payload: dict[str, Any], prepared: dict[str, Any]

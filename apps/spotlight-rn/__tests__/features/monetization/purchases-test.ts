@@ -1,4 +1,4 @@
-import { NativeModules, Platform } from 'react-native';
+import { Linking, NativeModules, Platform } from 'react-native';
 
 import {
   __setPurchasesModuleForTests,
@@ -9,6 +9,7 @@ import {
   loadPaywallPackages,
   logOutPurchasesUser,
   onPurchasesProChange,
+  openManageSubscription,
   purchasePaywallPackage,
   purchasesAvailability,
   restorePurchases,
@@ -156,6 +157,38 @@ describe('purchases with the module and a key', () => {
     ]);
   });
 
+  it.each([true, false])('a failed account switch (signed out first: %p) sells nothing until the login works', async (signedOutFirst) => {
+    const sdk = fakeSdk();
+    __setPurchasesModuleForTests(sdk as never);
+    await identifyPurchasesUser('user-1');
+    if (signedOutFirst) {
+      await logOutPurchasesUser();
+    }
+    sdk.logIn.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+    await expect(identifyPurchasesUser('user-2')).resolves.toBeNull();
+    await expect(getPurchasesPro()).resolves.toBeNull();
+
+    await expect(loadPaywallPackages()).resolves.toBeNull();
+    expect(sdk.getOfferings).not.toHaveBeenCalled();
+    await expect(purchasePaywallPackage('$rc_annual')).resolves.toEqual({ status: 'unavailable' });
+
+    // "Try again" once the connection is back.
+    await expect(loadPaywallPackages()).resolves.toHaveLength(2);
+    expect(sdk.logIn).toHaveBeenCalledTimes(3);
+    expect(sdk.logIn).toHaveBeenLastCalledWith('user-2');
+  });
+
+  it('loads plans without another login when the user is already identified, and none after sign-out', async () => {
+    const sdk = fakeSdk();
+    __setPurchasesModuleForTests(sdk as never);
+    await identifyPurchasesUser('user-1');
+    await loadPaywallPackages();
+    expect(sdk.logIn).not.toHaveBeenCalled();
+    await logOutPurchasesUser();
+    await expect(loadPaywallPackages()).resolves.toBeNull();
+    expect(sdk.logIn).not.toHaveBeenCalled();
+  });
+
   it('reports no plans (not a failure) when the store returns none of the products', async () => {
     const sdk = fakeSdk();
     sdk.getOfferings.mockRejectedValueOnce(Object.assign(new Error('configuration'), { code: '23' }));
@@ -218,6 +251,30 @@ describe('purchases with the module and a key', () => {
     });
     __setPurchasesModuleForTests(sdk as never);
     await expect(identifyPurchasesUser('user-1')).resolves.toBeNull();
+  });
+});
+
+describe('openManageSubscription', () => {
+  it.each([
+    ['ios', 'https://apps.apple.com/account/subscriptions'],
+    ['android', 'https://play.google.com/store/account/subscriptions'],
+  ] as const)('falls back to the %s subscriptions page', async (os, url) => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    Platform.OS = os;
+    await openManageSubscription();
+    expect(openURL).toHaveBeenCalledWith(url);
+    openURL.mockRestore();
+  });
+
+  it("prefers RevenueCat's own link", async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const sdk = fakeSdk();
+    sdk.getCustomerInfo.mockResolvedValue({ ...PRO, managementURL: 'https://store.example/manage' } as never);
+    __setPurchasesModuleForTests(sdk as never);
+    await identifyPurchasesUser('user-1');
+    await openManageSubscription();
+    expect(openURL).toHaveBeenCalledWith('https://store.example/manage');
+    openURL.mockRestore();
   });
 });
 

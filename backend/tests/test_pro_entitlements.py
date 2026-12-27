@@ -247,6 +247,133 @@ class WebhookTests(DbCase):
         self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
         self.assertTrue(pe.is_pro(self.conn, "bob", now=NOW))
 
+    def _sub(self, user: str, event_id: str, days: int, *, at: datetime = NOW, kind: str = "INITIAL_PURCHASE", **extra):
+        return pe.apply_webhook(self.conn, _event(kind, event_id=event_id, user=user, at=at,
+                                                  expires=NOW + timedelta(days=days), **extra), now=NOW)
+
+    def _transfer(self, event_id: str = "t1", hours: int = 5) -> dict:
+        return pe.apply_webhook(self.conn, _event(
+            "TRANSFER", event_id=event_id, user="", at=NOW + timedelta(hours=hours),
+            transferred_from=["alice"], transferred_to=["bob"],
+        ), now=NOW)
+
+    def _expires(self, owner: str) -> str | None:
+        return pe.entitlement(self.conn, owner, now=NOW)["expiresAt"]
+
+    def test_transfer_never_replaces_live_access_with_an_expired_row(self) -> None:
+        self._sub("bob", "b1", 30)
+        self._sub("alice", "a1", -1)  # past its expiry, still flagged active
+        self.assertEqual(self._transfer()["outcome"], "transferred:1")
+        self.assertEqual(self._expires("bob"), "2026-12-29T12:00:00Z")
+        self._sub("alice", "a2", 60, at=NOW + timedelta(hours=6))
+        self._sub("alice", "a3", 60, at=NOW + timedelta(hours=7), kind="EXPIRATION")  # inactive
+        self._transfer("t2", 8)
+        self.assertEqual(self._expires("bob"), "2026-12-29T12:00:00Z")
+
+    def test_transfer_keeps_the_later_expiry_and_is_idempotent(self) -> None:
+        self._sub("bob", "b1", 60)
+        self._sub("alice", "a1", 30)
+        self._transfer()
+        self.assertEqual(self._expires("bob"), "2027-01-28T12:00:00Z")
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+        self._sub("alice", "a2", 90, at=NOW + timedelta(hours=6))
+        self._transfer("t2", 7)
+        self.assertEqual(self._expires("bob"), "2027-02-27T12:00:00Z")
+        self.assertTrue(self._transfer("t2", 7)["duplicate"])
+        self.assertEqual(self._expires("bob"), "2027-02-27T12:00:00Z")
+
+    def test_renewal_stamped_before_a_transfer_still_extends_access(self) -> None:
+        self._sub("alice", "a1", 30)
+        self._transfer(hours=5)
+        out = self._sub("bob", "r1", 60, at=NOW + timedelta(hours=4), kind="RENEWAL")
+        self.assertEqual(out["outcome"], "active")
+        self.assertEqual(self._expires("bob"), "2027-01-28T12:00:00Z")
+        # The account it left stays without Pro.
+        late = self._sub("alice", "r2", 60, at=NOW + timedelta(hours=4), kind="RENEWAL")
+        self.assertEqual(late["outcome"], "stale")
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+
+    def _refund(self, *, days: int = 30, **extra) -> dict:
+        body = _event("CANCELLATION", event_id="ref", expires=NOW + timedelta(days=days),
+                      at=NOW + timedelta(hours=2), cancel_reason="CUSTOMER_SUPPORT", **extra)
+        self.assertEqual(pe.apply_webhook(self.conn, body, now=NOW)["outcome"], pe.REFUND_RECHECK)
+        return body["event"]
+
+    def _settle(self, event: dict, fetch, **kwargs) -> str:
+        return pe.settle_refund(self.conn, event, fetch=fetch, environ={pe.SECRET_API_KEY_ENV: "sk_test"},
+                                now=NOW, **kwargs)
+
+    def test_refund_ends_pro_even_right_after_an_app_recheck(self) -> None:
+        self._sub("alice", "s1", 30)
+        with patch.dict(pe._recheck_last, {"alice": pe.time.monotonic()}, clear=True):
+            fetch = Mock(return_value={"subscriber": {"entitlements": {
+                "pro": {"expires_date": "2026-11-29T11:00:00Z", "product_identifier": "ekalight_pro_monthly"}}}})
+            self.assertEqual(self._settle(self._refund(), fetch), "rechecked")
+        fetch.assert_called_once()
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+
+    def test_refund_keeps_pro_for_another_valid_purchase(self) -> None:
+        self._sub("alice", "s1", 30)
+        event = self._refund(days=-1)
+        self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW))  # nothing removed before the answer
+        fetch = Mock(return_value={"subscriber": {"entitlements": {
+            "pro": {"expires_date": "2027-11-29T12:00:00Z", "product_identifier": "ekalight_pro_annual"}}}})
+        self._settle(event, fetch)
+        self.assertEqual(self._expires("alice"), "2027-11-29T12:00:00Z")
+
+    def test_refund_without_revenuecat_ends_only_the_refunded_purchase(self) -> None:
+        down = Mock(side_effect=OSError("down"))
+        self._sub("alice", "s1", 30)
+        waits: list[float] = []
+        event = self._refund()
+        self.assertEqual(self._settle(event, down, sleep=waits.append), "ended")
+        self.assertEqual((down.call_count, waits), (3, [5.0, 30.0]))
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+        # A late, older renewal of the refunded purchase doesn't bring it back.
+        self.assertEqual(self._sub("alice", "old", 30, at=NOW + timedelta(hours=1), kind="RENEWAL")["outcome"], "stale")
+        # A grant is not the refunded purchase.
+        pe.grant(self.conn, "alice", days=None)
+        self.assertEqual(self._settle(event, down, sleep=waits.append), "ended")
+        self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW))
+
+    def test_refund_of_an_old_product_or_before_a_new_purchase_keeps_pro(self) -> None:
+        down = Mock(side_effect=OSError("down"))
+        self._sub("alice", "s1", 365, product_id="ekalight_pro_annual")
+        self.assertEqual(self._settle(self._refund(), down, sleep=Mock()), "no_change")
+        self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW))
+        self._sub("bob", "b1", 30)
+        event = self._refund(user="bob", id="ref2")
+        self._sub("bob", "b2", 60, at=NOW + timedelta(hours=3), kind="RENEWAL")
+        self.assertEqual(self._settle(event, down, sleep=Mock()), "no_change")
+        self.assertTrue(pe.is_pro(self.conn, "bob", now=NOW))
+
+    def test_unsubscribe_keeps_access_until_expiry(self) -> None:
+        self._sub("alice", "s1", 30)
+        out = self._sub("alice", "c1", 30, at=NOW + timedelta(hours=1), kind="CANCELLATION", cancel_reason="UNSUBSCRIBE")
+        self.assertEqual(out["outcome"], "active_until_expiry")
+        self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW + timedelta(days=29)))
+
+    def test_refund_reversed_restores_only_unexpired_access(self) -> None:
+        self._sub("alice", "s1", 30)
+        pe.settle_refund(self.conn, self._refund(), environ={}, now=NOW)
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+        later = NOW + timedelta(hours=4)
+        self.assertEqual(self._sub("alice", "v0", -1, at=later, kind="REFUND_REVERSED")["outcome"], "no_change")
+        self.assertFalse(pe.is_pro(self.conn, "alice", now=NOW))
+        self.assertEqual(self._sub("alice", "v1", 30, at=later, kind="REFUND_REVERSED")["outcome"], "active")
+        self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW))
+        # Never shortens a longer purchase.
+        self._sub("alice", "s2", 90, at=NOW + timedelta(hours=5), kind="RENEWAL")
+        self._sub("alice", "v2", 30, at=NOW + timedelta(hours=6), kind="REFUND_REVERSED")
+        self.assertEqual(self._expires("alice"), "2027-02-27T12:00:00Z")
+
+    def test_lifetime_refund_reversed(self) -> None:
+        pe.apply_webhook(self.conn, self._lifetime(event_id="l1"))
+        pe.apply_webhook(self.conn, self._lifetime("CANCELLATION", event_id="l2", hours=2,
+                                                   cancel_reason="CUSTOMER_SUPPORT"))
+        pe.apply_webhook(self.conn, self._lifetime("REFUND_REVERSED", event_id="l3", hours=3))
+        self.assertTrue(pe.is_pro(self.conn, "alice", now=NOW))
+
     def _lifetime(self, event_type: str = "NON_RENEWING_PURCHASE", *, event_id: str, hours: int = 0, **extra) -> dict:
         return _event(event_type, event_id=event_id, at=NOW + timedelta(hours=hours),
                       product_id="ekalight_pro_lifetime", **extra)
@@ -548,6 +675,26 @@ class ServiceAndRouteTests(unittest.TestCase):
             handler, captured = self.handler("/api/v1/webhooks/revenuecat", body=body, auth=AUTH)
             handler.do_POST()
             self.assertEqual(captured["status"], HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def test_refund_webhook_answers_before_the_background_check(self) -> None:
+        soon = datetime.now(timezone.utc)
+        with patch.dict(os.environ, {pe.WEBHOOK_AUTH_ENV: AUTH, pe.SECRET_API_KEY_ENV: ""}):
+            for body in (
+                _event("INITIAL_PURCHASE", event_id="w1", expires=soon + timedelta(days=3), at=soon),
+                _event("CANCELLATION", event_id="w2", expires=soon + timedelta(days=3),
+                       at=soon + timedelta(seconds=5), cancel_reason="CUSTOMER_SUPPORT"),
+            ):
+                handler, captured = self.handler("/api/v1/webhooks/revenuecat", body=body, auth=AUTH)
+                started: list = []
+
+                def start(service, event, _real=pe.start_refund_check):
+                    self.assertEqual(captured["status"], HTTPStatus.OK)
+                    started.append(_real(service, event))
+
+                with patch.object(pe, "start_refund_check", side_effect=start):
+                    handler.do_POST()
+            started[0].join(timeout=10)
+        self.assertFalse(pe.is_pro(self.service.connection, "alice"))
 
     def test_admin_routes_need_the_ops_token(self) -> None:
         with patch.dict(os.environ, {pe.OPS_TOKEN_ENV: ""}):

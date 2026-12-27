@@ -70,6 +70,10 @@ class AssistantConfig:
     # One person's model spend per UTC day; past it their turns stop (daily_limit) so a
     # heavy user can't run the shared cap dry for everyone. 0 = off. Unlimited ids skip it.
     user_daily_spend_cap_usd: float = 0.5
+    # The same two caps for Pro callers behind the paywall: their own pool, so free and Pro
+    # spending never block each other.
+    pro_daily_spend_cap_usd: float = 25.0
+    pro_user_daily_spend_cap_usd: float = 2.0
     max_tool_rounds: int = 4
     max_output_tokens: int = 4000
     # Haiku 5.5 effort: low|medium|high. Trades instruction-following for latency/cost.
@@ -104,6 +108,8 @@ class AssistantConfig:
             unlimited_all=_env_flag("ASSISTANT_UNLIMITED_ALL"),
             daily_spend_cap_usd=max(0.0, _env_float("ASSISTANT_DAILY_SPEND_CAP_USD", 5.0)),
             user_daily_spend_cap_usd=max(0.0, _env_float("ASSISTANT_USER_DAILY_SPEND_CAP_USD", 0.5)),
+            pro_daily_spend_cap_usd=max(0.0, _env_float("ASSISTANT_PRO_DAILY_SPEND_CAP_USD", 25.0)),
+            pro_user_daily_spend_cap_usd=max(0.0, _env_float("ASSISTANT_PRO_USER_DAILY_SPEND_CAP_USD", 2.0)),
             max_tool_rounds=max(1, _env_int("ASSISTANT_MAX_TOOL_ROUNDS", 4)),
             max_output_tokens=max(256, _env_int("ASSISTANT_MAX_OUTPUT_TOKENS", 4000)),
             effort=_env_effort(),
@@ -115,6 +121,12 @@ class AssistantConfig:
             search_daily_limit=max(0, _env_int("ASSISTANT_SEARCH_DAILY_LIMIT", 100)),
             search_timeout_seconds=min(5.0, max(1.0, _env_float("ASSISTANT_SEARCH_TIMEOUT_SECONDS", 4.0))),
         )
+
+    def spend_caps(self, *, pro: bool) -> tuple[float, float]:
+        """(shared pool, one person) USD per day for this caller's pool."""
+        if pro:
+            return self.pro_daily_spend_cap_usd, self.pro_user_daily_spend_cap_usd
+        return self.daily_spend_cap_usd, self.user_daily_spend_cap_usd
 
     def search_limit_for(self, user_id: str) -> int | None:
         """Smart-search LLM calls per UTC day; None = unlimited."""

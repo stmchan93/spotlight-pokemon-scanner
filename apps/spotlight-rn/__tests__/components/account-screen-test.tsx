@@ -2,9 +2,10 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import { Alert, StyleSheet } from 'react-native';
+import { Alert, Linking as NativeLinking, Platform, StyleSheet } from 'react-native';
 
 import { AccountScreen } from '@/features/auth/screens/account-screen';
+import { __resetProEntitlementsForTests } from '@/features/monetization/pro-entitlement-store';
 import { useAuth } from '@/providers/auth-provider';
 
 import { createTestSpotlightRepository, renderWithProviders } from '../test-utils';
@@ -39,6 +40,7 @@ describe('AccountScreen', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    __resetProEntitlementsForTests();
 
     (useRouter as jest.Mock).mockReturnValue({
       back,
@@ -236,6 +238,58 @@ describe('AccountScreen', () => {
     });
 
     alertSpy.mockRestore();
+  });
+
+  describe('delete alert and Ekalight Pro', () => {
+    const originalOS = Platform.OS;
+    const BASE = 'This permanently deletes your account and your whole portfolio. This can’t be undone.';
+    let alertSpy: jest.SpyInstance;
+    beforeEach(() => {
+      alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      Platform.OS = originalOS;
+      alertSpy.mockRestore();
+    });
+
+    async function pressDelete(pro: boolean, source: 'revenuecat' | 'grant' | null) {
+      const getEntitlements = jest.fn(async () => ({
+        pro,
+        source,
+        expiresAt: null,
+        paywallEnabled: true,
+        limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+        usage: { chatToday: 0, priceAlertCards: 0 },
+      }));
+      renderWithProviders(<AccountScreen />, { spotlightRepository: createTestSpotlightRepository({ getEntitlements }) });
+      await waitFor(() => expect(getEntitlements).toHaveBeenCalled());
+      await act(async () => undefined);
+      fireEvent.press(screen.getByTestId('account-delete'));
+      const [, message, buttons] = alertSpy.mock.calls[0] as Parameters<typeof Alert.alert>;
+      return { message, buttons: buttons ?? [] };
+    }
+
+    it.each([
+      ['ios', 'Apple', 'https://apps.apple.com/account/subscriptions'],
+      ['android', 'Google', 'https://play.google.com/store/account/subscriptions'],
+    ] as const)('warns a paying subscriber on %s that %s keeps billing, and opens the store page', async (os, store, url) => {
+      Platform.OS = os;
+      const openURL = jest.spyOn(NativeLinking, 'openURL').mockResolvedValue(true);
+      const { message, buttons } = await pressDelete(true, 'revenuecat');
+      expect(message).toBe(
+        `${BASE}\n\nDeleting your account does not cancel Ekalight Pro. ${store} keeps billing you until you cancel the subscription.`,
+      );
+      expect(buttons.map((button) => button.text)).toEqual(['Cancel', 'Manage subscription', 'Delete']);
+      await act(async () => buttons[1]?.onPress?.());
+      expect(openURL).toHaveBeenCalledWith(url);
+      openURL.mockRestore();
+    });
+
+    it.each([[false, null], [true, 'grant']] as const)('keeps the plain alert for pro=%p source=%p', async (pro, source) => {
+      const { message, buttons } = await pressDelete(pro, source);
+      expect(message).toBe(BASE);
+      expect(buttons.map((button) => button.text)).toEqual(['Cancel', 'Delete']);
+    });
   });
 
   it('hides the admin show-mode toggle AND whitelist editor for non-admin users', () => {

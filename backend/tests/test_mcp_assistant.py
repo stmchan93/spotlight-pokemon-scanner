@@ -14,6 +14,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from unittest import mock
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -414,6 +415,48 @@ class ProPaywallLimitTests(AssistantCase):
         response = self.ask()
         self.assertEqual(response.status_code, 429)
         self.assertNotIn("paywall", response.json())  # a fair-use stop, not an upsell
+
+    def _spent(self, user: str, usd: float) -> None:
+        day = datetime.now(timezone.utc).date().isoformat()
+        self.assistant.store.record_spend(user, day, usd)
+
+    def _go_pro(self, user: str = USER_A) -> None:
+        self.pe.set_paywall(self.conn, enabled=True)
+        self.pe.grant(self.conn, user, days=None)
+
+    def test_spend_cap_defaults(self) -> None:
+        names = ("ASSISTANT_PRO_DAILY_SPEND_CAP_USD", "ASSISTANT_PRO_USER_DAILY_SPEND_CAP_USD",
+                 "ASSISTANT_DAILY_SPEND_CAP_USD", "ASSISTANT_USER_DAILY_SPEND_CAP_USD")
+        with patch.dict(os.environ, {name: "" for name in names}):
+            config = AssistantConfig.from_env()
+        self.assertEqual((config.spend_caps(pro=True), config.spend_caps(pro=False)), ((25.0, 2.0), (5.0, 0.5)))
+
+    def test_pro_user_has_a_higher_own_cap(self) -> None:
+        self._go_pro()
+        self._spent(USER_A, 1.9)
+        self.assertEqual(self.ask().status_code, 200)
+        self._spent(USER_A, 0.1)
+        response = self.ask()
+        self.assertEqual((response.status_code, response.json()["error"]), (429, "daily_limit"))
+
+    def test_free_and_pro_pools_never_block_each_other(self) -> None:
+        self._go_pro()
+        today = datetime.now(timezone.utc).date().isoformat()
+        self.pe.grant(self.conn, "other-pro", days=None)
+        self._spent("other-pro", 24.0)
+        self.assertEqual(self.assistant.store.spend_today(today), 0)
+        self.assertEqual(self.ask(user=USER_B).status_code, 200)  # Pro spend left the free pool alone
+        self._spent("someone-free", 5.0)
+        self.assertEqual(self.ask(user=USER_B).status_code, 503)
+        self.assertEqual(self.ask().status_code, 200)
+        self._spent("other-pro", 1.0)
+        self.assertEqual(self.ask().status_code, 503)
+
+    def test_flag_off_pro_grant_keeps_the_ordinary_caps(self) -> None:
+        self.pe.grant(self.conn, USER_A, days=None)
+        self._spent(USER_A, 0.5)
+        self.assertEqual(self.ask().status_code, 429)
+        self.assertEqual(self.assistant.store.spend_today(datetime.now(timezone.utc).date().isoformat(), pro=True), 0)
 
     def test_flag_on_allowlist_and_guest(self) -> None:
         self.pe.set_paywall(self.conn, enabled=True)

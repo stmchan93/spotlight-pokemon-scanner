@@ -3,7 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -25,6 +25,8 @@ import {
   openLegalUrl,
 } from '@/features/auth/legal-links';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
+import { openManageSubscription } from '@/features/monetization/purchases';
+import { useProEntitlement } from '@/features/monetization/use-pro-entitlement';
 import { revokePushToken } from '@/features/notifications';
 import { AlertSettingsSection } from '@/features/notifications/components/alert-settings-section';
 import { useAuth } from '@/providers/auth-provider';
@@ -100,6 +102,7 @@ export function AccountScreen() {
   const user = auth.currentUser;
   const { isGuest, openLogin } = useGuestGate();
   const { spotlightRepository } = useAppServices();
+  const { storePro } = useProEntitlement();
 
   // Belt-and-suspenders: every entry point here is already guest-gated, but if a
   // guest somehow lands on this screen, bounce them to the login modal.
@@ -262,11 +265,24 @@ export function AccountScreen() {
   }, [auth, spotlightRepository]);
 
   const handleDeleteAccount = useCallback(() => {
+    const message = 'This permanently deletes your account and your whole portfolio. This can’t be undone.';
+    // Each platform bills through its own store.
+    const store = Platform.OS === 'android' ? 'Google' : 'Apple';
     Alert.alert(
       'Delete account',
-      'This permanently deletes your account and your whole portfolio. This can’t be undone.',
+      storePro
+        ? `${message}\n\nDeleting your account does not cancel Ekalight Pro. ${store} keeps billing you until you cancel the subscription.`
+        : message,
       [
         { text: 'Cancel', style: 'cancel' },
+        ...(storePro
+          ? [{
+              text: 'Manage subscription',
+              onPress: () => {
+                void openManageSubscription();
+              },
+            }]
+          : []),
         {
           text: 'Delete',
           style: 'destructive',
@@ -276,7 +292,7 @@ export function AccountScreen() {
         },
       ],
     );
-  }, [confirmDeleteAccount]);
+  }, [confirmDeleteAccount, storePro]);
 
   // `mailto:` rejects on simulators and on devices with no mail account set up.
   // This row is the contact-of-record for objectionable-content reports, so a

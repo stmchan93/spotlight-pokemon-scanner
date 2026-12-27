@@ -690,8 +690,9 @@ class SmartSearch:
         if self.client is None:
             return "unavailable", plain
         day = utc_day()
-        spent = await asyncio.to_thread(self.store.spend_today, day)
-        if spent >= self.config.daily_spend_cap_usd:
+        pro = await asyncio.to_thread(self.store.spends_as_pro, caller.user_id)
+        spent = await asyncio.to_thread(self.store.spend_today, day, pro=pro)
+        if spent >= self.config.spend_caps(pro=pro)[0]:
             logger.warning("assistant_search spend cap reached: %.4f", spent)
             return "spend_cap", plain
         if not self._take_call(caller.user_id, day):

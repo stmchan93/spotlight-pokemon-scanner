@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -39,6 +40,8 @@ import client_day
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
+
+logger = logging.getLogger("ekalight.pro")
 
 PAYWALL_SETTING_KEY = "pro_paywall_enabled"
 PAYWALL_TESTERS_SETTING_KEY = "pro_paywall_testers"
@@ -71,13 +74,17 @@ DEFAULT_GUEST_CHAT_PER_DAY = 1
 REVENUECAT_API_BASE = "https://api.revenuecat.com/v1"
 RECHECK_TIMEOUT_SECONDS = 6.0
 RECHECK_MIN_INTERVAL_SECONDS = 60.0
+# Waits before each try at re-reading a refunded subscriber (background thread).
+REFUND_RECHECK_DELAYS_SECONDS = (0.0, 5.0, 30.0)
 
 ACTIVE_EVENTS = {"INITIAL_PURCHASE", "RENEWAL", "PRODUCT_CHANGE", "UNCANCELLATION"}
 # Access continues until expires_at (CANCELLATION = auto-renew off; BILLING_ISSUE =
 # grace period, if any, extends it).
 KEEP_UNTIL_EXPIRY_EVENTS = {"CANCELLATION", "BILLING_ISSUE"}
+REFUND_REASON = "CUSTOMER_SUPPORT"  # CANCELLATION.cancel_reason when the store refunded
+REFUND_RECHECK = "refund_recheck"  # webhook outcome: start_refund_check settles it
 HANDLED_EVENTS = ACTIVE_EVENTS | KEEP_UNTIL_EXPIRY_EVENTS | {
-    "EXPIRATION", "TRANSFER", "SUBSCRIBER_ALIAS", "NON_RENEWING_PURCHASE",
+    "EXPIRATION", "TRANSFER", "SUBSCRIBER_ALIAS", "NON_RENEWING_PURCHASE", "REFUND_REVERSED",
 }
 
 DDL = (
@@ -867,23 +874,41 @@ def _is_lifetime_product(connection: sqlite3.Connection, owner: str, product_id:
     return bool(row and row[0]) and str(row[0]) == str(product_id or "").strip()
 
 
+def _live_until(active: Any, expires_raw: Any, now: datetime) -> datetime | None:
+    """When a row's access ends (no expiry = datetime.max), or None if it gives none now."""
+    expires = _parse(expires_raw)
+    if not active or (expires_raw and expires is None):
+        return None
+    if expires is None:
+        return datetime.max.replace(tzinfo=timezone.utc)
+    return expires if expires > now else None
+
+
 def _copy_revenuecat_row(
     connection: sqlite3.Connection, from_owner: str, to_owner: str, *, event: dict[str, Any],
-    entitlement_source: str = SOURCE_REVENUECAT,
+    entitlement_source: str = SOURCE_REVENUECAT, now: datetime | None = None,
 ) -> bool:
-    row = connection.execute(
-        "SELECT active, expires_at, store, product_id, period_type, environment FROM pro_entitlements "
-        "WHERE owner_user_id = ? AND source = ?",
-        (from_owner, entitlement_source),
-    ).fetchone()
+    query = (
+        "SELECT active, expires_at, store, product_id, period_type, environment, last_event_at "
+        "FROM pro_entitlements WHERE owner_user_id = ? AND source = ?"
+    )
+    row = connection.execute(query, (from_owner, entitlement_source)).fetchone()
     if row is None:
         return False
     event_at = _iso(_from_ms(event.get("event_timestamp_ms")))
-    _upsert(
-        connection, to_owner, entitlement_source, active=bool(row[0]), expires_at=row[1], store=row[2],
-        product_id=row[3], period_type=row[4], environment=row[5], event_type="TRANSFER",
-        event_id=str(event.get("id") or ""), event_at=event_at,
-    )
+    target = connection.execute(query, (to_owner, entitlement_source)).fetchone()
+    moment = _now(now)
+    source_until = _live_until(row[0], row[1], moment)
+    target_until = _live_until(target[0], target[1], moment) if target is not None else None
+    # The target's own live access stays unless the incoming purchase lasts longer.
+    if target_until is None or (source_until is not None and source_until > target_until):
+        # last_event_at is the purchase's own, not the transfer's: a renewal delivered
+        # after the transfer but stamped before it must still apply.
+        _upsert(
+            connection, to_owner, entitlement_source, active=bool(row[0]), expires_at=row[1], store=row[2],
+            product_id=row[3], period_type=row[4], environment=row[5], event_type="TRANSFER",
+            event_id=str(event.get("id") or ""), event_at=row[6],
+        )
     _upsert(
         connection, from_owner, entitlement_source, active=False, expires_at=row[1], event_type="TRANSFER",
         event_id=str(event.get("id") or ""), event_at=event_at,
@@ -891,9 +916,10 @@ def _copy_revenuecat_row(
     return True
 
 
-def apply_webhook(connection: sqlite3.Connection, body: Any) -> dict[str, Any]:
+def apply_webhook(connection: sqlite3.Connection, body: Any, *, now: datetime | None = None) -> dict[str, Any]:
     """Apply one RevenueCat webhook body. Idempotent on ``event.id``: a repeat is a 200
-    with ``duplicate: true`` and changes nothing. Commits."""
+    with ``duplicate: true`` and changes nothing. Commits. Outcome ``refund_recheck`` =
+    the caller must run ``start_refund_check`` after answering."""
     if not isinstance(body, dict) or not isinstance(body.get("event"), dict):
         raise WebhookError(400, "body.event is required")
     event = body["event"]
@@ -915,7 +941,7 @@ def apply_webhook(connection: sqlite3.Connection, body: Any) -> dict[str, Any]:
         connection.commit()
         return {"ok": True, "duplicate": True, "eventId": event_id}
 
-    outcome = _apply_event(connection, event, event_type, app_user_id, event_at_dt, environment)
+    outcome = _apply_event(connection, event, event_type, app_user_id, event_at_dt, environment, now=now)
     connection.execute(
         "UPDATE revenuecat_webhook_events SET outcome = ? WHERE event_id = ?", (outcome, event_id)
     )
@@ -930,6 +956,8 @@ def _apply_event(
     app_user_id: str,
     event_at_dt: datetime | None,
     environment: str | None,
+    *,
+    now: datetime | None = None,
 ) -> str:
     if event_type not in HANDLED_EVENTS:
         return "ignored_type"
@@ -950,7 +978,7 @@ def _apply_event(
                 if source == target:
                     continue
                 for kind in REVENUECAT_SOURCES:
-                    if _copy_revenuecat_row(connection, source, target, event=event, entitlement_source=kind):
+                    if _copy_revenuecat_row(connection, source, target, event=event, entitlement_source=kind, now=now):
                         moved += 1
         return f"transferred:{moved}"
 
@@ -963,12 +991,28 @@ def _apply_event(
         return "ignored_anonymous"
     # A one-time purchase never renews or expires, so any later CANCELLATION / EXPIRATION
     # for that product is a refund.
-    lifetime_refund = event_type in ("CANCELLATION", "EXPIRATION") and _is_lifetime_product(
+    lifetime_product = event_type in ("CANCELLATION", "EXPIRATION", "REFUND_REVERSED") and _is_lifetime_product(
         connection, app_user_id, event.get("product_id")
     )
+    lifetime_refund = lifetime_product and event_type != "REFUND_REVERSED"
     row_source = (
-        SOURCE_LIFETIME if lifetime_refund or event_type == "NON_RENEWING_PURCHASE" else SOURCE_REVENUECAT
+        SOURCE_LIFETIME if lifetime_product or event_type == "NON_RENEWING_PURCHASE" else SOURCE_REVENUECAT
     )
+    if (
+        event_type == "CANCELLATION" and not lifetime_product
+        and str(event.get("cancel_reason") or "").strip().upper() == REFUND_REASON
+    ):
+        # They may own another valid purchase, so access changes only in settle_refund.
+        # Marking the refunded purchase's row makes an older, late event for it stale.
+        if _newer_or_equal(connection, app_user_id, event_at_dt):
+            connection.execute(
+                "UPDATE pro_entitlements SET last_event_type = ?, last_event_id = ?, "
+                "last_event_at = COALESCE(?, last_event_at), updated_at = ? "
+                "WHERE owner_user_id = ? AND source = ? AND product_id = ?",
+                (event_type, str(event.get("id") or ""), _iso(event_at_dt), _iso(_now()), app_user_id,
+                 SOURCE_REVENUECAT, str(event.get("product_id") or "").strip()),
+            )
+        return REFUND_RECHECK
     if not _newer_or_equal(connection, app_user_id, event_at_dt, row_source):
         return "stale"
 
@@ -990,6 +1034,17 @@ def _apply_event(
             connection, app_user_id, SOURCE_LIFETIME, active=not lifetime_refund, expires_at=_iso(expires), **common
         )
         return "refunded" if lifetime_refund else "active"
+    if event_type == "REFUND_REVERSED":
+        until = _live_until(1, _iso(expires), _now(now)) if expires is not None else None
+        current = connection.execute(
+            "SELECT active, expires_at FROM pro_entitlements WHERE owner_user_id = ? AND source = ?",
+            (app_user_id, SOURCE_REVENUECAT),
+        ).fetchone()
+        current_until = _live_until(current[0], current[1], _now(now)) if current is not None else None
+        if until is None or (current_until is not None and current_until >= until):
+            return "no_change"
+        _upsert(connection, app_user_id, SOURCE_REVENUECAT, active=True, expires_at=_iso(expires), **common)
+        return "active"
     if event_type in ACTIVE_EVENTS:
         _upsert(connection, app_user_id, SOURCE_REVENUECAT, active=True, expires_at=_iso(expires), **common)
         return "active"
@@ -1040,10 +1095,11 @@ def recheck(
     environ: Mapping[str, str] | None = None,
     clock: Callable[[], float] = time.monotonic,
     now: datetime | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Ask RevenueCat for this subscriber's ``pro`` entitlement and store it (for a
     missed webhook). Skips the network when REVENUECAT_SECRET_API_KEY is absent;
-    at most once per owner per RECHECK_MIN_INTERVAL_SECONDS. Returns
+    at most once per owner per RECHECK_MIN_INTERVAL_SECONDS unless ``force``. Returns
     ``{"checked": bool, "reason"?: str, **entitlement}``."""
     owner = str(owner_user_id or "").strip()
     key = str((environ if environ is not None else os.environ).get(SECRET_API_KEY_ENV) or "").strip()
@@ -1051,7 +1107,7 @@ def recheck(
         return {"checked": False, "reason": "not_configured", **entitlement(connection, owner, now=now)}
     with _recheck_lock:
         last = _recheck_last.get(owner)
-        if last is not None and clock() - last < RECHECK_MIN_INTERVAL_SECONDS:
+        if not force and last is not None and clock() - last < RECHECK_MIN_INTERVAL_SECONDS:
             return {"checked": False, "reason": "throttled", **entitlement(connection, owner, now=now)}
         _recheck_last[owner] = clock()
     url = f"{REVENUECAT_API_BASE}/subscribers/{urllib.parse.quote(owner, safe='')}"
@@ -1084,6 +1140,53 @@ def recheck(
         _deactivate_rechecked(connection, owner, REVENUECAT_SOURCES)
     connection.commit()
     return {"checked": True, **entitlement(connection, owner, now=now)}
+
+
+def settle_refund(
+    connection: sqlite3.Connection,
+    event: Mapping[str, Any],
+    *,
+    fetch: FetchJson | None = None,
+    environ: Mapping[str, str] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> str:
+    """After a refund, store what RevenueCat says this person still owns. When it can't be
+    asked, end only the refunded purchase (grants and lifetime have their own rows), and only
+    if nothing newer reached its row."""
+    owner = str(event.get("app_user_id") or "").strip()
+    for delay in REFUND_RECHECK_DELAYS_SECONDS:
+        if delay:
+            sleep(delay)
+        result = recheck(connection, owner, fetch=fetch, environ=environ, now=now, force=True)
+        if result["checked"]:
+            return "rechecked"
+        if result.get("reason") == "not_configured":
+            break
+    cursor = connection.execute(
+        "UPDATE pro_entitlements SET active = 0, updated_at = ? "
+        "WHERE owner_user_id = ? AND source = ? AND last_event_id = ?",
+        (_iso(_now()), owner, SOURCE_REVENUECAT, str(event.get("id") or "")),
+    )
+    connection.commit()
+    logger.warning("refund settled without RevenueCat user=%s ended=%d", owner, cursor.rowcount)
+    return "ended" if cursor.rowcount else "no_change"
+
+
+def start_refund_check(service: Any, event: Mapping[str, Any]) -> threading.Thread:
+    """settle_refund in the background, so the webhook's answer never waits on RevenueCat."""
+
+    def run() -> None:
+        try:
+            settle_refund(service.connection, event)
+        except Exception:  # noqa: BLE001 - nobody is waiting on this thread
+            logger.exception("refund check failed event=%s", event.get("id"))
+        finally:
+            service.close_thread_connection()
+
+    thread = threading.Thread(target=run, name="pro-refund-check", daemon=True)
+    thread.start()
+    return thread
 
 
 # --- HTTP -------------------------------------------------------------------------
@@ -1185,6 +1288,8 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
             handler._write_json(HTTPStatus(error.status), {"error": str(error)})
             return True
         handler._write_json(HTTPStatus.OK, result)
+        if result.get("outcome") == REFUND_RECHECK:
+            start_refund_check(service, body["event"])
         return True
 
     if path == ADMIN_GRANT_PATH and method == "POST":

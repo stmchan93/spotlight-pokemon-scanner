@@ -1,6 +1,6 @@
 import { Bell, Book, Camera, ChatBubble, Check, CheckCircle, Label, Medal, NavArrowDown, NavArrowUp, Sparks, Trophy, Xmark } from 'iconoir-react-native';
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
+import { Keyboard, Pressable, ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -26,6 +26,7 @@ import { setRevenueCatPro } from '@/features/monetization/pro-entitlement-store'
 import {
   getManagementUrl,
   loadPaywallPackages,
+  openManageSubscription,
   purchasePaywallPackage,
   purchasesAvailability,
   restorePurchases,
@@ -634,7 +635,7 @@ export function PaywallScreen({
       <Button
         label="Manage subscription"
         onPress={() => {
-          void Linking.openURL(managementUrl).catch(() => undefined);
+          void openManageSubscription(managementUrl);
         }}
         size="lg"
         testID={`${testID}-manage`}

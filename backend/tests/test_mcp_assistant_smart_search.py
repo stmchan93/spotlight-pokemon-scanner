@@ -98,6 +98,19 @@ class SmartSearchTests(AssistantCase):
         self.assertEqual(body, {"intent": "plain", "interpretation": None, "chips": [], "results": [], "nextCursor": None})
         self.assertEqual(self.client.messages.calls, [])
 
+    def test_pro_search_uses_the_pro_pool(self) -> None:
+        import pro_entitlements
+
+        pro_entitlements.ensure_schema(self.conn)
+        pro_entitlements.set_paywall(self.conn, enabled=True)
+        pro_entitlements.grant(self.conn, USER_A, days=None)
+        self.build(daily_spend_cap_usd=0.0)
+        self.client.queue(interpret(filter={"text": "Eevee", "price_max_usd": 50}))
+        self.assertEqual(self.search({"query": "eevee drawn by sowsow under $50"}).json()["intent"], "search")
+        store = self.assistant.store
+        self.assertGreater(store.spend_today(utc_day(), pro=True), 0)
+        self.assertEqual(store.spend_today(utc_day()), 0)
+
     def test_bad_model_output_falls_back(self) -> None:
         self.client.queue(message([text("Sure! Here's a search.")]))
         self.assertEqual(self.search({"query": "eevee alt arts drawn by sowsow under $50"}).json()["intent"], "plain")

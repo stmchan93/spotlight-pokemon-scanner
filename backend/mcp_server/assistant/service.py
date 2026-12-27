@@ -355,16 +355,17 @@ class AssistantService:
                 if cached is not None:
                     return await self._send_cached(caller, request, cached, day, scope)
         # The server-wide budget stays on the UTC day.
-        spent = await asyncio.to_thread(self.store.spend_today, utc_day())
-        if spent >= self.config.daily_spend_cap_usd:
-            logger.warning("assistant daily spend cap reached: %.4f >= %.2f", spent, self.config.daily_spend_cap_usd)
+        pro = await asyncio.to_thread(self.store.spends_as_pro, user_id)
+        shared_cap, user_cap = self.config.spend_caps(pro=pro)
+        spent = await asyncio.to_thread(self.store.spend_today, utc_day(), pro=pro)
+        if spent >= shared_cap:
+            logger.warning("assistant daily spend cap reached pro=%s: %.4f >= %.2f", pro, spent, shared_cap)
             return 503, {"error": "assistant_busy"}
-        user_cap = self.config.user_daily_spend_cap_usd
         if user_cap > 0 and user_id not in self.config.unlimited_user_ids:
             _, user_spent = await asyncio.to_thread(self.store.usage_row, user_id, day)
             if user_spent >= user_cap:
                 # Fair use: this person's own budget for today, not the shared one. No paywall
-                # flag: Pro doesn't lift it (it's the ceiling under "unlimited").
+                # flag: it's a cost ceiling (a higher one for Pro), not the free question limit.
                 logger.warning("assistant user spend cap reached user=%s %.4f >= %.2f", user_id, user_spent, user_cap)
                 return 429, {"error": "daily_limit", "usage": usage}
 
