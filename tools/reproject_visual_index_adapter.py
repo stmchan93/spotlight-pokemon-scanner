@@ -14,6 +14,13 @@ the lost magnitude irrelevant. This is the same adapter-composition used to
 publish v003 to staging (docs/honolulu-retrain-measurement-2026-08-31.md); it
 preserves rows the VM embedded itself, which a local index does not contain.
 
+An art-crop sidecar (`*_artcrop.npz`) also names the adapter it was built with,
+and the matcher refuses the file when that name is not the live adapter's. The
+output is therefore always labelled with the target adapter's artifactVersion,
+read from `<adapter stem>_metadata.json` or --to-adapter-version. Copying the
+old label through switched production's artwork check off for all four games
+from 2026-12-16.
+
 `--verify-against` checks the result row-by-row against a known-good index and
 reports the worst cosine, which is how this script was validated before it was
 pointed at production.
@@ -22,6 +29,7 @@ pointed at production.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -58,6 +66,41 @@ def normalize_rows(matrix: np.ndarray) -> np.ndarray:
     return matrix / norms
 
 
+ADAPTER_LABEL_KEY = "adapter"
+
+
+def adapter_version(checkpoint_path: Path, explicit: str | None = None) -> str | None:
+    """The adapter's artifactVersion: as given, else from its metadata file."""
+    if explicit:
+        return explicit
+    metadata = checkpoint_path.with_name(f"{checkpoint_path.stem}_metadata.json")
+    try:
+        return str(json.loads(metadata.read_text()).get("artifactVersion") or "").strip() or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def relabel_for_target(arrays: dict[str, np.ndarray], *, from_version: str | None, to_version: str | None) -> bool:
+    """Write the target adapter's name into a file that carries one (art-crop
+    sidecars). False when the file has no label (the main index)."""
+    if ADAPTER_LABEL_KEY not in arrays:
+        return False
+    current = str(np.asarray(arrays[ADAPTER_LABEL_KEY]).item())
+    if not to_version:
+        raise SystemExit(
+            f"This file is labelled {current!r} and the target adapter's artifactVersion is unknown. "
+            "Put its <stem>_metadata.json beside the .pt or pass --to-adapter-version."
+        )
+    if from_version and current != from_version:
+        raise SystemExit(
+            f"This file is labelled {current!r} but --from-adapter is {from_version!r}: "
+            "it is in another space, or its label is stale. Fix that first."
+        )
+    arrays[ADAPTER_LABEL_KEY] = np.array(to_version)
+    print(f"[reproject] adapter label {current} -> {to_version}")
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--index-npz", required=True, type=Path)
@@ -66,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-npz", required=True, type=Path)
     parser.add_argument("--verify-against", type=Path)
     parser.add_argument("--embeddings-key", default="embeddings")
+    parser.add_argument("--from-adapter-version", help="Default: artifactVersion in <from-adapter stem>_metadata.json.")
+    parser.add_argument("--to-adapter-version", help="Default: artifactVersion in <to-adapter stem>_metadata.json.")
     args = parser.parse_args(argv)
 
     w_old = adapter_weight(args.from_adapter)
@@ -84,6 +129,12 @@ def main(argv: list[str] | None = None) -> int:
         arrays = {key: source[key] for key in source.files}
     if args.embeddings_key not in arrays:
         raise SystemExit(f"No '{args.embeddings_key}' in {args.index_npz}")
+
+    relabel_for_target(
+        arrays,
+        from_version=adapter_version(args.from_adapter, args.from_adapter_version),
+        to_version=adapter_version(args.to_adapter, args.to_adapter_version),
+    )
 
     original = arrays[args.embeddings_key]
     projected = normalize_rows(

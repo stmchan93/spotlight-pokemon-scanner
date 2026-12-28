@@ -59,7 +59,13 @@ from typing import Any, Callable, Iterable
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import build_visual_artcrop_index as artcrop  # noqa: E402
+import build_visual_artcrop_index as artcrop  # noqa: E402  (also puts backend/ on sys.path)
+from raw_visual_index import is_alt_reference_entry  # noqa: E402
+from visual_index_incremental import (  # noqa: E402
+    ALT_ART_FINISH_ONLY_LABELS,
+    ALT_ART_MIN_WIDTH,
+    ALT_ART_SAME_ART_THRESHOLD,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -67,21 +73,12 @@ BACKEND_ROOT = REPO_ROOT / "backend"
 
 REFERENCE_SOURCE = "tcgplayer"
 DEFAULT_SUFFIX = "+tcgp-altart-20260928"
-DEFAULT_THRESHOLD = 0.97
+DEFAULT_THRESHOLD = ALT_ART_SAME_ART_THRESHOLD
 DEFAULT_SUSPECT_THRESHOLD = 0.80
-DEFAULT_FINISH_ONLY_LABELS = (
-    "Normal",
-    "Foil",
-    "Holofoil",
-    "Cold Foil",
-    "Reverse Holofoil",
-    "Jolly Roger Foil",
-    "Textured Foil",
-    "Reprint",
-)
+DEFAULT_FINISH_ONLY_LABELS = ALT_ART_FINISH_ONLY_LABELS
 SEALED_PREFIX = "tcgp-sealed"
 PLACEHOLDER_SHARED_MIN = 3
-DEFAULT_MIN_WIDTH = 400
+DEFAULT_MIN_WIDTH = ALT_ART_MIN_WIDTH
 TCGPLAYER_IMAGE_URL = "https://tcgplayer-cdn.tcgplayer.com/product/{pid}_in_1000x1000.jpg"
 
 SKIP_NOT_IN_INDEX = "skipped_not_in_index"
@@ -299,7 +296,7 @@ def build_augmented_index(
     if version_suffix in base_version:
         base_version = base_version.split(version_suffix)[0]
     version = base_version + version_suffix
-    by_card = {str(e.get("providerCardId")): e for e in base_entries}
+    by_card = {str(e.get("providerCardId")): e for e in base_entries if not is_alt_reference_entry(e)}
     entries = list(base_entries)
     new_rows: list[np.ndarray] = []
     for candidate, vector in added:

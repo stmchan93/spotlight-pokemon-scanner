@@ -11,6 +11,8 @@ Design notes for safety (never take the VM down):
   * Additions-only. Existing rows are never reordered or re-embedded, so the
     existing index is provably unchanged (the full-rebuild parity check on
     2026-06-15 showed re-embedding is identical anyway).
+  * `append_missing_alt_art` (off unless SPOTLIGHT_VISUAL_INDEX_ALT_ART_GAMES
+    names the game) also appends rows for other artworks of a card.
   * The one exception is `prune_excluded_rows`: rows whose card a per-game
     exclusion (VISUAL_INDEX_EXCLUSIONS, e.g. One Piece DON!!) now keeps out of
     the scanner are dropped; every other row keeps its exact embedding, and
@@ -32,6 +34,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import threading
 import urllib.request
@@ -363,6 +366,12 @@ def _remapped_art_crop_payload(
     return payload, "remapped"
 
 
+def _sidecar_region(values: Any) -> tuple[float, ...]:
+    # float32 0.9 reads back as 0.89999998, which moves the int() crop edge by a
+    # pixel from what the builder and the matcher use. Same rounding as the matcher.
+    return tuple(round(float(value), 6) for value in np.asarray(values).reshape(-1))
+
+
 # Per-row arrays of the art-crop sidecar (aligned with "rows").
 _ART_PER_ROW_KEYS = ("embeddings", "edge_maps")
 
@@ -389,7 +398,7 @@ def append_art_crop_rows(
             payload = {key: np.asarray(archive[key]) for key in archive.files}
         coverage = str(payload["coverage"].item()) if "coverage" in payload else ""
         file_version = str(payload["index_artifact_version"].item())
-        region = tuple(float(v) for v in payload["region"].reshape(-1))
+        region = _sidecar_region(payload["region"])
     except Exception:  # noqa: BLE001 - a bad sidecar must not block the append
         return "unreadable_left_alone"
     if coverage != ART_COVERAGE_ALL_CARDS or "edge_maps" not in payload:
@@ -865,6 +874,364 @@ def _append_missing_cards(
     }
 
 
+# --- alternate artwork from the catalog's own Scrydex variant images ---
+
+# A row for another ARTWORK of a card that already has a base row. It keeps the
+# real card id, so the matcher's per-card max-collapse lets either art win. Any
+# value but "scrydex" makes is_alt_reference_entry() treat it as an alt row.
+SCRYDEX_VARIANT_REFERENCE_SOURCE = "scrydex_variant"
+# Comma-separated games whose nightly refresh also adds new alternate art. Unset = off.
+ALT_ART_GAMES_ENV = "SPOTLIGHT_VISUAL_INDEX_ALT_ART_GAMES"
+# Same filter values as tools/build_tcgplayer_altart_index.py, which imports them.
+ALT_ART_SAME_ART_THRESHOLD = 0.97
+ALT_ART_MIN_WIDTH = 400
+# Upper-art edge maps correlating at/above this are the same picture. A stamp moves
+# the whole-card cosine to 0.90-0.97 because the SAMPLE watermark moves with it, but
+# its edges still read ~0.99; other artworks read ~0.05 and full-art frames ~0.45.
+ALT_ART_SAME_PICTURE_EDGES = 0.80
+# Labels that can never change the art, so their images are not even downloaded.
+ALT_ART_FINISH_ONLY_LABELS = (
+    "Normal",
+    "Foil",
+    "Holofoil",
+    "Cold Foil",
+    "Reverse Holofoil",
+    "Jolly Roger Foil",
+    "Textured Foil",
+    "Reprint",
+)
+# Images embedded per game per run; the rest wait for the next night.
+DEFAULT_ALT_ART_MAX_PER_RUN = 40
+_ALT_ART_REJECT_RETRY_DAYS = 30
+_ALT_ART_MAX_DOWNLOAD_FAILURES = 20
+
+
+def alt_art_enabled_games() -> frozenset[str]:
+    raw = os.environ.get(ALT_ART_GAMES_ENV) or ""
+    return frozenset(part.strip().lower() for part in raw.split(",") if part.strip())
+
+
+def alt_art_ledger_path(index: RawVisualIndex, game: str) -> Path:
+    """Images already checked and not added (mostly stamps and reprints of the
+    same art), so a nightly run never downloads and embeds them again."""
+    return index.manifest_path.parent / f"visual_index_active_{game}_altart_checked.json"
+
+
+def _variant_label(name: Any) -> str:
+    # "mangaAltArt" -> "Manga Alt Art", the style of card_tcgplayer_products.variant_label.
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name or "").strip())
+    return (spaced[:1].upper() + spaced[1:]) or "Unknown"
+
+
+def _is_finish_only_label(label: str) -> bool:
+    return label.casefold() in {value.casefold() for value in ALT_ART_FINISH_ONLY_LABELS}
+
+
+def missing_alt_art(index: RawVisualIndex, connection: Any, *, game: str) -> list[dict[str, Any]]:
+    """Variant images stored in cards.source_payload_json that no index row
+    covers yet: not the card's base image, not a URL or TCGplayer product that
+    already has a row (an alt-art row, or a TCGplayer-only card of its own, which
+    has its own price), not a finish-only label. No network, no provider calls."""
+    index.load()
+    covered_urls: set[str] = set()
+    covered_products: set[tuple[str, str]] = set()
+    base_ids = _base_indexed_ids(index.entries)
+    for entry in index.entries:
+        covered_urls.add(str(entry.get("altReferenceImageUrl") or ""))
+        product_id = str(entry.get("tcgplayerProductId") or "").strip()
+        if product_id:
+            covered_products.add((str(entry.get("providerCardId")), product_id))
+    out: list[dict[str, Any]] = []
+    for card in sorted(_candidate_rows(connection, (), game), key=lambda row: str(row.get("id"))):
+        card_id = str(card.get("id") or "")
+        if card_id not in base_ids:
+            continue
+        try:
+            payload = json.loads(card.get("source_payload_json") or "{}")
+        except ValueError:
+            continue
+        variants = payload.get("variants") if isinstance(payload, dict) else None
+        base_url = str(card.get("image_url") or "").strip()
+        for variant in variants if isinstance(variants, list) else []:
+            if not isinstance(variant, dict):
+                continue
+            label = _variant_label(variant.get("name"))
+            if _is_finish_only_label(label):
+                continue
+            product_ids = [
+                str(market.get("product_id"))
+                for market in variant.get("marketplaces") or []
+                if isinstance(market, dict) and market.get("name") == "tcgplayer" and market.get("product_id")
+            ]
+            if any(
+                (card_id, product_id) in covered_products
+                or f"tcgplayer-{product_id}" in base_ids
+                or f"{game}~tcgplayer-{product_id}" in base_ids
+                for product_id in product_ids
+            ):
+                continue
+            for image in variant.get("images") or []:
+                url = str((image or {}).get("large") or "").strip()
+                if not url or url == base_url or url in covered_urls or (image.get("type") or "front") != "front":
+                    continue
+                covered_urls.add(url)
+                out.append(
+                    {
+                        "cardId": card_id,
+                        "url": url,
+                        "variant": str(variant.get("name") or ""),
+                        "label": label,
+                        "productId": product_ids[0] if len(product_ids) == 1 else None,
+                    }
+                )
+    return out
+
+
+def _read_alt_art_ledger(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        checked = json.loads(path.read_text()).get("checked")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return checked if isinstance(checked, dict) else {}
+
+
+def _ledger_still_applies(record: Mapping[str, Any] | None, now: datetime) -> bool:
+    if not isinstance(record, Mapping):
+        return False
+    if record.get("outcome") in ("same_art", "duplicate_art"):
+        return True
+    # A placeholder or thumbnail can be replaced by real art later: look again.
+    try:
+        checked_at = datetime.fromisoformat(str(record.get("checkedAt")).replace("Z", "+00:00"))
+        return (now - checked_at).days < _ALT_ART_REJECT_RETRY_DAYS
+    except (TypeError, ValueError):
+        return False
+
+
+class _ArtEdges:
+    """Edge maps of the rows already in an all-cards art sidecar (empty without a
+    usable one, which leaves the cosine check alone to decide)."""
+
+    def __init__(self, index: RawVisualIndex, game: str) -> None:
+        self.region: tuple[float, ...] | None = None
+        self.by_row: dict[int, np.ndarray] = {}
+        try:
+            with np.load(str(art_crop_path_for_index(index.npz_path, game)), allow_pickle=False) as archive:
+                if str(archive["index_artifact_version"].item()) != str(index.artifact_version or ""):
+                    return
+                rows, maps = archive["rows"].reshape(-1).tolist(), archive["edge_maps"].astype(np.float32)
+                region = _sidecar_region(archive["region"])
+        except Exception:  # noqa: BLE001 - missing, version-only or unreadable
+            return
+        self.region = region
+        self.by_row = {int(row): maps[position] for position, row in enumerate(rows)}
+
+    def of(self, image: Any) -> np.ndarray | None:
+        if self.region is None:
+            return None
+        crop = crop_art_region(prepare_art_reference(image, trim_margin=False), self.region)
+        return edge_structure_map(crop).astype(np.float32)
+
+
+def _same_picture(a: np.ndarray | None, b: np.ndarray | None) -> bool:
+    if a is None or b is None or a.shape != b.shape:
+        return False
+    scale = float(np.linalg.norm(a) * np.linalg.norm(b))
+    return scale > 0 and float(a @ b) / scale >= ALT_ART_SAME_PICTURE_EDGES
+
+
+def append_missing_alt_art(
+    *,
+    index: RawVisualIndex,
+    connection: Any,
+    game: str,
+    embed_images_fn: EmbedImagesFn,
+    model_id: str,
+    download_image_fn: DownloadImageFn | None = None,
+    image_cache_root: Path | None = None,
+    max_images: int = DEFAULT_ALT_ART_MAX_PER_RUN,
+    same_art_threshold: float = ALT_ART_SAME_ART_THRESHOLD,
+    min_width: int = ALT_ART_MIN_WIDTH,
+    backup_suffix: str = ".pre-altart.bak",
+    logger: LogFn | None = None,
+) -> dict[str, Any]:
+    """Append a row for each alternate artwork the catalog knows and the index
+    lacks. Additions only: existing rows, their order and the manifest version
+    are unchanged, and an all-cards art sidecar is extended with the new rows.
+
+    An image is not added when it is a placeholder / card back, landscape,
+    narrower than `min_width`, the picture of a card with another name (a wrong
+    variant in the catalog: OP12-040's points at OP12-041), or the SAME ART (cosine >=
+    `same_art_threshold`, or the same edges) as any row the card already has,
+    which is where stamps and reprints land. Those answers are kept in the ledger."""
+    if game == POKEMON_GAME:
+        raise ValueError("alternate art rows are not supported for Pokémon")
+    download = download_image_fn or _default_download_image
+    index.load()
+    entries = list(index.entries)
+    old_count = len(entries)
+    ledger_path = alt_art_ledger_path(index, game)
+    checked = _read_alt_art_ledger(ledger_path)
+    now = datetime.now(timezone.utc)
+    pending = [
+        item for item in missing_alt_art(index, connection, game=game)
+        if not _ledger_still_applies(checked.get(item["url"]), now)
+    ]
+    outcomes: dict[str, int] = {}
+    summary: dict[str, Any] = {
+        "changed": False, "added": 0, "pending": len(pending), "outcomes": outcomes, "entryCount": old_count,
+    }
+
+    def settle(item: Mapping[str, Any], outcome: str, similarity: float | None = None) -> None:
+        outcomes[outcome] = outcomes.get(outcome, 0) + 1
+        if outcome not in ("added", "download_failed"):
+            checked[item["url"]] = {
+                "cardId": item["cardId"], "label": item["label"], "outcome": outcome,
+                "similarity": None if similarity is None else round(similarity, 4), "checkedAt": _utc_now(),
+            }
+
+    cache_root = image_cache_root or _default_cache_root(index)
+    hashes = ReferenceImageHashes.load(cache_root)
+    names = _card_name_lookup(connection)
+    learned = learned_placeholder_hashes(read_denylist(_denylist_path(index)))
+    cards_by_sha: dict[str, set[str]] = {}
+    for entry in entries:
+        if entry.get("referenceImageSha256"):
+            cards_by_sha.setdefault(str(entry["referenceImageSha256"]), set()).add(str(entry.get("providerCardId")))
+
+    ready: list[tuple[dict[str, Any], Any, str | None]] = []
+    for item in pending:
+        # Failed downloads don't use up the run's budget, but an outage stops it.
+        if len(ready) >= max_images or outcomes.get("download_failed", 0) >= _ALT_ART_MAX_DOWNLOAD_FAILURES:
+            break
+        try:
+            image = download(item["url"])
+        except Exception:  # noqa: BLE001 - retried on the next run
+            settle(item, "download_failed")
+            continue
+        width, height = image.size
+        if width > height:
+            settle(item, "placeholder")
+            continue
+        if width < min_width:
+            settle(item, "low_res")
+            continue
+        data = encode_reference_png(image)
+        sha = sha256_hex(data) if data else None
+        if sha is not None:
+            verdict = check_reference_image(
+                card_id=item["cardId"], sha=sha, hashes=hashes, card_names=names, learned_hashes=learned
+            )
+            if not verdict.accepted:
+                settle(item, "placeholder")
+                continue
+            cards_by_sha.setdefault(sha, set()).add(item["cardId"])
+        ready.append((item, image, sha))
+    # One picture under several cards is a placeholder, whichever came first.
+    unique = []
+    for item, image, sha in ready:
+        if sha is not None and len(cards_by_sha[sha]) > 1:
+            settle(item, "placeholder")
+        else:
+            unique.append((item, image, sha))
+
+    accepted: list[tuple[dict[str, Any], Any, str | None, np.ndarray]] = []
+    if unique:
+        raw = np.asarray(embed_images_fn([image for _, image, _ in unique]), dtype=np.float32)
+        if raw.shape != (len(unique), int(index.matrix.shape[1])):
+            raise RuntimeError(f"embed returned {raw.shape} for {len(unique)} alt-art images; aborting append")
+        norms = np.linalg.norm(raw, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        vectors = raw / norms
+        rows_by_card: dict[str, list[int]] = {}
+        for position, entry in enumerate(entries):
+            rows_by_card.setdefault(str(entry.get("providerCardId")), []).append(position)
+        edges = _ArtEdges(index, game)
+        accepted_by_card: dict[str, list[tuple[np.ndarray, np.ndarray | None]]] = {}
+        for offset, (item, image, sha) in enumerate(unique):
+            card_rows = rows_by_card[item["cardId"]]
+            similarity = float(np.max(index.matrix[card_rows] @ vectors[offset]))
+            edge_map = edges.of(image)
+            if similarity >= same_art_threshold or any(_same_picture(edges.by_row.get(row), edge_map) for row in card_rows):
+                settle(item, "same_art", similarity)
+                continue
+            own_name = str(entries[card_rows[0]].get("name") or "").casefold()
+            lookalikes = np.flatnonzero(index.matrix @ vectors[offset] >= same_art_threshold)
+            if any(str(entries[row].get("name") or "").casefold() != own_name for row in lookalikes):
+                settle(item, "other_card_art", similarity)
+                continue
+            earlier = accepted_by_card.setdefault(item["cardId"], [])
+            if any(
+                float(vector @ vectors[offset]) >= same_art_threshold or _same_picture(other_map, edge_map)
+                for vector, other_map in earlier
+            ):
+                settle(item, "duplicate_art", similarity)
+                continue
+            earlier.append((vectors[offset], edge_map))
+            settle(item, "added", similarity)
+            accepted.append((item, image, sha, vectors[offset]))
+
+    if accepted:
+        existing = np.asarray(np.load(index.npz_path)["embeddings"], dtype=np.float32)
+        if existing.shape[0] != old_count:
+            raise RuntimeError(f"active npz/manifest mismatch ({existing.shape[0]} rows vs {old_count} entries); aborting")
+        base_entry_by_card = {
+            str(entry.get("providerCardId")): entry for entry in entries if not is_alt_reference_entry(entry)
+        }
+        new_entries = list(entries)
+        for item, _, sha, _ in accepted:
+            entry = dict(base_entry_by_card[item["cardId"]])
+            # imageUrl stays the card's own picture: candidate lists show it.
+            entry.update(
+                rowIndex=len(new_entries),
+                referenceSource=SCRYDEX_VARIANT_REFERENCE_SOURCE,
+                scrydexVariant=item["variant"],
+                variantLabel=item["label"],
+                altReferenceImageUrl=item["url"],
+                referenceImagePath=None,
+                referenceImageSha256=sha,
+                embeddingModel=model_id,
+                indexSource="incremental_alt_art",
+            )
+            if item["productId"]:
+                entry["tcgplayerProductId"] = item["productId"]
+            new_entries.append(entry)
+        _atomic_publish(
+            index,
+            np.vstack([existing, np.stack([vector for *_, vector in accepted])]),
+            new_entries,
+            {"lastAltArtAppendAt": _utc_now(), "lastAltArtAddedCount": len(accepted)},
+            backup_suffix=backup_suffix,
+        )
+        summary.update(changed=True, added=len(accepted), entryCount=index.reload())
+        try:
+            summary["artCropAppend"] = append_art_crop_rows(
+                index=index,
+                game=game,
+                new_rows=[
+                    (old_count + offset, new_entries[old_count + offset], image)
+                    for offset, (_, image, _, _) in enumerate(accepted)
+                ],
+                embed_images_fn=embed_images_fn,
+                logger=logger,
+            )
+        except Exception as exc:  # noqa: BLE001 - the index append already landed
+            summary["artCropAppend"] = "append_failed"
+            _log(logger, "WARNING", f"visual_index_alt_art art-crop failed game={game} error={exc}")
+
+    if any(outcome not in ("added", "download_failed") for outcome in outcomes):
+        tmp = ledger_path.with_name(ledger_path.name + ".tmp")
+        tmp.write_text(json.dumps({"version": 1, "checked": checked}, indent=1, sort_keys=True))
+        os.replace(tmp, ledger_path)
+    summary["remaining"] = max(0, len(pending) - sum(outcomes.values()))
+    _log(
+        logger, "INFO",
+        f"visual_index_alt_art game={game} added={summary['added']} outcomes={json.dumps(outcomes, sort_keys=True)} "
+        f"remaining={summary['remaining']} entryCount={summary['entryCount']}",
+    )
+    return summary
+
+
 def run_refresh(
     *,
     index: RawVisualIndex,
@@ -885,10 +1252,14 @@ def run_refresh(
     refreshed against its own game's catalog rows and reported under
     ``games[<game>]``. `max_cards` caps each index separately.
 
+    Games named in SPOTLIGHT_VISUAL_INDEX_ALT_ART_GAMES also get rows for new
+    alternate artwork (``games[<game>]["altArt"]``, append_missing_alt_art).
+
     `dry_run` reports how many cards are missing without embedding anything. A
     concurrent refresh returns ``{"busy": True}`` instead of overlapping.
     """
     games = {g: gi for g, gi in (game_indexes or {}).items() if gi is not None and g != POKEMON_GAME}
+    alt_art_games = alt_art_enabled_games()
     if dry_run:
         missing = diff_missing_ids(index, connection, eligible_supertypes=eligible_supertypes)
         result: dict[str, Any] = {
@@ -907,6 +1278,8 @@ def run_refresh(
                         "missingSample": game_missing[:20],
                         "wouldPrune": len(excluded_row_positions(game_index.entries, game)),
                     }
+                    if game in alt_art_games:
+                        result["games"][game]["missingAltArt"] = len(missing_alt_art(game_index, connection, game=game))
                 except Exception as exc:  # noqa: BLE001 - one bad game must not hide the rest
                     result["games"][game] = {"error": str(exc)}
         return result
@@ -946,6 +1319,23 @@ def run_refresh(
                 except Exception as exc:  # noqa: BLE001 - a failed game keeps its old index
                     _log(logger, "WARNING", f"visual_index_append failed game={game} error={exc}")
                     result["games"][game] = {"changed": False, "error": str(exc)}
+                    continue
+                if game not in alt_art_games:
+                    continue
+                try:
+                    result["games"][game]["altArt"] = append_missing_alt_art(
+                        index=game_index,
+                        connection=connection,
+                        game=game,
+                        embed_images_fn=embed_images_fn,
+                        model_id=model_id,
+                        download_image_fn=download_image_fn,
+                        max_images=DEFAULT_ALT_ART_MAX_PER_RUN if max_cards is None else min(max_cards, DEFAULT_ALT_ART_MAX_PER_RUN),
+                        logger=logger,
+                    )
+                except Exception as exc:  # noqa: BLE001 - the base rows already landed
+                    _log(logger, "WARNING", f"visual_index_alt_art failed game={game} error={exc}")
+                    result["games"][game]["altArt"] = {"changed": False, "error": str(exc)}
         if pokemon_error is not None:
             raise pokemon_error
         return result
@@ -972,7 +1362,7 @@ def _replace_art_crop_rows(
         with np.load(str(art_path), allow_pickle=False) as archive:
             payload = {key: np.asarray(archive[key]) for key in archive.files}
         file_version = str(payload["index_artifact_version"].item())
-        region = tuple(float(v) for v in payload["region"].reshape(-1))
+        region = _sidecar_region(payload["region"])
     except Exception:  # noqa: BLE001 - a bad sidecar must not block the re-embed
         return "unreadable_left_alone"
     if file_version != str(index.artifact_version or ""):

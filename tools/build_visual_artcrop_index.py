@@ -103,6 +103,8 @@ def multi_version_rows(entries: Sequence[dict[str, Any]]) -> list[int]:
 def reference_key(entry: dict[str, Any]) -> str:
     if entry_source(entry) == TCGPLAYER_SOURCE:
         return f"tcgplayer:{entry.get('tcgplayerProductId')}"
+    if entry.get("altReferenceImageUrl"):
+        return f"scrydex-variant:{entry['altReferenceImageUrl']}"
     return f"scrydex:{entry.get('providerCardId')}"
 
 
@@ -244,6 +246,9 @@ class ReferenceImages:
         self.download = download
 
     def scrydex_path(self, entry: dict[str, Any]) -> Path:
+        alt_url = entry.get("altReferenceImageUrl")
+        if alt_url:  # another artwork of the card (visual_index_incremental): .../<variant id>/large
+            return self.scrydex_dir / f"variant-{str(alt_url).rstrip('/').split('/')[-2]}.img"
         return self.scrydex_dir / f"{entry.get('providerCardId')}.img"
 
     def _fetch(self, url: str, dest: Path) -> bool:
@@ -274,7 +279,7 @@ class ReferenceImages:
                 path = cached if cached.exists() or self._fetch(url, cached) else None
         else:
             path = self.scrydex_path(entry)
-            url = entry.get("imageUrl")
+            url = entry.get("altReferenceImageUrl") or entry.get("imageUrl")
             if not path.exists() and not (self.download and url and self._fetch(str(url), path)):
                 path = None
         if path is None:

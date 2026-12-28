@@ -562,6 +562,51 @@ except Exception:
 }
 
 # --------------------------------------------------------------------------
+# Art-crop label guard.
+#
+# Each non-Pokémon game has an art-crop file that names the adapter it was built
+# with; the matcher skips the artwork check for a game whose file names another
+# adapter. The 2026-12-16 swap left the old name on all four production files and
+# nothing said so for 11 days.
+guard_artcrop_labels() {
+  if [ "${SPOTLIGHT_SKIP_ARTCROP_LABEL_GUARD:-0}" = "1" ]; then
+    echo "NOTE: art-crop label guard skipped (SPOTLIGHT_SKIP_ARTCROP_LABEL_GUARD=1)." >&2
+    return 0
+  fi
+
+  local checker="$REPO_ROOT/tools/check_artcrop_adapter_labels.py"
+  local result
+  # The VM's data dir travels as argv: remote_probe pipes the program to python3.
+  result="$(remote_probe "import sys
+sys.argv = ['check', '$REMOTE_DIR/data']
+$(cat "$checker")" || true)"
+
+  case "$result" in
+    OK\|*)
+      echo "Art-crop label guard: OK. ${result#*|}"
+      ;;
+    WARN\|*)
+      echo "WARNING: art-crop label guard: ${result#*|}" >&2
+      ;;
+    MISMATCH\|*)
+      echo >&2
+      echo "ABORT: art-crop files on $INSTANCE do not match its live adapter, so the" >&2
+      echo "       artwork check is OFF for those games." >&2
+      echo "       ${result#*|}" >&2
+      echo >&2
+      echo "       Re-project each file with tools/reproject_visual_index_adapter.py" >&2
+      echo "       (it writes the new label), or relabel it when the rows are proven" >&2
+      echo "       to be in the live adapter's space already." >&2
+      echo "       To deploy anyway: SPOTLIGHT_SKIP_ARTCROP_LABEL_GUARD=1." >&2
+      exit 1
+      ;;
+    *)
+      echo "NOTE: could not read the art-crop labels on the VM; skipping check." >&2
+      ;;
+  esac
+}
+
+# --------------------------------------------------------------------------
 # TCGplayer history guard.
 #
 # Flipping RAW_MAIN_PRICE_SOURCE=tcgcsv changes every raw headline price to the
@@ -624,6 +669,7 @@ except Exception:
 
 guard_rerank_pool
 guard_adapter_drift
+guard_artcrop_labels
 guard_tcgcsv_history
 
 # Preflight-only mode: run every guard against the real target and stop before
