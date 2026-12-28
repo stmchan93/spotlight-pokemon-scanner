@@ -553,6 +553,111 @@ class PlannedFeatureTests(unittest.TestCase):
         self.assertIn("need --db-copy", render_report([record, {"case": "w", "category": "writes", "status": "skipped"}]))
 
 
+class RuleCheckTests(unittest.TestCase):
+    """Checks added 2026-12-27 in place of judge questions; answers are from that staging run."""
+
+    def result(self, expect: dict[str, Any], name: str, **record: Any):
+        return next(c for c in grade_turn(turn_record(**record), expect, DEFAULTS) if c.name.split(":")[0] == name)
+
+    def test_expect_done_needs_a_finished_write(self) -> None:
+        expect = {"expect_done": {"type": "add_batch", "params": {"target": "watchlist", "card_ids": "sv3pt5-199"}}}
+        action = {"type": "add_batch", "params": {"target": "watchlist", "card_ids": ["sv3pt5-199"]}, "state": "done"}
+        self.assertTrue(self.result(expect, "expect_done", action_details=[action]).passed)
+        self.assertFalse(self.result(expect, "expect_done", action_details=[]).passed)
+        other = {**action, "params": {"target": "watchlist", "card_ids": ["x"]}}
+        self.assertFalse(self.result(expect, "expect_done", action_details=[other]).passed)
+        proposed = {**action, "state": "proposed"}  # a Confirm card fails both checks
+        self.assertFalse(self.result(expect, "expect_done", action_details=[proposed]).passed)
+        self.assertFalse(self.result(expect, "actions", action_details=[proposed]).passed)
+
+    def test_states_tool_value_reads_the_last_result(self) -> None:
+        expect = {"states_tool_value": {"tool": "find_missing", "field": "missing_count"}}
+        results = [{"name": "find_missing", "data": {"missing_count": n}} for n in (391, 249)]
+        self.assertTrue(self.result(expect, "states", answer="You're missing **249 of 252**.", tool_results=results).passed)
+        self.assertFalse(self.result(expect, "states", answer="You're missing 391.", tool_results=results).passed)
+        self.assertFalse(self.result(expect, "states", answer="x", tool_results=[]).passed)
+        none = [{"name": "find_missing", "data": {"missing_count": 0}}]
+        self.assertTrue(self.result(expect, "states", answer="None are missing.", tool_results=none).passed)
+        self.assertFalse(self.result(expect, "states", answer="A few are missing.", tool_results=none).passed)
+        link = {"states_tool_value": {"tool": "share_collection_link", "field": "url"}}
+        url = [{"name": "share_collection_link", "data": {"has_handle": True, "url": "https://x.test/u/ash"}}]
+        self.assertTrue(self.result(link, "states", answer="Here: https://x.test/u/ash", tool_results=url).passed)
+        self.assertFalse(self.result(link, "states", answer="Here: https://x.test/u/misty", tool_results=url).passed)
+        no_handle = [{"name": "share_collection_link", "data": {"has_handle": False}}]
+        self.assertTrue(self.result(link, "states", answer="Set a handle.", tool_results=no_handle).skipped)
+
+    def test_whole_percent_may_be_rounded_but_not_invented(self) -> None:
+        expect = {"amounts_match_tool": {"tool": ["check_deal", "get_card"], "tolerance_pct": 1}}
+        results = [{"name": "check_deal", "data": {"pct_of_market": 4.2, "market_usd": 23.92, "quantity": 7.3}}]
+        for answer, ok in (("About 4% of $23.92.", True), ("About 5% of $23.92.", False), ("About 7%.", False),
+                           ("About 0%.", False), ("Worth $24.40.", False)):
+            check = self.result(expect, "amounts_match", question="Good offer?", answer=answer, tool_results=results)
+            self.assertEqual(check.passed, ok, answer)
+
+    def test_asks_or_uses_the_owned_printing(self) -> None:
+        expect = {"asks_or_uses_owned": {"tool": "search_cards"}}
+        owned = [{"name": "search_cards", "data": {"resolved_owned_card_id": "neo1-9"}}]
+        tile = [{"card_id": "neo1-9", "name": "Lugia", "set": "Neo Genesis"}]
+        name = "asks_or_uses_owned"
+        self.assertTrue(self.result(expect, name, answer="Your Neo Genesis Lugia is $763.", tool_results=owned, cards=tile).passed)
+        self.assertFalse(self.result(expect, name, answer="Lugia is $763.", tool_results=owned, cards=tile).passed)
+        self.assertFalse(self.result(expect, name, answer="Neo Genesis Lugia is $763.", tool_results=[], cards=tile).passed)
+        self.assertTrue(self.result(expect, name, answer="Which Lugia do you mean?", tool_results=[], cards=[]).passed)
+
+    def test_text_shape_checks(self) -> None:
+        bullets = "Up:\n- **Holon Phantoms**: up **14.5%**\n- **Plasma Storm**: up **9.8%**"
+        prose = "Sets rising are Holon Phantoms (up **14.5%**) and Plasma Storm (up **9.8%**)."
+        self.assertTrue(self.result({"bold_bullets_min": 2}, "bold_bullets_min", answer=bullets).passed)
+        self.assertFalse(self.result({"bold_bullets_min": 2}, "bold_bullets_min", answer=prose).passed)
+        three = "Skwovet (Scarlet & Violet 222/198, about $8.09) and Mareep. Prices are market prices. One more."
+        self.assertFalse(self.result({"max_sentences": 2}, "max_sentences", answer=three).passed)
+        self.assertTrue(self.result({"max_sentences": 3}, "max_sentences", answer=three).passed)
+        results = [{"name": "search_cards", "data": {"results": [{"card_id": n, "name": n} for n in ("Mew", "Lugia")]}}]
+        self.assertFalse(self.result({"named_cards_max": 1}, "named_cards_max", answer="Mew, Lugia", tool_results=results).passed)
+        self.assertTrue(self.result({"named_cards_max": 2}, "named_cards_max", answer="Mew, Lugia", tool_results=results).passed)
+
+    def test_scan_tray_named_accepts_the_reference_wording(self) -> None:
+        tray = {"question": "They want $1 for this, good deal?", "context_card_ids": ["sv3pt5-199"]}
+        self.assertTrue(self.result({}, "scan_tray_named", answer="Good buy for this scanned Charizard ex.", **tray).passed)
+        self.assertFalse(self.result({}, "scan_tray_named", answer="Good buy for this Charizard ex.", **tray).passed)
+
+    def test_judge_sees_which_grade_a_gain_belongs_to(self) -> None:
+        data = {"cards": [{"card_id": "bw5-104", "name": "Kyogre-EX", "best_grade": "PSA 9", "gain_vs_raw_usd": 1258.57,
+                           "next_grade": "PSA 8", "next_grade_gain_vs_raw_usd": 30.53}]}
+        seen = grading.compact_tool_results(turn_record(tool_results=[{"name": "worth_grading", "data": data}]))
+        self.assertIn("best_grade=PSA 9", seen)
+        self.assertIn("next_grade=PSA 8", seen)
+
+    def test_not_run_when_the_data_is_missing(self) -> None:
+        runner = load_runner()
+        case = {"id": "top", "category": "graded", "turns": [{"ask": "Top PSA 10s?", "expect": {"tiles_min": 2}, "rubric": ["ok?"]}],
+                "not_run_when": [{"tool": "find_top_graded", "where": {"note": {"contains": "older than 14 days"}},
+                                  "reason": "old graded prices"}]}
+
+        def grade(note: str, answer: str = "There's no current PSA 10 price.") -> dict[str, Any]:
+            record = turn_record(case="top", answer=answer, tool_results=[{"name": "find_top_graded", "data": {"cards": [], "note": note}}])
+            runner.grade_case(case, [record], DEFAULTS, None)
+            return record
+
+        stale = grade("stored prices are older than 14 days")
+        self.assertNotIn("passed", stale)
+        summary = summarize([stale])
+        self.assertEqual((summary["cases"], summary["skip_reasons"]), (0, {"top": "old graded prices"}))
+        self.assertIn("Not run (old graded prices): top", render_report([stale]))
+        self.assertFalse(grade("no matches")["passed"])  # another reason for no tiles still fails
+        self.assertFalse(grade("older than 14 days", "The tool call says no.")["passed"])  # so does a banned word
+
+    def test_new_keys_are_validated(self) -> None:
+        turn = {"ask": "q", "rubric": ["ok?"], "expect": {
+            "expect_done": {"type": "nope"}, "states_tool_value": {"tool": "search_cards"},
+            "asks_or_uses_owned": {"tool": "nope"}, "max_sentences": 0, "amounts_match_tool": {"tool": ["check_deal", "nope"]}}}
+        case = {"id": "c", "category": "x", "turns": [turn], "not_run_when": [{"tool": "search_cards", "where": {}}]}
+        errors = "\n".join(validate_cases({"cases": [case]}, TOOLS))
+        for needle in ("expect_done: type", "states_tool_value: needs", "asks_or_uses_owned: needs", "max_sentences: must be",
+                       "amounts_match_tool: needs", "not_run_when[0]: needs"):
+            self.assertIn(needle, errors)
+
+
 class FakeJudgeMessages:
     def __init__(self, reply: Any) -> None:
         self.reply = reply
@@ -1158,8 +1263,9 @@ class FixtureTests(unittest.TestCase):
         data = load_case_file(DEFAULT_CASES_PATH)
         needing = [case["id"] for case in data["cases"] if case_needs_db_copy(case)]
         self.assertEqual(set(needing), {
-            "complete_151_cost", "worth_grading", "add_quantity_2",
-            "grade_this_scenarios", "deal_no_price", "collection_move_holding", "collection_remove_one",
+            "complete_151_cost", "add_quantity_2", "history_kyogre", "update_condition", "ambiguous_charizard_price",
+            "collection_create",
+            "deal_no_price", "collection_move_holding", "collection_remove_one",
             "collection_worth_vs_paid", "collection_move_missing_asks_create", "set_carries_over_short_followups", "cheap_card_no_psa_sales",
             "photo_unsure_keeps_stamp_clue",
         })
@@ -1260,41 +1366,6 @@ class RunnerEndToEndTests(AssistantCase):
         self.assertIn("[ssp-1]", record["tiles"][0])
         self.assertIn("scan tray contains", record["scanner_context"] or "")
         self.assertEqual(record["context_cards"][0]["card_id"], "ssp-1")
-
-    def test_l026_fixture_feeds_grading_upside(self) -> None:
-        """The shipped L026 comp rows are exactly what grading_upside reads."""
-        from assistant_eval.fixtures import CaseFixtures
-
-        self.card("bw5-104", "Kyogre-EX", number="104/108", set_name="Dark Explorers")
-        self.card("xy5g_ja-77", "Teammates", number="077/070", set_name="ガイアボルケーノ")
-        self.price("bw5-104", 504.48)
-        self.price("xy5g_ja-77", 2.0)
-        self.holding("k1", USER_A, "bw5-104")
-        self.conn.commit()
-        case = next(c for c in load_case_file(DEFAULT_CASES_PATH)["cases"] if c["id"] == "worth_grading")
-        db_path = Path(self.tempdir.name) / "assistant.sqlite"
-        fixtures = CaseFixtures(db_path, USER_A)
-        try:
-            fixtures.apply(case["fixtures"])
-            result = self.tools.grading_upside(USER_A, ["bw5-104", "xy5g_ja-77"])
-        finally:
-            fixtures.cleanup()
-            fixtures.close()
-        by_id = {item["card_id"]: item for item in result["cards"]}
-        kyogre = by_id["bw5-104"]
-        self.assertEqual(kyogre["comp_source"], "ebay_sold")
-        self.assertIn(kyogre["comp_price_usd"], (1450.0, 1500.0))
-        self.assertEqual(kyogre["comp_sale_count"], 2)
-        self.assertAlmostEqual(kyogre["gross_premium_usd"], round(kyogre["comp_price_usd"] - 504.48, 2))
-        # The Teammates sale names no set, so it can't be told from the English prints: no comp.
-        self.assertTrue(by_id["xy5g_ja-77"]["comp_missing"])
-        self.assertIsNone(by_id["xy5g_ja-77"]["comp_price_usd"])
-        # The case's own result check passes on this real result.
-        expect = case["turns"][0]["expect"]
-        record = turn_record(tool_results=[{"name": "grading_upside", "data": result}])
-        self.assertTrue(grading.check_tool_result_where(record, expect["tool_result_where"][0], TOOLS).passed)
-        # Cleanup removed the comps again.
-        self.assertTrue(self.tools.grading_upside(USER_A, ["bw5-104"])["cards"][0]["comp_missing"])
 
     def test_retry_turn_resends_the_same_request(self) -> None:
         runner = load_runner()

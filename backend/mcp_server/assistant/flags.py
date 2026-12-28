@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from mcp_server.assistant import length_guard
+from mcp_server.assistant import length_guard, self_correction
 
 LONG_ANSWER_WORDS = 90
 SLOW_LATENCY_MS = 15_000
@@ -141,7 +141,7 @@ def flag_turn(question: str, turn: Any, request: dict[str, Any] | None = None) -
         found.add("currency_leak")
     if _WISHLIST.search(text):
         found.add("wrong_naming")
-    if _SELF_CORRECTION.search(text):
+    if _SELF_CORRECTION.search(text) or self_correction.has_self_correction(text):
         found.add("self_correction")
     if _INTERNALS.search(text):
         found.add("mentions_internals")

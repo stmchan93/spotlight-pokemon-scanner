@@ -84,6 +84,18 @@ class OwnedPrintingTests(Round6EngineCase):
             self.assertEqual(content.get("resolved_owned_card_id"), "bw5-104", question)
             self.assertNotIn("ambiguous", content)
 
+    def test_a_graded_copy_is_not_given_the_raw_price(self) -> None:
+        # Staging 2026-12-27: "Your Charizard is about $1,019.67" about an account's PSA 10.
+        self.assertNotIn("graded", self.search(USER_A, "How much is Kyogre-EX?")["resolved_owned_note"])
+        self.conn.execute("UPDATE deck_entries SET grader = 'PSA', grade = '10' WHERE id = 'a-kyogre'")
+        self.conn.commit()
+        note = self.search(USER_A, "How much is Kyogre-EX?")["resolved_owned_note"]
+        self.assertIn("Their only copy is graded: PSA 10", note)
+        self.assertIn("get_my_collection", note)
+        self.holding("a-kyogre-raw", USER_A, "bw5-104")
+        self.conn.commit()
+        self.assertIn("They own it raw and as PSA 10", self.search(USER_A, "How much is Kyogre-EX?")["resolved_owned_note"])
+
     def test_owning_several_or_none_still_asks(self) -> None:
         self.assertTrue(self.search(USER_B, "How much is Kyogre-EX?").get("ambiguous"))  # owns two
         content = self.search("user-c", "How much is Kyogre-EX?")

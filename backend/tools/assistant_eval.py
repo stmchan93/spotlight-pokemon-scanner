@@ -75,6 +75,8 @@ from assistant_eval.grading import (  # noqa: E402
     judge_check,
     judge_model,
     judge_turn,
+    data_free,
+    not_run_reason,
 )
 from assistant_eval.report import (  # noqa: E402
     case_results,
@@ -315,10 +317,19 @@ def grade_case(
     *, known_tools: frozenset[str] | None = None, case_checks: list[CheckResult] | None = None,
 ) -> None:
     """Adds checks / judge / passed to each turn record in place. case_checks
-    (DB state) attach to the last turn."""
+    (DB state) attach to the last turn. When the database can't answer the case (not_run_when) and no
+    data-free check failed, the turns get skip_reason and no `passed`: reported as not run."""
+    graded = [grade_turn(r, case["turns"][r["turn"] - 1].get("expect"), defaults, known_tools) for r in records]
+    reason = not_run_reason(case, records)
+    if reason and len(records) == len(case["turns"]) and not any(
+        not check.passed and data_free(check) for checks in graded for check in checks
+    ):
+        for record, checks in zip(records, graded):
+            record["checks"], record["judge"], record["skip_reason"] = [c.to_dict() for c in checks], None, reason
+        return
     for index, record in enumerate(records):
         turn = case["turns"][record["turn"] - 1]
-        checks = grade_turn(record, turn.get("expect"), defaults, known_tools)
+        checks = graded[index]
         if case_checks and index == len(records) - 1:
             checks += case_checks
         judge = None
@@ -517,7 +528,8 @@ def finish(args: argparse.Namespace, records: list[dict[str, Any]]) -> int:
             f"{summary['avg_output_tokens']:.0f} out per turn", file=sys.stderr,
         )
     if summary["skipped_cases"]:
-        print(f"# not run: {', '.join(summary['skipped_cases'])}", file=sys.stderr)
+        for case_id, reason in summary["skip_reasons"].items():
+            print(f"# not run: {case_id} ({reason})", file=sys.stderr)
     if summary["skipped_checks"]:
         print(f"# {summary['skipped_checks']} checks skipped (planned features not in this build)", file=sys.stderr)
     if summary["flaky"]:

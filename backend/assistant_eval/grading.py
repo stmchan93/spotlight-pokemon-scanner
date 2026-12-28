@@ -96,6 +96,16 @@ EXPECT_KEYS = frozenset(
         "tool_result_where",
         # every $ amount and % in the answer is within tolerance of a number in this tool's result
         "amounts_match_tool",
+        # {tool, field, tolerance_pct}: the answer states this field of the tool's last result
+        "states_tool_value",
+        # a write that already ran (action state "done"), as opposed to expect_action's Confirm card
+        "expect_done",
+        # {tool}: ask which printing, or use the one printing the user owns and name its set
+        "asks_or_uses_owned",
+        # text shape
+        "max_sentences",
+        "named_cards_max",
+        "bold_bullets_min",
         # false = skip the automatic scan-tray naming check
         "scan_tray_named",
         # false = skip the automatic "Here are N" vs tile-count check
@@ -273,6 +283,8 @@ def tool_invocations(record: dict[str, Any]) -> list[tuple[str, Callable[[str], 
 _CARD_FIELDS = ("card_id", "name", "set", "number", "language", "price_usd", "variant", "condition", "grader",
                 "grade", "quantity", "quantity_owned", "owned", "price_trusted", "price_verified", "rarity_bucket",
                 "comp_source", "comp_sale_count", "comp_missing",
+                # worth_grading rows: which grade each gain belongs to
+                "best_grade", "next_grade", "verdict",
                 # history coverage (price lows/highs rows) so the judge can check "N days of history"
                 "days_covered", "at_window_low", "pct_below_high", "pct_above_low", "high_date", "low_date",
                 "first_date", "last_date", "covers_full_range",
@@ -848,6 +860,28 @@ def check_max_words(record: dict[str, Any], limit: int) -> CheckResult:
     return _ok("max_words") if count <= limit else _fail("max_words", f"{count} words > {limit}")
 
 
+def check_max_sentences(record: dict[str, Any], limit: int) -> CheckResult:
+    from mcp_server.assistant import length_guard  # noqa: PLC0415 - the chat's own sentence splitter
+
+    count = length_guard.sentence_count(str(record.get("answer") or ""))
+    return _ok("max_sentences") if count <= limit else _fail("max_sentences", f"{count} sentences > {limit}")
+
+
+def check_named_cards_max(record: dict[str, Any], limit: int) -> CheckResult:
+    names = named_cards(record)
+    return _ok("named_cards_max") if len(names) <= limit else _fail("named_cards_max", f"names {len(names)} cards > {limit}: {names}")
+
+
+_BOLD_BULLET = re.compile(r"(?m)^\s*[-•]\s+\*\*[^*\n]+\*\*.*\*\*[^*\n]*\d%[^*\n]*\*\*")
+
+
+def check_bold_bullets_min(record: dict[str, Any], minimum: int) -> CheckResult:
+    """'- **Plasma Storm**: up **67%**' lines: one bullet per item, its name and % in bold."""
+    count = len(_BOLD_BULLET.findall(str(record.get("answer") or "")))
+    return _ok("bold_bullets_min") if count >= minimum else _fail(
+        "bold_bullets_min", f"{count} '- **name** … **N%**' bullets, expected >= {minimum}")
+
+
 def check_must_not_contain(record: dict[str, Any], patterns: dict[str, str], name: str = "must_not_contain") -> CheckResult:
     answer = str(record.get("answer") or "")
     hits = []
@@ -891,6 +925,19 @@ def check_actions(record: dict[str, Any], expected: dict[str, Any] | None) -> Ch
         if all(value_matches(_lookup(args, path), matcher) for path, matcher in params.items()):
             return _ok("actions")
     return _fail("actions", f"{wanted_type} params {[a.get('params') for a in typed]} do not match {params}")
+
+
+def check_expect_done(record: dict[str, Any], expected: dict[str, Any]) -> CheckResult:
+    """A write of this type ran in the turn (state "done") with these params."""
+    done = [a for a in record.get("action_details") or [] if a.get("state") == "done"]
+    typed = [a for a in done if a.get("type") == expected.get("type")]
+    if not typed:
+        return _fail("expect_done", f"no finished {expected.get('type')} (got {[a.get('type') for a in done]})")
+    params = expected.get("params") or {}
+    if any(all(value_matches(_lookup(a.get("params") or {}, path), matcher) for path, matcher in params.items())
+           for a in typed):
+        return _ok("expect_done")
+    return _fail("expect_done", f"{expected.get('type')} params {[a.get('params') for a in typed]} do not match {params}")
 
 
 def check_proposed_card_ids(record: dict[str, Any], card_ids: list[str]) -> CheckResult:
@@ -1023,22 +1070,93 @@ def _close(value: float, candidates: list[float], tolerance_pct: float) -> bool:
     return any(abs(value - other) <= max(0.01, abs(other) * tolerance_pct / 100) for other in candidates)
 
 
-def check_amounts_match_tool(record: dict[str, Any], spec: Any, known_tools: frozenset[str] | None = None) -> CheckResult:
-    """Every $ and % in the answer is within tolerance_pct of a number in the tool's results
-    (or the question's own numbers, e.g. the asking price): no invented prices, math checked by code."""
-    spec = spec if isinstance(spec, dict) else {"tool": spec}
-    tool = str(spec.get("tool") or "")
-    tolerance = float(spec.get("tolerance_pct", DEFAULT_AMOUNT_TOLERANCE_PCT))
-    name = f"amounts_match:{tool}"
-    if _planned_absent(tool, known_tools):
-        return _skip(name, f"planned tool {tool} not in this build")
-    results = [item.get("data") for item in _tool_results(record, tool) if item.get("data") is not None]
+def _rounds_to(value: float, candidates: list[float]) -> bool:
+    """A whole percentage is the tool's percentage rounded ("about 4%" for 4.2); never 0%."""
+    return value > 0 and value == int(value) and any(abs(value - other) <= 0.5 for other in candidates)
+
+
+def _percent_numbers(node: Any) -> list[float]:
+    """The numbers of percentage fields only (pct_of_market, change_pct, change_30d_pct...)."""
+    if isinstance(node, list):
+        return [value for item in node for value in _percent_numbers(item)]
+    if not isinstance(node, dict):
+        return []
+    out: list[float] = []
+    for key, value in node.items():
+        if isinstance(value, (dict, list)):
+            out.extend(_percent_numbers(value))
+        elif "pct" in str(key).split("_"):
+            out.extend(result_numbers(value))
+    return out
+
+
+def check_states_tool_value(record: dict[str, Any], spec: dict[str, Any]) -> CheckResult:
+    """The answer states a field of the tool's LAST result: a number (within tolerance_pct, default exact;
+    0 may be said as none/no/nothing) or text (e.g. a url). field may list alternatives. Skipped when no
+    result has the field."""
+    tool, fields = spec["tool"], tops(spec["field"])
+    name = f"states:{tool}.{'|'.join(fields)}"
+    results = [item.get("data") for item in _tool_results(record, tool) if item.get("data") is not None and not item.get("is_error")]
     if not results:
         return _fail(name, f"no {tool} result")
+    values = next((found for data in reversed(results)
+                   if (found := [v for field in fields for v in _lookup_all(data, field) if v not in (None, "")])), [])
+    if not values:
+        return _skip(name, f"{fields} not in the {tool} result")
+    answer = str(record.get("answer") or "")
+    said = [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", answer) if n.strip(",")]
+    tolerance = float(spec.get("tolerance_pct", 0))
+    for value in values:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if any(abs(number - abs(value)) <= abs(value) * tolerance / 100 + 1e-9 for number in said):
+                return _ok(name)
+            if value == 0 and re.search(r"\b(none|no|nothing)\b", answer, re.IGNORECASE):
+                return _ok(name)
+        elif _literal_fold(str(value)) in _literal_fold(answer):
+            return _ok(name)
+    return _fail(name, f"answer doesn't state {values[:3]}")
+
+
+_ASKS_WHICH = re.compile(r"\bwhich\b[^.!?]*\?|\btap a card below\b", re.IGNORECASE)
+
+
+def check_asks_or_uses_owned(record: dict[str, Any], spec: dict[str, Any]) -> CheckResult:
+    """A card named without its set: ask which printing, or, when the tool resolved the one printing the
+    user owns (resolved_owned_card_id), show that printing alone and name its set."""
+    if _ASKS_WHICH.search(str(record.get("answer") or "")):
+        return _ok("asks_or_uses_owned")
+    results = [item.get("data") for item in _tool_results(record, spec["tool"]) if isinstance(item.get("data"), dict)]
+    owned = next((data["resolved_owned_card_id"] for data in reversed(results) if data.get("resolved_owned_card_id")), None)
+    if owned is None:
+        return _fail("asks_or_uses_owned", "several printings, none resolved as owned, and the answer doesn't ask which")
+    tiles = _tiles(record)
+    if [str(card.get("card_id")) for card in tiles] != [str(owned)]:
+        return _fail("asks_or_uses_owned", f"expected only the owned printing {owned} (tiles: {_tiles_text(tiles)})")
+    set_name = str(tiles[0].get("set") or "")
+    if not set_name or _literal_fold(set_name) not in _literal_fold(record.get("answer") or ""):
+        return _fail("asks_or_uses_owned", f"doesn't name the owned printing's set {set_name!r}")
+    return _ok("asks_or_uses_owned")
+
+
+def check_amounts_match_tool(record: dict[str, Any], spec: Any, known_tools: frozenset[str] | None = None) -> CheckResult:
+    """Every $ and % in the answer is within tolerance_pct of a number in the results of the tool
+    (or any tool of a list), or the question's own numbers, e.g. the asking price: no invented prices,
+    math checked by code. A whole % may be the tool's % rounded."""
+    spec = spec if isinstance(spec, dict) else {"tool": spec}
+    names = tops(spec.get("tool"))
+    tool = "+".join(names)
+    tolerance = float(spec.get("tolerance_pct", DEFAULT_AMOUNT_TOLERANCE_PCT))
+    name = f"amounts_match:{tool}"
+    if all(_planned_absent(item, known_tools) for item in names):
+        return _skip(name, f"planned tool {tool} not in this build")
+    results = [item.get("data") for item in _tool_results(record) if item.get("name") in names and item.get("data") is not None]
+    if not results:
+        return _fail(name, f"no {tool} result")
+    percents = _percent_numbers(results)
     numbers = result_numbers(results) + [value for _, value in answer_amounts(str(record.get("question") or ""))]
     numbers += [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", str(record.get("question") or ""))]
     bad = [f"{kind}{value:g}" for kind, value in answer_amounts(str(record.get("answer") or ""))
-           if not _close(value, numbers, tolerance)]
+           if not _close(value, numbers, tolerance) and not (kind == "%" and _rounds_to(value, percents))]
     if bad:
         return _fail(name, f"amounts not in {tool} results (±{tolerance:g}%): {bad}")
     return _ok(name)
@@ -1110,7 +1228,8 @@ def check_no_uncovered_window_claim(record: dict[str, Any]) -> CheckResult | Non
 
 # Owner 2026-11-20: a scanner-tray question about "these/this/them" must say the cards are the scan tray.
 _DEICTIC = re.compile(r"\b(these|this|them|they|those)\b", re.IGNORECASE)
-_SCAN_TRAY = re.compile(r"\bscan tray\b|\bscanned cards?\b", re.IGNORECASE)
+# "This scanned Charizard ex" (the owner's reference answers) names the tray as well as "scanned card".
+_SCAN_TRAY = re.compile(r"\bscan tray\b|\bscanned\b", re.IGNORECASE)
 
 
 def check_scan_tray_named(record: dict[str, Any], expect: dict[str, Any]) -> CheckResult | None:
@@ -1176,6 +1295,10 @@ def grade_turn(
         results.append(check_tool_result_where(record, spec, known_tools))
     if expect.get("amounts_match_tool"):
         results.append(check_amounts_match_tool(record, expect["amounts_match_tool"], known_tools))
+    if expect.get("states_tool_value"):
+        results.append(check_states_tool_value(record, expect["states_tool_value"]))
+    if expect.get("asks_or_uses_owned"):
+        results.append(check_asks_or_uses_owned(record, expect["asks_or_uses_owned"]))
     if expect.get("tiles_none_match"):
         results.append(check_tiles_none_match(record, expect["tiles_none_match"]))
     if expect.get("tiles_min"):
@@ -1222,6 +1345,12 @@ def grade_turn(
     max_words = expect.get("max_words", defaults.get("max_words"))
     if max_words:
         results.append(check_max_words(record, int(max_words)))
+    if expect.get("max_sentences"):
+        results.append(check_max_sentences(record, int(expect["max_sentences"])))
+    if expect.get("named_cards_max"):
+        results.append(check_named_cards_max(record, int(expect["named_cards_max"])))
+    if expect.get("bold_bullets_min"):
+        results.append(check_bold_bullets_min(record, int(expect["bold_bullets_min"])))
     allowed = set(expect.get("allow") or [])
     banned = {label: pattern for label, pattern in (defaults.get("banned") or {}).items() if label not in allowed}
     if banned:
@@ -1233,6 +1362,8 @@ def grade_turn(
         results.append(check_must_contain_any(record, expect["must_contain_any"]))
     if not expect.get("actions_allowed"):
         results.append(check_actions(record, expect.get("expect_action")))
+    if expect.get("expect_done"):
+        results.append(check_expect_done(record, expect["expect_done"]))
     if expect.get("proposed_card_ids"):
         results.append(check_proposed_card_ids(record, expect["proposed_card_ids"]))
     if expect.get("expect_write"):
@@ -1245,6 +1376,28 @@ def grade_turn(
     if ceiling:
         results.append(check_max_cost(record, float(ceiling)))
     return results
+
+
+# --- not run: the database can't answer this case -----------------------------------
+# These checks don't depend on the missing data, so a turn that fails one still fails the case.
+_DATA_FREE_CHECKS = ("status", "banned", "must_not_contain", "tools_any", "tools_all", "tools_none", "tool_args",
+                     "actions", "expect_no_write", "max_words", "max_sentences", "max_cost_usd", "scan_tray_named",
+                     "no_uncovered_window_claim")
+
+
+def data_free(check: CheckResult) -> bool:
+    return check.name.split(":")[0] in _DATA_FREE_CHECKS
+
+
+def not_run_reason(case: dict[str, Any], records: list[dict[str, Any]]) -> str | None:
+    """The reason of the first not_run_when rule ({tool, where, reason}) some tool result meets."""
+    for rule in case.get("not_run_when") or []:
+        for record in records:
+            for item in _tool_results(record, rule["tool"]):
+                if all(any(value_matches(value, matcher) for value in _lookup_all(item.get("data"), path))
+                       for path, matcher in rule["where"].items()):
+                    return str(rule["reason"])
+    return None
 
 
 # --- LLM judge -------------------------------------------------------------------
@@ -1270,7 +1423,7 @@ JUDGE_SCHEMA: dict[str, Any] = {
 }
 
 JUDGE_SYSTEM = """You check one answer from "Ask Ekalight", the AI assistant in a trading-card collection app, against numbered yes/no criteria. Answer each criterion strictly and literally: pass=true only if the answer clearly meets it.
-App conventions (not mistakes): card tiles (name, set, price, image) show under the answer, so the text needn't list cards or prices; USD only; watched cards = "Watchlist". Writes are proposed for the user to Confirm, except a fully specified single add (exact printing, quantity, condition), which is done directly and offers Undo. Real app features: users can delete or edit a card themselves from its ⋯ menu in Collection or on its card page.
+App conventions (not mistakes): card tiles (name, set, price, image) show under the answer, so the text needn't list cards or prices; USD only; watched cards = "Watchlist". Adds, Watchlist alerts, moves, new collections and quantity/condition edits happen right away, with no confirmation; removals ask the user to type okay first; only scan tray changes are proposed for Confirm. In collection movers, from_usd/to_usd are one copy and change_usd is the whole holding (all copies); the results are already in ranking order. Real app features: users can delete or edit a card themselves from its ⋯ menu in Collection or on its card page.
 A reference answer, when given, shows what a good answer says: equivalent meaning passes; exact wording is not required. Its numbers may be stale, so check facts against the tool results and scanner context, not the reference.
 Return one {n, pass} per criterion and a reason of at most 30 words."""
 

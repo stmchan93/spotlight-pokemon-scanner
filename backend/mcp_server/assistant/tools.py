@@ -1598,17 +1598,26 @@ def owned_printing_hint(conn: Any, owner_user_id: str, result: dict[str, Any], c
         return {}
     ids =[str(item["card_id"]) for item in printings]
     marks = ",".join("?" for _ in ids)
-    owned = [str(row[0]) for row in conn.execute(
-        f"SELECT DISTINCT card_id FROM deck_entries WHERE owner_user_id = ? AND quantity > 0 AND card_id IN ({marks})",
+    copies = conn.execute(
+        "SELECT DISTINCT card_id, TRIM(COALESCE(grader, '')), TRIM(COALESCE(grade, '')) FROM deck_entries "
+        f"WHERE owner_user_id = ? AND quantity > 0 AND card_id IN ({marks})",
         [owner_user_id, *ids],
-    ).fetchall()]
+    ).fetchall()
+    owned = list(dict.fromkeys(str(row[0]) for row in copies))
     if len(owned) != 1:
         return {}
     item = next(item for item in printings if str(item["card_id"]) == owned[0])
-    return {
-        "resolved_owned_card_id": owned[0],
-        "resolved_owned_note": f"The user owns only {item.get('name')} ({_printing_label(item)}): use this printing.",
-    }
+    note = f"The user owns only {item.get('name')} ({_printing_label(item)}): use this printing."
+    slabs = sorted({f"{grader} {grade}".strip() for _, grader, grade in copies if grader})
+    if slabs:
+        # price_usd here is the RAW price: "your Charizard is $1,019.67" was said of a $409,539.86 PSA 10.
+        raw_too = any(not grader for _, grader, _ in copies)
+        note += (
+            f" {'They own it raw and as' if raw_too else 'Their only copy is graded:'} {', '.join(slabs)}. price_usd in "
+            "this result is the raw price, so it is not what the graded copy is worth: call get_my_collection with "
+            f"filter.text \"{item.get('name')}\" and give their copy's price with its grade. Label a raw price as raw."
+        )
+    return {"resolved_owned_card_id": owned[0], "resolved_owned_note": note}
 
 
 _GOLD_RARITY = re.compile(r"\b(hyper|gold)\b", re.IGNORECASE)

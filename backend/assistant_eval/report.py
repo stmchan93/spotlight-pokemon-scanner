@@ -94,7 +94,10 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
         "judge_cost_usd": sum(case["judge_cost"] for case in cases.values()),
         **token_usage(records),
         "skipped_cases": [case_id for case_id, case in cases.items()
-                          if any(t.get("status") == "skipped" for t in case["turns"])],
+                          if any(t.get("status") == "skipped" or t.get("skip_reason") for t in case["turns"])],
+        "skip_reasons": {case_id: next((str(t["skip_reason"]) for t in case["turns"] if t.get("skip_reason")), "needs --db-copy")
+                         for case_id, case in cases.items()
+                         if any(t.get("status") == "skipped" or t.get("skip_reason") for t in case["turns"])},
         "skipped_checks": sum(1 for r in records for c in r.get("checks") or [] if c.get("skipped")),
     }
 
@@ -143,7 +146,10 @@ def render_report(records: list[dict[str, Any]], *, diff: dict[str, list[str]] |
             f"{', '.join(summary['flaky']) or 'none'}"
         )
     if summary["skipped_cases"]:
-        lines.append(f"- Not run (need --db-copy): {', '.join(summary['skipped_cases'])}")
+        by_reason: dict[str, list[str]] = {}
+        for case_id, reason in summary["skip_reasons"].items():
+            by_reason.setdefault("need --db-copy" if "--db-copy" in reason else reason, []).append(case_id)
+        lines += [f"- Not run ({reason}): {', '.join(ids)}" for reason, ids in by_reason.items()]
     if summary["skipped_checks"]:
         lines.append(f"- Checks skipped (planned feature not in this build): {summary['skipped_checks']}")
     lines += [

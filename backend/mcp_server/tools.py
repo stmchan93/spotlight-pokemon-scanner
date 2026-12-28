@@ -43,6 +43,7 @@ from catalog_tools import (
     pricing_provider,
     rarity_bucket,
     search_cards as catalog_search_cards,
+    served_main_printing_alias,
     slab_recent_sales_cache,
     tokenize,
 )
@@ -762,6 +763,12 @@ class CollectionTools:
             )
             for card_id in present
         }
+
+    def _served_printing_name(self, card_id: str, variant: Any) -> str | None:
+        """The app's name for a card's main printing. The daily price tables store TCGplayer's ("Reverse
+        Holofoil"); the card page and price history can call that same product "Holofoil" (si1-4)."""
+        main_key, label = served_main_printing_alias(price_snapshot_row(self.conn, card_id)) if variant else (None, None)
+        return printing_name(label if label and str(variant).strip() == main_key else variant)
 
     def _owned_card_ids(self, owner_user_id: str, *, collection_id: str | None = None) -> set[str]:
         # Ownership counts hidden collections too (you still own those cards);
@@ -2526,7 +2533,7 @@ class CollectionTools:
             out.append(
                 {
                     **summary,
-                    "variant": printing_name(row[1]),
+                    "variant": self._served_printing_name(str(row[0]), row[1]),
                     "low_usd": _round_money(row[3]),
                     "high_usd": _round_money(row[4]),
                     "pct_below_high": row[5],
@@ -2651,7 +2658,7 @@ class CollectionTools:
             out.append(
                 {
                     **summary,
-                    "variant": printing_name(row[1]),
+                    "variant": self._served_printing_name(str(row[0]), row[1]),
                     "high_usd": _round_money(row[3]),
                     "high_date": row[4],
                     "low_usd": _round_money(row[5]),
@@ -3683,7 +3690,7 @@ class CollectionTools:
                 return None
             return {
                 **distrust_japanese_anchor(dict(summary)),
-                "variant": printing_name(move.variant),
+                "variant": self._served_printing_name(move.card_id, move.variant),
                 "start_usd": _round_money(move.start_usd),
                 "end_usd": _round_money(move.end_usd),
                 "change_usd": _round_money(move.change_usd),
@@ -3918,6 +3925,11 @@ class CollectionTools:
             # "1st Edition Shadowless" names Scrydex's firstEditionShadowlessHolofoil.
             wanted = printing_key(requested)
             chosen = next((key for key in (wanted, f"{wanted}holofoil") if key in available), None)
+            if chosen is None:
+                # TCGplayer's name for the main printing, which the app calls something else.
+                main_key, main_label = served_main_printing_alias(snapshot)
+                if main_label and printing_key(main_key) == wanted and printing_key(main_label) in available:
+                    chosen = printing_key(main_label)
             basis = "requested" if chosen else None
         if chosen is None:
             # The printing the app quotes, then the stored default, then the most data. An

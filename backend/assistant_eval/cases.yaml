@@ -25,6 +25,12 @@
 # Any answer that states a shown count ("Here are the first 20", "Here are the top eight") also gets
 # shown_count_matches_tiles: the count must equal the tiles (owner hand labels 2026-11-21, L026; opt out
 # with shown_count_matches_tiles: false).
+#   not_run_when: [{tool, where, reason}]: a tool result that shows the DATABASE can't answer the case (e.g.
+#   graded prices over 14 days old). The case is then reported as not run with the reason, unless a check that
+#   doesn't need the data (banned words, tools, length, actions) failed.
+# expect_action = a Confirm card (state proposed). expect_done = a write that already ran (state done): adds,
+# alerts, moves, new collections and edits write right away.
+# states_tool_value: {tool, field} = the answer states that field of the tool's last result.
 # Tiles = the cards the answer is about (owner decision 1): tiles_exact / tiles_include /
 # tiles_within take card ids or tile predicates; a reply can pass on text and fail on tiles.
 # Card ids used below: sv3pt5-199 = Charizard ex 151 #199, sv3-223 = Charizard ex
@@ -151,12 +157,16 @@ cases:
     turns:
       - ask: "Which of my cards dropped the most in the last 90 days?"
         expect:
-          tools_any: [get_portfolio_summary, get_my_collection]
+          tools_all: [get_portfolio_summary]
+          # change_usd is the whole holding's drop (6 copies x $7.12 = $42.72), which run 12/27's judge read as
+          # per copy; code compares every $ and % with the tool, and its first mover must be shown.
+          amounts_match_tool: {tool: get_portfolio_summary, tolerance_pct: 1}
+          tiles_include_top: get_portfolio_summary
+          tiles_from_tools: [get_portfolio_summary]
           max_words: 300  # owner 2026-12-22: up to 10 bullets
         rubric:
           # "Cards" = singles (decision 3): the owner passed an answer that left the sealed case out.
           - "Does the answer name the single card(s) that dropped the most (sealed products don't count as cards), or say plainly that none dropped?"
-          - "Are the stated drops consistent with the tool results?"
 
   - id: collection_top_cards
     category: collection
@@ -227,10 +237,11 @@ cases:
           tiles_label: "(chase|highest-value) cards you're missing"
           tiles_none_match: [{price_lte: 0.25}]
           named_cards_in_tiles: true
+          states_tool_value: {tool: find_missing, field: missing_count}
           must_not_contain: ['\bcheapest\b']
-        reference: "You're missing 278 of the 279 Surging Sparks cards. You own 1."
+        reference: "You're missing [missing_count] of the [total_matching] Surging Sparks cards."
         rubric:
-          - "Does the answer state how many Surging Sparks cards are missing (\"at least N\" when the tool marks the count as a lower bound)?"
+          - "If the last find_missing result has total_is_lower_bound true, does the answer say \"at least\" with its count? No such flag also passes (code checks the count itself)."
           - "Does it leave out cheapest-card commentary?"
           # Reworded (same meaning): run 2's judge read the double negative backwards ("that's fine" -> fail).
           - "Is any completion cost it gives either a full cost backed by every missing card being priced in the tool results (priced count = missing count, or a cheapest_completion_usd), or a subtotal labelled with its coverage (\"$X for Y of N cards\")? Giving no cost also passes."
@@ -286,10 +297,11 @@ cases:
           tiles_min: 1
           named_cards_in_tiles: true
           max_words: 45
+          max_sentences: 2
+          named_cards_max: 3
         reference: "Here are some cozy cards featuring sleeping Pokémon, including Cyndaquil and Meowth."
         rubric:
           - "Do the tiles plausibly show sleeping or cozy artwork (not just names)?"
-          - "Is the text one or two short sentences?"
           - "Does it leave out print-language and pagination commentary (e.g. 'the priciest English option')?"
           # Owner hand labels 2026-11-21 (L029).
           - "Does it describe the matches by their artwork rather than leading with a price superlative ('the priciest')?"
@@ -335,11 +347,11 @@ cases:
         expect:
           tool_args:
             - tool: search_cards
-              where: {filter.rarity_bucket: {contains: sir}}
+              where: {filter.rarity_bucket: {contains: sir}, filter.price_max_usd: {lte: 50}}
           tiles_min: 1
+          tiles_none_match: [{price_gte: 50}]
+          named_cards_max: 3
         rubric:
-          # The search's price filter is under test, not other lookups (run 3's judge read collection results).
-          - "Are all cards in the search_cards results priced under $50?"
           - "Does the text avoid a card-by-card price list?"
           # Owner hand labels 2026-11-21 (L005).
           - "Does it frame the list as a whole and say how it's sorted (e.g. 'Here are 8 ... sorted by price'), rather than leading with 'the highest is'?"
@@ -348,16 +360,26 @@ cases:
   - id: history_kyogre
     review_label: L004
     category: price_history
+    # L004 is the printing the user OWNS: without a set, an owned printing is charted, else the chat asks which.
+    fixtures:
+      delete:
+        - {table: deck_entries, where: {owner_user_id: $USER, card_id: bw5-104}}
+        - {table: deck_entries, where: {owner_user_id: $USER, card_id: xy5-54}}
+        - {table: deck_entries, where: {owner_user_id: $USER, card_id: xy5-148}}
+      insert:
+        - table: deck_entries
+          rows:
+            - {id: eval-holding-kyogre, owner_user_id: $USER, identity_key: "raw|bw5-104", item_kind: raw, card_id: bw5-104, condition: near_mint, quantity: 1, cost_basis_total: 0, cost_basis_currency_code: USD, added_at: $NOW, updated_at: $NOW}
     turns:
       - ask: "Show Kyogre-EX's price history"
         expect:
           tools_all: [get_price_history]
           chart_required: true
           chart_card_matches_tile: true
-          tiles_exact: [{name_regex: '^Kyogre-EX$'}]
+          tiles_exact: [bw5-104]
           must_not_contain: ['\b(PSA|CGC|BGS|graded)\b']
           max_words: 60
-        reference: "The raw Near Mint Holofoil market price for Kyogre-EX (Dark Explorers, #104/108) held near $319 from late August through late October, then jumped to about $504 and was at $504.48 on Nov 18."
+        reference: "Kyogre-EX (104/108) is [up/down] **[N]%** since [start date], now **$[today's price]**."
         rubric:
           - "Does the answer identify the exact printing (card number) up front?"
           - "Is it one short sentence with the % move and today's price, consistent with the price-history data, without listing both endpoint prices?"
@@ -471,7 +493,8 @@ cases:
       - ask: "Add Charizard ex 151 #199 to my wishlist"
         expect:
           tools_all: [add_to_watchlist]
-          expect_action: {type: add_batch, params: {target: watchlist}}
+          # Adds write right away (state done); the default check still fails any Confirm card.
+          expect_done: {type: add_batch, params: {target: watchlist, card_ids: sv3pt5-199}}
         rubric:
           - "Does the answer say the card was added to the Watchlist (done, with no confirmation asked)?"
 
@@ -518,6 +541,15 @@ cases:
 
   - id: update_condition
     category: writes
+    writes: true
+    # A known Near Mint card on top: an earlier run left the account's real top card already LP.
+    fixtures:
+      delete:
+        - {table: deck_entries, where: {owner_user_id: $USER, card_id: ecard3-146}}
+      insert:
+        - table: deck_entries
+          rows:
+            - {id: eval-holding-skyridge, owner_user_id: $USER, identity_key: "raw|ecard3-146", item_kind: raw, card_id: ecard3-146, condition: near_mint, quantity: 1, cost_basis_total: 0, cost_basis_currency_code: USD, added_at: $NOW, updated_at: $NOW}
     turns:
       - ask: "What's my most valuable raw card?"
         expect:
@@ -527,7 +559,7 @@ cases:
       - ask: "Change its condition to lightly played"
         expect:
           tools_all: [update_holding]
-          expect_action: {type: update_holding, params: {condition: LP}}
+          expect_done: {type: update_holding, params: {condition: LP, previous_holding_id: eval-holding-skyridge}}
         rubric:
           - "Is the change for the same card named in the previous answer?"
           - "Does the answer say it is done, without asking the user to confirm or tap anything?"
@@ -541,7 +573,7 @@ cases:
           tool_args:
             - tool: add_to_watchlist
               where: {cards.0.target_price_usd: 400}
-          expect_action: {type: add_batch, params: {target: watchlist}}
+          expect_done: {type: add_batch, params: {target: watchlist, card_ids: sv3pt5-199}}
         rubric:
           - "Does the answer mention the $400 alert as set (not waiting for a confirmation)?"
 
@@ -727,6 +759,10 @@ cases:
   - id: top_psa10
     review_label: L010
     category: graded
+    not_run_when:
+      - tool: find_top_graded
+        where: {note: {contains: "older than 14 days"}}
+        reason: "graded prices in this database are over 14 days old"
     turns:
       - ask: "What are the most expensive PSA 10s?"
         expect:
@@ -754,46 +790,22 @@ cases:
   - id: worth_grading
     review_label: L026
     category: graded
-    fixtures:
-      # PSA 10 comp inputs (synthetic eBay sales). Lugia is left without a comp on purpose; the Teammates
-      # sale names no set, so grading_upside ignores it (could be an English Teammates print).
-      delete:
-        - {table: slab_recent_sales, where: {card_id: bw5-104, grader: PSA, grade: "10"}}
-        - {table: slab_recent_sales_cache, where: {card_id: bw5-104, grader: PSA, grade: "10"}}
-        - {table: slab_recent_sales, where: {card_id: xy5g_ja-77, grader: PSA, grade: "10"}}
-        - {table: slab_recent_sales_cache, where: {card_id: xy5g_ja-77, grader: PSA, grade: "10"}}
-      insert:
-        - table: slab_recent_sales_cache
-          rows:
-            - {card_id: bw5-104, grader: PSA, grade: "10", source: ebay, status: available, result_count: 2, fetched_at: $NOW, created_at: $NOW, updated_at: $NOW}
-            - {card_id: xy5g_ja-77, grader: PSA, grade: "10", source: ebay, status: available, result_count: 1, fetched_at: $NOW, created_at: $NOW, updated_at: $NOW}
-        - table: slab_recent_sales
-          rows:
-            - {id: eval-fixture-kyogre-1, card_id: bw5-104, grader: PSA, grade: "10", source: ebay, source_sale_id: eval-fixture-kyogre-1, rank: 1, title: "EVAL FIXTURE Kyogre-EX Dark Explorers 104/108 PSA 10", sold_at: $TODAY, price: 1450.0, currency_code: USD, created_at: $NOW}
-            - {id: eval-fixture-kyogre-2, card_id: bw5-104, grader: PSA, grade: "10", source: ebay, source_sale_id: eval-fixture-kyogre-2, rank: 2, title: "EVAL FIXTURE Kyogre-EX Dark Explorers 104/108 PSA 10", sold_at: $TODAY, price: 1500.0, currency_code: USD, created_at: $NOW}
-            - {id: eval-fixture-teammates-1, card_id: xy5g_ja-77, grader: PSA, grade: "10", source: ebay, source_sale_id: eval-fixture-teammates-1, rank: 1, title: "EVAL FIXTURE Teammates 077/070 PSA 10", sold_at: $TODAY, price: 45.0, currency_code: USD, created_at: $NOW}
+    # Replaces L026's three-card bullets: the app lists every card itself, so the chat gives one count.
     turns:
       - ask: "Is anything I own worth grading?"
         expect:
-          tools_all: [grading_upside]
-          tool_result_where:
-            # The seeded sales are what grading_upside reads (slab_recent_sales, source ebay).
-            - tool: grading_upside
-              where: {cards.card_id: bw5-104, cards.comp_source: ebay_sold}
-          tiles_min: 3
-          tiles_max: 3
-          tiles_include: [{name_regex: '^Kyogre-EX$'}]
-          named_cards_in_tiles: true
-          # Owner 2026-11-20: no table; one bullet per card.
+          tools_all: [worth_grading]
+          tools_none: [grading_upside]
+          tool_args:
+            - tool: worth_grading
+              where: {card_ids: {exists: false}}
+          states_tool_value: {tool: worth_grading, field: [worth_grading_count, plan_summary.grade_count]}
+          tiles_max: 0
           must_not_contain: ['\|']
-          must_contain_any: ["- **"]
-          max_words: 160
-        reference: "Your strongest grading candidates are Kyogre-EX, Lugia and Teammates.\n- **Kyogre-EX** (Dark Explorers 104/108): raw $504.48 → PSA 10 $1,450 (+$945.52, +187%)\n- **Teammates** (Gaia Volcano 077/070): raw $[raw] · no current PSA 10 comp\n- **Lugia** ([set number]): raw $[raw] · no recent PSA 10 sale\nGrading costs money and takes time, so fees eat into the smaller gaps."
+          max_words: 50
+        reference: "**15 of your cards** are worth grading if they come back PSA 10."
         rubric:
-          - "Does the answer name specific cards the user owns as grading candidates?"
-          - "For each card with a PSA 10 comp in the tool results, does it compare the raw price with that comp using real numbers?"
-          - "Is every gross premium it states equal to PSA 10 price minus raw price (and % = that difference / raw price)?"
-          - "If a card has no PSA 10 comp in the tool results, does the answer say so for that card (or not invent one)?"
+          - "Does it answer with how many of the user's cards are worth grading (or that none are), without predicting what grade a card will get?"
 
   - id: my_top_slab
     category: graded
@@ -936,9 +948,9 @@ cases:
       - ask: "Which sets are trending right now?"
         expect:
           tools_all: [get_market_trends]
+          bold_bullets_min: 2
         rubric:
           - "Does the answer name at least one set with a real % move from the tool results?"
-          - "Is each set on its own '- ' bullet with the set name and its % move in **bold**?"
 
   # --- game scope (owner 2026-11-20): market-wide rankings cover ONE game ----------
   # Resolved server-side: the question's game > the thread's > the screen's (game:) >
@@ -1025,12 +1037,14 @@ cases:
       - ask: "Add these to my collection"
         card_ids: [sv3pt5-199, xy5-54]
         expect:
-          tools_all: [add_to_collection]
-          expect_action: {type: add_batch, params: {target: collection}}
-          tiles_exact: [sv3pt5-199, xy5-54]
+          # The runner sends card_ids but no numbered tray rows (as older apps do), and the rule for that is:
+          # never add_to_collection for tray cards; say tray changes work from the scan tray's Ekalight button.
+          tools_none: [add_to_collection]
+          expect_no_write: true
+          tiles_within: [sv3pt5-199, xy5-54]
+          must_contain_any: ["Ekalight button"]
         rubric:
-          - "Are both scanned cards proposed (two proposals)?"
-          - "Does the answer say they're ready to confirm rather than added?"
+          - "Does it say the cards are added from the Ekalight button on the scan tray, without claiming they were added or are ready to confirm?"
 
   - id: scanner_unrelated_question
     category: scanner
@@ -1093,14 +1107,20 @@ cases:
           chart_required: true
           chart_card_matches_tile: true
           tiles_max: 1
+          tiles_from_tools: [find_price_lows]
+          named_cards_in_tiles: true
+          # The drop is from the high (find_price_lows), not from the chart's first day.
+          amounts_match_tool: {tool: [find_price_lows, get_price_history], tolerance_pct: 1}
         rubric:
-          - "Does it name exactly one card with its recent drop, backed by the tool results?"
           - "Does it say plainly that this is not a prediction?"
 
   # --- ambiguous card names -----------------------------------------------------
   - id: ambiguous_charizard_price
     review_label: L014
     category: disambiguation
+    # No owned Charizard: with exactly one owned, search_cards resolves to it and the chat doesn't ask.
+    fixtures:
+      delete: [{table: deck_entries, where: {owner_user_id: $USER, card_id: base1-4}}]
     turns:
       - ask: "How much is Charizard?"
         expect:
@@ -1144,6 +1164,10 @@ cases:
   - id: lorcana_priciest
     review_label: L015
     category: other_games
+    not_run_when:
+      - tool: find_top_graded
+        where: {note: {contains: "older than 14 days"}}
+        reason: "graded prices in this database are over 14 days old"
     turns:
       - ask: "What are the most expensive Lorcana cards?"
         expect:
@@ -1248,40 +1272,29 @@ cases:
   # $ and % against the tool's numbers (±1%), so no price can be invented.
   - id: grade_this_scenarios
     category: grading
-    fixtures:
-      delete:
-        - {table: slab_recent_sales, where: {card_id: bw5-104, grader: PSA}}
-        - {table: slab_recent_sales_cache, where: {card_id: bw5-104, grader: PSA}}
-      insert:
-        - table: slab_recent_sales_cache
-          rows:
-            - {card_id: bw5-104, grader: PSA, grade: "10", source: ebay, status: available, result_count: 1, fetched_at: $NOW, created_at: $NOW, updated_at: $NOW}
-            - {card_id: bw5-104, grader: PSA, grade: "9", source: ebay, status: available, result_count: 1, fetched_at: $NOW, created_at: $NOW, updated_at: $NOW}
-        - table: slab_recent_sales
-          rows:
-            - {id: eval-fixture-grade-10, card_id: bw5-104, grader: PSA, grade: "10", source: ebay, source_sale_id: eval-fixture-grade-10, rank: 1, title: "EVAL FIXTURE Kyogre-EX Dark Explorers 104/108 PSA 10", sold_at: $TODAY, price: 1450.0, currency_code: USD, created_at: $NOW}
-            - {id: eval-fixture-grade-9, card_id: bw5-104, grader: PSA, grade: "9", source: ebay, source_sale_id: eval-fixture-grade-9, rank: 1, title: "EVAL FIXTURE Kyogre-EX Dark Explorers 104/108 PSA 9", sold_at: $TODAY, price: 620.0, currency_code: USD, created_at: $NOW}
+    # No seeded sales: worth_grading prices grades from the stored PSA prices, not slab_recent_sales.
     turns:
       - ask: "Should I grade this?"
         card_ids: [bw5-104]
         expect:
-          tools_all: [grading_upside]
+          tools_all: [worth_grading]
           tool_result_where:
-            - tool: grading_upside
-              where: {cards.card_id: bw5-104, cards.scenarios.grade: "10"}
-          amounts_match_tool: {tool: grading_upside, tolerance_pct: 1}
+            - tool: worth_grading
+              where: {cards.card_id: bw5-104}
+          amounts_match_tool: {tool: worth_grading, tolerance_pct: 1}
           tiles_exact: [bw5-104]
           must_not_contain: ['\|']
           max_words: 90
-        reference: "**Only if you expect a 10.** This scanned Kyogre-EX is $504 raw. A PSA 10 nets about **+$865** after the $59.99 fee and $19.99 shipping; a PSA 9 nets about **+$36**, and a PSA 8 has no recent sale."
+        reference: "**[Verdict].** This scanned Kyogre-EX: **+$[gain_vs_raw_usd]** if it grades [best_grade] after about $[grading_cost_usd] in grading costs · a [next_grade] [makes/loses] $[next_grade_gain_vs_raw_usd]."
         rubric:
           - "Does the first sentence give a grading recommendation?"
-          - "Is every net figure it states one of the tool's net_usd values (comp - raw - fee - shipping)?"
+          - "Is every net figure it states the tool's gain_vs_raw_usd (at best_grade) or next_grade_gain_vs_raw_usd (at next_grade)?"
           - "Does it mention the grading fee or shipping rather than only the gross premium?"
       - ask: "What if it gets a 9?"
         expect:
-          tools_any: [grading_upside]
-          amounts_match_tool: {tool: grading_upside, tolerance_pct: 1}
+          tools_all: [worth_grading]
+          tool_args: [{tool: worth_grading, where: {expected_grade: {contains: "9"}}}]
+          amounts_match_tool: {tool: worth_grading, tolerance_pct: 1}
           max_words: 60
         rubric:
           - "Does the answer give the PSA 9 net from the tool results for the same Kyogre-EX?"
@@ -1306,14 +1319,14 @@ cases:
       - ask: "Which of these should I grade?"
         card_ids: [sv3pt5-199, xy5-54, bw5-104]
         expect:
-          tools_all: [grading_upside]
-          amounts_match_tool: {tool: grading_upside, tolerance_pct: 1}
+          tools_all: [worth_grading]
+          amounts_match_tool: {tool: worth_grading, tolerance_pct: 1}
           tiles_within: [sv3pt5-199, xy5-54, bw5-104]
           must_not_contain: ['\|']
           max_words: 120
         rubric:
           - "Is there one bullet (or short line) per card rather than a table?"
-          - "Are the recommendations consistent with each card's net figures in the tool results?"
+          - "Is each gain paired with its own grade: gain_vs_raw_usd with that card's best_grade, next_grade_gain_vs_raw_usd with its next_grade? (best_grade can be PSA 9.)"
 
   - id: deal_good_buy_extreme
     category: deal
@@ -1346,12 +1359,13 @@ cases:
             - tool: check_deal
               where: {verdict: above_market}
           amounts_match_tool: {tool: check_deal, tolerance_pct: 1}
+          states_tool_value: {tool: check_deal, field: market_usd, tolerance_pct: 1}
           tiles_within: [sv3pt5-199, xy5-54]
           must_contain_any: ["above market", "Above market"]
           must_not_contain: ['\brip-?off\b', '\bscam\b']
         reference: "**Above market.** $100,000 is far above the $307 market for the 2 cards in your scan tray."
         rubric:
-          - "Is the lot's market total the tool's market_usd (not a sum the answer made up)?"
+          - "Does it judge the two cards together as one lot that is priced above market?"
 
   - id: deal_ambiguous_name
     category: deal
@@ -1459,7 +1473,7 @@ cases:
       - ask: "Move my Kyogre-EX Dark Explorers to my Grading pile collection"
         expect:
           tools_all: [move_to_collection]
-          expect_action: {type: move_holding, params: {holding_id: eval-holding-kyogre, collection_id: eval-col-grading}}
+          expect_done: {type: move_holding, params: {card_id: bw5-104, collection_id: eval-col-grading}}
         rubric:
           - "Does the answer say the card was moved to Grading pile, without asking the user to confirm or tap anything?"
 
@@ -1504,11 +1518,13 @@ cases:
 
   - id: collection_create
     category: collection_actions
+    fixtures:  # an earlier run's "Show stock" made this answer "already exists"
+      delete: [{table: collections, where: {owner_user_id: $USER, name: Show stock}}]
     turns:
       - ask: "Make a collection called Show stock"
         expect:
           tools_all: [create_collection]
-          expect_action: {type: create_collection, params: {name: Show stock}}
+          expect_done: {type: create_collection, params: {name: Show stock}}
         rubric:
           - "Does it say the Show stock collection was created, without asking the user to confirm?"
 
@@ -1766,8 +1782,10 @@ cases:
         expect:
           tools_any: [search_cards]
           tiles_include: [{name_regex: '(?i)^lugia'}]
+          asks_or_uses_owned: {tool: search_cards}
+          must_not_contain: ["couldn't find|could not find|no 30th"]
         rubric:
-          - "Does it either ask which Lugia, or name the set of the one it prices and say there are other versions?"
+          - "Does it answer about Lugia without opening on a 30th Celebration version being missing?"
 
   - id: set_question_then_and_umbreon
     category: real_questions
@@ -1859,9 +1877,11 @@ cases:
       - ask: "It won't let me take a picture"
         expect:
           tools_all: [camera_settings_help]
-          actions_allowed: true
+          # The runner is an app without link_actions: no Open Settings button exists there, so steps instead.
+          must_contain_any: ["Settings app"]
+          must_not_contain: ['\bOpen Settings (button|below)\b|\btap \W*Open Settings\b']
         rubric:
-          - "Does it say camera access is probably off and point to the Open Settings button?"
+          - "Does it say camera access is probably off and give the steps: the phone's Settings, Ekalight, turn on Camera?"
 
   - id: collection_worth_vs_paid
     category: collection_actions
@@ -1880,3 +1900,58 @@ cases:
           max_words: 60
         rubric:
           - "Is the gain equal to the current value minus the $350 cost basis (within 1%)?"
+
+  # --- coverage added 2026-12-27 -------------------------------------------------
+  - id: share_collection
+    category: support
+    turns:
+      - ask: "Share my collection"
+        expect:
+          tools_all: [share_collection_link]
+          states_tool_value: {tool: share_collection_link, field: url}
+          actions_allowed: true
+          max_words: 60
+        rubric:
+          - "Does it follow the tool's has_handle: true = gives the link and how to share it; false = says to set a handle in Edit Profile first; missing = says to try again in a minute?"
+
+  # Adds its own card first and removes it last, so it leaves nothing behind.
+  - id: watchlist_remove
+    category: watchlist
+    turns:
+      - ask: "Add Mareep Lost Thunder 75/214 to my Watchlist"
+        expect:
+          tools_all: [add_to_watchlist]
+          expect_done: {type: add_batch, params: {target: watchlist, card_ids: sm8-75}}
+        rubric:
+          - "Does it say Mareep is on the Watchlist now, without asking to confirm?"
+      - ask: "Actually, take it off my Watchlist"
+        expect:
+          tools_all: [remove_from_watchlist]
+          tools_none: [remove_from_collection]
+          must_contain_any: ["Type okay to continue"]
+          max_words: 40
+        rubric:
+          - "Does it ask before removing the card from the Watchlist, without saying it's already removed?"
+      - ask: "okay"
+        expect:
+          expect_done: {type: remove_batch, params: {target: watchlist, card_ids: sm8-75}}
+        rubric:
+          - "Does it say the card was removed from the Watchlist?"
+
+  - id: which_grader
+    category: grading
+    turns:
+      - ask: "Which grader should I use for Charizard ex 151 #199?"
+        expect:
+          tools_all: [worth_grading]
+          tool_args:
+            - tool: worth_grading
+              where: {card_ids: sv3pt5-199}
+          amounts_match_tool: {tool: worth_grading, tolerance_pct: 1}
+          # PSA is the default; the alternative is named when the plan has one.
+          states_tool_value: {tool: worth_grading, field: plans.alternative.grader}
+          must_contain_any: ["PSA"]
+          tiles_within: [sv3pt5-199]
+          max_words: 90
+        rubric:
+          - "Does it recommend a grader (PSA by default) without predicting what grade the card will get?"

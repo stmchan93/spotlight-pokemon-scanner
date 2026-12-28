@@ -884,6 +884,46 @@ def fix_shown_count(text: str, shown: int) -> str:
     return text
 
 
+# --- "Here are 8 ..." over 4 bullets and 8 tiles (staging 2026-12-27) ----------------------
+_LEADS_INTO_SOME = re.compile(
+    r"\b(?:including|such as|led by|starting with|highlights?|a few|some of|among them)\b[^.]*$"
+    r"|\bthe (?:top|first|cheapest|priciest)(?: (?:few|ones?|picks?))?(?: (?:is|are))?\W*$",
+    re.IGNORECASE,
+)
+# What a tile doesn't show: a % move, or more than one price.
+_MORE_THAN_A_TILE = re.compile(r"\d%|\$\d[^$]*\$\d")
+SOME_OF_THEM = "A few of them:"
+
+
+def fix_partial_bullets(text: str, tiles: list[dict[str, Any]]) -> str:
+    """A count of every tile over bullets for only some of them: the tiles are the list, so bullets that
+    just repeat name and price go; bullets that say more stay, introduced as a few of them. Left alone
+    when the prose names the rest ("Groudon leads. Here are the next three:")."""
+    text = str(text or "")
+    lines = text.split("\n")
+    at = [index for index, line in enumerate(lines) if _BULLET.match(line)]
+    if not at or len(at) >= len(tiles):
+        return text
+    intro_at = next((index for index in range(at[0] - 1, -1, -1) if lines[index].strip()), None)
+    if intro_at is None or _LEADS_INTO_SOME.search(lines[intro_at].replace("**", "")):
+        return text
+    before = "\n".join(lines[: at[0]])
+    if not any(_count_value(match.group("n")) == len(tiles) for match in _SHOWN_COUNT.finditer(before)):
+        return text
+    bullets = [lines[index] for index in at]
+    if not all(any(tile_named(tile, bullet) for tile in tiles) for bullet in bullets) or all(
+        tile_named(tile, text) for tile in tiles
+    ):
+        return text
+    intro = re.sub(r"\s*:(\W*)$", r".\1", lines[intro_at])
+    if any(_MORE_THAN_A_TILE.search(bullet.replace("**", "")) for bullet in bullets):
+        lines[intro_at] = f"{intro} {SOME_OF_THEM}"
+        return "\n".join(lines)
+    lines[intro_at] = intro
+    kept = [line for index, line in enumerate(lines) if index not in at]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 # --- every tile named (L004: three tiles, the text named one) ------------------------------
 MAX_NAMED_TILES = 3  # answers name at most 3 cards; longer lists are framed ("Here are 8 ...")
 _PARTIAL_LIST = re.compile(r"\b(?:here are|here's|including|such as|led by|among them)\b", re.IGNORECASE)

@@ -25,6 +25,8 @@ from mcp_server.assistant.expected_grade import fill_expected_grade
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
 from mcp_server.assistant import followups, length_guard, mover_pages, photo_followup, photo_scan, printings
+from mcp_server.assistant import self_correction
+from mcp_server.assistant.collection_scope import CollectionRead, reads_answered, without_other_scopes
 from mcp_server.assistant.shared_answers import tool_record
 from mcp_server.assistant.compact import model_payload
 from mcp_server.assistant.game_scope import GameScope, enforce_game
@@ -1317,14 +1319,13 @@ class AssistantEngine:
         sparkline_windows: dict[str, tuple[str, str | None]] = {}
         proposal_ids: set[str] = set()
         list_ids: set[str] = set()
-        holding_refs: list[dict[str, Any]] = []
         language_pairs: dict[str, str] = {}
         tool_payloads: list[str] = []
         empty_flags: list[bool] = []
         history_empty: list[bool] = []
         art_search = False
         ask_which: str | None = None
-        collection_totals: list[tuple[float, str | None]] = []
+        collection_reads: list[CollectionRead] = []
         not_counted: list[NotCounted | None] = []
         mover_lists: list[dict[str, Any]] = []
         # "more" / "next 10" after a movers list: the server, not the model, decides which cards come next.
@@ -1423,16 +1424,14 @@ class AssistantEngine:
                     content.get("ambiguous")
                 ):
                     ask_which = str(content["ask_which"])
-                total_key = {"get_my_collection": "total_value_usd", "get_portfolio_summary": "value_usd"}.get(block.name)
-                if total_key and not outcome.is_error and isinstance(content.get(total_key), (int, float)):
-                    collection_totals.append((float(content[total_key]), content.get("scope_label")))
-                    not_counted.append(NotCounted.from_content(float(content[total_key]), content))
-                if block.name == "get_my_collection" and not outcome.is_error:
-                    holding_refs.extend(outcome.cards)
+                if block.name in ("get_my_collection", "get_portfolio_summary") and not outcome.is_error:
+                    read = CollectionRead.from_result(block.name, arguments, content, outcome.cards)
+                    collection_reads.append(read)
+                    if read.total is not None:
+                        not_counted.append(NotCounted.from_content(read.total, content))
                 if block.name == "get_market_trends" and not outcome.is_error:
                     set_refs.extend(trend_set_refs(content))
                 if block.name == "get_portfolio_summary" and not outcome.is_error:
-                    holding_refs.extend(card_refs(content.get("top_holdings") or []))
                     if "movers_page" in content:
                         mover_lists.append(content)
                 if block.name == "get_card" and not outcome.is_error and content.get("language_pair"):
@@ -1557,7 +1556,18 @@ class AssistantEngine:
             if photo_tiles and photo_followup.names_other_cards(text, photo_tiles, primary_refs + other_refs + extra_refs):
                 text = photo_followup.listing(photo_tiles)
             # The app can't render tables: deterministic backstop, no extra call.
-            text = ensure_total_first(length_guard.tables_to_bullets(text), question, collection_totals)
+            text = length_guard.tables_to_bullets(text)
+            if not _DISPUTES_ANSWER.search(question.replace("’", "'")):
+                # Before the length guard: a rewrite or trim would keep the correction, or half of it.
+                text = self_correction.resolve(
+                    text, question, names=[str(ref["name"]) for ref in primary_refs + other_refs if ref.get("name")],
+                    backed=length_guard.tool_numbers(tool_payloads), has_history=bool(history),
+                )
+            text = ensure_total_first(text, question, [
+                (read.total, read.label)
+                for read in reads_answered(collection_reads, text, question, _mentions_amount) or collection_reads
+                if read.total is not None
+            ])
             no_data = bool(empty_flags) and all(empty_flags) or bool(history_empty) and all(history_empty)
             looked_up = [name for name in result.tools_used if name != SHOW_CARDS]
             if photo_refs and not result.actions:
@@ -1626,10 +1636,19 @@ class AssistantEngine:
             elif printing_list is not None or photo_tiles:
                 selection, cards_label = printing_list.cards if printing_list is not None else photo_tiles, None
             fixed = bool(executed_refs or listed or printing_list is not None or photo_tiles)
+            turn_refs = primary_refs + other_refs
+            answered = [] if fixed else reads_answered(collection_reads, result.text, question, _mentions_amount)
+            if answered:
+                # "My One Piece collection": no tiles from the whole-collection lookup made beside it.
+                kept_ids = proposal_ids | set(context_card_ids or [])
+                turn_refs = without_other_scopes(turn_refs, collection_reads, answered, result.text, kept_ids)
+                if selection:
+                    selection = without_other_scopes(selection, collection_reads, answered, result.text, kept_ids) or None
+            holding_refs = [ref for read in answered or collection_reads for ref in read.holdings]
             result.cards, result.cards_label, result.cards_view_all, result.charts = await self._tiles(
                 deadline, lambda: self.toolbox.build_tiles(
                     owner_user_id=owner_user_id,
-                    turn_refs=primary_refs + other_refs,
+                    turn_refs=turn_refs,
                     selection=selection,
                     label=cards_label,
                     text=result.text,
@@ -1685,6 +1704,8 @@ class AssistantEngine:
                         result.text, question, result, tool_payloads, deadline=deadline
                     )
                 result.text = length_guard.fix_shown_count(result.text, len(result.cards))
+                if not listed and photo_card_count <= 1:  # a photo's bullets are one per card found
+                    result.text = length_guard.fix_partial_bullets(result.text, result.cards)
             result.verdicts = _distinct_verdicts(verdicts)
             if writes.pending_removal:
                 # Removals ask once, in plain text; the service runs the batch on the user's "okay".

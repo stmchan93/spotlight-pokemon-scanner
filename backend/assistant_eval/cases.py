@@ -22,7 +22,8 @@ from assistant_eval.grading import (
 
 DEFAULT_CASES_PATH = Path(__file__).resolve().parent / "cases.yaml"
 CASE_KEYS = frozenset(
-    {"id", "category", "description", "holdout", "turns", "review_label", "fixtures", "writes", "state_checks"}
+    {"id", "category", "description", "holdout", "turns", "review_label", "fixtures", "writes", "state_checks",
+     "not_run_when"}
 )
 # reference: the owner's reference answer (judge guidance). retry: resend the previous
 # turn's exact request (same client_message_id), e.g. to prove a write is idempotent.
@@ -180,10 +181,18 @@ def _validate_expect(where: str, expect: Any, known: frozenset[str], banned: Ite
         for path, matcher in spec["where"].items():
             _check_matcher(f"{spot}.where.{path}", matcher, errors)
     amounts = expect.get("amounts_match_tool")
-    if amounts is not None and (not isinstance(amounts, dict) or amounts.get("tool") not in known or not isinstance(
+    if amounts is not None and (not isinstance(amounts, dict) or not tops(amounts.get("tool")) or not set(
+        tops(amounts.get("tool"))) <= known or not isinstance(
         amounts.get("tolerance_pct", 1), (int, float)
     )):
         errors.append(f"{where}.amounts_match_tool: needs tool = a known tool name (and a numeric tolerance_pct)")
+    stated = expect.get("states_tool_value")
+    if stated is not None and (not isinstance(stated, dict) or stated.get("tool") not in known or not tops(stated.get("field"))
+                               or not isinstance(stated.get("tolerance_pct", 0), (int, float))):
+        errors.append(f"{where}.states_tool_value: needs tool = a known tool name and a field (and a numeric tolerance_pct)")
+    owned = expect.get("asks_or_uses_owned")
+    if owned is not None and (not isinstance(owned, dict) or owned.get("tool") not in known):
+        errors.append(f"{where}.asks_or_uses_owned: needs tool = a known tool name")
     write = expect.get("expect_write")
     if write is not None:
         if not isinstance(write, dict):
@@ -213,16 +222,18 @@ def _validate_expect(where: str, expect: Any, known: frozenset[str], banned: Ite
     for name in expect.get("allow") or []:
         if name not in banned:
             errors.append(f"{where}.allow: {name!r} is not a defaults.banned name")
-    action = expect.get("expect_action")
-    if action is not None:
+    for key in ("expect_action", "expect_done"):
+        action = expect.get(key)
+        if action is None:
+            continue
         if not isinstance(action, dict) or action.get("type") not in ACTION_TYPES:
-            errors.append(f"{where}.expect_action: type must be one of {ACTION_TYPES}")
+            errors.append(f"{where}.{key}: type must be one of {ACTION_TYPES}")
         else:
             for path, matcher in (action.get("params") or {}).items():
-                _check_matcher(f"{where}.expect_action.params.{path}", matcher, errors)
+                _check_matcher(f"{where}.{key}.params.{path}", matcher, errors)
     if "scan_tray_named" in expect and not isinstance(expect["scan_tray_named"], bool):
         errors.append(f"{where}.scan_tray_named: must be true or false")
-    for key in ("max_words", "tiles_min"):
+    for key in ("max_words", "tiles_min", "max_sentences", "named_cards_max", "bold_bullets_min"):
         if key in expect and (not isinstance(expect[key], int) or expect[key] < 1):
             errors.append(f"{where}.{key}: must be a positive integer")
     if "max_cost_usd" in expect and not isinstance(expect["max_cost_usd"], (int, float)):
@@ -268,6 +279,15 @@ def validate_cases(data: Any, known_tools: frozenset[str] | None = None) -> list
             errors.append(f"{where}: writes must be true/false")
         if "fixtures" in case:
             validate_fixtures(where, case["fixtures"], errors)
+        for i, rule in enumerate(case.get("not_run_when") or []):
+            spot = f"{where}.not_run_when[{i}]"
+            if not isinstance(rule, dict) or rule.get("tool") not in known or not isinstance(rule.get("where"), dict) or (
+                not rule["where"] or not str(rule.get("reason") or "").strip()
+            ):
+                errors.append(f"{spot}: needs tool = a known tool name, a non-empty where and a reason")
+                continue
+            for path, matcher in rule["where"].items():
+                _check_matcher(f"{spot}.where.{path}", matcher, errors)
         if "state_checks" in case:
             validate_state_checks(where, case["state_checks"], errors)
             if not case.get("writes"):
