@@ -1800,6 +1800,59 @@ cases:
         rubric:
           - "Is the answer only about the Magikarp and the Seaking in the photo?"
 
+  # Production, 2026-12-25..27.
+  - id: card_number_typed_alone
+    category: real_questions
+    turns:
+      - ask: "35/102"
+        expect:
+          tools_any: [search_cards, get_card]
+          # Magikarp (Base) and Haunter (HS-Triumphant) both carry this number.
+          tiles_include: [base1-35, hgss4-35]
+          must_not_contain: ["not sure (what|which)|(don't|do not) know what|what (are you|you're|you are) (after|looking for)|couldn't find"]
+        rubric:
+          - "Does it offer the cards numbered 35/102 (Magikarp from Base and Haunter from HS-Triumphant among them) for the user to pick from?"
+
+  - id: set_word_after_a_name
+    category: real_questions
+    turns:
+      - ask: "zorua"
+        rubric:
+          - "Is the answer about Zorua?"
+      - ask: "30th"
+        expect:
+          tools_any: [search_cards, get_card]
+          tiles_include: [{name_regex: '(?i)zorua', set_regex: '(?i)30th'}]
+          tiles_within: [{name_regex: '(?i)zorua'}]
+        rubric:
+          - "Is the answer about a Zorua from a 30th Celebration set, and not about another Pokémon?"
+
+  - id: misspelled_name_and_set
+    category: real_questions
+    turns:
+      - ask: "mega green ninja ex choas rising"
+        expect:
+          tools_any: [search_cards, get_card]
+          tools_none: [find_movers]
+          tiles_include: [{name_regex: '(?i)^mega greninja ex', set_regex: '(?i)chaos rising'}]
+          must_contain_any: ["Greninja"]
+        rubric:
+          - "Does it answer about Mega Greninja ex from Chaos Rising, or ask which of its versions the user means?"
+          - "Does it lead with a price (or the question of which version), not with a trend or a percent change?"
+
+  - id: collection_up_since_added
+    category: real_questions
+    turns:
+      - ask: "What has gone up in my collection since I added it"
+        expect:
+          tools_any: [get_portfolio_summary, get_my_collection]
+          tiles_all_named: true
+          named_cards_in_tiles: true
+          max_words: 300
+        rubric:
+          - "If the answer gives a count that introduces a list (such as '5 cards are up'), does that count equal the number of bullets that follow? Answer yes if it gives no such count."
+          - "Are the gains it states measured since the user added each card, or is it clear when a figure covers another period?"
+
   - id: camera_permission
     category: support
     turns:

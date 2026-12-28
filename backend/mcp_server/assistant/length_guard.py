@@ -728,8 +728,147 @@ def _count_value(token: str) -> int:
     return int(token) if token.isdigit() else _NUMBER_WORDS.index(token.casefold())
 
 
+def _count_like(value: int, token: str) -> str:
+    """The count in the token's own style (digits or words)."""
+    if token.isdigit() or value >= len(_NUMBER_WORDS):
+        return str(value)
+    return _NUMBER_WORDS[value].capitalize() if token[0].isupper() else _NUMBER_WORDS[value]
+
+
+# --- a count that introduces a bullet list matches the bullets (prod 2026-12-25) ------------
+# "Biggest gain: Groudon. Here are the next three:" over two bullets. Such a count is about the bullets,
+# not the tiles (the card named before the list has a tile too), so fix_shown_count leaves it alone.
+MAX_LIST_COUNT = 50  # "Here are the 151 cards:" is a set name
+_LIST_RANK = (
+    r"(?:(?:first|top|next|other|last|remaining|best|biggest|largest|cheapest|priciest|most\s+valuable|"
+    r"most\s+expensive|highest[-\s]\w+|lowest[-\s]\w+)\s+)"
+)
+_LIST_NUM = _NUM + r"\b(?!\s*(?:%|percent|days?|weeks?|months?|years?|/|-|[.,]\d))"
+_LIST_NOUN = (
+    r"(?:cards|ones|gainers|losers|movers|risers|fallers|printings|prints|versions|copies|options|picks|sets|"
+    r"singles|slabs|holdings|products|boxes|packs|matches|results|candidates|examples|reasons|ways|steps|things|"
+    r"tips|listings|sales|(?:10|9|8)s)"
+)
+_HERE_ARE = re.compile(
+    r"\b(?P<lead>(?:here(?:['’]s|\s+is|\s+are)|showing|below\s+are|these\s+are)\s+"
+    r"(?:(?:the|my|your|some|all)\s+)*" + _LIST_RANK + r"{0,2})" + _LIST_NUM + r"(?P<tail>[^:]*)$",
+    re.IGNORECASE,
+)
+# "The other 2:", "Your next three biggest gainers are:". Only a bare noun phrase: "The top 3 cards make up 60%:"
+# is a claim about three cards, whatever is listed.
+_NOUN_PHRASE = re.compile(
+    r"(?:^|[,;–—]\s+|\band\s+)(?P<lead>(?:(?:the|my|your)\s+)?" + _LIST_RANK + r"{1,2})" + _LIST_NUM
+    + r"(?P<tail>(?:\s+more)?(?:\s+(?:best|biggest|largest|cheapest|priciest))?(?:\s+" + _LIST_NOUN + r")?"
+    r"(?:\s+(?:by|in|this|under|over|from)(?:\s+[\w$'’]+){1,4}?)?(?:\s+are)?)$",
+    re.IGNORECASE,
+)
+# The bullets are only some of the counted cards, or two counts share the list.
+_NOT_THE_WHOLE_LIST = re.compile(
+    r"\b(?:including|such\s+as|led\s+by|starting\s+with|highlights?|each)\b"
+    r"|\b(?:and|plus)\s+(?:(?:the|your|my)\s+)?(?:\w+\s+)?(?:\d+|" + "|".join(_NUMBER_WORDS[1:]) + "|" + _LIST_NOUN + r")\b",
+    re.IGNORECASE,
+)
+_COPIES = re.compile(r"[×x]\s?(\d{1,3})\b|\b(\d{1,3})\s+copies\b", re.IGNORECASE)
+
+
+def _bullets_after(lines: list[str]) -> tuple[list[str], int]:
+    """The top-level bullets right under an intro line, and how many the whole rest of the text has."""
+    block: list[str] = []
+    for line in lines:
+        if _BULLET.match(line):
+            block.append(line)
+        elif line.strip() and not (block and line[:1].isspace()):
+            break
+    if not block:
+        return [], 0
+    indent = min(len(line) - len(line.lstrip()) for line in block)
+
+    def top(items: list[str]) -> list[str]:
+        return [line for line in items if _BULLET.match(line) and len(line) - len(line.lstrip()) <= indent]
+
+    return top(block), len(top(lines))
+
+
+def _list_counts(text: str) -> list[tuple[int, re.Match[str], int]]:
+    """(offset, match, right count) for each stated count that introduces a bullet list."""
+    found: list[tuple[int, re.Match[str], int]] = []
+    lines = text.split("\n")
+    line_start = 0
+    for index, line in enumerate(lines):
+        intro = line.rstrip(" *_\r")
+        offset, line_start = line_start, line_start + len(line) + 1
+        if not intro.endswith(":") or _BULLET.match(line):
+            continue
+        bullets, all_bullets = _bullets_after(lines[index + 1:])
+        if not bullets:
+            continue
+        begin = max((m.end() for m in _SENTENCE_END.finditer(intro)), default=0)
+        begin += len(intro[begin:]) - len(intro[begin:].lstrip(" *_"))
+        sentence = intro[begin:-1].rstrip(" *_")
+        match = _HERE_ARE.search(sentence) or _NOUN_PHRASE.search(sentence)
+        if match is None or _NOT_THE_WHOLE_LIST.search(match["tail"]):
+            continue
+        stated = _count_value(match["n"])
+        if not 2 <= stated <= MAX_LIST_COUNT:
+            continue
+        copies = sum(int(m[1] or m[2]) if (m := _COPIES.search(bullet)) else 1 for bullet in bullets)
+        # A list split under sub-headings, or a count of copies, is already right.
+        right = stated if stated in (all_bullets, copies) else len(bullets)
+        found.append((offset + begin, match, right))
+    return found
+
+
+def _singular(noun: str) -> str:
+    lower = noun.casefold()
+    if lower == "copies":
+        return noun[:-3] + "y"
+    return noun[:-2] if lower in ("boxes", "matches") else noun[:-1]
+
+
+def _one_item(match: re.Match[str]) -> str:
+    """'Here are the next three' -> 'Here is the next one'; '3 cards' -> '1 card'; 'your top 5 gainers' ->
+    'your top gainer'."""
+    lead = re.sub(r"\b(?:all|some)\s+", "", match["lead"], flags=re.IGNORECASE)
+    lead = re.sub(r"\b(t)hese\s+are\b", r"\1his is", lead, flags=re.IGNORECASE)
+    lead = re.sub(r"\bare\b", "is", lead, flags=re.IGNORECASE)
+    tail = match["tail"]
+    noun = None if re.match(r"\s+of\b", tail) else re.search(r"\b" + _LIST_NOUN + r"\b", tail, re.IGNORECASE)
+    subject = ""
+    if noun:
+        single = _singular(noun[0])
+        tail = tail[: noun.start()] + single + tail[noun.end():]
+        subject = r"|\b" + re.escape(single) + r"\s+"
+    verbs = {"are": "is", "were": "was", "have": "has"}
+    tail = re.sub(
+        r"(^\s*|\b(?:that|which)\s+" + subject + r")(are|were|have)\b", lambda m: m[1] + verbs[m[2]], tail, count=1
+    )
+    if re.search(r"\b(?:the|my|your)\b|^" + _LIST_RANK, lead, re.IGNORECASE):
+        if noun or re.match(r"\s+(?:most|least|\w+est)\b", tail):
+            return lead + tail.lstrip()  # "the next gainer", "the cheapest": the number goes
+        return lead + "one" + tail  # "the next 1" isn't English
+    return lead + _count_like(1, match["n"]) + tail
+
+
+def fix_list_counts(text: str) -> str:
+    """A stated count that introduces a bullet list ('Here are the next three:', 'The other 2:') is set to
+    the number of bullets under it. Run last: trims, rewrites and the tile count can all break it."""
+    text = str(text or "")
+    for offset, match, right in reversed(_list_counts(text)):
+        if right == _count_value(match["n"]):
+            continue
+        new = _one_item(match) if right == 1 else match["lead"] + _count_like(right, match["n"]) + match["tail"]
+        text = text[: offset + match.start("lead")] + new + text[offset + match.end():]
+    return text
+
+
+def _shown_count_matches(text: str) -> list[re.Match[str]]:
+    """Stated counts of the tiles: every 'Here are N' except those that count a bullet list."""
+    listed = {offset + match.start("n") for offset, match, _ in _list_counts(text)}
+    return [match for match in _SHOWN_COUNT.finditer(text) if match.start("n") not in listed]
+
+
 def stated_shown_counts(text: str) -> list[int]:
-    return [_count_value(m.group("n")) for m in _SHOWN_COUNT.finditer(str(text or ""))]
+    return [_count_value(m.group("n")) for m in _shown_count_matches(str(text or ""))]
 
 
 def fix_shown_count(text: str, shown: int) -> str:
@@ -737,19 +876,12 @@ def fix_shown_count(text: str, shown: int) -> str:
     the tile count, in the same style (digits or words)."""
     if shown < 2:
         return text
-
-    def repl(match: re.Match[str]) -> str:
+    text = str(text or "")
+    for match in reversed(_shown_count_matches(text)):
         token = match.group("n")
-        if _count_value(token) < 2 or _count_value(token) == shown:
-            return match.group()
-        if token.isdigit() or shown >= len(_NUMBER_WORDS):
-            new = str(shown)
-        else:
-            new = _NUMBER_WORDS[shown].capitalize() if token[0].isupper() else _NUMBER_WORDS[shown]
-        start, end = match.start("n") - match.start(), match.end("n") - match.start()
-        return match.group()[:start] + new + match.group()[end:]
-
-    return _SHOWN_COUNT.sub(repl, str(text or ""))
+        if _count_value(token) >= 2 and _count_value(token) != shown:
+            text = text[: match.start("n")] + _count_like(shown, token) + text[match.end("n"):]
+    return text
 
 
 # --- every tile named (L004: three tiles, the text named one) ------------------------------

@@ -30,6 +30,7 @@ from mcp_server.assistant.engine import (
 from mcp_server.assistant.flags import flag_turn
 from mcp_server.assistant import (
     bulk_actions, collection_moves, finish, followups, game_scope, page_context, photo_followup, photo_scan, tray_actions,
+    typed_lookup,
 )
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
@@ -439,6 +440,15 @@ class AssistantService:
             await asyncio.to_thread(lambda: finish.gold_note(self.toolbox.conn, history, request["text"]))
             if typed_only else None
         )
+        # "35/102", "30th", "… choas rising": what the catalog says the words are beats the wording-only note.
+        typed = (
+            await asyncio.to_thread(
+                lambda: typed_lookup.note(self.toolbox.conn, history, request["text"], game=scope.game)
+            )
+            if typed_only and not gold else None
+        )
+        if typed:
+            followup, thread_refs = typed, []
         # A photo from the last few messages is still what "all the cards" means (photo_followup.py).
         last_photo = photo_followup.find(history, request["text"]) if typed_only else None
         photo_note = (

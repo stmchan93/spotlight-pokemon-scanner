@@ -1701,6 +1701,8 @@ class AssistantEngine:
                 )
                 result.choice = None
                 result.suggestions = list(collection_moves.YES_NO_SUGGESTIONS)
+        # Last, after every trim, rewrite and tile count: "Here are the next three:" over two bullets.
+        result.text = length_guard.fix_list_counts(result.text)
         # Which collection each owned tile is in ("Own ×1 · Test"), when the owner has several.
         # The connection is per thread, so it is read inside the worker.
         cards = result.cards

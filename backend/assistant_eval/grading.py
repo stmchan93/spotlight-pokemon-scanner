@@ -1123,25 +1123,13 @@ def check_scan_tray_named(record: dict[str, Any], expect: dict[str, Any]) -> Che
     return _fail("scan_tray_named", "a scan-tray answer must say the cards are the scan tray")
 
 
-# Owner hand labels 2026-11-21 (L026: "Here are the first 20 by price" over 12 tiles).
-_COUNT_WORDS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
-                "sixteen seventeen eighteen nineteen twenty").split()
-_SHOWN_COUNT = re.compile(
-    r"\b(?:here(?:'s|\s+is|\s+are)|showing|i'?m\s+showing|below\s+are|these\s+are)\s+"
-    r"(?:(?:the|my|your|some|all)\s+)?"
-    r"(?:(?:first|top|next|last|cheapest|priciest|most\s+valuable|highest[-\s]value|lowest[-\s]priced)\s+)?"
-    r"(?P<n>\d{1,3}|" + "|".join(_COUNT_WORDS[2:]) + r")\b(?!\s*(?:%|percent|days?|weeks?|months?|years?|/|\.\d))",
-    re.IGNORECASE,
-)
-
-
+# Owner hand labels 2026-11-21 (L026: "Here are the first 20 by price" over 12 tiles). The chat's own rule:
+# a count that introduces a bullet list is about the bullets, not the tiles.
 def stated_shown_counts(answer: str) -> list[int]:
     """N in 'Here are the first 20 by price', 'Here are the top eight under $50'."""
-    counts = []
-    for match in _SHOWN_COUNT.finditer(str(answer or "")):
-        token = match.group("n").casefold()
-        counts.append(int(token) if token.isdigit() else _COUNT_WORDS.index(token))
-    return [count for count in counts if count >= 2]
+    from mcp_server.assistant import length_guard  # noqa: PLC0415
+
+    return [count for count in length_guard.stated_shown_counts(str(answer or "")) if count >= 2]
 
 
 def check_shown_count_matches_tiles(record: dict[str, Any], expect: dict[str, Any]) -> CheckResult | None:
