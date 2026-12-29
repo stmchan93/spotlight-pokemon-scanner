@@ -760,6 +760,14 @@ if [ -n "$PUBLIC_BASE_URL" ]; then
     echo "Public health check never passed within the warm-up budget (~5m)." >&2
     exit 1
   fi
+
+  # Health passes while pages crawl (2026-12-29: five minutes of timeouts after a green deploy),
+  # so time a real search and a real card's prices through the warm-up.
+  echo "Timing real pages through the warm-up..."
+  if ! python3 "$REPO_ROOT/tools/check_live_pages.py" "${PUBLIC_BASE_URL%/}"; then
+    echo "The new code IS live on $INSTANCE, but pages are slow or failing. Look before walking away." >&2
+    exit 1
+  fi
 fi
 
 if [ "$SEARCH_GATE_RAN" = "1" ]; then

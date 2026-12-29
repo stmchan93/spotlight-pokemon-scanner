@@ -9,6 +9,7 @@ import hmac
 import ipaddress
 import os
 import re
+import socket
 import sqlite3
 import sys
 import traceback
@@ -215,6 +216,7 @@ from sealed_products import (
     search_sealed_products,
     search_sealed_products_filtered_with_total,
 )
+import search_gate
 import search_price_index
 from expansion_eras import classify_expansions, parse_payload as parse_expansion_payload
 from expansion_visibility import filter_browse_expansions
@@ -514,6 +516,11 @@ SCAN_INFERENCE_ACQUIRE_TIMEOUT_S = float(
     os.environ.get("SPOTLIGHT_SCAN_INFERENCE_ACQUIRE_TIMEOUT_S") or "6.0"
 )
 _scan_inference_semaphore = threading.BoundedSemaphore(SCAN_INFERENCE_MAX_CONCURRENCY)
+_search_gate = search_gate.SearchGate()
+# How long a busy Python thread keeps the interpreter while others wait (default 5 ms). A search
+# gives it up at every SQLite row and queues to get it back: beside ONE busy warm-up thread a
+# 0.03 s search took 7.3 s at 5 ms and 0.5 s at 0.5 ms, for ~2% less throughput (2026-12-29).
+THREAD_SWITCH_INTERVAL_S = float(os.environ.get("SPOTLIGHT_THREAD_SWITCH_INTERVAL_S") or "0.0005")
 # How many scan slots are HELD by a request that is actually running right now.
 #
 # This exists to tell the two indistinguishable reasons a slot wait times out
@@ -29092,6 +29099,38 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         )
         return False
 
+    def _search_gate_key(self, query_params: dict[str, list[str]]) -> tuple[Any, ...] | None:
+        """Who is searching and how, without the text: only their own next keystroke replaces a
+        waiting search. None (nothing replaced) without a sign-in: strangers can share an IP."""
+        headers = getattr(self, "headers", None)
+        token = str((headers.get("Authorization") if headers is not None else None) or "").strip()
+        if not token:
+            return None
+        return (
+            hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            tuple(sorted((name, tuple(values)) for name, values in query_params.items() if name != "q")),
+        )
+
+    def _client_hung_up(self) -> bool:
+        """The app (or the proxy for it) closed the connection while the request waited."""
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError:
+            return True
+
+    def _write_search_not_run(self, reason: str) -> None:
+        if reason == search_gate.BUSY:
+            self._write_json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                "error": "The server is busy right now. Please try again.", "errorType": "ServerBusy", "retryable": True,
+            })
+            return
+        # Nobody reads this one: the app has moved on to the newer text, or has gone.
+        self._write_json(HTTPStatus.CONFLICT, {
+            "error": "A newer search replaced this one.", "errorType": "SearchSuperseded", "retryable": False,
+        })
+
     def _acquire_heavy_read_slot(self) -> bool:
         """Reserve a slot before an expensive portfolio/collection read.
 
@@ -31661,9 +31700,13 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             except search_price_index.FilterError as error:
                 self._write_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                 return
-            self._write_json(
-                HTTPStatus.OK,
-                self.service.search(
+            with _search_gate.admit(
+                self._search_gate_key(query_params), query, gone=self._client_hung_up
+            ) as turn:
+                if turn != search_gate.RUN:
+                    self._write_search_not_run(turn)
+                    return
+                payload = self.service.search(
                     query,
                     game=game,
                     limit=limit,
@@ -31671,8 +31714,8 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     rarity_bucket_filter=rarity_bucket_param,
                     kind=kind,
                     filters=search_filters,
-                ),
-            )
+                )
+            self._write_json(HTTPStatus.OK, payload)
             return
 
         if parsed.path == "/api/v1/expansions":
@@ -34806,6 +34849,7 @@ def bootstrap_backend(
 
 
 def main() -> None:
+    sys.setswitchinterval(THREAD_SWITCH_INTERVAL_S)
     root = Path(__file__).resolve().parent
     repo_root = root.parent
     config = ServerConfig(
