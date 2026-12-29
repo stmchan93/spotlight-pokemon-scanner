@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
-import { Eye, EyeClosed, NavArrowDown, Plus } from 'iconoir-react-native';
+import { Eye, EyeClosed, NavArrowDown, PlusCircle } from 'iconoir-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import type { PortfolioRangeSummary, PortfolioSummary } from '@spotlight/api-client';
@@ -58,7 +58,7 @@ type PortfolioBalanceHeaderProps = {
   onPressLabel?: () => void;
   /** Off while there is only one collection: the ⌄ promises a choice. The label still opens the sheet. */
   showLabelChevron?: boolean;
-  /** Adds a bold + after the label that starts a new collection (people didn't find it behind the ⌄). */
+  /** Adds an outlined + after the label, the ⌄'s size, that starts a new collection (people didn't find it behind the ⌄). */
   onPressAddCollection?: () => void;
   onToggleHidden: () => void;
   testIDPrefix?: string;
@@ -278,17 +278,16 @@ export function PortfolioBalanceHeader({
         {onPressAddCollection ? (
           <View style={styles.labelWithAdd}>
             {labelNode}
-            <IconButton
+            <Pressable
               accessibilityLabel="New collection"
+              accessibilityRole="button"
+              hitSlop={spacing.sm}
               onPress={onPressAddCollection}
-              shape="circle"
-              size={ADD_BUTTON}
-              style={{ backgroundColor: theme.colors.gray900 }}
+              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
               testID={`${testIDPrefix}-add-collection`}
-              variant="filled"
             >
-              <Plus color={theme.colors.canvas} height={ADD_GLYPH} strokeWidth={2.5} width={ADD_GLYPH} />
-            </IconButton>
+              <PlusCircle color={theme.colors.gray900} height={LABEL_CHEVRON} strokeWidth={2} width={LABEL_CHEVRON} />
+            </Pressable>
           </View>
         ) : labelNode}
         <View style={styles.valueRow}>
@@ -358,8 +357,6 @@ function ChangeDirectionIcon({
 }
 
 const LABEL_CHEVRON = 16;
-const ADD_BUTTON = 24;
-const ADD_GLYPH = 16;
 // How long the range caption waits for its window rect before opening at the tap point.
 const CAPTION_MEASURE_FALLBACK_MS = 50;
 
