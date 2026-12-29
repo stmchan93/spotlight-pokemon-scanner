@@ -90,6 +90,16 @@ class CollectionGradingTests(unittest.TestCase):
         self.assertEqual([line["card_id"] for line in result["worth_grading"]], ["c"])
         self.assertEqual((result["worth_grading_count"], result["checked_count"]), (1, 3))
 
+    def test_too_few_sales_gives_a_leaning_and_no_gain(self):
+        service = FakeService({"a": (50.0, {"10": 100.0, "9": 250.0}), "b": (50.0, {"10": 900.0, "9": 250.0})})
+        line, firm = collection_grading.cards_candidates(service, None, ["a", "b"])["cards"]
+        self.assertEqual((line["gain_vs_raw_usd"], line["few_recent_sales"], line["verdict"]),
+                         (None, True, "probably_not_worth_it"))
+        self.assertIn("roughly $100", line["answer_first"])
+        self.assertGreater(firm["gain_vs_raw_usd"], 0)
+        listed = collection_grading.collection_candidates(service, _db(), "u")
+        self.assertEqual([card["card_id"] for card in listed["worth_grading"]], ["b"])
+
     def test_named_cheap_card_without_psa_data_is_a_probably_not(self):
         service = FakeService({"a": (1.0, {}), "b": (40.0, {}), "c": (0.36, {"10": 414.98, "9": 17.49})})
         with mock.patch.object(collection_grading.graded_listing_estimate, "estimates_for_cards", return_value={}) as search:

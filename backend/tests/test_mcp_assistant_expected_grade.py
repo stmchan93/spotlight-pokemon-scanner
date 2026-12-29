@@ -110,7 +110,7 @@ class ExpectedGradeMathTests(unittest.TestCase):
     def test_single_sale_no_raw_and_unknown_card(self) -> None:
         single = self.line(CHARIZARD, points={("PSA", "5"): {110.0}})
         self.assertEqual(single["single_sale_grades"], ["PSA 5"])
-        self.assertIn("single sale", single["summary"])
+        self.assertIn("few have sold lately", single["summary"])
         self.assertEqual(self.line(({}, {"5": 110.0}))["verdict"], "no_raw_price")
         result = collection_grading.expected_grade_answer(ConditionService({}), None, ["nope"], "5")
         self.assertEqual((result["cards"], result["not_found"]), ([], ["nope"]))

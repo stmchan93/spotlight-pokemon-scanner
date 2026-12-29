@@ -141,7 +141,8 @@ def _item_view(service: Any, item: dict[str, Any], grader: str, tier_id: str, al
     if tier is not None:
         view["feeUsd"] = round(grading_analysis.tier_fee_usd(tier, value), 2)
     hoped = grading_plan.hoped_grade(grader_prices) if grader_prices else None
-    view["_thin"] = (grader, hoped) in thin
+    top = next((g for g in grading_plan.OUTCOME_GRADES if g in grader_prices), None)
+    view["_thin"] = bool({(grader, hoped), (grader, top)} & thin)
     if tier is not None and hoped and raw_price and not view["_thin"]:
         # Before shipping: the package's shipping is one line in the totals.
         view["expectedNetUsd"] = round(grader_prices[hoped] - raw_price - view["feeUsd"], 2)

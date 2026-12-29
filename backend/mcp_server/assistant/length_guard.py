@@ -644,33 +644,41 @@ _RAW_PRICE = re.compile(r"\b(?:raw|ungraded|near mint|NM)\b", re.IGNORECASE)
 _TCGPLAYER_TAG = re.compile(r"\s*\(TCGplayer(?:['’]s)? market price\)|(?<=\()TCGplayer(?:['’]s)? market price,\s*", re.IGNORECASE)
 
 
+def _tags_a_graded_price(sentence: str) -> bool:
+    match = _TCGPLAYER_TAG.search(sentence)
+    if match is None or _RAW_PRICE.search(sentence) or not _GRADED.search(sentence):
+        return False
+    # "It's $50 (TCGplayer market price), and a PSA 10 is $500": the tag is on the raw price.
+    return bool(_GRADED.search(sentence[: match.start()])) or len(re.findall(r"\$\d", sentence)) == 1
+
+
 def strip_graded_tcgplayer_tag(text: str) -> str:
     """TCGplayer prices raw cards only: "A BGS 10 is about $748 (TCGplayer market price)" (prod
-    2026-12-28) loses the tag. A sentence that also gives a raw price keeps it."""
+    2026-12-28) loses the tag."""
     if _TCGPLAYER_TAG.search(str(text or "")) is None:
         return text
     return _join([
-        " ".join(
-            _TCGPLAYER_TAG.sub("", s) if _GRADED.search(s) and not _RAW_PRICE.search(s) else s for s in _sentences(p)
-        )
+        " ".join(_TCGPLAYER_TAG.sub("", s) if _tags_a_graded_price(s) else s for s in _sentences(p))
         for p in _paragraphs(text)
     ])
 
 
-_PRICE = re.compile(r"\$\d[\d,]*(?:\.\d+)?")
+_PRICE = re.compile(r"\$\d+(?:,\d{3})*(?:\.\d+)?")
+_RESTATES = re.compile(r"^\W*(?:the\s+)?(?:top\b|overall\b|in\s+short\b|in\s+summary\b|to\s+recap\b)|\bled\s+by\b", re.IGNORECASE)
+_CONCLUDES = re.compile(r"\?|\b(?:so|because|since|beats?|better|worse|keep|sell|buy|pass|grade|grading|worth|profit|net|loses?)\b", re.IGNORECASE)
 
 
 def drop_restated_prices(text: str) -> str:
-    """A closing paragraph that only lists prices again ("Top cards in Vivid Voltage are led by ...",
-    prod 2026-12-29) is dropped: three or more prices, every one already given above it."""
+    """A closing paragraph that only lists the prices again ("Top cards in Vivid Voltage are led by
+    ...", prod 2026-12-29) is dropped. One that draws a conclusion from them always stays."""
     paragraphs = _paragraphs(text)
     if len(paragraphs) < 2 or _BULLET.match(paragraphs[-1]):
         return text
-    last, above = _PRICE.findall(paragraphs[-1]), "\n".join(paragraphs[:-1])
-    if len(last) < 3 or not set(last) <= set(_PRICE.findall(above)):
+    last, above = paragraphs[-1], "\n".join(paragraphs[:-1])
+    if not _RESTATES.search(last) or _CONCLUDES.search(last):
         return text
-    # A figure of its own (a total, a count, a %) makes it more than a repeat.
-    if not numbers_in(paragraphs[-1]) <= numbers_in(above):
+    prices = _PRICE.findall(last)
+    if len(prices) < 3 or not set(prices) <= set(_PRICE.findall(above)) or not numbers_in(last) <= numbers_in(above):
         return text
     return _join(paragraphs[:-1])
 

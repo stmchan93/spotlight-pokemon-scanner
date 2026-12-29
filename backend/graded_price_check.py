@@ -177,54 +177,58 @@ def check(
     )
 
 
+def _graded_day(
+    connection: sqlite3.Connection, days_ago: int
+) -> dict[tuple[str, str, str, str], float]:
+    """{(card, grader, grade, printing): USD} on one day."""
+    price_date = (datetime.now(timezone.utc) - timedelta(days=days_ago)).date().isoformat()
+    return {
+        (r[0], str(r[1]).upper(), str(r[2]).upper(), str(r[3])): float(r[4])
+        for r in connection.execute(
+            """
+            SELECT card_id, grader, grade, variant_key, market FROM card_price_history_cell
+            WHERE price_date = ? AND lane = 'graded' AND market > 0
+              AND is_perfect = 0 AND is_signed = 0 AND is_error = 0
+              AND COALESCE(currency_code, 'USD') = 'USD'
+            """,
+            (price_date,),
+        )
+    }
+
+
 def lookup_targets(connection: sqlite3.Connection, *, cap: int = DAILY_LOOKUP_CAP) -> list[tuple[str, str, str]]:
     """(card, grader, grade) whose comps the daily job should fetch, at most ``cap``: prices that
-    jumped since the last graded day, dearest first, then earlier jumps with comps going stale."""
+    jumped in the last two weeks and have no comps from since then (dearest first, so one missed
+    or over the cap is picked up another day), then checked jumps whose comps are going stale."""
     if cap <= 0:
         return []
     now = datetime.now(timezone.utc)
-
-    def day(price_date: str) -> dict[tuple[str, str, str, str], float]:
-        return {
-            (r[0], str(r[1]).upper(), str(r[2]).upper(), r[3]): float(r[4])
-            for r in connection.execute(
-                """
-                SELECT card_id, grader, grade, variant_key, market FROM card_price_history_cell
-                WHERE price_date = ? AND lane = 'graded' AND market > 0
-                  AND is_perfect = 0 AND is_signed = 0 AND is_error = 0
-                  AND COALESCE(currency_code, 'USD') = 'USD'
-                """,
-                (price_date,),
-            )
-        }
-
-    # The two newest days with graded prices: a missed sync leaves days with raw prices only.
-    days: list[tuple[str, dict[tuple[str, str, str, str], float]]] = []
-    for offset in range(8):
-        price_date = (now - timedelta(days=offset)).date().isoformat()
-        prices = day(price_date)
-        if prices:
-            days.append((price_date, prices))
-        if len(days) == 2:
-            break
-
+    # Two days merged on each side: one game can miss a sync the others made.
+    latest = {**_graded_day(connection, 1), **_graded_day(connection, 0)}
+    earlier = {**_graded_day(connection, COMPS_MAX_AGE_DAYS + 1), **_graded_day(connection, COMPS_MAX_AGE_DAYS)}
     fetched = {
         (row[0], str(row[1]).upper(), str(row[2]).upper()): str(row[3] or "")
         for row in connection.execute(
             "SELECT card_id, grader, grade, fetched_at FROM slab_recent_sales_cache WHERE source = 'ebay'"
         )
     }
+    moved = sorted(
+        (
+            (max(price, earlier[key]), key) for key, price in latest.items()
+            if key in earlier and price >= MIN_PRICE_USD and not _near(price, earlier[key])
+        ),
+        reverse=True,
+    )
     targets: dict[tuple[str, str, str], None] = {}
-    if len(days) == 2:
-        (today, latest), (_, previous) = days
-        jumps = [
-            (max(price, previous[key]), key[:3])
-            for key, price in latest.items()
-            if key in previous and price >= MIN_PRICE_USD and not _near(price, previous[key])
-        ]
-        for _, key in sorted(jumps, reverse=True):
-            if fetched.get(key, "")[:10] < today:  # older comps predate the move
-                targets[key] = None
+    for _, (card_id, grader, grade, printing) in moved:
+        if len(targets) >= cap:
+            break
+        key = (card_id, grader, grade)
+        jump = find_jump(
+            graded_series(connection, *key).get(variant_key(printing)) or [], latest[(*key, printing)]
+        )
+        if jump is not None and fetched.get(key, "")[:10] < jump.since:
+            targets[key] = None
     recheck_before = (now - timedelta(days=COMPS_RECHECK_DAYS)).isoformat()
     forgotten_before = (now - timedelta(days=COMPS_MAX_AGE_DAYS * 2)).isoformat()
     for key, fetched_at in sorted(fetched.items(), key=lambda item: item[1]):
@@ -233,9 +237,9 @@ def lookup_targets(connection: sqlite3.Connection, *, cap: int = DAILY_LOOKUP_CA
         if not forgotten_before <= fetched_at < recheck_before:
             continue
         series = graded_series(connection, *key)
-        if any(days_[-1][1] >= MIN_PRICE_USD and find_jump(days_, days_[-1][1]) for days_ in series.values()):
+        if any(days[-1][1] >= MIN_PRICE_USD and find_jump(days, days[-1][1]) for days in series.values()):
             targets[key] = None
-    return list(targets)[:cap]
+    return list(targets)
 
 
 def lookups_left_today(connection: sqlite3.Connection) -> int:

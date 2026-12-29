@@ -3506,7 +3506,7 @@ class SpotlightScanService:
         for card_id, grader, grade in targets:
             try:
                 graded_price_check.count_lookup(self.connection)
-                self.card_recent_sales(card_id, grader=grader, grade=grade, refresh=True)
+                self.card_recent_sales(card_id, grader=grader, grade=grade, refresh=True, force=True)
                 fetched += 1
             except Exception as error:  # noqa: BLE001 - the next daily run retries it
                 self.connection.rollback()
@@ -20974,7 +20974,9 @@ class SpotlightScanService:
         variant: str | None = None,
         limit: int = RECENT_SALES_DEFAULT_LIMIT,
         refresh: bool = False,
+        force: bool = False,
     ) -> dict[str, Any] | None:
+        """``refresh`` fetches when the cached comps are due; ``force`` fetches regardless."""
         card = card_by_id(self.connection, card_id)
         if card is None:
             return None
@@ -21057,7 +21059,8 @@ class SpotlightScanService:
             else RECENT_SALES_FRESHNESS_HOURS
         )
         if (
-            cached is not None
+            not force
+            and cached is not None
             and not cached.get("hasLegacyRows")
             and age_hours is not None
             and age_hours < refresh_after_hours

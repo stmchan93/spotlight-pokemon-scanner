@@ -56,6 +56,21 @@ class SharedShippingTests(unittest.TestCase):
         thin = grading_plan.share_shipping([evaluate({("PSA", "10")})] + [alone] * 5, FEES)[0]
         self.assertEqual(thin["action"], "hold")
 
+    def test_cards_that_wont_be_sent_dont_pay_for_the_package(self) -> None:
+        def evaluate(nine):
+            return grading_plan.evaluate_card(
+                raw_price_usd=124.0, grader_prices={"PSA": {"10": 440.0, "9": nine}}, grader_trends=None,
+                fees_by_grader=FEES,
+            )
+        evals = [evaluate(189.0)] + [evaluate(60.0)] * 9
+        entries = [({"id": str(i)}, None, e, {"PSA": {}}) for i, e in enumerate(evals)]
+        plan, _ = grading_plan.build_collection_plan(entries, FEES, as_of="2026-12-29")
+        self.assertEqual((plan["summary"]["gradeCount"], plan["headline"]), (0, "Nothing worth grading right now"))
+        entries = [({"id": str(i)}, None, evaluate(189.0), {"PSA": {}}) for i in range(4)]
+        plan, _ = grading_plan.build_collection_plan(entries, FEES, as_of="2026-12-29")
+        self.assertEqual(plan["summary"]["gradeCount"], 4)
+        self.assertAlmostEqual(plan["summary"]["expectedProfitUsd"], 4 * 25.01 - 28.0)
+
     def test_the_users_own_costs(self) -> None:
         def total(**kwargs):
             fees = grading_analysis.custom_fees(PSA, **kwargs)
@@ -79,6 +94,7 @@ class AnswerCleanupTests(unittest.TestCase):
         self.assertEqual(clean("A PSA 10 is **$90** (TCGplayer market price)."), "A PSA 10 is **$90**.")
         for keep in (
             "Zorua is **$0.14** (TCGplayer market price).",
+            "It's **$50** (TCGplayer market price), and a PSA 10 is **$500**.",
             "Its BGS 10 sale is **$650**, against **$119.90** raw (TCGplayer market price).",
         ):
             self.assertEqual(clean(keep), keep)
@@ -88,7 +104,10 @@ class AnswerCleanupTests(unittest.TestCase):
                "- **Pikachu V** (170/185): **$36.14**\n- **Rayquaza** (138/185): **$23.83**")
         repeat = "\n\nTop cards are led by Pikachu VMAX (188/185) at **$139.33**, then $36.14 and $23.83."
         self.assertEqual(length_guard.drop_restated_prices(top + repeat), top)
-        for keep in (top, top + "\n\nTogether they total **$199.30**.", top + "\n\nWant the full list?"):
+        table = "Raw is **$10**, a PSA 9 **$20**, a PSA 10 **$30**."
+        for keep in (table + "\n\nSo keep it raw: $10 now beats a $20 PSA 9 or $30 PSA 10 after fees.",
+                     table + "\n\nI'd buy A at $10 and pass on B at $20 and C at $30. Want an alert?",
+                     top, top + "\n\nTogether they total **$199.30**.", top + "\n\nWant the full list?"):
             self.assertEqual(length_guard.drop_restated_prices(keep), keep)
 
 

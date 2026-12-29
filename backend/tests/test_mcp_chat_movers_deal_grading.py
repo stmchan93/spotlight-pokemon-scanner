@@ -266,14 +266,14 @@ class GradedListingEstimateTests(VerdictToolCase):
 
     def test_worth_grading_line_from_listings(self) -> None:
         fake = FakeEbay(self.items())
-        real = collection_grading.psa_grade_prices
+        real = collection_grading.psa_prices_and_thin
 
         def psa_prices(service, card_id, variant=None):
             # lugia stands in for a card whose PSA rows the card page reads.
-            return {"10": 250.0} if card_id == "lugia" else real(service, card_id, variant)
+            return ({"10": 250.0}, set()) if card_id == "lugia" else real(service, card_id, variant)
 
         with mock.patch.object(ebay_comps, "_request_json", fake), \
-                mock.patch.object(collection_grading, "psa_grade_prices", side_effect=psa_prices):
+                mock.patch.object(collection_grading, "psa_prices_and_thin", side_effect=psa_prices):
             result = collection_grading.cards_candidates(self.service, self.conn, ["jp-pika", "lugia"])
         lines = {line["card_id"]: line for line in result["cards"]}
         self.assertEqual(lines["jp-pika"]["grade_price_basis"], "ebay_active_listings")

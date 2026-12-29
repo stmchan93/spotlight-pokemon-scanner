@@ -12,6 +12,7 @@ from typing import Any
 
 import grading_analysis
 import grading_plan
+from graded_price_check import BASIS_SOLD, BASIS_UNSUPPORTED
 from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, RAW_CONDITION_PRIORITY, card_by_id
 from mcp_server import graded_listing_estimate
 
@@ -26,17 +27,35 @@ MODEL_TOP = 5
 
 def psa_grade_prices(service: Any, card_id: str, variant: str | None = None) -> dict[str, float]:
     """{grade: USD} from the card's PSA rows, as the card page's sheet reads them."""
+    return psa_prices_and_thin(service, card_id, variant)[0]
+
+
+def psa_prices_and_thin(
+    service: Any, card_id: str, variant: str | None = None
+) -> tuple[dict[str, float], set[str]]:
+    """psa_grade_prices plus the grades with too few sales behind them for an exact profit
+    (the same rule as SpotlightScanService.grading_plan_inputs_with_thin)."""
     graded_trends = service.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant, grader="PSA") or {}
     grade_prices: dict[str, float] = {}
+    thin: set[str] = set()
+    unsupported = False
     for row in graded_trends.get("rows") or []:
         parts = str((row or {}).get("key") or "").split()
         if len(parts) != 2 or parts[0].upper() != "PSA":
             continue
         grade = grading_analysis.normalize_grade(parts[1])
         price = service._usd_trend_price({"rows": [row]}, row.get("key"))
+        unsupported = unsupported or (grade is not None and row.get("priceBasis") == BASIS_UNSUPPORTED)
         if grade is not None and price is not None:
             grade_prices[grade] = price
-    return grade_prices
+            if row.get("priceBasis") == BASIS_SOLD:
+                thin.add(grade)
+    thin |= {
+        grade for _, grade in grading_analysis.thin_prices(
+            {"PSA": grade_prices}, service.single_point_grade_prices(card_id)
+        )
+    }
+    return grade_prices, (set(grade_prices) if unsupported else thin)
 
 
 def raw_price(service: Any, card_id: str, variant: str | None = None) -> float | None:
@@ -53,7 +72,7 @@ def psa_analysis(
     Prices resting on one data point are dropped with ``trusted_only`` (the collection list);
     a named card keeps them, listed in ``singlePointGrades``."""
     raw = raw_price(service, card_id, variant)
-    grade_prices = psa_grade_prices(service, card_id, variant)
+    grade_prices, thin = psa_prices_and_thin(service, card_id, variant)
     trusted = grading_analysis.trusted_grade_prices(grade_prices, points=service.single_point_grade_prices(card_id))
     single = [grade for grade in grade_prices if grade not in trusted]
     if trusted_only:
@@ -65,7 +84,10 @@ def psa_analysis(
         )
     except grading_analysis.NoGradingData:
         return None
-    return {**analysis, "singlePointGrades": single}
+    top = analysis["outcomes"][0]["grade"] if analysis.get("outcomes") else None
+    # The original top grade decides: dropping an untrusted 10 must not leave a firm 9 behind.
+    first = max(set(grade_prices) | set(single), key=_grade_number, default=None)
+    return {**analysis, "singlePointGrades": single, "thinTop": first if first in thin else (top if top in thin else None)}
 
 
 def _card_fields(card: dict[str, Any]) -> dict[str, Any]:
@@ -92,6 +114,8 @@ def candidate(
     outcomes = analysis.get("outcomes") or []
     if not outcomes:
         return None
+    if analysis["thinTop"]:
+        return _thin_candidate(card, variant, analysis)
     best = max(outcomes, key=lambda outcome: outcome["gainVsRawUsd"])
     below = next(
         (outcome for outcome in outcomes if _grade_number(outcome["grade"]) == _grade_number(best["grade"]) - 1),
@@ -111,6 +135,32 @@ def candidate(
         "grading_fee_usd": analysis["tier"]["feeUsd"],
         "shipping_usd": analysis["shippingUsd"],
         "verdict": analysis["verdict"],
+        **({"single_sale_grades": [f"PSA {grade}" for grade in analysis["singlePointGrades"]]}
+           if analysis["singlePointGrades"] else {}),
+    }
+
+
+def _thin_candidate(card: dict[str, Any], variant: str | None, analysis: dict[str, Any]) -> dict[str, Any]:
+    """The chat line when few copies of the top grade have sold: a rough price and a leaning, no gain."""
+    top = next((o for o in analysis["outcomes"] if o["grade"] == analysis["thinTop"]), analysis["outcomes"][0])
+    pays = top["gainVsRawUsd"] >= grading_plan.MIN_PROFIT_USD
+    headline = grading_plan.THIN_HEADLINES["hold" if pays else "skip"]
+    label = f"PSA {top['grade']}"
+    return {
+        **_card_fields(card),
+        "variant": variant,
+        "price_usd": analysis["rawPriceUsd"],
+        "raw_price_usd": analysis["rawPriceUsd"],
+        "best_grade": label,
+        "best_grade_price_usd": top["priceUsd"],
+        "gain_vs_raw_usd": None,
+        "next_grade": None,
+        "next_grade_gain_vs_raw_usd": None,
+        "grading_cost_usd": analysis["totalCostUsd"],
+        "verdict": "could_be_worth_it" if pays else "probably_not_worth_it",
+        "few_recent_sales": True,
+        "answer_first": f"**{headline}.** A {label} is roughly {grading_analysis._usd(top['priceUsd'])}, "
+                        "but few have sold lately. Check the recent sales before you send it in.",
         **({"single_sale_grades": [f"PSA {grade}" for grade in analysis["singlePointGrades"]]}
            if analysis["singlePointGrades"] else {}),
     }
@@ -202,9 +252,11 @@ def collection_candidates(
     sent as one package. ``fees``: the user's own costs instead of PSA's (custom_fees)."""
     singles = owned_raw_singles(conn, owner_user_id)
     scored = [line for card_id, variant in singles if (line := candidate(service, conn, card_id, variant, trusted_only=True, fees=fees))]
-    package = _share_shipping(scored, fees or grading_analysis.load_psa_fees()) if scored else 1
+    # Too few sales to promise a gain: counted as checked, never listed as worth grading.
+    firm = [line for line in scored if not line.get("few_recent_sales")]
+    package = _share_shipping(firm, fees or grading_analysis.load_psa_fees()) if firm else 1
     worth = sorted(
-        (line for line in scored if line["gain_vs_raw_usd"] >= grading_analysis.COLLECTION_MIN_GAIN_USD),
+        (line for line in firm if line["gain_vs_raw_usd"] >= grading_analysis.COLLECTION_MIN_GAIN_USD),
         key=lambda line: -line["gain_vs_raw_usd"],
     )
     return {
@@ -433,9 +485,19 @@ def expected_grade_line(
     if asking:
         line["grade_price_basis"] = graded_listing_estimate.PRICE_BASIS
         worth = f"{label} copies of {name} are listed around {usd(price)} (asking prices, not sales)."
-    elif grading_analysis.is_single_point(service.single_point_grade_prices(card_id), "PSA", grade, price):
-        line["single_sale_grades"] = [label]
-        worth = f"At a {label}, {name} is worth about {usd(price)}, going by a single sale or listing."
+    elif grade in psa_prices_and_thin(service, card_id)[1]:
+        if grading_analysis.is_single_point(service.single_point_grade_prices(card_id), "PSA", grade, price):
+            line["single_sale_grades"] = [label]
+        line["few_recent_sales"] = True
+        worth = f"A {label} of {name} is roughly {usd(price)}, but few have sold lately."
+        if raw is not None:
+            pays = round(price - cost - raw, 2) >= grading_plan.MIN_PROFIT_USD
+            return {
+                **line, "gain_vs_raw_usd": None, "verdict": "could_be_worth_it" if pays else "probably_not_worth_it",
+                "summary": f"{worth} {grading_plan.THIN_HEADLINES['hold' if pays else 'skip']} at that grade: grading "
+                           f"would cost about {usd(cost)}{shipped} and it sells raw for {raw_text}. "
+                           "Check the recent sales first.",
+            }
     if raw is None:
         return {**line, "verdict": "no_raw_price", "summary": (
             f"{worth} Grading would cost about {usd(cost)}{shipped}. There's no raw price to compare against.")}

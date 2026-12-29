@@ -746,28 +746,23 @@ def ai_collection_lines(
 
 
 def share_shipping(card_evals: list[dict[str, Any]], fees_by_grader: dict[str, PsaFees]) -> list[dict[str, Any]]:
-    """The evaluations as sent together: shipping is paid once per package, so each card carries
-    only its share. The package is every card whose top grade pays that way (thin prices don't count)."""
+    """The evaluations as sent together: shipping is paid once per package, so each GRADE card
+    carries only its share. The package is exactly the cards that are GRADE at that share, so the
+    group's total (collection_summary) always covers its shipping. Other cards stay as sent alone."""
     out = list(card_evals)
     for grader, fees in fees_by_grader.items():
-        mine = [e for e in card_evals if e["best"]["grader"] == grader]
-        # Each card's top-grade profit before shipping, and what it is insured for.
-        pool = [
-            (next(iter(e["best"]["profits"].values())) + e["best"]["shippingUsd"], e["best"]["declaredValueUsd"])
-            for e in mine if not e.get("thin")
-        ]
-        share = 0.0
-        while pool:
-            share = grading_analysis.shared_shipping_usd(fees, len(pool), sum(v for _, v in pool) / len(pool))
-            paying = [item for item in pool if item[0] - share >= MIN_PROFIT_USD]
+        pool = [i for i, e in enumerate(card_evals) if e["best"]["grader"] == grader and not e.get("thin")]
+        shared: dict[int, dict[str, Any]] = {}
+        while len(pool) >= 2:
+            value = sum(card_evals[i]["best"]["declaredValueUsd"] for i in pool) / len(pool)
+            share = grading_analysis.shared_shipping_usd(fees, len(pool), value)
+            shared = {i: _with_shipping(card_evals[i], min(share, card_evals[i]["best"]["shippingUsd"])) for i in pool}
+            paying = [i for i in pool if shared[i]["action"] == "grade"]
             if len(paying) == len(pool):
                 break
-            pool = paying
-        if len(pool) < 2:
-            continue
-        for index, card_eval in enumerate(out):
-            if card_eval["best"]["grader"] == grader and share < card_eval["best"]["shippingUsd"]:
-                out[index] = _with_shipping(card_eval, share)
+            pool, shared = paying, {}
+        for index, card_eval in shared.items():
+            out[index] = card_eval
     return out
 
 
@@ -846,7 +841,9 @@ def suggest_submission(
     for grader, fees in fees_by_grader.items():
         for tier in (*fees.tiers, *fees.bulk_tiers):
             gains: list[tuple[float, float, str]] = []
-            for row, _card_eval, prices in grade_entries:
+            for row, card_eval, prices in grade_entries:
+                if grader in (card_eval.get("thinGraders") or ()):
+                    continue
                 priced = {g: p for g, p in (prices.get(grader) or {}).items() if g in OUTCOME_GRADES and p and p > 0}
                 hoped = hoped_grade(priced) if priced else None
                 if hoped is None:

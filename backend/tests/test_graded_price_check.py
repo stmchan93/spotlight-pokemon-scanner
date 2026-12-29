@@ -100,14 +100,21 @@ class JobTests(unittest.TestCase):
             "created_at, updated_at) VALUES (?,'PSA','10','ebay','available',?,?,?)", (card, stamp, stamp, stamp),
         )
 
-    def test_new_jumps_dearest_first_even_after_a_missed_sync(self) -> None:
-        for card, before, after in (("a", 100, 400), ("b", 100, 900), ("c", 100, 110), ("d", 5, 50), ("e", 100, 800)):
-            self.cell(card, 2, before)
-            self.cell(card, 1, before, lane="raw_main")
-            self.cell(card, 0, after)
-        self.comps("b", 3)  # fetched before the jump: bought again
-        self.comps("e", 0)  # already fetched today
-        self.assertEqual([t[0] for t in check.lookup_targets(self.conn)], ["b", "a"])
+    def history(self, card: str, before: float, after: float, *, jumped_days_ago: int, newest: int = 0) -> None:
+        for days_ago in range(20, newest - 1, -1):
+            self.cell(card, days_ago, after if days_ago <= jumped_days_ago else before)
+
+    def test_recent_jumps_without_comps_from_since_then(self) -> None:
+        self.history("a", 100, 400, jumped_days_ago=0)
+        self.history("b", 100, 900, jumped_days_ago=0)
+        self.history("small", 100, 110, jumped_days_ago=0)
+        self.history("cheap", 5, 50, jumped_days_ago=0)
+        self.history("checked", 100, 800, jumped_days_ago=2)
+        self.history("missed", 100, 700, jumped_days_ago=3)  # over the cap or failed on the day
+        self.history("late", 100, 600, jumped_days_ago=1, newest=1)  # its game missed today's sync
+        self.comps("b", 1)  # a day old, but from before the jump
+        self.comps("checked", 1)
+        self.assertEqual([t[0] for t in check.lookup_targets(self.conn)], ["b", "missed", "late", "a"])
         self.assertEqual([t[0] for t in check.lookup_targets(self.conn, cap=1)], ["b"])
         self.assertEqual(check.lookup_targets(self.conn, cap=0), [])
 
