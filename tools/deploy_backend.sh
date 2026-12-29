@@ -739,7 +739,12 @@ REMOTE_HEALTH_COMMAND="cd $REMOTE_DIR && bash run_vm_health_check.sh"
 echo "Running post-deploy VM health check..."
 gcloud_cmd compute ssh "$INSTANCE" --zone "$ZONE" --tunnel-through-iap --command "$REMOTE_HEALTH_COMMAND"
 
-PUBLIC_BASE_URL="$(read_dotenv_value "$MOBILE_ENV_DIR/.env.$ENVIRONMENT" "EXPO_PUBLIC_SPOTLIGHT_API_BASE_URL")"
+PUBLIC_BASE_URL="$(read_dotenv_value "$MOBILE_ENV_DIR/.env.$ENVIRONMENT" "EXPO_PUBLIC_SPOTLIGHT_API_BASE_URL" 2>/dev/null || true)"
+if [ -z "$PUBLIC_BASE_URL" ]; then
+  # Staging has no app env file (its settings live in eas.json), which silently skipped these checks.
+  PUBLIC_HOST="$(read_dotenv_value "$BACKEND_DIR/.env.$ENVIRONMENT" "SPOTLIGHT_PUBLIC_HOST" 2>/dev/null || true)"
+  [ -n "$PUBLIC_HOST" ] && PUBLIC_BASE_URL="https://$PUBLIC_HOST"
+fi
 if [ -n "$PUBLIC_BASE_URL" ]; then
   echo "Running public health check against ${PUBLIC_BASE_URL%/}/api/v1/health..."
   # After a restart the service can take well over 20s to answer publicly
