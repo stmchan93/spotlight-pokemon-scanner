@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import collection_grading
+import grading_analysis
 import grading_daily_caps
 import pro_entitlements
 from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, card_by_id, game_display_name
@@ -459,7 +460,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "expected_grade_price_usd, grading_cost_usd (the PSA tier and shipping for the value at THAT grade), "
             "raw_price_usd with raw_condition, gain_vs_raw_usd, verdict (worth_it / not_worth_it / no_price_at_grade / "
             "no_raw_price) and summary, the finished answer: use its numbers as they are, never your own math or a "
-            "PSA 10's fee. nearest_grade_prices_usd is context only, never the price at the expected grade."
+            "PSA 10's fee. nearest_grade_prices_usd is context only, never the price at the expected grade. "
+            "When the user wants other costs ('only count the $39.99 fee', 'don't count shipping'), call this again "
+            "with grading_fee_usd and/or include_shipping=false: the numbers come back on their terms."
         ),
         "input_schema": _obj(
             {
@@ -477,8 +480,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "description": "With expected_grade: the raw condition the user named, or 'worn' when they only "
                     "say it's worn or beat up. Else null.",
                 },
+                "grading_fee_usd": {
+                    "anyOf": [{"type": "number"}, {"type": "null"}],
+                    "description": "The per-card grading fee the user said to use. null = PSA's own fee.",
+                },
+                "include_shipping": {
+                    "type": "boolean",
+                    "description": "false only when the user said to leave shipping out. Else true.",
+                },
             },
-            ["card_ids", "expected_grade", "raw_condition"],
+            ["card_ids", "expected_grade", "raw_condition", "grading_fee_usd", "include_shipping"],
         ),
         "strict": True,
     },
@@ -1936,25 +1947,36 @@ class AssistantToolbox:
             raise ToolInputError("expected_grade must be a PSA grade: 1 to 10, or a half grade from 1.5 to 8.5.")
         if grade is not None and not card_ids:
             raise ToolInputError("expected_grade needs card_ids: pass the card this conversation is about.")
+        fee, shipped = args.get("grading_fee_usd"), args.get("include_shipping") is not False
+        if fee is not None and (isinstance(fee, bool) or not isinstance(fee, (int, float)) or not 0 <= fee <= 10_000):
+            raise ToolInputError("grading_fee_usd must be a dollar amount from 0 to 10000.")
+        fees, costs = None, {}
+        if fee is not None or not shipped:
+            # The user's own costs: the app's plans use PSA's, so they are left out below.
+            fees = grading_analysis.custom_fees(grading_analysis.load_psa_fees(), fee_usd=fee, include_shipping=shipped)
+            costs = {"user_costs": {"grading_fee_usd": fee, "include_shipping": shipped}}
         if card_ids:
             # The question already counted; opening these cards in the app later today is free.
             grading_daily_caps.mark_cards_checked(self.conn, owner_user_id, card_ids, grading_daily_caps.usage_day())
             if grade is not None:
                 result = collection_grading.expected_grade_answer(
-                    service, self.conn, card_ids, grade, raw_condition=args.get("raw_condition")
+                    service, self.conn, card_ids, grade, raw_condition=args.get("raw_condition"), fees=fees
                 )
+                result.update(costs)
                 # Raw tiles show the normal market price; the answer names its own condition.
                 tiles = [{**line, "price_usd": collection_grading.raw_price(service, str(line["card_id"]))}
                          for line in result["cards"]]
                 return ToolOutcome(strip_for_model(result), cards=card_refs(tiles))
-            result = collection_grading.cards_candidates(service, self.conn, card_ids)
+            result = collection_grading.cards_candidates(service, self.conn, card_ids, fees=fees)
+            result.update(costs)
             lines = result["cards"]
-            plans = self._grading_plans(lambda: collection_grading.plans_for_cards(service, self.conn, card_ids))
+            plans = None if costs else self._grading_plans(lambda: collection_grading.plans_for_cards(service, self.conn, card_ids))
             if plans:
                 result = {**result, "plans": collection_grading.gate_card_plans(plans) if gated else plans}
         else:
-            result = collection_grading.collection_candidates(service, self.conn, owner_user_id)
-            summary = self._grading_plans(lambda: collection_grading.plan_summary(service, owner_user_id))
+            result = collection_grading.collection_candidates(service, self.conn, owner_user_id, fees=fees)
+            result.update(costs)
+            summary = None if costs else self._grading_plans(lambda: collection_grading.plan_summary(service, owner_user_id))
             if summary:
                 result = {**result, "plan_summary": collection_grading.gate_plan_summary(summary, free_rows) if gated else summary}
             if gated:

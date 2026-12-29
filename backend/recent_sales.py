@@ -140,7 +140,7 @@ def sale_sort_date(value: object) -> datetime:
 # different card unless the card's own set is that line.
 _REPRINT_LINE_TOKENS = (
     "celebrations", "classic collection", "evolutions", "base set 2", "legendary collection",
-    "celebration", "celeb", "classic coll", "30th",
+    "celebration", "celeb", "classic coll",
 )
 # An autograph sells for its own price; the graded lanes price unsigned copies.
 _AUTOGRAPH_TOKENS = ("signed", "autograph", "autographed", "auto", "sig", "signature")
@@ -165,6 +165,9 @@ def title_conflicts_with_card(title: object, card: dict[str, Any]) -> bool:
     set_text = _fold(card.get("set_name") or card.get("setName"))
     padded = f" {text} "
     for token in _REPRINT_LINE_TOKENS:
+        # Promos are sold under the celebration they came out for.
+        if "celeb" in token and "promo" in set_text:
+            continue
         if f" {token} " in padded and token not in set_text:
             return True
     own_text = f"{set_text} {_fold(card.get('name'))}"

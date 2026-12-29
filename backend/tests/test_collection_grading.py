@@ -71,16 +71,19 @@ class CollectionGradingTests(unittest.TestCase):
         top = result["worth_grading"][0]
         self.assertEqual(top["best_grade"], "PSA 10")
         self.assertEqual(top["next_grade"], "PSA 9")
-        # Same math as the card page's sheet.
+        # The card page's math, with the package's one shipping charge split between a and b.
         sheet = grading_analysis.build_analysis(
             card_id="b", variant=None, raw_price_usd=50.0, grade_prices_usd={"10": 1000.0, "9": 300.0}, prices_as_of=None
         )
-        self.assertEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"])
+        saved = sheet["shippingUsd"] - top["shipping_usd"]
+        self.assertEqual(result["package_card_count"], 2)
+        self.assertGreater(saved, 0)
+        self.assertAlmostEqual(top["gain_vs_raw_usd"], sheet["outcomes"][0]["gainVsRawUsd"] + saved)
 
     def test_collection_list_skips_single_point_prices_and_pocket_change(self):
         service = FakeService({
             "a": (0.25, {"10": 699.0, "9": 18.2}),  # the $699 is one listing
-            "b": (0.32, {"10": 74.86, "9": 19.57}),  # gains a few dollars at best
+            "b": (0.32, {"10": 70.86, "9": 19.57}),  # gains a few dollars at best
             "c": (36.17, {"10": 685.98, "9": 84.06}),
         }, {"a": {("PSA", "10"): {699.0}}})
         result = collection_grading.collection_candidates(service, _db(), "u")

@@ -276,7 +276,8 @@ TOP_GRADED_DESCRIPTION = (
     "the user asks for the most expensive cards (graded prices are often the better answer). Optional "
     "grader (PSA, CGC, BGS, ...) and grade ('10'); filter takes game/set/text/artist/rarity_bucket/language. "
     "Each card has graded_price_usd with its grader/grade/variant, price_source ('scrydex' = the daily "
-    "graded market price the card page shows), price_verified (false: a market price, not one sale) and "
+    "graded market price; 'ebay_sold' = recent sales, when the daily price jumped and they disagree), "
+    "price_verified (true only for 'ebay_sold') and "
     "as_of. Only trusted prices rank: placeholder or outlier listings (e.g. $999,999, far above the card's "
     "other grades or raw price) are left out and counted in excluded_untrusted. Japanese cards are left out "
     "unless filter.language is Japanese. Games without graded data return a note saying so. USD, stored data only."
@@ -2775,7 +2776,8 @@ class CollectionTools:
         for entry in picked:
             slabs = entry["_slabs"]
             for slab in slabs:
-                slab["_distrust"] = self._graded_distrust_reason(
+                unsupported = self._check_against_sales(slab, cards[entry["card_id"]])
+                slab["_distrust"] = unsupported or self._graded_distrust_reason(
                     slab, peers.get(entry["card_id"], []), raw_prices.get(entry["card_id"])
                 )
             # Only trusted prices rank; a card falls back to its best trusted slab.
@@ -3501,6 +3503,33 @@ class CollectionTools:
         if not lower and raw_price and price > GRADED_OUTLIER_VS_RAW * raw_price:
             return f"over {GRADED_OUTLIER_VS_RAW:,g}x the card's raw price with no lower grades to compare"
         return None
+
+    def _check_against_sales(self, slab: dict[str, Any], card: dict[str, Any]) -> str | None:
+        """The card page's exception for a price that jumped (graded_price_check): takes the
+        sold comps' price in place, or returns why the price can't be used."""
+        import graded_price_check
+        from server import RECENT_SALES_MAX_LIMIT, _filter_recent_sales_rows  # heavy module; loaded by the service
+
+        if float(slab["market"]) < graded_price_check.MIN_PRICE_USD or not slab.get("grader") or not slab.get("grade"):
+            return None
+        cached = slab_recent_sales_cache(
+            self.conn, card_id=slab["card_id"], grader=slab["grader"], grade=slab["grade"],
+            source="ebay", limit=RECENT_SALES_MAX_LIMIT,
+        )
+        if cached is None:
+            return None
+        filtered = _filter_recent_sales_rows(
+            cached, variant_key=slab.get("variant"), limit=RECENT_SALES_MAX_LIMIT, card=card
+        )
+        verdict, sold_price = graded_price_check.check(
+            self.conn, slab["card_id"], str(slab["grader"]).upper(), str(slab["grade"]).upper(),
+            float(slab["market"]), variant=slab.get("variant"), fetched_at=cached.get("fetchedAt"),
+            sales=(filtered or {}).get("sales") or [],
+            page_full=len(cached.get("sales") or []) >= RECENT_SALES_MAX_LIMIT,
+        )
+        if verdict == graded_price_check.SOLD and sold_price is not None:
+            slab["market"], slab["source"] = sold_price, "ebay_sold"
+        return "jumped with no sales behind it" if verdict == graded_price_check.HIDE else None
 
     @staticmethod
     def _game_arg(game: str | None) -> str | None:

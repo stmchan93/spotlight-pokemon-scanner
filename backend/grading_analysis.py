@@ -15,7 +15,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -290,6 +290,26 @@ def shipping_usd(fees: PsaFees, declared_value_usd: float) -> float:
         covering = [fee for cap, fee in fees.return_fees if cap is None or declared_value_usd <= cap]
         return_fee = covering[0] if covering else fees.return_fees[-1][1]
     return fees.inbound_shipping_usd + return_fee
+
+
+# PSA's published return fees stop at a 10-19 card package.
+MAX_PACKAGE_CARDS = 19
+
+
+def shared_shipping_usd(fees: PsaFees, card_count: int, average_value_usd: float) -> float:
+    """One card's share of the shipping when ``card_count`` cards go in the same package."""
+    count = min(max(1, int(card_count)), MAX_PACKAGE_CARDS)
+    return round(package_shipping_usd(fees, count, average_value_usd * count) / count, 2)
+
+
+def custom_fees(fees: PsaFees, *, fee_usd: float | None, include_shipping: bool) -> PsaFees:
+    """The fees with the user's own per-card price ("only count $39.99") and/or no shipping."""
+    if fee_usd is not None:
+        tier = {**fees.tiers[0], "name": "Your fee", "feeUsd": float(fee_usd), "pctOfValue": 0.0, "valueCapUsd": None}
+        fees = replace(fees, tiers=(tier,), bulk_tiers=())
+    if not include_shipping:
+        fees = replace(fees, inbound_shipping_usd=0.0, return_fees=(), return_fee_brackets=())
+    return fees
 
 
 def package_shipping_usd(fees: PsaFees, card_count: int, declared_total_usd: float) -> float:

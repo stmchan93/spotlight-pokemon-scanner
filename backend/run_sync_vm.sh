@@ -96,17 +96,6 @@ else
   echo "[sync] visual-index refresh request failed (non-fatal)" >&2
 fi
 
-# Post-sync: fetch sold comps for graded prices that just jumped 3x+, so the card
-# page can check them (at most 40 Scrydex credits a day). Best-effort.
-if [ -n "${SPOTLIGHT_OPS_REFRESH_TOKEN:-}" ]; then
-  echo "[sync] checking graded prices that jumped"
-  if curl -sS -m 600 -X POST "http://127.0.0.1:8788/api/v1/ops/check-graded-prices?token=${SPOTLIGHT_OPS_REFRESH_TOKEN}"; then
-    echo
-  else
-    echo "[sync] graded price check failed (non-fatal)" >&2
-  fi
-fi
-
 # Post-sync: the new price snapshot moves MAX(price_date), which invalidates
 # every owner's dashboard/inventory/performance caches — without a prewarm the
 # first user per owner pays a ~25s cold recompute. The endpoint kicks off the
@@ -122,4 +111,15 @@ if curl -sS -m 30 -X POST "$PREWARM_URL"; then
   echo "[sync] portfolio prewarm started"
 else
   echo "[sync] portfolio prewarm request failed (non-fatal)" >&2
+fi
+
+# Post-sync: fetch sold comps for graded prices that just jumped 3x+, so the card
+# page can check them (at most 40 Scrydex credits a day). Best-effort.
+if [ -n "${SPOTLIGHT_OPS_REFRESH_TOKEN:-}" ]; then
+  echo "[sync] checking graded prices that jumped"
+  if curl -sS -m 600 -X POST "http://127.0.0.1:8788/api/v1/ops/check-graded-prices?token=${SPOTLIGHT_OPS_REFRESH_TOKEN}"; then
+    echo
+  else
+    echo "[sync] graded price check failed (non-fatal)" >&2
+  fi
 fi

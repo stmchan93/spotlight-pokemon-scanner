@@ -639,6 +639,42 @@ def strip_market_price_filler(text: str) -> str:
     return _join(paragraphs) if paragraphs else text
 
 
+_GRADED = re.compile(r"\b(?:PSA|BGS|CGC|SGC|TAG|ACE)\s*\d", re.IGNORECASE)
+_RAW_PRICE = re.compile(r"\b(?:raw|ungraded|near mint|NM)\b", re.IGNORECASE)
+_TCGPLAYER_TAG = re.compile(r"\s*\(TCGplayer(?:['’]s)? market price\)|(?<=\()TCGplayer(?:['’]s)? market price,\s*", re.IGNORECASE)
+
+
+def strip_graded_tcgplayer_tag(text: str) -> str:
+    """TCGplayer prices raw cards only: "A BGS 10 is about $748 (TCGplayer market price)" (prod
+    2026-12-28) loses the tag. A sentence that also gives a raw price keeps it."""
+    if _TCGPLAYER_TAG.search(str(text or "")) is None:
+        return text
+    return _join([
+        " ".join(
+            _TCGPLAYER_TAG.sub("", s) if _GRADED.search(s) and not _RAW_PRICE.search(s) else s for s in _sentences(p)
+        )
+        for p in _paragraphs(text)
+    ])
+
+
+_PRICE = re.compile(r"\$\d[\d,]*(?:\.\d+)?")
+
+
+def drop_restated_prices(text: str) -> str:
+    """A closing paragraph that only lists prices again ("Top cards in Vivid Voltage are led by ...",
+    prod 2026-12-29) is dropped: three or more prices, every one already given above it."""
+    paragraphs = _paragraphs(text)
+    if len(paragraphs) < 2 or _BULLET.match(paragraphs[-1]):
+        return text
+    last, above = _PRICE.findall(paragraphs[-1]), "\n".join(paragraphs[:-1])
+    if len(last) < 3 or not set(last) <= set(_PRICE.findall(above)):
+        return text
+    # A figure of its own (a total, a count, a %) makes it more than a repeat.
+    if not numbers_in(paragraphs[-1]) <= numbers_in(above):
+        return text
+    return _join(paragraphs[:-1])
+
+
 # Unrequested history narration (L010: "... has held at $6,100 from Oct 1 to Nov 19, with no movement").
 _HISTORY_ASK = re.compile(
     r"\b(?:history|trend\w*|chart|graph|moved?|moving|movement|change[ds]?|up|down|rise|rising|rose|risen|fell|fall"

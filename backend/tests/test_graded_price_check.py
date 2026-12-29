@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import sqlite3
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,80 +10,128 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import graded_price_check as check  # noqa: E402
 import grading_analysis  # noqa: E402
+from catalog_tools import apply_schema, connect  # noqa: E402
 
 NOW = datetime(2026, 12, 29, tzinfo=timezone.utc)
+KEEP, HIDE = (check.KEEP, None), (check.HIDE, None)
 
 
 def sale(days: int, price: float) -> dict:
     return {"soldAt": (NOW - timedelta(days=days)).strftime("%Y/%m/%d"), "price": price, "currencyCode": "USD"}
 
 
+def jump(before: float) -> check.Jump:
+    return check.Jump(before, "2026-12-01")
+
+
+class FindJumpTests(unittest.TestCase):
+    def series(self, *prices: float) -> list[tuple[str, float]]:
+        return [(f"2026-12-{day:02d}", price) for day, price in enumerate(prices, 1)]
+
+    def test_finds_the_day_it_moved(self) -> None:
+        self.assertEqual(check.find_jump(self.series(100, 100, 100, 400, 410), 410), check.Jump(100.0, "2026-12-04"))
+
+    def test_one_odd_day_is_not_a_jump(self) -> None:
+        for odd in (95, 2000):
+            self.assertIsNone(check.find_jump(self.series(300, 300, 300, odd, 300, 305), 305))
+
+    def test_too_little_history_says_nothing(self) -> None:
+        self.assertIsNone(check.find_jump(self.series(100, 400), 400))
+        self.assertIsNone(check.find_jump([], 400))
+
+
 class JudgeTests(unittest.TestCase):
-    def judge(self, price, history, sales, **kwargs):
-        return check.judge(price, history=history, sales=sales, now=NOW, **kwargs)
-
-    def test_real_cards(self) -> None:
+    def test_cases(self) -> None:
         cases = {
-            "steady price, odd sale": (3411.55, (3000, 3900), [sale(75, 4600)], {}, (check.KEEP, None)),
-            "Vulpix: jump with real sales": (4865.32, (411.9, 4865.32), [sale(9, 4152), sale(23, 9000)], {}, (check.KEEP, None)),
-            "Mismagius: only old sales, near": (13708.15, (2608, 13708.15), [sale(255, 8211), sale(534, 2608)], {}, (check.KEEP, None)),
-            "Lugia: no sales": (221427.81, (8786, 221427.81), [], {}, (check.HIDE, None)),
-            "no sales on a crowded page": (221427.81, (8786, 221427.81), [], {"page_full": True}, (check.KEEP, None)),
-            "Base Set 2 Charizard": (550.96, (550.96, 51997), [sale(89, 1000), sale(316, 19999.99)], {"nine_price": 1785.8}, (check.HIDE, None)),
-            "sales disagree": (5000, (400, 5000), [sale(3, 420), sale(9, 400), sale(12, 390), sale(50, 9999)], {}, (check.SOLD, 400)),
-            "back to normal after a spike": (120, (110, 1110), [], {}, (check.KEEP, None)),
-            "cheap again after a spike": (31.91, (29.84, 1110), [], {}, (check.KEEP, None)),
-            "no history": (5000, None, [], {}, (check.KEEP, None)),
-            "cheap card": (30, (5, 30), [], {}, (check.KEEP, None)),
+            "no jump, odd sale": (3411.55, None, [sale(75, 9999)], {}, KEEP),
+            "Vulpix: real sales": (4865.32, jump(412), [sale(9, 4152), sale(23, 9000)], {}, KEEP),
+            "Mismagius: old sale near it": (13708.15, jump(2608), [sale(255, 8211), sale(534, 2608)], {}, KEEP),
+            "Lugia: no sales": (221427.81, jump(8786), [], {}, HIDE),
+            "crowded page": (221427.81, jump(8786), [], {"page_full": True}, KEEP),
+            "crowded page, one old sale": (400, jump(100), [sale(200, 100)], {"page_full": True}, KEEP),
+            "Base Set 2 Charizard": (550.96, jump(51000), [sale(89, 1000), sale(316, 19999)], {"nine_price": 1785.8}, HIDE),
+            "fell below its 9, sales agree": (300, jump(1000), [sale(3, 300), sale(9, 310)], {"nine_price": 320}, KEEP),
+            "sales disagree": (5000, jump(400), [sale(3, 420), sale(9, 400), sale(12, 390), sale(50, 9999)], {}, (check.SOLD, 400)),
+            "a fall with no sales": (120, jump(1000), [], {}, KEEP),
+            "cheap card": (30, jump(5), [], {}, KEEP),
         }
-        for name, (price, history, sales, kwargs, expected) in cases.items():
+        for name, (price, moved, sales, kwargs, expected) in cases.items():
             with self.subTest(name):
-                self.assertEqual(self.judge(price, history, sales, **kwargs), expected)
-
-    def test_a_ten_below_its_nine_is_fine_without_a_collapse(self) -> None:
-        self.assertEqual(self.judge(46.0, (46.0, 50.0), [], nine_price=154.6), (check.KEEP, None))
-
-    def test_history_matches_the_printing(self) -> None:
-        ranges = {"firsteditionholofoil": (100.0, 120.0), "unlimitedholofoil": (10.0, 12.0)}
-        self.assertEqual(check.history_for(ranges, "1st Edition Holofoil", 110.0), (100.0, 120.0))
-        self.assertEqual(check.history_for(ranges, None, 11.0), (10.0, 12.0))
-        self.assertIsNone(check.history_for(ranges, "Holofoil", 11.0))
+                self.assertEqual(check.judge(price, jump=moved, sales=sales, now=NOW, **kwargs), expected)
 
 
-class LookupTargetTests(unittest.TestCase):
-    def test_only_new_jumps_without_fresh_comps_dearest_first_and_capped(self) -> None:
-        conn = sqlite3.connect(":memory:")
-        conn.execute(
-            "CREATE TABLE card_price_history_cell (card_id, price_date, lane, variant_key, grader, grade, "
-            "is_perfect, is_signed, is_error, currency_code, market)"
+class PrintingTests(unittest.TestCase):
+    def test_spellings_and_unknown_printings(self) -> None:
+        series = {"firsteditionholofoil": [("2026-12-29", 110.0)], "unlimitedholofoil": [("2026-12-29", 11.0)]}
+        for name in ("1st Edition Holofoil", "First Edition Holofoil", "firstEditionHolofoil"):
+            self.assertEqual(check.pick_printing(series, name, 1.0), "firsteditionholofoil")
+        self.assertEqual(check.pick_printing(series, None, 11.0), "unlimitedholofoil")
+        self.assertIsNone(check.pick_printing(series, None, 50.0))
+        self.assertIsNone(check.pick_printing(series, "Holofoil", 11.0))
+
+
+class JobTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = connect(Path(self.tmp.name) / "t.sqlite")
+        apply_schema(self.conn, Path(__file__).resolve().parents[1] / "schema.sql")
+        self.conn.execute("PRAGMA foreign_keys = OFF")
+        from server import _apply_price_history_cells_schema_patch
+        _apply_price_history_cells_schema_patch(self.conn)
+
+    def tearDown(self) -> None:
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def day(self, days_ago: int) -> str:
+        return (datetime.now(timezone.utc) - timedelta(days=days_ago)).date().isoformat()
+
+    def cell(self, card: str, days_ago: int, price: float, lane: str = "graded") -> None:
+        self.conn.execute(
+            "INSERT INTO card_price_history_cell (card_id, provider, price_date, lane, cell_key, variant_key, grader, "
+            "grade, currency_code, market, updated_at) VALUES (?,'scrydex',?,?,?,'holofoil','PSA','10','USD',?,'x')",
+            (card, self.day(days_ago), lane, lane, price),
         )
-        conn.execute("CREATE TABLE slab_recent_sales_cache (card_id, grader, grade, source, fetched_at)")
-        now = datetime.now(timezone.utc)
-        today, yesterday = now.date().isoformat(), (now - timedelta(days=1)).date().isoformat()
+
+    def comps(self, card: str, days_ago: int) -> None:
+        stamp = (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()
+        self.conn.execute(
+            "INSERT OR REPLACE INTO slab_recent_sales_cache (card_id, grader, grade, source, status, fetched_at, "
+            "created_at, updated_at) VALUES (?,'PSA','10','ebay','available',?,?,?)", (card, stamp, stamp, stamp),
+        )
+
+    def test_new_jumps_dearest_first_even_after_a_missed_sync(self) -> None:
         for card, before, after in (("a", 100, 400), ("b", 100, 900), ("c", 100, 110), ("d", 5, 50), ("e", 100, 800)):
-            for day, price in ((yesterday, before), (today, after)):
-                conn.execute(
-                    "INSERT INTO card_price_history_cell VALUES (?,?,'graded','holofoil','PSA','10',0,0,0,'USD',?)",
-                    (card, day, price),
-                )
-        conn.execute("INSERT INTO slab_recent_sales_cache VALUES ('e','PSA','10','ebay',?)", (now.isoformat(),))
-        self.assertEqual(check.lookup_targets(conn), [("b", "PSA", "10"), ("a", "PSA", "10")])
-        self.assertEqual(check.lookup_targets(conn, cap=1), [("b", "PSA", "10")])
-        # A checked jump is looked up again before its comps go stale.
-        conn.execute("UPDATE slab_recent_sales_cache SET fetched_at = ?", ((now - timedelta(days=9)).isoformat(),))
-        conn.execute("UPDATE card_price_history_cell SET market = 800 WHERE card_id = 'e' AND price_date = ?", (yesterday,))
-        conn.execute(
-            "INSERT INTO card_price_history_cell VALUES ('e',?,'graded','holofoil','PSA','10',0,0,0,'USD',100)",
-            ((now - timedelta(days=30)).date().isoformat(),),
-        )
-        self.assertIn(("e", "PSA", "10"), check.lookup_targets(conn))
+            self.cell(card, 2, before)
+            self.cell(card, 1, before, lane="raw_main")
+            self.cell(card, 0, after)
+        self.comps("b", 3)  # fetched before the jump: bought again
+        self.comps("e", 0)  # already fetched today
+        self.assertEqual([t[0] for t in check.lookup_targets(self.conn)], ["b", "a"])
+        self.assertEqual([t[0] for t in check.lookup_targets(self.conn, cap=1)], ["b"])
+        self.assertEqual(check.lookup_targets(self.conn, cap=0), [])
+
+    def test_an_earlier_jump_is_looked_up_again_before_its_comps_go_stale(self) -> None:
+        for days_ago in range(20, -1, -1):
+            self.cell("old", days_ago, 100 if days_ago > 10 else 900)
+            self.cell("steady", days_ago, 900)
+        self.comps("old", 9)
+        self.comps("steady", 9)
+        self.assertEqual([t[0] for t in check.lookup_targets(self.conn)], ["old"])
+
+    def test_the_cap_covers_the_whole_day(self) -> None:
+        self.assertEqual(check.lookups_left_today(self.conn), check.DAILY_LOOKUP_CAP)
+        for _ in range(3):
+            check.count_lookup(self.conn)
+        self.assertEqual(check.lookups_left_today(self.conn), check.DAILY_LOOKUP_CAP - 3)
 
 
 class ThinPriceTests(unittest.TestCase):
     def test_single_points_and_inverted_tens(self) -> None:
         prices = {"PSA": {"10": 50.0, "9": 90.0}, "CGC": {"10": 80.0, "9": 40.0}, "BGS": {"9": 10.0}}
-        points = {("CGC", "9"): {40.0}}
-        self.assertEqual(grading_analysis.thin_prices(prices, points), {("PSA", "10"), ("CGC", "9")})
+        self.assertEqual(
+            grading_analysis.thin_prices(prices, {("CGC", "9"): {40.0}}), {("PSA", "10"), ("CGC", "9")}
+        )
 
 
 if __name__ == "__main__":

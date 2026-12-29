@@ -46,7 +46,8 @@ def raw_price(service: Any, card_id: str, variant: str | None = None) -> float |
 
 
 def psa_analysis(
-    service: Any, card_id: str, variant: str | None = None, *, trusted_only: bool = False
+    service: Any, card_id: str, variant: str | None = None, *, trusted_only: bool = False,
+    fees: grading_analysis.PsaFees | None = None,
 ) -> dict[str, Any] | None:
     """The sheet's analysis for one card/printing without its summary; None when unpriced.
     Prices resting on one data point are dropped with ``trusted_only`` (the collection list);
@@ -59,7 +60,8 @@ def psa_analysis(
         grade_prices, single = trusted, []
     try:
         analysis = grading_analysis.build_analysis(
-            card_id=card_id, variant=variant, raw_price_usd=raw, grade_prices_usd=grade_prices, prices_as_of=None
+            card_id=card_id, variant=variant, raw_price_usd=raw, grade_prices_usd=grade_prices, prices_as_of=None,
+            fees=fees,
         )
     except grading_analysis.NoGradingData:
         return None
@@ -79,10 +81,11 @@ def _card_fields(card: dict[str, Any]) -> dict[str, Any]:
 
 
 def candidate(
-    service: Any, conn: Any, card_id: str, variant: str | None, *, trusted_only: bool = False
+    service: Any, conn: Any, card_id: str, variant: str | None, *, trusted_only: bool = False,
+    fees: grading_analysis.PsaFees | None = None,
 ) -> dict[str, Any] | None:
     """One card's chat line: the best grade's gain over selling raw, the grade below it, the cost."""
-    analysis = psa_analysis(service, card_id, variant, trusted_only=trusted_only)
+    analysis = psa_analysis(service, card_id, variant, trusted_only=trusted_only, fees=fees)
     card = card_by_id(conn, card_id)
     if analysis is None or card is None:
         return None
@@ -105,6 +108,8 @@ def candidate(
         "next_grade": f"PSA {below['grade']}" if below else None,
         "next_grade_gain_vs_raw_usd": below["gainVsRawUsd"] if below else None,
         "grading_cost_usd": analysis["totalCostUsd"],
+        "grading_fee_usd": analysis["tier"]["feeUsd"],
+        "shipping_usd": analysis["shippingUsd"],
         "verdict": analysis["verdict"],
         **({"single_sale_grades": [f"PSA {grade}" for grade in analysis["singlePointGrades"]]}
            if analysis["singlePointGrades"] else {}),
@@ -157,10 +162,47 @@ def owned_raw_singles(conn: Any, owner_user_id: str) -> list[tuple[str, str | No
     return [(str(row[0]), row[1]) for row in rows]
 
 
-def collection_candidates(service: Any, conn: Any, owner_user_id: str) -> dict[str, Any]:
-    """Every raw single the owner holds, ranked by what its best PSA grade adds over selling raw."""
+def _share_shipping(lines: list[dict[str, Any]], fees: grading_analysis.PsaFees) -> int:
+    """The lines as one package, in place: shipping is paid once, so each card carries its share.
+    Returns how many cards the package holds (1 = nothing to share)."""
+    pool = lines
+    share = 0.0
+    while pool:
+        value = sum(line["best_grade_price_usd"] for line in pool) / len(pool)
+        share = grading_analysis.shared_shipping_usd(fees, len(pool), value)
+        paying = [
+            line for line in pool
+            if line["gain_vs_raw_usd"] + line["shipping_usd"] - share >= grading_analysis.COLLECTION_MIN_GAIN_USD
+        ]
+        if len(paying) == len(pool):
+            break
+        pool = paying
+    if len(pool) < 2:
+        return 1
+    for line in lines:
+        saved = line["shipping_usd"] - share
+        if saved <= 0:
+            continue
+        line["shipping_usd"] = share
+        line["grading_cost_usd"] = round(line["grading_cost_usd"] - saved, 2)
+        for key in ("gain_vs_raw_usd", "next_grade_gain_vs_raw_usd"):
+            if line[key] is not None:
+                line[key] = round(line[key] + saved, 2)
+        if (line["next_grade_gain_vs_raw_usd"] or 0) > 0:
+            line["verdict"] = "worth_it"
+        elif line["gain_vs_raw_usd"] > 0 and line["verdict"] == "not_worth_it":
+            line["verdict"] = "only_at_10" if line["best_grade"] == "PSA 10" else "worth_it"
+    return len(pool)
+
+
+def collection_candidates(
+    service: Any, conn: Any, owner_user_id: str, *, fees: grading_analysis.PsaFees | None = None
+) -> dict[str, Any]:
+    """Every raw single the owner holds, ranked by what its best PSA grade adds over selling raw,
+    sent as one package. ``fees``: the user's own costs instead of PSA's (custom_fees)."""
     singles = owned_raw_singles(conn, owner_user_id)
-    scored = [line for card_id, variant in singles if (line := candidate(service, conn, card_id, variant, trusted_only=True))]
+    scored = [line for card_id, variant in singles if (line := candidate(service, conn, card_id, variant, trusted_only=True, fees=fees))]
+    package = _share_shipping(scored, fees or grading_analysis.load_psa_fees()) if scored else 1
     worth = sorted(
         (line for line in scored if line["gain_vs_raw_usd"] >= grading_analysis.COLLECTION_MIN_GAIN_USD),
         key=lambda line: -line["gain_vs_raw_usd"],
@@ -172,12 +214,16 @@ def collection_candidates(service: Any, conn: Any, owner_user_id: str) -> dict[s
         "checked_count": len(scored),
         "no_psa_prices_count": len(singles) - len(scored),
         "raw_singles_count": len(singles),
-        "basis": "gain_vs_raw_usd = best PSA grade's price - raw NM price - PSA fee - shipping (same as the card page)",
+        "worth_grading_even_at_next_grade_count": sum((line["next_grade_gain_vs_raw_usd"] or 0) > 0 for line in worth),
+        "package_card_count": package,
+        "basis": "gain_vs_raw_usd = best PSA grade's price - raw NM price - PSA fee - this card's share of the shipping, "
+                 "which is paid once for the whole package",
     }
 
 
 def listing_estimate_candidate(
-    service: Any, card: dict[str, Any], estimates: dict[str, dict[str, Any]]
+    service: Any, card: dict[str, Any], estimates: dict[str, dict[str, Any]],
+    *, fees: grading_analysis.PsaFees | None = None,
 ) -> dict[str, Any] | None:
     """A chat line from active-eBay-listing PSA estimates (graded_listing_estimate), for a card
     with no PSA prices: the same fields as candidate(), flagged grade_price_basis =
@@ -195,7 +241,7 @@ def listing_estimate_candidate(
     }
     try:
         analysis = grading_analysis.build_analysis(
-            card_id=card_id, variant=None, raw_price_usd=raw, grade_prices_usd=prices, prices_as_of=None
+            card_id=card_id, variant=None, raw_price_usd=raw, grade_prices_usd=prices, prices_as_of=None, fees=fees,
         )
     except grading_analysis.NoGradingData:
         analysis = None
@@ -227,11 +273,13 @@ def listing_estimate_candidate(
     }
 
 
-def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, Any]:
+def cards_candidates(
+    service: Any, conn: Any, card_ids: list[str], *, fees: grading_analysis.PsaFees | None = None
+) -> dict[str, Any]:
     """The same line for named cards (a scanned card, the scan tray). Cards with no PSA
     prices fall back to active-eBay-listing estimates (asking prices, flagged as such)."""
     ids = list(dict.fromkeys(card_ids))
-    by_id = {card_id: line for card_id in ids if (line := candidate(service, conn, card_id, None))}
+    by_id = {card_id: line for card_id in ids if (line := candidate(service, conn, card_id, None, fees=fees))}
     # Only cards with NO PSA price at all: a real PSA price always wins over asking prices.
     missing = [
         card for card_id in ids
@@ -246,7 +294,7 @@ def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, 
             estimates = {}
         for card in missing:
             found = estimates.get(str(card["id"]))
-            if found and (line := listing_estimate_candidate(service, card, found)):
+            if found and (line := listing_estimate_candidate(service, card, found, fees=fees)):
                 by_id[str(card["id"])] = line
     # Still nothing after the eBay look: a $1 card gets a "probably not", not just "no data".
     bulk = {
@@ -256,6 +304,7 @@ def cards_candidates(service: Any, conn: Any, card_ids: list[str]) -> dict[str, 
     lines = [by_id[card_id] for card_id in ids if card_id in by_id]
     return {
         "cards": lines[:MAX_RETURNED],
+        "shipping_basis": "each card priced as if sent alone; shipping is paid once per package, so sending several splits it",
         **({"probably_not_worth_grading": list(bulk.values())[:MAX_RETURNED]} if bulk else {}),
         "no_psa_prices": [cid for cid in card_ids if cid not in by_id and cid not in bulk],
     }
@@ -337,14 +386,14 @@ def _break_even_price(fees: grading_analysis.PsaFees, raw: float) -> tuple[float
 
 def expected_grade_line(
     service: Any, card: dict[str, Any], grade: str, *, raw_condition: str | None = None,
-    estimate: dict[str, Any] | None = None,
+    estimate: dict[str, Any] | None = None, fees: grading_analysis.PsaFees | None = None,
 ) -> dict[str, Any]:
     """One card's answer at the grade the user expects. Fee tier and shipping follow the value AT
     THAT GRADE (never the PSA 10's). No price for the grade = said so, with the nearest grades we
     do have as context; nothing is interpolated. ``estimate`` = an active-eBay-listing price,
     used only when the card has no PSA price at all."""
     card_id = str(card.get("id"))
-    fees = grading_analysis.load_psa_fees()
+    fees = fees or grading_analysis.load_psa_fees()
     raw, condition = _raw_for_condition(service, card_id, grade, raw_condition)
     prices = _psa_prices_with_halves(service, card_id)
     price = prices.get(grade)
@@ -352,6 +401,7 @@ def expected_grade_line(
     if asking:
         price = float(estimate["price_usd"])
     usd = grading_analysis._usd
+    shipped = " with shipping" if grading_analysis.shipping_usd(fees, 1.0) > 0 else ""
     label, name = f"PSA {grade}", str(card.get("name") or "this card")
     raw_text = f"{usd(raw)} ({condition})" if raw is not None else None
     line: dict[str, Any] = {
@@ -371,7 +421,7 @@ def expected_grade_line(
         if raw is not None:
             needed, cost = _break_even_price(fees, raw)
             line.update(grading_cost_usd=cost, break_even_price_usd=needed)
-            text.append(f"Grading would cost at least {usd(cost)} with shipping, so a {label} has to sell for over "
+            text.append(f"Grading would cost at least {usd(cost)}{shipped}, so a {label} has to sell for over "
                         f"{usd(needed)} to beat selling it raw at {raw_text}.")
         return {**line, "summary": " ".join(text)}
     tier_name, fee, shipping, cost = _grading_cost_at(fees, price)
@@ -388,7 +438,7 @@ def expected_grade_line(
         worth = f"At a {label}, {name} is worth about {usd(price)}, going by a single sale or listing."
     if raw is None:
         return {**line, "verdict": "no_raw_price", "summary": (
-            f"{worth} Grading would cost about {usd(cost)} with shipping. There's no raw price to compare against.")}
+            f"{worth} Grading would cost about {usd(cost)}{shipped}. There's no raw price to compare against.")}
     gain = round(round(price, 2) - cost - round(raw, 2), 2)
     line.update(gain_vs_raw_usd=gain, verdict="worth_it" if gain > 0 else "not_worth_it")
     if gain > 0:
@@ -397,11 +447,12 @@ def expected_grade_line(
         end = f"so you'd only match selling it raw at {raw_text}. I'd keep it raw."
     else:
         end = f"so you'd lose about {usd(-gain)} versus selling it raw at {raw_text}. I'd keep it raw."
-    return {**line, "summary": f"{worth} Grading would cost about {usd(cost)} with shipping, {end}"}
+    return {**line, "summary": f"{worth} Grading would cost about {usd(cost)}{shipped}, {end}"}
 
 
 def expected_grade_answer(
-    service: Any, conn: Any, card_ids: list[str], grade: str, *, raw_condition: str | None = None
+    service: Any, conn: Any, card_ids: list[str], grade: str, *, raw_condition: str | None = None,
+    fees: grading_analysis.PsaFees | None = None,
 ) -> dict[str, Any]:
     """worth_grading for named cards at the grade the user expects (numbers + a finished summary)."""
     ids = list(dict.fromkeys(card_ids))[:MAX_RETURNED]
@@ -421,7 +472,7 @@ def expected_grade_answer(
         "cards": [
             expected_grade_line(
                 service, card, grade, raw_condition=raw_condition,
-                estimate=(estimates.get(str(card["id"])) or {}).get(grade),
+                estimate=(estimates.get(str(card["id"])) or {}).get(grade), fees=fees,
             )
             for card in cards
         ],
@@ -524,6 +575,7 @@ def owned_raw_singles_by_value(conn: Any, owner_user_id: str, limit: int = MAX_C
 
 def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, Any]) -> dict[str, Any]:
     best = card_eval["best"]
+    thin = set(card_eval.get("thinGraders") or ())  # too few sales: words only, no exact nets
     return {
         "card_id": card_id,
         "name": (card or {}).get("name"),
@@ -542,7 +594,8 @@ def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, A
             "faster_business_days": alt["fasterBusinessDays"],
             "line": alt["line"],
         },
-        "break_even_grade": best["breakEvenGrade"],
+        "break_even_grade": None if card_eval.get("thin") else best["breakEvenGrade"],
+        **({"few_recent_sales": True} if card_eval.get("thin") else {}),
         "raw_price_usd": card_eval["rawPriceUsd"],
         # The GRADED price's ~3-month move (the verdict grader at trend grade, e.g. PSA 10),
         # not the raw price: named so the answer never calls it "the price" (a Mewtwo ex
@@ -559,9 +612,9 @@ def _plan_line(card_id: str, card: dict[str, Any] | None, card_eval: dict[str, A
                 "shipping_usd": e["shippingUsd"],
                 "wait": e["waitText"],
                 "wait_business_days": e.get("waitDays"),
-                "net_at_10_usd": e["netAt10Usd"],
-                "net_at_9_usd": e["netAt9Usd"],
-                "break_even_grade": e["breakEvenGrade"],
+                "net_at_10_usd": None if e["grader"] in thin else e["netAt10Usd"],
+                "net_at_9_usd": None if e["grader"] in thin else e["netAt9Usd"],
+                "break_even_grade": None if e["grader"] in thin else e["breakEvenGrade"],
             }
             for e in card_eval["evaluations"]
         ],
@@ -581,9 +634,10 @@ def plans_for_cards(
     lines = []
     for card_id in list(dict.fromkeys(card_ids))[:MAX_RETURNED]:
         try:
-            raw, prices, trends = service.grading_plan_inputs(card_id, None)
+            raw, prices, trends, thin = service.grading_plan_inputs_with_thin(card_id, None)
             card_eval = grading_plan.evaluate_card(
-                raw_price_usd=raw, grader_prices=prices, grader_trends=trends, fees_by_grader=fees, prefer=prefer
+                raw_price_usd=raw, grader_prices=prices, grader_trends=trends, fees_by_grader=fees, prefer=prefer,
+                thin=thin,
             )
         except grading_analysis.NoGradingData:
             continue

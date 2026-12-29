@@ -1,10 +1,10 @@
 """Does recent eBay evidence support a graded price that moved wildly?
 
 The daily provider price is always the graded price shown. The one exception
-(owner, 2026-12-29): a price that is 3x+ away from its own recent history AND that
-cached sold comps contradict. Then the sales' price is served, or no price at all when
-nothing supports it. A jump alone is not an error: most are a few real sales of a
-rarely sold card (Vulpix Aquapolis reverse PSA 10, $412 -> $4,865, sold twice since).
+(owner, 2026-12-29): a price that is 3x+ away from what it was before AND that sold comps
+fetched since the move contradict. Then the sales' price is served, or no price at all when
+nothing supports it. A jump alone is not an error: most are a few real sales of a rarely
+sold card (Vulpix Aquapolis reverse PSA 10, $412 -> $4,865, sold twice since).
 """
 
 from __future__ import annotations
@@ -13,49 +13,71 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from statistics import median
-from typing import Any
+from typing import Any, NamedTuple
 
+from catalog_tools import runtime_setting, upsert_runtime_setting
 from recent_sales import sale_sort_date
 
 JUMP_RATIO = 3.0
 MIN_PRICE_USD = 100.0
 HISTORY_DAYS = 180
+# Days of earlier prices needed to say what the price "was".
+MIN_DAYS_BEFORE = 3
 SALES_WINDOW_DAYS = 90
-# Comps older than this can predate the jump, so they can't judge it.
 COMPS_MAX_AGE_DAYS = 14
 COMPS_RECHECK_DAYS = 7
 SALES_USED = 3
+# Sold comps a day the job may buy (one Scrydex credit each), across every run that day.
 DAILY_LOOKUP_CAP = 40
+SPEND_SETTING_KEY = "graded_price_check_spend"
 
 KEEP, SOLD, HIDE = "keep", "sold", "hide"
+# priceBasis values on a card-page row.
+BASIS_SOLD, BASIS_UNSUPPORTED = "ebay_sold", "unsupported"
+
+
+class Jump(NamedTuple):
+    before: float  # the usual price until the move
+    since: str  # first day (YYYY-MM-DD) at the current level
 
 
 def _near(a: float, b: float) -> bool:
     return max(a, b) < JUMP_RATIO * min(a, b)
 
 
-def has_jumped(price: float, low: float, high: float) -> bool:
-    """``low``/``high``: the same price's range over its recent history."""
-    return max(price, high) >= MIN_PRICE_USD and not (_near(price, low) and _near(price, high))
+def variant_key(value: Any) -> str:
+    """One spelling per printing: "1st Edition Holofoil" == "firstEditionHolofoil"."""
+    text = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+    return text.replace("1stedition", "firstedition")
+
+
+def find_jump(series: list[tuple[str, float]], price: float) -> Jump | None:
+    """The move that put the price where it is, from its daily (date, price) history. The
+    earlier level is a median, so one odd day neither makes nor hides a jump."""
+    start = len(series)
+    while start > 0 and _near(price, series[start - 1][1]):
+        start -= 1
+    earlier = [amount for _, amount in series[:start]]
+    if start == len(series) or len(earlier) < MIN_DAYS_BEFORE:
+        return None
+    before = float(median(earlier))
+    return None if _near(price, before) else Jump(before, series[start][0])
 
 
 def judge(
     price: float,
     *,
-    history: tuple[float, float] | None,
+    jump: Jump | None,
     sales: list[dict[str, Any]],
     nine_price: float | None = None,
     page_full: bool = False,
     now: datetime | None = None,
 ) -> tuple[str, float | None]:
-    """(KEEP, None) | (SOLD, price) | (HIDE, None). ``sales`` are cleaned comps (right card and
-    printing); ``nine_price`` is the PSA 9 price when judging a 10; ``page_full`` means the comps
-    page may have been crowded out by other printings, so "no sales" proves nothing."""
-    if price < MIN_PRICE_USD or history is None or not has_jumped(price, *history):
+    """(KEEP, None) | (SOLD, price) | (HIDE, None). ``sales`` are cleaned comps of this card
+    and printing; ``nine_price`` is the PSA 9 price when judging a 10; ``page_full`` means
+    other printings may have crowded this one's sales off the page, so few sales prove nothing."""
+    if price < MIN_PRICE_USD or jump is None:
         return KEEP, None
-    # Only a climb needs sales behind it; a price back near its low just came off a spike.
-    rose = price >= JUMP_RATIO * history[0]
-    collapsed = bool(nine_price) and price < nine_price and price * JUMP_RATIO <= history[1]
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=SALES_WINDOW_DAYS)
     priced: list[tuple[datetime, float]] = []
     for sale in sales:
@@ -65,124 +87,169 @@ def judge(
             continue
         if amount > 0 and str(sale.get("currencyCode") or "USD").upper() == "USD":
             priced.append((sale_sort_date(sale.get("soldAt") or sale.get("sold_at")), amount))
-    if not priced:
-        return (HIDE if (rose or collapsed) and not page_full else KEEP), None
     priced.sort(key=lambda item: item[0], reverse=True)
     recent = [amount for sold_at, amount in priced if sold_at >= cutoff]
     sold = round(median(recent[:SALES_USED]), 2) if recent else None
+    unsupported = KEEP if page_full else HIDE
 
-    # A 10 that collapsed below its own 9 is usually another card's sales mixed in
-    # (Base Set 2 Charizard, $50K -> $551): it takes several sales to believe it.
-    if collapsed and nine_price:
-        if sum(_near(price, amount) for amount in recent) >= SALES_USED:
-            return KEEP, None
-        if len(recent) >= SALES_USED and sold is not None and sold >= nine_price:
-            return SOLD, sold
-        return HIDE, None
+    # A 10 that collapsed below its own 9 is usually another card's sales mixed in (Base Set 2
+    # Charizard, $50K -> $551), so one sale is not enough to believe it.
+    if nine_price and price < nine_price and price < jump.before:
+        if len(recent) >= 2 and sold is not None:
+            return (KEEP, None) if _near(price, sold) else (SOLD, sold)
+        return unsupported, None
 
     if sold is not None:
         return (KEEP, None) if _near(price, sold) else (SOLD, sold)
-    supported = any(_near(price, amount) for _, amount in priced)
-    return (HIDE if rose and not supported else KEEP), None
+    # No recent sale: only a climb needs something behind it.
+    if price > jump.before and not any(_near(price, amount) for _, amount in priced):
+        return unsupported, None
+    return KEEP, None
 
 
-def _variant_key(value: Any) -> str:
-    text = re.sub(r"\b1st\b", "first", str(value or "").lower())
-    return re.sub(r"[^a-z0-9]", "", text)
-
-
-def graded_history_ranges(
-    connection: sqlite3.Connection, card_id: str
-) -> dict[tuple[str, str], dict[str, tuple[float, float]]]:
-    """{(grader, grade): {printing key: (lowest, highest) USD}} over HISTORY_DAYS."""
+def graded_series(
+    connection: sqlite3.Connection, card_id: str, grader: str, grade: str
+) -> dict[str, list[tuple[str, float]]]:
+    """{printing key: [(date, USD)] oldest first} over HISTORY_DAYS for one grade."""
     since = (datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)).date().isoformat()
-    ranges: dict[tuple[str, str], dict[str, tuple[float, float]]] = {}
     try:
         rows = connection.execute(
             """
-            SELECT grader, grade, variant_key, MIN(market), MAX(market)
-            FROM card_price_history_cell
-            WHERE lane = 'graded' AND card_id = ? AND price_date >= ? AND market > 0
-              AND is_perfect = 0 AND is_signed = 0 AND is_error = 0
+            SELECT variant_key, price_date, market FROM card_price_history_cell
+            WHERE lane = 'graded' AND card_id = ? AND grader = ? AND grade = ? AND price_date >= ?
+              AND market > 0 AND is_perfect = 0 AND is_signed = 0 AND is_error = 0
               AND COALESCE(currency_code, 'USD') = 'USD'
-            GROUP BY grader, grade, variant_key
+            ORDER BY price_date
             """,
-            (card_id, since),
+            (card_id, grader, grade, since),
         ).fetchall()
     except sqlite3.OperationalError:  # no cell table yet
         return {}
-    for grader, grade, variant, low, high in rows:
-        ranges.setdefault((str(grader).upper(), str(grade).upper()), {})[_variant_key(variant)] = (low, high)
-    return ranges
+    series: dict[str, list[tuple[str, float]]] = {}
+    for variant, price_date, market in rows:
+        series.setdefault(variant_key(variant), []).append((str(price_date), float(market)))
+    return series
 
 
-def history_for(
-    by_variant: dict[str, tuple[float, float]] | None, variant: str | None, price: float
-) -> tuple[float, float] | None:
-    """The range of the printing the row shows. With no printing named, the one whose range
-    holds today's price, so another printing's prices never look like a jump."""
-    if not by_variant:
-        return None
+def pick_printing(series: dict[str, list[tuple[str, float]]], variant: str | None, price: float) -> str | None:
+    """The printing a row shows: the one named, else the only one whose latest price it is."""
     if variant:
-        return by_variant.get(_variant_key(variant))
-    if len(by_variant) == 1:
-        return next(iter(by_variant.values()))
-    holding = [r for r in by_variant.values() if r[0] - 0.01 <= price <= r[1] + 0.01]
-    return holding[0] if len(holding) == 1 else None
+        key = variant_key(variant)
+        return key if key in series else None
+    if len(series) == 1:
+        return next(iter(series))
+    same = [key for key, days in series.items() if abs(days[-1][1] - price) < 0.01]
+    return same[0] if len(same) == 1 else None
+
+
+def check(
+    connection: sqlite3.Connection,
+    card_id: str,
+    grader: str,
+    grade: str,
+    price: float | None,
+    *,
+    variant: str | None,
+    fetched_at: str | None,
+    sales: list[dict[str, Any]],
+    nine_price: float | None = None,
+    page_full: bool = False,
+) -> tuple[str, float | None]:
+    """judge() for one stored price and its cached comps. KEEP whenever the comps can't speak
+    to it: too old, fetched before the move, or an unknown printing."""
+    if price is None or price < MIN_PRICE_USD or not fetched_at:
+        return KEEP, None
+    if str(fetched_at) < (datetime.now(timezone.utc) - timedelta(days=COMPS_MAX_AGE_DAYS)).isoformat():
+        return KEEP, None
+    series = graded_series(connection, card_id, grader, grade)
+    printing = pick_printing(series, variant, price)
+    if printing is None:
+        return KEEP, None
+    jump = find_jump(series[printing], price)
+    if jump is None or str(fetched_at)[:10] < jump.since:
+        return KEEP, None
+    return judge(
+        price,
+        jump=jump,
+        sales=[s for s in sales if not s.get("variant") or variant_key(s["variant"]) == printing],
+        nine_price=nine_price,
+        page_full=page_full,
+    )
 
 
 def lookup_targets(connection: sqlite3.Connection, *, cap: int = DAILY_LOOKUP_CAP) -> list[tuple[str, str, str]]:
     """(card, grader, grade) whose comps the daily job should fetch, at most ``cap``: prices that
-    jumped since the previous day, then earlier jumps whose comps are about to go stale."""
+    jumped since the last graded day, dearest first, then earlier jumps with comps going stale."""
+    if cap <= 0:
+        return []
     now = datetime.now(timezone.utc)
-    dates = [
-        row[0]
-        for row in connection.execute(
-            "SELECT DISTINCT price_date FROM card_price_history_cell WHERE price_date >= ? "
-            "ORDER BY price_date DESC LIMIT 2",
-            ((now - timedelta(days=5)).date().isoformat(),),
-        )
-    ]
-    fresh = {
-        (row[0], row[1], row[2]): str(row[3] or "")
+
+    def day(price_date: str) -> dict[tuple[str, str, str, str], float]:
+        return {
+            (r[0], str(r[1]).upper(), str(r[2]).upper(), r[3]): float(r[4])
+            for r in connection.execute(
+                """
+                SELECT card_id, grader, grade, variant_key, market FROM card_price_history_cell
+                WHERE price_date = ? AND lane = 'graded' AND market > 0
+                  AND is_perfect = 0 AND is_signed = 0 AND is_error = 0
+                  AND COALESCE(currency_code, 'USD') = 'USD'
+                """,
+                (price_date,),
+            )
+        }
+
+    # The two newest days with graded prices: a missed sync leaves days with raw prices only.
+    days: list[tuple[str, dict[tuple[str, str, str, str], float]]] = []
+    for offset in range(8):
+        price_date = (now - timedelta(days=offset)).date().isoformat()
+        prices = day(price_date)
+        if prices:
+            days.append((price_date, prices))
+        if len(days) == 2:
+            break
+
+    fetched = {
+        (row[0], str(row[1]).upper(), str(row[2]).upper()): str(row[3] or "")
         for row in connection.execute(
             "SELECT card_id, grader, grade, fetched_at FROM slab_recent_sales_cache WHERE source = 'ebay'"
         )
     }
-    recheck_before = (now - timedelta(days=COMPS_RECHECK_DAYS)).isoformat()
-    expired_before = (now - timedelta(days=COMPS_MAX_AGE_DAYS * 2)).isoformat()
-
     targets: dict[tuple[str, str, str], None] = {}
-    if len(dates) == 2:
-        def day(price_date: str) -> dict[tuple[str, str, str, str], float]:
-            return {
-                (r[0], str(r[1]).upper(), str(r[2]).upper(), r[3]): r[4]
-                for r in connection.execute(
-                    """
-                    SELECT card_id, grader, grade, variant_key, market FROM card_price_history_cell
-                    WHERE price_date = ? AND lane = 'graded' AND market > 0
-                      AND is_perfect = 0 AND is_signed = 0 AND is_error = 0
-                      AND COALESCE(currency_code, 'USD') = 'USD'
-                    """,
-                    (price_date,),
-                )
-            }
-
-        before = day(dates[1])
+    if len(days) == 2:
+        (today, latest), (_, previous) = days
         jumps = [
-            (max(price, before[key]), key[:3])
-            for key, price in day(dates[0]).items()
-            if key in before and has_jumped(price, before[key], before[key])
+            (max(price, previous[key]), key[:3])
+            for key, price in latest.items()
+            if key in previous and price >= MIN_PRICE_USD and not _near(price, previous[key])
         ]
         for _, key in sorted(jumps, reverse=True):
-            if fresh.get(key, "") < recheck_before:
+            if fetched.get(key, "")[:10] < today:  # older comps predate the move
                 targets[key] = None
-    for key, fetched_at in sorted(fresh.items(), key=lambda item: item[1]):
+    recheck_before = (now - timedelta(days=COMPS_RECHECK_DAYS)).isoformat()
+    forgotten_before = (now - timedelta(days=COMPS_MAX_AGE_DAYS * 2)).isoformat()
+    for key, fetched_at in sorted(fetched.items(), key=lambda item: item[1]):
         if len(targets) >= cap:
             break
-        if not expired_before <= fetched_at < recheck_before:
+        if not forgotten_before <= fetched_at < recheck_before:
             continue
-        ranges = graded_history_ranges(connection, key[0]).get((key[1].upper(), key[2].upper())) or {}
-        if any(has_jumped(high, low, high) for low, high in ranges.values()):
+        series = graded_series(connection, *key)
+        if any(days_[-1][1] >= MIN_PRICE_USD and find_jump(days_, days_[-1][1]) for days_ in series.values()):
             targets[key] = None
     return list(targets)[:cap]
+
+
+def lookups_left_today(connection: sqlite3.Connection) -> int:
+    stored = (runtime_setting(connection, SPEND_SETTING_KEY) or {}).get("value") or {}
+    today = datetime.now(timezone.utc).date().isoformat()
+    spent = int(stored.get("count") or 0) if stored.get("day") == today else 0
+    return max(0, DAILY_LOOKUP_CAP - spent)
+
+
+def count_lookup(connection: sqlite3.Connection) -> None:
+    """Counted before the request, so a failed one still uses up the day's budget."""
+    spent = DAILY_LOOKUP_CAP - lookups_left_today(connection)
+    upsert_runtime_setting(
+        connection, key=SPEND_SETTING_KEY,
+        value={"day": datetime.now(timezone.utc).date().isoformat(), "count": spent + 1},
+    )
+    connection.commit()

@@ -274,12 +274,14 @@ class ServeTimeTests(unittest.TestCase):
             "AUTO PSA 10 Jason Paige signed Charizard 2000 Pokemon Base Set 2",
         ):
             self.assertTrue(title_conflicts_with_card(title, card), title)
+        promo = {"set_name": "Mega Evolution Black Star Promos", "name": "Pikachu", "rarity": "Promo"}
+        self.assertFalse(title_conflicts_with_card("Pikachu 30th Celebration Promo PSA 10", promo))
         for title in ("2000 Pokemon Base Set 2 Holo Charizard #4 PSA 10", "Charizard 4/130 unsigned PSA 10"):
             self.assertFalse(title_conflicts_with_card(title, card), title)
 
 
 class GradedTrendCheckTests(unittest.TestCase):
-    def _rows(self, *, history, sales, fetched_at=None):
+    def _rows(self, *, history, sales, fetched_at=None, variant=None):
         from unittest import mock
         service = server.SpotlightScanService.__new__(server.SpotlightScanService)
         service._thread_local = type("T", (), {})()
@@ -289,31 +291,44 @@ class GradedTrendCheckTests(unittest.TestCase):
             {"key": "PSA 9", "currentPrice": 2300.0, "currencyCode": "USD"},
         ]}
         cached = {"status": "available", "fetchedAt": fetched_at or server.utc_now(), "sales": [
-            {"soldAt": _days_ago(1), "price": p, "currencyCode": "USD", "title": "Umbreon VMAX 215/203 PSA 10", "sourcePayload": {}}
-            for p in sales
+            {"soldAt": _days_ago(1), "price": price, "currencyCode": "USD", "variant": printing,
+             "title": "Umbreon VMAX 215/203 PSA 10", "sourcePayload": {}}
+            for price, printing in sales
         ]}
         def fake_cache(_conn, *, card_id, grader, grade, source, limit):
             return cached if grade == "10" else None
+        days = [_days_ago(d).replace("/", "-") for d in range(len(history) - 1, -1, -1)]
+        series = {"holofoil": list(zip(days, history)), "reverseholofoil": [(day, 9000.0) for day in days]}
         with mock.patch.object(server, "card_by_id", return_value=MOONBREON), \
-             mock.patch.object(server.graded_price_check, "graded_history_ranges",
-                               return_value={("PSA", "10"): {"holofoil": history}}), \
+             mock.patch.object(server.graded_price_check, "graded_series", return_value=series), \
              mock.patch.object(server, "slab_recent_sales_cache", side_effect=fake_cache):
-            result = service._apply_sales_check_to_graded_trend_rows("swsh7-215", trend_list, variant=None)
+            result = service._apply_sales_check_to_graded_trend_rows("swsh7-215", trend_list, variant=variant)
         return [(r["currentPrice"], r.get("priceBasis")) for r in result["rows"]]
 
+    JUMPED = [400.0] * 5 + [3850.0] * 2
+
     def test_daily_price_stays_whatever_the_last_sale_was(self):
-        self.assertEqual(self._rows(history=(3000.0, 3900.0), sales=[4600.0]), [(3850.0, None), (2300.0, None)])
+        rows = self._rows(history=[3500.0] * 6 + [3850.0], sales=[(4600.0, "holofoil")])
+        self.assertEqual(rows, [(3850.0, None), (2300.0, None)])
 
     def test_a_jump_the_sales_contradict_takes_their_price(self):
-        self.assertEqual(self._rows(history=(400.0, 3850.0), sales=[410.0, 400.0])[0], (405.0, "ebay_sold"))
+        rows = self._rows(history=self.JUMPED, sales=[(410.0, "holofoil"), (400.0, None)])
+        self.assertEqual(rows[0], (405.0, "ebay_sold"))
 
     def test_a_jump_with_no_sales_has_no_price(self):
-        self.assertEqual(self._rows(history=(400.0, 3850.0), sales=[])[0], (None, None))
+        self.assertEqual(self._rows(history=self.JUMPED, sales=[])[0], (None, "unsupported"))
 
-    def test_old_comps_cannot_judge_a_price(self):
-        self.assertEqual(
-            self._rows(history=(400.0, 3850.0), sales=[], fetched_at="2026-01-01T00:00:00+00:00")[0], (3850.0, None)
-        )
+    def test_another_printings_sales_never_set_the_price(self):
+        sales = [(410.0, "reverseHolofoil"), (410.0, "reverseHolofoil"), (3900.0, "holofoil")]
+        for variant in (None, "Holofoil"):
+            self.assertEqual(self._rows(history=self.JUMPED, sales=sales, variant=variant)[0], (3850.0, None))
+
+    def test_comps_from_before_the_jump_or_too_old_cannot_judge_it(self):
+        from datetime import datetime, timedelta, timezone
+        for days in (4, 40):
+            stamp = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            rows = self._rows(history=self.JUMPED, sales=[(400.0, "holofoil")], fetched_at=stamp)
+            self.assertEqual(rows[0], (3850.0, None))
 
 
 if __name__ == "__main__":

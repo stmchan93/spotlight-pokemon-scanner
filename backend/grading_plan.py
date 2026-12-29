@@ -356,6 +356,8 @@ def evaluate_card(
         action = "hold" if best["profits"][thin_at] >= MIN_PROFIT_USD else "skip"
     return {
         "thin": thin_at,
+        # Graders whose top grade is thin: no exact nets for them anywhere.
+        "thinGraders": [e["grader"] for e in evaluations if e not in solid],
         "rawPriceUsd": _money(raw_price_usd),
         "evaluations": evaluations,
         "best": best,
@@ -466,6 +468,7 @@ def build_card_plan(
     each grader's 90-day graded sales total (None = unknown)."""
     best = card_eval["best"]
     thin = bool(card_eval.get("thin"))
+    thin_graders = set(card_eval.get("thinGraders") or ())
     sales90d_by_grader = sales90d_by_grader or {}
     action = card_eval["action"]
     outcomes_10 = {o["grade"]: o for o in best["outcomes"]}
@@ -507,9 +510,9 @@ def build_card_plan(
                 "shippingUsd": e["shippingUsd"],
                 "waitText": e["waitText"],
                 "waitBusinessDays": e.get("waitDays"),
-                "netAt10Usd": None if thin and e is best else e["netAt10Usd"],
-                "netAt9Usd": None if thin and e is best else e["netAt9Usd"],
-                "breakEvenGrade": None if thin and e is best else e["breakEvenGrade"],
+                "netAt10Usd": None if e["grader"] in thin_graders else e["netAt10Usd"],
+                "netAt9Usd": None if e["grader"] in thin_graders else e["netAt9Usd"],
+                "breakEvenGrade": None if e["grader"] in thin_graders else e["breakEvenGrade"],
                 "sales90d": sales90d_by_grader.get(e["grader"]),
                 "best": e is best,
             }
@@ -742,6 +745,63 @@ def ai_collection_lines(
 # --- Collection plan ----------------------------------------------------------------------
 
 
+def share_shipping(card_evals: list[dict[str, Any]], fees_by_grader: dict[str, PsaFees]) -> list[dict[str, Any]]:
+    """The evaluations as sent together: shipping is paid once per package, so each card carries
+    only its share. The package is every card whose top grade pays that way (thin prices don't count)."""
+    out = list(card_evals)
+    for grader, fees in fees_by_grader.items():
+        mine = [e for e in card_evals if e["best"]["grader"] == grader]
+        # Each card's top-grade profit before shipping, and what it is insured for.
+        pool = [
+            (next(iter(e["best"]["profits"].values())) + e["best"]["shippingUsd"], e["best"]["declaredValueUsd"])
+            for e in mine if not e.get("thin")
+        ]
+        share = 0.0
+        while pool:
+            share = grading_analysis.shared_shipping_usd(fees, len(pool), sum(v for _, v in pool) / len(pool))
+            paying = [item for item in pool if item[0] - share >= MIN_PROFIT_USD]
+            if len(paying) == len(pool):
+                break
+            pool = paying
+        if len(pool) < 2:
+            continue
+        for index, card_eval in enumerate(out):
+            if card_eval["best"]["grader"] == grader and share < card_eval["best"]["shippingUsd"]:
+                out[index] = _with_shipping(card_eval, share)
+    return out
+
+
+def _with_shipping(card_eval: dict[str, Any], shipping_usd: float) -> dict[str, Any]:
+    """The evaluation with its verdict grader's shipping replaced and the verdict worked out again."""
+    old = card_eval["best"]
+    saved = old["shippingUsd"] - shipping_usd
+    profits = {g: _money(net + saved) for g, net in old["profits"].items()}
+    be = break_even_grade(profits, card_eval["rawPriceUsd"])
+    best = {
+        **old,
+        "shippingUsd": _money(shipping_usd),
+        "outcomes": [{**o, "netUsd": _money(o["netUsd"] + saved)} for o in old["outcomes"]],
+        "profits": profits,
+        "netAt10Usd": profits.get("10"),
+        "netAt9Usd": profits.get("9"),
+        "breakEvenGrade": be,
+        "expectedNetUsd": profits.get(old["hopedGrade"]) if old["hopedGrade"] else None,
+        "action": base_action(profits, be),
+    }
+    thin_at, trend = card_eval.get("thin"), card_eval["trend90dPct"]
+    action = best["action"]
+    if thin_at:
+        action = "hold" if profits[thin_at] >= MIN_PROFIT_USD else "skip"
+    elif action == "grade" and trend is not None and trend / 3.0 <= -HOLD_MONTHLY_DROP_PCT:
+        action = "hold"
+    return {
+        **card_eval,
+        "best": best,
+        "evaluations": [best if e is old else e for e in card_eval["evaluations"]],
+        "action": action,
+    }
+
+
 def collection_row(card: dict[str, Any], variant: str | None, card_eval: dict[str, Any]) -> dict[str, Any]:
     best = card_eval["best"]
     return {
@@ -890,7 +950,8 @@ def build_collection_plan(
     groups: dict[str, list[tuple[dict[str, Any], float | None]]] = {action: [] for action in ACTIONS}
     grade_entries = []
     grade_evals = []
-    for card, variant, card_eval, prices in entries:
+    shared = share_shipping([entry[2] for entry in entries], fees_by_grader)
+    for (card, variant, _alone, prices), card_eval in zip(entries, shared, strict=True):
         row = collection_row(card, variant, card_eval)
         groups[row["action"]].append((row, card_eval["best"]["expectedNetUsd"]))
         if row["action"] == "grade":

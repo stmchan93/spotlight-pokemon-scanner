@@ -122,7 +122,7 @@ def _row(connection: sqlite3.Connection, owner: str, submission_id: str) -> sqli
 def _item_view(service: Any, item: dict[str, Any], grader: str, tier_id: str, all_fees: dict[str, Any], card: dict[str, Any] | None) -> dict[str, Any]:
     fees = all_fees.get(grader)
     tier = _tier_for(fees, tier_id) if fees else None
-    raw_price, prices, _ = service.grading_plan_inputs(item["cardId"], item.get("variant"))
+    raw_price, prices, _, thin = service.grading_plan_inputs_with_thin(item["cardId"], item.get("variant"))
     grader_prices = {g: p for g, p in (prices.get(grader) or {}).items() if p and p > 0}
     view: dict[str, Any] = {
         "cardId": item["cardId"],
@@ -141,7 +141,8 @@ def _item_view(service: Any, item: dict[str, Any], grader: str, tier_id: str, al
     if tier is not None:
         view["feeUsd"] = round(grading_analysis.tier_fee_usd(tier, value), 2)
     hoped = grading_plan.hoped_grade(grader_prices) if grader_prices else None
-    if tier is not None and hoped and raw_price:
+    view["_thin"] = (grader, hoped) in thin
+    if tier is not None and hoped and raw_price and not view["_thin"]:
         # Before shipping: the package's shipping is one line in the totals.
         view["expectedNetUsd"] = round(grader_prices[hoped] - raw_price - view["feeUsd"], 2)
         view["hopedGrade"] = hoped
@@ -188,7 +189,11 @@ def submission_view(service: Any, row: Any, all_fees: dict[str, Any]) -> dict[st
         if view["expectedNetUsd"] is None:
             warnings.append({
                 "kind": "missing_graded_sales",
-                "message": f"No {view['grader']} sales data for {view['name'] or view['cardId']}; its profit isn't counted.",
+                "message": (
+                    f"Few {view['grader']} sales lately for {view['name'] or view['cardId']}; its profit isn't counted."
+                    if view["_thin"]
+                    else f"No {view['grader']} sales data for {view['name'] or view['cardId']}; its profit isn't counted."
+                ),
             })
     shipping = 0.0
     by_grader: dict[str, list[dict[str, Any]]] = {}
@@ -201,7 +206,7 @@ def submission_view(service: Any, row: Any, all_fees: dict[str, Any]) -> dict[st
     fees_total = sum(v["feeUsd"] or 0.0 for v in views)
     counted = [v["expectedNetUsd"] for v in views if v["expectedNetUsd"] is not None]
     for view in views:
-        for key in ("_declaredValueUsd", "_overCap", "_tier"):
+        for key in ("_declaredValueUsd", "_overCap", "_thin", "_tier"):
             view.pop(key, None)
     return {
         "id": row["id"],
