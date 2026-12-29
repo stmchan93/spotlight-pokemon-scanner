@@ -91,6 +91,13 @@ def judge(
     recent = [amount for sold_at, amount in priced if sold_at >= cutoff]
     sold = round(median(recent[:SALES_USED]), 2) if recent else None
     unsupported = KEEP if page_full else HIDE
+    # One listing can be the wrong card: a $130 "PSA 10" stood in for a six-figure Legendary Collection
+    # Charizard (prod 2026-12-29). A sales price needs a second sale or the old level beside it,
+    # and a 10 never sells under its own 9.
+    if sold is not None and not _near(price, sold):
+        backed = _near(sold, jump.before) or sum(_near(sold, amount) for _, amount in priced) >= 2
+        if not backed or (nine_price and sold < nine_price):
+            return unsupported, None
 
     # A 10 that collapsed below its own 9 is usually another card's sales mixed in (Base Set 2
     # Charizard, $50K -> $551), so one sale is not enough to believe it.

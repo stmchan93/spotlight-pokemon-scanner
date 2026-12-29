@@ -288,7 +288,7 @@ class GradedTrendCheckTests(unittest.TestCase):
         service._thread_local.connection = object()
         trend_list = {"mode": "graded", "rows": [
             {"key": "PSA 10", "currentPrice": 3850.0, "currencyCode": "USD"},
-            {"key": "PSA 9", "currentPrice": 2300.0, "currencyCode": "USD"},
+            {"key": "PSA 9", "currentPrice": 300.0, "currencyCode": "USD"},
         ]}
         cached = {"status": "available", "fetchedAt": fetched_at or server.utc_now(), "sales": [
             {"soldAt": _days_ago(1), "price": price, "currencyCode": "USD", "variant": printing,
@@ -309,7 +309,7 @@ class GradedTrendCheckTests(unittest.TestCase):
 
     def test_daily_price_stays_whatever_the_last_sale_was(self):
         rows = self._rows(history=[3500.0] * 6 + [3850.0], sales=[(4600.0, "holofoil")])
-        self.assertEqual(rows, [(3850.0, None), (2300.0, None)])
+        self.assertEqual(rows, [(3850.0, None), (300.0, None)])
 
     def test_a_jump_the_sales_contradict_takes_their_price(self):
         rows = self._rows(history=self.JUMPED, sales=[(410.0, "holofoil"), (400.0, None)])

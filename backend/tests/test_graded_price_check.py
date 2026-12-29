@@ -52,6 +52,9 @@ class JudgeTests(unittest.TestCase):
             "Base Set 2 Charizard": (550.96, jump(51000), [sale(89, 1000), sale(316, 19999)], {"nine_price": 1785.8}, HIDE),
             "fell below its 9, sales agree": (300, jump(1000), [sale(3, 300), sale(9, 310)], {"nine_price": 320}, KEEP),
             "sales disagree": (5000, jump(400), [sale(3, 420), sale(9, 400), sale(12, 390), sale(50, 9999)], {}, (check.SOLD, 400)),
+            "one odd listing": (209636, jump(28172), [sale(43, 130.29), sale(202, 121100)], {"nine_price": 9000}, HIDE),
+            "one sale near the old level": (139198, jump(3879), [sale(87, 10000)], {}, (check.SOLD, 10000)),
+            "sales under its own 9": (5000, jump(400), [sale(3, 420), sale(9, 400)], {"nine_price": 900}, HIDE),
             "a fall with no sales": (120, jump(1000), [], {}, KEEP),
             "cheap card": (30, jump(5), [], {}, KEEP),
         }
