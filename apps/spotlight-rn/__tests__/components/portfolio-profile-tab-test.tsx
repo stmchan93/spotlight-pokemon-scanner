@@ -184,6 +184,16 @@ describe('PortfolioScreen as the PROFILE tab', () => {
     expect(screen.queryByTestId('collection-search-row-collection')).not.toBeOnTheScreen();
   });
 
+  it('starts a new collection from the + beside the collection name', async () => {
+    renderScreen();
+    fireEvent.press(await screen.findByTestId('portfolio-add-collection'));
+    expect(await screen.findByTestId('collection-picker-sheet-name-input')).toBeOnTheScreen();
+
+    // Back reaches the list; the name still opens on the list next time.
+    fireEvent.press(screen.getByTestId('collection-picker-sheet-back'));
+    expect(screen.getByTestId('collection-picker-sheet-add')).toBeOnTheScreen();
+  });
+
   it('shows only the UPCOMING rail on CARD SHOWS with nothing saved (Figma 7373:17283)', async () => {
     renderScreen();
     await screen.findByTestId('portfolio-header-title');

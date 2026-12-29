@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { Pressable, StyleSheet, View, type GestureResponderEvent } from 'react-native';
-import { Eye, EyeClosed, NavArrowDown } from 'iconoir-react-native';
+import { Eye, EyeClosed, NavArrowDown, Plus } from 'iconoir-react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import type { PortfolioRangeSummary, PortfolioSummary } from '@spotlight/api-client';
@@ -56,6 +56,10 @@ type PortfolioBalanceHeaderProps = {
   label?: string;
   /** Makes the eyebrow a picker: label + 16pt ⌄ (Figma 7104:36581 / 7104:36196). */
   onPressLabel?: () => void;
+  /** Off while there is only one collection: the ⌄ promises a choice. The label still opens the sheet. */
+  showLabelChevron?: boolean;
+  /** Adds a bold + after the label that starts a new collection (people didn't find it behind the ⌄). */
+  onPressAddCollection?: () => void;
   onToggleHidden: () => void;
   testIDPrefix?: string;
   /**
@@ -94,6 +98,8 @@ export function PortfolioBalanceHeader({
   isValueKnown = true,
   label = 'Portfolio',
   onPressLabel,
+  showLabelChevron = true,
+  onPressAddCollection,
   onToggleHidden,
   testIDPrefix = 'portfolio',
   variant = 'default',
@@ -149,13 +155,24 @@ export function PortfolioBalanceHeader({
       accessibilityRole="button"
       hitSlop={spacing.xxs}
       onPress={onPressLabel}
-      style={({ pressed }) => [styles.labelRow, { opacity: pressed ? 0.6 : 1 }]}
+      style={({ pressed }) => [
+        styles.labelRow,
+        onPressAddCollection ? styles.labelRowBesideAdd : null,
+        { opacity: pressed ? 0.6 : 1 },
+      ]}
       testID={`${testIDPrefix}-balance-label-picker`}
     >
       <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
         {label.toUpperCase()}
       </Text>
-      <NavArrowDown color={colors.gray600} height={LABEL_CHEVRON} width={LABEL_CHEVRON} />
+      {showLabelChevron ? (
+        <NavArrowDown
+          color={colors.gray600}
+          height={LABEL_CHEVRON}
+          testID={`${testIDPrefix}-balance-label-chevron`}
+          width={LABEL_CHEVRON}
+        />
+      ) : null}
     </Pressable>
   ) : (
     <Text numberOfLines={1} style={styles.portfolioLabel} testID={`${testIDPrefix}-balance-label`}>
@@ -258,7 +275,22 @@ export function PortfolioBalanceHeader({
       testID={`${testIDPrefix}-balance-header`}
     >
       <View style={styles.topGroup}>
-        {labelNode}
+        {onPressAddCollection ? (
+          <View style={styles.labelWithAdd}>
+            {labelNode}
+            <IconButton
+              accessibilityLabel="New collection"
+              onPress={onPressAddCollection}
+              shape="circle"
+              size={ADD_BUTTON}
+              style={{ backgroundColor: theme.colors.gray900 }}
+              testID={`${testIDPrefix}-add-collection`}
+              variant="filled"
+            >
+              <Plus color={theme.colors.canvas} height={ADD_GLYPH} strokeWidth={2.5} width={ADD_GLYPH} />
+            </IconButton>
+          </View>
+        ) : labelNode}
         <View style={styles.valueRow}>
           <RollingNumberText
             style={[styles.value, { color: theme.colors.gray900 }]}
@@ -326,6 +358,8 @@ function ChangeDirectionIcon({
 }
 
 const LABEL_CHEVRON = 16;
+const ADD_BUTTON = 24;
+const ADD_GLYPH = 16;
 // How long the range caption waits for its window rect before opening at the tap point.
 const CAPTION_MEASURE_FALLBACK_MS = 50;
 
@@ -366,6 +400,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     flexDirection: 'row',
+    flexShrink: 1,
+  },
+  labelRowBesideAdd: {
+    alignSelf: 'center',
+  },
+  labelWithAdd: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xxs,
   },
   valueRow: {
     alignItems: 'center',

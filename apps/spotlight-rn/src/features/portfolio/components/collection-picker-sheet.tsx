@@ -61,6 +61,8 @@ type CollectionPickerStep = 'list' | 'create';
 type CollectionPickerSheetProps = {
   visible: boolean;
   onClose: () => void;
+  /** 'create' opens straight on the New Collection form (the + on Profile). */
+  initialStep?: CollectionPickerStep;
   collections: Collection[];
   /** Totals for the "All Collections" row — the server's un-scoped figures. */
   allTotals: { cardCount: number; totalValue: number };
@@ -108,6 +110,7 @@ type CollectionPickerSheetProps = {
 export function CollectionPickerSheet({
   visible,
   onClose,
+  initialStep = 'list',
   collections,
   allTotals,
   activeCollectionID,
@@ -166,11 +169,13 @@ export function CollectionPickerSheet({
     onClose();
   }, [onClose]);
 
-  // Every open starts on the list with a clean form — a half-typed name from a
+  const initialStepRef = useRef(initialStep);
+  initialStepRef.current = initialStep;
+  // Every open starts on its first step with a clean form — a half-typed name from a
   // previous open reappearing under a "New Collection" title reads as a bug.
   useEffect(() => {
     if (visible) {
-      setStep('list');
+      setStep(initialStepRef.current);
       setDraftName('');
       setCreateError(null);
       setCreating(false);

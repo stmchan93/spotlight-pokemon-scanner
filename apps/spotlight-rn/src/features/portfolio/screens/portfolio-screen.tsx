@@ -538,6 +538,7 @@ export function PortfolioScreen({
     [model.dashboard.inventoryItems],
   );
   const [isCollectionPickerVisible, setIsCollectionPickerVisible] = useState(false);
+  const [collectionPickerStep, setCollectionPickerStep] = useState<'list' | 'create'>('list');
   const [collectionPendingDelete, setCollectionPendingDelete] = useState<Collection | null>(null);
   // An action to run only AFTER the collection picker's modal has fully gone —
   // same rule as the card actions menu below: a second overFullScreen modal
@@ -808,10 +809,13 @@ export function PortfolioScreen({
     setActiveCollectionID(fallback.id);
   }, [activeCollectionID, collectionsSnapshot, isActiveCollectionRestored, setActiveCollectionID]);
 
-  const handleOpenCollectionPicker = useCallback(() => {
+  const openCollectionPicker = useCallback((step: 'list' | 'create') => {
+    setCollectionPickerStep(step);
     setIsCollectionPickerVisible(true);
     void loadCollections();
   }, [loadCollections]);
+  const handleOpenCollectionPicker = useCallback(() => openCollectionPicker('list'), [openCollectionPicker]);
+  const handleAddCollection = useCallback(() => openCollectionPicker('create'), [openCollectionPicker]);
 
   const handleRenameCollection = useCallback(
     async (collectionID: string, name: string) => {
@@ -1740,7 +1744,9 @@ export function PortfolioScreen({
               activeChartPoint={isChartScrubbing ? activeChartPoint : null}
               isSummaryHidden={isSummaryHidden}
               isValueKnown={isTotalKnown}
+              onPressAddCollection={handleAddCollection}
               onPressLabel={handleOpenCollectionPicker}
+              showLabelChevron={(collectionsSnapshot?.collections.length ?? 0) > 1}
               onToggleHidden={toggleSummaryHidden}
             />
           </View>
@@ -2306,6 +2312,7 @@ export function PortfolioScreen({
         allTotals={collectionsSnapshot?.all ?? { cardCount: 0, totalValue: 0 }}
         collections={collectionsSnapshot?.collections ?? []}
         formatValue={formatCollectionValue}
+        initialStep={collectionPickerStep}
         loading={isLoadingCollections}
         onClose={() => setIsCollectionPickerVisible(false)}
         onCreateCollection={handleCreateCollection}
