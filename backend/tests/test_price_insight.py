@@ -193,7 +193,7 @@ class TrendListWiringTests(unittest.TestCase):
         card = {"id": "i1", "name": "Insight Mon", "number": "1", "set_name": "Set", "language": "English"}
         with mock.patch.object(server, "card_by_id", return_value=card), \
              mock.patch.object(server, "slab_recent_sales_cache", side_effect=fake_cache):
-            result = service._apply_recent_sales_average_to_graded_trend_rows("i1", trend_list, variant=None)
+            result = service._apply_sales_check_to_graded_trend_rows("i1", trend_list, variant=None)
         self.assertEqual(result["rows"][0]["insight"], {
             "text": "PSA 10 · 4 sales in the last 30 days",
             "facts": [{"kind": "sales_30d", "value": 4}],

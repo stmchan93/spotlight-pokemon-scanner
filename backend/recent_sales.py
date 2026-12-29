@@ -140,7 +140,10 @@ def sale_sort_date(value: object) -> datetime:
 # different card unless the card's own set is that line.
 _REPRINT_LINE_TOKENS = (
     "celebrations", "classic collection", "evolutions", "base set 2", "legendary collection",
+    "celebration", "celeb", "classic coll", "30th",
 )
+# An autograph sells for its own price; the graded lanes price unsigned copies.
+_AUTOGRAPH_TOKENS = ("signed", "autograph", "autographed", "auto", "sig", "signature")
 # Time-local price check: a served sale far from the sales sold around it is a
 # mismatched listing (a $199.99 "Moonbreon PSA 10" among ~$3,900 sales), while a
 # card that climbed over the year keeps its honest older sales.
@@ -164,6 +167,10 @@ def title_conflicts_with_card(title: object, card: dict[str, Any]) -> bool:
     for token in _REPRINT_LINE_TOKENS:
         if f" {token} " in padded and token not in set_text:
             return True
+    own_text = f"{set_text} {_fold(card.get('name'))}"
+    words = padded.replace("/", " ")  # "Arita Sig/Sketch"
+    if any(f" {token} " in words and token not in own_text for token in _AUTOGRAPH_TOKENS):
+        return True
     rarity = _fold(card.get("rarity"))
     if "holo" in rarity and "non holo" in text:
         return True

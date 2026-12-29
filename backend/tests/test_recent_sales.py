@@ -258,39 +258,62 @@ class ServeTimeTests(unittest.TestCase):
         ]
         self.assertEqual(server._recent_sales_average(rows)["amount"], 4050.0)
 
-    def test_filter_average_ignores_the_page_cap(self):
-        rows = [
-            {"soldAt": _days_ago(1), "price": 100.0, "currencyCode": "USD", "sourcePayload": {}},
-            {"soldAt": _days_ago(1), "price": 110.0, "currencyCode": "USD", "sourcePayload": {}},
-            {"soldAt": _days_ago(1), "price": 120.0, "currencyCode": "USD", "sourcePayload": {}},
-        ]
-        capped = server._filter_recent_sales_rows(self._cached(rows), variant_key=None, limit=1)
-        payload = server._recent_sales_payload(capped, source="ebay", grader="PSA", grade="10")
+    def test_payload_never_sends_a_price_to_replace_the_daily_one(self):
+        rows = [{"soldAt": _days_ago(1), "price": 100.0, "currencyCode": "USD", "sourcePayload": {}}]
+        filtered = server._filter_recent_sales_rows(self._cached(rows), variant_key=None, limit=1)
+        payload = server._recent_sales_payload(filtered, source="ebay", grader="PSA", grade="10")
         self.assertEqual(payload["saleCount"], 1)
-        self.assertEqual((payload["recentAverage"]["amount"], payload["recentAverage"]["sampleSize"]), (100.0, 1))
+        self.assertIsNone(payload["recentAverage"])
+
+    def test_title_conflict_catches_celebration_reprints_and_autographs(self):
+        card = {"set_name": "Base Set 2", "name": "Charizard", "rarity": "Rare Holo"}
+        for title in (
+            "Charizard 4 30th PSA 10 Celebration Classic Pokemon Gem Mint",
+            "POKEMON CHARIZARD-HOLO 2021 CELEB CLASSIC COLL-BASE SET #4 PSA 10",
+            "Charizard 4/130 Base Set 2 Holo Pokemon Card Arita Sig/Sketch PSA 10 Swirl",
+            "AUTO PSA 10 Jason Paige signed Charizard 2000 Pokemon Base Set 2",
+        ):
+            self.assertTrue(title_conflicts_with_card(title, card), title)
+        for title in ("2000 Pokemon Base Set 2 Holo Charizard #4 PSA 10", "Charizard 4/130 unsigned PSA 10"):
+            self.assertFalse(title_conflicts_with_card(title, card), title)
 
 
-class GradedTrendOverlayTests(unittest.TestCase):
-    def test_graded_row_shows_the_cached_recent_sales_figure(self):
+class GradedTrendCheckTests(unittest.TestCase):
+    def _rows(self, *, history, sales, fetched_at=None):
         from unittest import mock
         service = server.SpotlightScanService.__new__(server.SpotlightScanService)
         service._thread_local = type("T", (), {})()
         service._thread_local.connection = object()
-        trend_list = {"mode": "psa", "rows": [
+        trend_list = {"mode": "graded", "rows": [
             {"key": "PSA 10", "currentPrice": 3850.0, "currencyCode": "USD"},
             {"key": "PSA 9", "currentPrice": 2300.0, "currencyCode": "USD"},
         ]}
-        sales = [
+        cached = {"status": "available", "fetchedAt": fetched_at or server.utc_now(), "sales": [
             {"soldAt": _days_ago(1), "price": p, "currencyCode": "USD", "title": "Umbreon VMAX 215/203 PSA 10", "sourcePayload": {}}
-            for p in (4050.0, 3750.0, 3938.0)
-        ]
+            for p in sales
+        ]}
         def fake_cache(_conn, *, card_id, grader, grade, source, limit):
-            return {"sales": sales, "status": "available"} if grade == "10" else None
+            return cached if grade == "10" else None
         with mock.patch.object(server, "card_by_id", return_value=MOONBREON), \
+             mock.patch.object(server.graded_price_check, "graded_history_ranges",
+                               return_value={("PSA", "10"): {"holofoil": history}}), \
              mock.patch.object(server, "slab_recent_sales_cache", side_effect=fake_cache):
-            result = service._apply_recent_sales_average_to_graded_trend_rows("swsh7-215", trend_list, variant=None)
-        # PSA 10 = its last sale; PSA 9 has no cached comps → keeps the Scrydex price.
-        self.assertEqual([r["currentPrice"] for r in result["rows"]], [4050.0, 2300.0])
+            result = service._apply_sales_check_to_graded_trend_rows("swsh7-215", trend_list, variant=None)
+        return [(r["currentPrice"], r.get("priceBasis")) for r in result["rows"]]
+
+    def test_daily_price_stays_whatever_the_last_sale_was(self):
+        self.assertEqual(self._rows(history=(3000.0, 3900.0), sales=[4600.0]), [(3850.0, None), (2300.0, None)])
+
+    def test_a_jump_the_sales_contradict_takes_their_price(self):
+        self.assertEqual(self._rows(history=(400.0, 3850.0), sales=[410.0, 400.0])[0], (405.0, "ebay_sold"))
+
+    def test_a_jump_with_no_sales_has_no_price(self):
+        self.assertEqual(self._rows(history=(400.0, 3850.0), sales=[])[0], (None, None))
+
+    def test_old_comps_cannot_judge_a_price(self):
+        self.assertEqual(
+            self._rows(history=(400.0, 3850.0), sales=[], fetched_at="2026-01-01T00:00:00+00:00")[0], (3850.0, None)
+        )
 
 
 if __name__ == "__main__":

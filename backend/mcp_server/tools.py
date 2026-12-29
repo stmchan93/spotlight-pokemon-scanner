@@ -275,8 +275,8 @@ TOP_GRADED_DESCRIPTION = (
     "'most expensive graded cards', 'priciest PSA 10s', and alongside search_cards sort=price_desc when "
     "the user asks for the most expensive cards (graded prices are often the better answer). Optional "
     "grader (PSA, CGC, BGS, ...) and grade ('10'); filter takes game/set/text/artist/rarity_bucket/language. "
-    "Each card has graded_price_usd with its grader/grade/variant, price_source ('ebay_sold' = last verified "
-    "sale within 180 days, else 'scrydex' graded market), price_verified (true only for 'ebay_sold') and "
+    "Each card has graded_price_usd with its grader/grade/variant, price_source ('scrydex' = the daily "
+    "graded market price the card page shows), price_verified (false: a market price, not one sale) and "
     "as_of. Only trusted prices rank: placeholder or outlier listings (e.g. $999,999, far above the card's "
     "other grades or raw price) are left out and counted in excluded_untrusted. Japanese cards are left out "
     "unless filter.language is Japanese. Games without graded data return a note saying so. USD, stored data only."
@@ -2764,7 +2764,6 @@ class CollectionTools:
                 picked.append(entry)
             if len(picked) >= want:
                 break
-        # A cached verified sale can reorder a card's slabs (PSA 10 sold above CGC 10's market).
         picked = picked[:want]
         peers = self._graded_peer_entries(game, [entry["card_id"] for entry in picked], from_cells=from_cells)
         raw_prices = {
@@ -2776,7 +2775,6 @@ class CollectionTools:
         for entry in picked:
             slabs = entry["_slabs"]
             for slab in slabs:
-                self._overlay_last_sale(slab, cards[entry["card_id"]])
                 slab["_distrust"] = self._graded_distrust_reason(
                     slab, peers.get(entry["card_id"], []), raw_prices.get(entry["card_id"])
                 )
@@ -3503,26 +3501,6 @@ class CollectionTools:
         if not lower and raw_price and price > GRADED_OUTLIER_VS_RAW * raw_price:
             return f"over {GRADED_OUTLIER_VS_RAW:,g}x the card's raw price with no lower grades to compare"
         return None
-
-    def _overlay_last_sale(self, entry: dict[str, Any], card: dict[str, Any]) -> None:
-        """The PDP's graded price of record: the last verified USD sale within
-        180 days from the cached comps (never fetched here), else Scrydex."""
-        from server import RECENT_SALES_MAX_LIMIT, _filter_recent_sales_rows  # heavy module; loaded by the service
-
-        if not entry.get("grader") or not entry.get("grade"):
-            return
-        cached = slab_recent_sales_cache(
-            self.conn, card_id=entry["card_id"], grader=entry["grader"], grade=entry["grade"],
-            source="ebay", limit=RECENT_SALES_MAX_LIMIT,
-        )
-        filtered = _filter_recent_sales_rows(
-            cached, variant_key=entry.get("variant"), limit=RECENT_SALES_MAX_LIMIT, card=card
-        )
-        average = (filtered or {}).get("recentAverage")
-        if average and isinstance(average.get("amount"), (int, float)):
-            entry["market"] = float(average["amount"])
-            entry["source"] = "ebay_sold"
-            entry["as_of"] = str(average.get("latestSoldAt") or "").replace("/", "-") or entry["as_of"]
 
     @staticmethod
     def _game_arg(game: str | None) -> str | None:

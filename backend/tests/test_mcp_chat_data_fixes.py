@@ -123,16 +123,15 @@ class GradedTrustTests(ChatFixCase):
         # Excluded records carry no name, so they can never become tiles.
         self.assertTrue(all("name" not in item for item in result["excluded_untrusted"]))
 
-    def test_sales_backed_price_is_verified(self) -> None:
+    def test_one_sale_does_not_replace_a_junk_daily_price(self) -> None:
         replace_slab_recent_sales_cache(
             self.conn, card_id="np-40", grader="PSA", grade="10", source="ebay",
             sales=[{"sourceSaleID": "s1", "title": "Mew 40 PSA 10", "price": 210.0, "currencyCode": "USD",
                     "soldAt": _days_ago(3)}],
         )
         self.conn.commit()
-        cards = {card["card_id"]: card for card in self.call("find_top_graded", grader="PSA", grade="10")["cards"]}
-        self.assertEqual((cards["np-40"]["price_usd"], cards["np-40"]["price_source"]), (210.0, "ebay_sold"))
-        self.assertTrue(cards["np-40"]["price_verified"])
+        cards = {card["card_id"] for card in self.call("find_top_graded", grader="PSA", grade="10")["cards"]}
+        self.assertNotIn("np-40", cards)
 
     def test_placeholder_pattern(self) -> None:
         check = tools_module.CollectionTools._is_placeholder_price

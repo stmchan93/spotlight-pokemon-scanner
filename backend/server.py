@@ -227,6 +227,7 @@ import search_trends
 import user_ai_settings
 import watch_printings
 import grading_analysis
+import graded_price_check
 import grading_plan
 import grading_plan_jobs
 import binder_scan_caps
@@ -870,7 +871,6 @@ def _filter_recent_sales_rows(
     filtered = dict(cached)
     # From the whole clean list, not the capped page, so the PDP's price row and
     # the expanded panel agree whatever `limit` each asked for.
-    filtered["recentAverage"] = _recent_sales_average(kept)
     kept = kept[:limit]
     filtered["sales"] = kept
     filtered["resultCount"] = len(kept)
@@ -878,12 +878,10 @@ def _filter_recent_sales_rows(
 
 
 def _recent_sales_average(sale_rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Graded price of record: the LAST verified USD sale (product call
-    2026-11-10 — a median of the newest few lagged the market). Callers pass
-    rows already cleaned of title conflicts and local outliers. None when no
-    sale falls inside RECENT_SALES_AVERAGE_MAX_AGE_DAYS, so the caller falls
-    back to the provider's (Scrydex) graded price. The wire key stays
-    `recentAverage` so shipped clients keep working."""
+    """The LAST verified USD sale, for chat answers about sales. Never the graded
+    price: that is the daily provider price (owner, 2026-12-29). Callers pass rows
+    already cleaned of title conflicts and local outliers. None when no sale
+    falls inside RECENT_SALES_AVERAGE_MAX_AGE_DAYS."""
     cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_SALES_AVERAGE_MAX_AGE_DAYS)
     latest: tuple[datetime, float] | None = None
     for row in sale_rows:
@@ -949,7 +947,9 @@ def _recent_sales_payload(
     sale_rows = list(cached.get("sales") or [])
     unavailable = status != "available"
     return {
-        "recentAverage": cached["recentAverage"] if "recentAverage" in cached else _recent_sales_average(sale_rows),
+        # Always null: the graded price is the daily one (owner, 2026-12-29). Shipped
+        # apps replace the row's price with this figure when it is set.
+        "recentAverage": None,
         "source": str(cached.get("source") or source).strip().lower() or source,
         "grader": str(cached.get("grader") or grader).strip().upper() or grader,
         "grade": str(cached.get("grade") or grade).strip().upper() or grade,
@@ -3482,6 +3482,24 @@ class SpotlightScanService:
 
                 self._raw_visual_matcher = RawVisualMatcher(repo_root=self.repo_root)
             return self._raw_visual_matcher
+
+    def refresh_jumped_graded_comps(self) -> dict[str, Any]:
+        """Daily job: sold comps for graded prices that just jumped, so the card page can check
+        them. One Scrydex credit each, capped; does nothing without a key (staging)."""
+        if not str(os.environ.get("SCRYDEX_API_KEY") or "").strip():
+            return {"status": "skipped", "reason": "no_scrydex_key"}
+        targets = graded_price_check.lookup_targets(self.connection)
+        fetched = failed = 0
+        for card_id, grader, grade in targets:
+            try:
+                self.card_recent_sales(card_id, grader=grader, grade=grade, refresh=True)
+                fetched += 1
+            except Exception as error:  # noqa: BLE001 - the next daily run retries it
+                failed += 1
+                print(f"[graded-check] {card_id} {grader} {grade}: {type(error).__name__}", flush=True)
+                if failed >= 3:
+                    break
+        return {"status": "ok", "targets": len(targets), "fetched": fetched, "failed": failed}
 
     def refresh_visual_index(self, *, dry_run: bool = False, max_cards: int | None = None) -> dict[str, Any]:
         """Embed catalog cards missing from the visual index, append them, and
@@ -8670,7 +8688,7 @@ class SpotlightScanService:
                 card_id, converted, requested_variant=variant
             )
         else:
-            converted = self._apply_recent_sales_average_to_graded_trend_rows(
+            converted = self._apply_sales_check_to_graded_trend_rows(
                 card_id, converted, variant=variant
             )
         return converted
@@ -8765,6 +8783,14 @@ class SpotlightScanService:
     ) -> tuple[float | None, dict[str, dict[str, float]], dict[str, dict[str, float | None]]]:
         """(raw NM USD, {grader: {grade: USD}}, {grader: {grade: 90d trend %}}) from the same
         card_price_trends rows the card page shows. SQLite only; half grades ignored."""
+        return self.grading_plan_inputs_with_thin(card_id, variant)[:3]
+
+    def grading_plan_inputs_with_thin(
+        self, card_id: str, variant: str | None = None
+    ) -> tuple[
+        float | None, dict[str, dict[str, float]], dict[str, dict[str, float | None]], set[tuple[str, str]]
+    ]:
+        """grading_plan_inputs plus the (grader, grade) prices too thin for an exact profit."""
         memo: dict[Any, Any] = {}  # raw + graded read the same history rows once
         raw_trends = self.card_price_trends(card_id, mode="raw", variant=variant, history_memo=memo) or {}
         graded_trends = self.card_price_trends(
@@ -8773,6 +8799,7 @@ class SpotlightScanService:
         raw_price = self._usd_trend_price(raw_trends, DEFAULT_RAW_CONDITION)
         prices: dict[str, dict[str, float]] = {}
         trends: dict[str, dict[str, float | None]] = {}
+        from_sales: set[tuple[str, str]] = set()
         for row in graded_trends.get("rows") or []:
             parts = str((row or {}).get("key") or "").split()
             if len(parts) != 2 or parts[0].upper() not in grading_analysis.PLAN_GRADERS:
@@ -8784,7 +8811,10 @@ class SpotlightScanService:
                 continue
             prices.setdefault(grader, {})[grade] = price
             trends.setdefault(grader, {})[grade] = grading_plan.trend_pct(row.get("points"))
-        return raw_price, prices, trends
+            if row.get("priceBasis") == "ebay_sold":
+                from_sales.add((grader, grade))
+        thin = from_sales | grading_analysis.thin_prices(prices, self.single_point_grade_prices(card_id))
+        return raw_price, prices, trends, thin
 
     def _grading_sales_counts(
         self, card: dict[str, Any], grader: str, grades: list[str], variant: str | None
@@ -8856,10 +8886,10 @@ class SpotlightScanService:
             sales_lookup = self._grading_sales_lookup(card, variant)
             try:
                 fees = grading_analysis.load_all_fees()
-                raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
+                raw_price, prices, trends, thin = self.grading_plan_inputs_with_thin(card_id, variant)
                 card_eval = grading_plan.evaluate_card(
                     raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees,
-                    prefer=prefer, sales90d=lambda grader: self._sales90d_total(sales_lookup(grader)),
+                    prefer=prefer, sales90d=lambda grader: self._sales90d_total(sales_lookup(grader)), thin=thin,
                 )
             except grading_analysis.NoGradingData:
                 outcome = "no_content"
@@ -8887,7 +8917,8 @@ class SpotlightScanService:
                 plan = copy.deepcopy(cached)
             else:
                 reason, checklist = grading_plan.ai_card_text(plan, card)
-                if reason:
+                # A thin verdict keeps its rules line: the AI would restate a firm profit.
+                if reason and not card_eval["thin"]:
                     plan["verdict"]["reason"], plan["verdict"]["source"] = reason, "ai"
                 if checklist:
                     plan["checklist"], plan["checklistSource"] = checklist, "ai"
@@ -8957,10 +8988,10 @@ class SpotlightScanService:
             # Sales are read lazily: only a best-mode near-tie looks them up.
             sales_lookup = self._grading_sales_lookup(card, variant)
             try:
-                raw_price, prices, trends = self.grading_plan_inputs(card_id, variant)
+                raw_price, prices, trends, thin = self.grading_plan_inputs_with_thin(card_id, variant)
                 card_eval = grading_plan.evaluate_card(
                     raw_price_usd=raw_price, grader_prices=prices, grader_trends=trends, fees_by_grader=fees,
-                    prefer=prefer,
+                    prefer=prefer, thin=thin,
                     sales90d=lambda grader, lookup=sales_lookup: self._sales90d_total(lookup(grader)),
                 )
             except grading_analysis.NoGradingData:
@@ -9102,20 +9133,21 @@ class SpotlightScanService:
             return float(price)
         return None
 
-    def _apply_recent_sales_average_to_graded_trend_rows(
+    def _apply_sales_check_to_graded_trend_rows(
         self,
         card_id: str,
         trend_list: dict[str, Any] | None,
         *,
         variant: str | None,
     ) -> dict[str, Any] | None:
-        """A graded row whose sold comps are already cached shows the same
-        recent-sales figure the expanded panel shows, from the first paint —
-        otherwise the price jumped from the provider's number to the average
-        the moment the row was opened. Cache read only; never fetches."""
+        """Graded rows keep the daily price. One that moved wildly and that cached sold
+        comps contradict takes the sales' price (``priceBasis`` = "ebay_sold") or, with
+        nothing supporting it, no price (graded_price_check). Cache read only."""
         if not isinstance(trend_list, dict) or not isinstance(trend_list.get("rows"), list):
             return trend_list
         card = card_by_id(self.connection, card_id)
+        nine_price = self._usd_trend_price(trend_list, "PSA 9")
+        ranges: dict[tuple[str, str], dict[str, tuple[float, float]]] | None = None
         rows: list[Any] = []
         for row in trend_list["rows"]:
             parts = str(row.get("key") or "").replace("|", " ").split() if isinstance(row, dict) else []
@@ -9142,16 +9174,27 @@ class SpotlightScanService:
                 sales_capped=len((cached or {}).get("sales") or []) >= RECENT_SALES_MAX_LIMIT,
                 prefix=f"{parts[0].upper()} {parts[1].upper()}",
             )
-            average = (filtered or {}).get("recentAverage")
-            if not average:
-                rows.append({**row, "insight": insight})
+            checked = {**row, "insight": insight}
+            rows.append(checked)
+            price = self._usd_trend_price({"rows": [row]}, row.get("key"))
+            age_hours = _recent_sales_age_hours((cached or {}).get("fetchedAt"))
+            if price is None or age_hours is None or age_hours > graded_price_check.COMPS_MAX_AGE_DAYS * 24:
                 continue
-            rows.append({
-                **row,
-                "currentPrice": average["amount"],
-                "currencyCode": average["currencyCode"],
-                "insight": insight,
-            })
+            if ranges is None:
+                ranges = graded_price_check.graded_history_ranges(self.connection, card_id)
+            verdict, sold_price = graded_price_check.judge(
+                price,
+                history=graded_price_check.history_for(
+                    ranges.get((parts[0].upper(), parts[1].upper())), variant, price
+                ),
+                sales=(filtered or {}).get("sales") or [],
+                nine_price=nine_price if parts[0].upper() == "PSA" and parts[1] == "10" else None,
+                page_full=len((cached or {}).get("sales") or []) >= RECENT_SALES_MAX_LIMIT,
+            )
+            if verdict == graded_price_check.SOLD:
+                checked.update(currentPrice=sold_price, priceBasis="ebay_sold")
+            elif verdict == graded_price_check.HIDE:
+                checked["currentPrice"] = None
         return {**trend_list, "rows": rows}
 
     def _apply_main_condition_rules_to_raw_trend_rows(
@@ -32385,6 +32428,22 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"error": f"visual index refresh failed: {error}"},
                 )
+                return
+            self._write_json(HTTPStatus.OK, result)
+            return
+
+        if parsed.path == "/api/v1/ops/check-graded-prices":
+            expected_token = str(os.environ.get("SPOTLIGHT_OPS_REFRESH_TOKEN") or "").strip()
+            provided_token = parse_qs(parsed.query).get("token", [""])[0].strip()
+            # Spends Scrydex credits, so it stays closed when no token is configured.
+            if not expected_token or provided_token != expected_token:
+                self._write_json(HTTPStatus.UNAUTHORIZED, {"error": "invalid ops token"})
+                return
+            try:
+                result = self.service.refresh_jumped_graded_comps()
+            except Exception as error:  # noqa: BLE001
+                traceback.print_exc()
+                self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"graded check failed: {error}"})
                 return
             self._write_json(HTTPStatus.OK, result)
             return

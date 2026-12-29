@@ -301,6 +301,7 @@ def evaluate_card(
     fees_by_grader: dict[str, PsaFees],
     prefer: str = DEFAULT_PREFER,
     sales90d: Callable[[str], int | None] | None = None,
+    thin: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Every grader we can price, the verdict's grader, the verdict bucket and its trend.
 
@@ -308,6 +309,8 @@ def evaluate_card(
     grader, else None), otherwise the best-value grader with ``fallbackFromPsa``.
     ``prefer="best"``: the best-value grader; ``sales90d(grader)`` (graded sales in 90 days,
     None = unknown) breaks near-ties. ``best`` is the verdict's grader in both modes.
+    ``thin``: (grader, grade) prices resting on too few sales. When the verdict grader's top
+    grade is one, the verdict is a leaning (``thin`` = that grade), never GRADE or SELL RAW.
     Raises NoGradingData when there's no raw price or no grader with prices AND fees."""
     if raw_price_usd is None or raw_price_usd <= 0:
         raise NoGradingData("no raw Near Mint USD price")
@@ -321,13 +324,21 @@ def evaluate_card(
         raise NoGradingData("no graded USD prices for any grader with fees")
     evaluations.sort(key=_rank)
     psa = next((e for e in evaluations if e["grader"] == "PSA"), None)
+
+    def thin_grade(evaluation: dict[str, Any]) -> str | None:
+        top = next(iter(evaluation["profits"]))
+        return top if (evaluation["grader"], top) in (thin or ()) else None
+
+    # A grader whose numbers rest on one sale never beats one with real sales.
+    solid = [e for e in evaluations if thin_grade(e) is None]
     tie_break = None
     alternative = None
     if prefer == "psa" and psa is not None:
         best = psa
-        alternative = psa_alternative(psa, evaluations)
+        if thin_grade(psa) is None:
+            alternative = psa_alternative(psa, solid)
     else:
-        best, tie_break = _best_value_pick(evaluations, sales90d)
+        best, tie_break = _best_value_pick(solid or evaluations, sales90d)
     fallback_from_psa = prefer == "psa" and psa is None
     # The trend of the grade the verdict relies on (break-even, else the 10, else the best priced).
     trends = (grader_trends or {}).get(best["grader"]) or {}
@@ -340,7 +351,11 @@ def evaluate_card(
     action = best["action"]
     if action == "grade" and trend is not None and trend / 3.0 <= -HOLD_MONTHLY_DROP_PCT:
         action = "hold"
+    thin_at = thin_grade(best)
+    if thin_at is not None:
+        action = "hold" if best["profits"][thin_at] >= MIN_PROFIT_USD else "skip"
     return {
+        "thin": thin_at,
         "rawPriceUsd": _money(raw_price_usd),
         "evaluations": evaluations,
         "best": best,
@@ -355,6 +370,16 @@ def evaluate_card(
 
 
 HEADLINES = {"grade": "Grade it at {grader}", "sell_raw": "Sell raw", "hold": "Hold for now", "skip": "Not worth grading"}
+
+
+THIN_HEADLINES = {"hold": "Could be worth it", "skip": "Probably not worth grading"}
+
+
+def _thin_line(card_eval: dict[str, Any]) -> str:
+    """The rough price, said as rough."""
+    best, grade = card_eval["best"], card_eval["thin"]
+    price = next(o["priceUsd"] for o in best["outcomes"] if o["grade"] == grade)
+    return f"A {best['grader']} {grade} is roughly {_usd(price)}, but few have sold lately."
 
 
 def _grade_label(grader: str, grade: str | None) -> str:
@@ -392,6 +417,8 @@ def rules_reason(card_eval: dict[str, Any]) -> str:
     best = card_eval["best"]
     g = best["grader"]
     action = card_eval["action"]
+    if card_eval.get("thin"):
+        return f"{_thin_line(card_eval)} Check the recent sales before you send it in."
     if action == "grade":
         return f"A {g} {best['breakEvenGrade']} or better beats selling it raw."
     if action == "hold":
@@ -406,6 +433,8 @@ def rules_one_liner(row_eval: dict[str, Any]) -> str:
     g = best["grader"]
     profits = best["profits"]
     action = row_eval["action"]
+    if row_eval.get("thin"):
+        return _thin_line(row_eval)
     if action == "grade":
         hoped = best["hopedGrade"]
         return f"{g} {best['breakEvenGrade']} or better pays; about {_signed_usd(best['expectedNetUsd'])} at a {hoped}."
@@ -436,6 +465,7 @@ def build_card_plan(
     ``sales_by_grade_90d`` is the verdict grader's per-grade count; ``sales90d_by_grader``
     each grader's 90-day graded sales total (None = unknown)."""
     best = card_eval["best"]
+    thin = bool(card_eval.get("thin"))
     sales90d_by_grader = sales90d_by_grader or {}
     action = card_eval["action"]
     outcomes_10 = {o["grade"]: o for o in best["outcomes"]}
@@ -458,15 +488,16 @@ def build_card_plan(
             "action": action,
             "grader": best["grader"],
             "tier": best["tier"],
-            "headline": HEADLINES[action].format(grader=best["grader"]),
+            "headline": THIN_HEADLINES[action] if thin else HEADLINES[action].format(grader=best["grader"]),
             "reason": rules_reason(card_eval),
-            "breakEvenGrade": best["breakEvenGrade"],
+            "breakEvenGrade": None if thin else best["breakEvenGrade"],
             "source": "rules",
-            "facts": verdict_facts(card_eval),
+            "facts": [] if thin else verdict_facts(card_eval),
             "fallbackFromPsa": bool(card_eval.get("fallbackFromPsa")),
         },
         "alternative": dict(card_eval["alternative"]) if card_eval.get("alternative") else None,
-        "outcomes": [dict(o) for o in best["outcomes"]],
+        # Thin prices: no exact profit anywhere. The app hides its math and bars when these are empty.
+        "outcomes": [] if thin else [dict(o) for o in best["outcomes"]],
         "graders": [
             {
                 "grader": e["grader"],
@@ -476,9 +507,9 @@ def build_card_plan(
                 "shippingUsd": e["shippingUsd"],
                 "waitText": e["waitText"],
                 "waitBusinessDays": e.get("waitDays"),
-                "netAt10Usd": e["netAt10Usd"],
-                "netAt9Usd": e["netAt9Usd"],
-                "breakEvenGrade": e["breakEvenGrade"],
+                "netAt10Usd": None if thin and e is best else e["netAt10Usd"],
+                "netAt9Usd": None if thin and e is best else e["netAt9Usd"],
+                "breakEvenGrade": None if thin and e is best else e["breakEvenGrade"],
                 "sales90d": sales90d_by_grader.get(e["grader"]),
                 "best": e is best,
             }
@@ -498,6 +529,7 @@ def card_cache_fingerprint(plan: dict[str, Any]) -> str:
         "raw": plan["rawPriceUsd"],
         "prefer": plan.get("prefer"),
         "verdict": {k: plan["verdict"].get(k) for k in ("action", "grader", "tier", "breakEvenGrade", "fallbackFromPsa")},
+        "reason": plan["verdict"]["reason"],
         "outcomes": plan["outcomes"],
         "graders": plan["graders"],
         "market": plan["market"],
@@ -723,9 +755,9 @@ def collection_row(card: dict[str, Any], variant: str | None, card_eval: dict[st
         "action": card_eval["action"],
         "grader": best["grader"],
         "tier": best["tier"],
-        "breakEvenGrade": best["breakEvenGrade"],
-        "netAt10Usd": best["netAt10Usd"],
-        "netAt9Usd": best["netAt9Usd"],
+        "breakEvenGrade": None if card_eval.get("thin") else best["breakEvenGrade"],
+        "netAt10Usd": None if card_eval.get("thin") else best["netAt10Usd"],
+        "netAt9Usd": None if card_eval.get("thin") else best["netAt9Usd"],
         "reason": rules_one_liner(card_eval),
         # PSA mode only: the one other grader that clearly beats PSA (best mode never).
         "alternativeLine": alt["line"] if card_eval.get("prefer") == "psa" and (alt := card_eval.get("alternative")) else None,

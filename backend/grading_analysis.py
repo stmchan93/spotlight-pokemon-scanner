@@ -366,6 +366,24 @@ def is_single_point(
     return round(float(price_usd), 2) in points.get((grader.upper(), grade), ())
 
 
+def thin_prices(
+    prices: dict[str, dict[str, float]], points: dict[tuple[str, str], set[float]]
+) -> set[tuple[str, str]]:
+    """(grader, grade) prices with too few sales behind them for an exact profit: one data
+    point, or a 10 priced under the same grader's 9."""
+    thin = {
+        (grader, grade)
+        for grader, by_grade in prices.items()
+        for grade, price in by_grade.items()
+        if is_single_point(points, grader, grade, price)
+    }
+    thin |= {
+        (grader, "10") for grader, by_grade in prices.items() if by_grade.get("10", 0) < by_grade.get("9", 0)
+        and "10" in by_grade
+    }
+    return thin
+
+
 def trusted_grade_prices(
     prices: dict[str, float], *, points: dict[tuple[str, str], set[float]], grader: str = "PSA"
 ) -> dict[str, float]:

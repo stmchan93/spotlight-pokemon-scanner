@@ -86,6 +86,40 @@ def _eval(raw, prices, trends=None, *, prefer="psa", sales=None, fees=None):
                                       sales90d=(sales.get if isinstance(sales, dict) else sales))
 
 
+class ThinPlanTests(unittest.TestCase):
+    """Too few sales behind the top grade: a leaning in words, no exact profit."""
+
+    def _plan(self, prices, thin, *, prefer="psa"):
+        card_eval = grading_plan.evaluate_card(
+            raw_price_usd=50.0, grader_prices=prices, grader_trends=None, fees_by_grader=_all_fees(),
+            prefer=prefer, thin=thin,
+        )
+        return grading_plan.build_card_plan(
+            card_id="c", variant=None, card_eval=card_eval, sales_by_grade_90d=None, fees_as_of="2026-11-21",
+            prices_as_of=None, as_of="2026-12-29",
+        )
+
+    def test_thin_ten_that_pays(self) -> None:
+        plan = self._plan({"PSA": {"10": 677.0, "9": 300.0}}, {("PSA", "10")})
+        self.assertEqual((plan["verdict"]["action"], plan["verdict"]["headline"]), ("hold", "Could be worth it"))
+        self.assertEqual(plan["verdict"]["reason"], "A PSA 10 is roughly $677, but few have sold lately. "
+                                                    "Check the recent sales before you send it in.")
+        self.assertEqual((plan["outcomes"], plan["verdict"]["facts"], plan["graders"][0]["netAt10Usd"]), ([], [], None))
+
+    def test_thin_ten_that_loses(self) -> None:
+        plan = self._plan({"PSA": {"10": 60.0}}, {("PSA", "10")})
+        self.assertEqual((plan["verdict"]["action"], plan["verdict"]["headline"]), ("skip", "Probably not worth grading"))
+
+    def test_a_thin_nine_leaves_a_solid_ten_alone(self) -> None:
+        plan = self._plan({"PSA": {"10": 677.0, "9": 300.0}}, {("PSA", "9")})
+        self.assertEqual(plan["verdict"]["action"], "grade")
+        self.assertTrue(plan["outcomes"])
+
+    def test_best_value_skips_a_grader_with_one_sale(self) -> None:
+        prices = {"PSA": {"10": 5000.0}, "CGC": {"10": 400.0, "9": 300.0}}
+        self.assertEqual(self._plan(prices, {("PSA", "10")}, prefer="best")["verdict"]["grader"], "CGC")
+
+
 class FeeParsingTests(unittest.TestCase):
     def test_parses_every_plan_grader_with_bulk_tiers_apart(self) -> None:
         fees = _all_fees()

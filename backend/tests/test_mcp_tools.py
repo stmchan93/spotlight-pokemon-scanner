@@ -631,22 +631,19 @@ class RankingCorrectnessTests(McpToolsCase):
         )
         self.conn.commit()
 
-    def test_top_graded_uses_last_sale_then_scrydex_and_skips_japanese(self) -> None:
+    def test_top_graded_uses_the_daily_price_and_skips_japanese(self) -> None:
         self.seed_graded()
         result = self.call("find_top_graded")
         cards = result["cards"]
-        self.assertEqual(self.ids(cards), ["ssp-1", "ssp-2", "ssp-3"])
+        # ssp-1's cached $700 sale changes nothing: the daily price ranks (owner, 2026-12-29).
+        self.assertEqual(self.ids(cards), ["ssp-2", "ssp-1", "ssp-3"])
         top = cards[0]
-        self.assertEqual((top["grader"], top["grade"], top["graded_price_usd"], top["price_source"]),
-                         ("PSA", "10", 700.0, "ebay_sold"))
-        self.assertEqual(top["price_usd"], 700.0)
-        self.assertEqual(top["price_basis"], "graded")
-        self.assertEqual((cards[1]["graded_price_usd"], cards[1]["price_source"]), (500.0, "scrydex"))
+        self.assertEqual((top["graded_price_usd"], top["price_source"], top["price_basis"]), (500.0, "scrydex", "graded"))
         cgc = self.call("find_top_graded", grader="cgc", grade="10.0")
         self.assertEqual([(c["card_id"], c["graded_price_usd"]) for c in cgc["cards"]], [("ssp-1", 350.0)])
         japanese = self.call("find_top_graded", card_filter={"language": "Japanese"})
         self.assertEqual(self.ids(japanese["cards"]), ["jp-1"])
-        self.assertEqual(self.ids(self.call("find_top_graded", owned="owned")["cards"]), ["ssp-1", "ssp-2", "ssp-3"])
+        self.assertEqual(self.ids(self.call("find_top_graded", owned="owned")["cards"]), ["ssp-2", "ssp-1", "ssp-3"])
         self.assertEqual(self.ids(self.call("find_top_graded", USER_B, owned="owned")["cards"]), ["ssp-3"])
         none = self.call("find_top_graded", card_filter={"game": "riftbound"})
         self.assertEqual(none["cards"], [])
@@ -720,7 +717,7 @@ class RankingCorrectnessTests(McpToolsCase):
         self.assertFalse(PUBLIC_POLICY.allows_tool("find_top_graded"))
         self.seed_graded()
         shaped_user = USER_POLICY.shape(self.call("find_top_graded"))
-        self.assertEqual(shaped_user["cards"][0]["graded_price_usd"], 700.0)
+        self.assertEqual(shaped_user["cards"][0]["graded_price_usd"], 500.0)
         shaped_public = PUBLIC_POLICY.shape(self.call("find_top_graded"))
         self.assertNotIn("graded_price_usd", shaped_public["cards"][0])
         self.assertNotIn("price_usd", shaped_public["cards"][0])
