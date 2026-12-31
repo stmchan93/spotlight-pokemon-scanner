@@ -1,4 +1,4 @@
-import { getLastStoreAnswer, requestAgeAccess, resolveAgeAccess } from '@/features/age/age-signals';
+import { requestAgeAccess, resolveAgeAccess } from '@/features/age/age-signals';
 
 const mockRequest = jest.fn();
 jest.mock('expo-modules-core', () => ({
@@ -18,7 +18,6 @@ describe('requestAgeAccess', () => {
     const access = requestAgeAccess();
     await jest.advanceTimersByTimeAsync(2000);
     expect(await access).toBe('blocked');
-    expect(getLastStoreAnswer()).toBe('shared');
   });
 
   it('gives up after three tries', async () => {

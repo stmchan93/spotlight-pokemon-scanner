@@ -27,13 +27,6 @@ const nativeModule = requireOptionalNativeModule<{
 const ATTEMPTS = 3;
 const RETRY_MS = 1500;
 
-let lastStoreAnswer = 'not asked yet';
-
-/** What the store last answered (never the age), shown under the build stamp on beta builds. */
-export function getLastStoreAnswer(): string {
-  return lastStoreAnswer;
-}
-
 export function resolveAgeAccess(result: NativeAgeResult): AgeAccess {
   switch (result.status) {
     case 'notRequired':
@@ -64,19 +57,16 @@ export async function requestAgeAccess(): Promise<AgeAccess> {
     }
   }
   if (!nativeModule) {
-    lastStoreAnswer = 'no module';
     return 'unknown';
   }
   // Right after launch there may be no screen to show the prompt on yet, so ask again.
   for (let attempt = 1; ; attempt += 1) {
     try {
       const result = await nativeModule.requestAgeRange();
-      lastStoreAnswer = result.status;
       if (result.status !== 'unavailable' || attempt === ATTEMPTS) {
         return resolveAgeAccess(result);
       }
-    } catch (error) {
-      lastStoreAnswer = `error ${(error as { code?: string }).code ?? ''} ${(error as Error).message}`;
+    } catch {
       if (attempt === ATTEMPTS) {
         return 'unknown';
       }
