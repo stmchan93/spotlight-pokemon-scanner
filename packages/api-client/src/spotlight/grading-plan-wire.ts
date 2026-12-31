@@ -262,6 +262,7 @@ function planRow(value: unknown, groupAction: GradingAction): CollectionGradingP
     netAt9Usd: numOrNull(raw.netAt9Usd),
     reason: str(raw.reason) ?? '',
     alternativeLine: str(raw.alternativeLine),
+    nineIsThin: raw.nineIsThin === true,
   };
 }
 

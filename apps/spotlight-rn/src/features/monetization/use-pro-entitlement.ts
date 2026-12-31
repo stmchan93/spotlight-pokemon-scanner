@@ -27,6 +27,10 @@ export type ProPaywallSource =
   | 'grading_checks'
   | 'chat_photos'
   | 'binder_scans'
+  /** The Pro row on the list of cards to check. */
+  | 'grading_candidates'
+  /** A check past the free ones, from that list. */
+  | 'grading_candidate_check'
   | 'settings';
 
 const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
@@ -39,6 +43,8 @@ const PAYWALL_SOURCES: readonly ProPaywallSource[] = [
   'grading_checks',
   'chat_photos',
   'binder_scans',
+  'grading_candidates',
+  'grading_candidate_check',
   'settings',
 ];
 
@@ -53,15 +59,65 @@ export const PAYWALL_HEADLINES: Record<ProPaywallSource, string> = {
   chat_limit: 'Got more questions?',
   chat_photos: 'Price the whole pile',
   binder_scans: 'Scan your whole binder',
+  grading_candidates: 'Find your best cards to grade',
+  grading_candidate_check: 'Is this card worth grading?',
   settings: "Don't waste money grading the wrong cards",
 };
+
+/**
+ * The line under the title, for the moments that have their own. Absent = the paywall's
+ * usual line. RevenueCat gets it as `custom.subtitle`; a design without it ignores it.
+ */
+export const PAYWALL_SUBTITLES: Partial<Record<ProPaywallSource, string>> = {
+  grading_candidates: 'See which ones and how much you could make.',
+  grading_candidate_check: 'See which cards to grade and how much you could make.',
+};
+
+const PAYWALL_HEADLINE_MAX_LENGTH = 80;
+// RevenueCat renders markdown and {{ variables }} in text; a headline is never either, nor a link.
+const HEADLINE_MARKUP = /[<>{}[\]\\`*_~]|:\/\/|www\./i;
+/** Control characters, soft hyphen, zero-width and text-direction marks. */
+const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0xad, 0xad],
+  [0x61c, 0x61c],
+  [0x200b, 0x200f],
+  [0x2028, 0x202e],
+  [0x2060, 0x206f],
+  [0xfeff, 0xfeff],
+];
+
+function isVisible(character: string): boolean {
+  const code = character.charCodeAt(0);
+  return !INVISIBLE_RANGES.some(([from, to]) => code >= from && code <= to);
+}
+
+/**
+ * A caller's headline as one short plain line, or null (= use the source's default).
+ * It travels in the `/pro` route, which any deep link can fill in, so it isn't trusted.
+ */
+export function parsePaywallHeadline(value: unknown): string | null {
+  const raw: unknown = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const text = Array.from(raw.replace(/\s+/g, ' ')).filter(isVisible).join('').trim();
+  return text && text.length <= PAYWALL_HEADLINE_MAX_LENGTH && !HEADLINE_MARKUP.test(text) ? text : null;
+}
 
 export function parsePaywallSource(value: unknown): ProPaywallSource {
   return PAYWALL_SOURCES.find((source) => source === value) ?? 'settings';
 }
 
-export function paywallHref(source: ProPaywallSource): Href {
-  return { pathname: '/pro', params: { source } } as unknown as Href;
+export type PaywallOptions = {
+  /** Replaces the source's default title. Shown only; analytics get the source. */
+  headline?: string;
+};
+
+export function paywallHref(source: ProPaywallSource, options?: PaywallOptions): Href {
+  const headline = parsePaywallHeadline(options?.headline);
+  return { pathname: '/pro', params: { source, ...(headline ? { headline } : {}) } } as unknown as Href;
 }
 
 export type ProEntitlementHook = ProEntitlementState & {
@@ -119,11 +175,11 @@ export function useProGate() {
   const entitlement = useProEntitlement();
   const router = useRouter();
   const { gateActive, isPro, limits, paywallEnabled } = entitlement;
-  const openPaywall = useCallback((source: ProPaywallSource) => {
+  const openPaywall = useCallback((source: ProPaywallSource, options?: PaywallOptions) => {
     if (!paywallEnabled) {
       return;
     }
-    router.push(paywallHref(source));
+    router.push(paywallHref(source, options));
   }, [paywallEnabled, router]);
   // Only once the server has answered (limits arrive with it): before that the flag reads off.
   const serverAnswered = limits != null;
@@ -150,12 +206,12 @@ export function useProGate() {
     return true;
   }, [gateActive, noteWouldHit, openPaywall]);
   /** Open the paywall for a gate the SERVER already applied (locked rows, limit hit). */
-  const openGate = useCallback((gate: ProPaywallSource) => {
+  const openGate = useCallback((gate: ProPaywallSource, options?: PaywallOptions) => {
     if (!paywallEnabled) {
       return;
     }
     capturePostHogEvent(AnalyticsEvent.proGateHit, { gate });
-    openPaywall(gate);
+    openPaywall(gate, options);
   }, [openPaywall, paywallEnabled]);
   return { ...entitlement, noteWouldHit, requirePro, openGate, openPaywall };
 }

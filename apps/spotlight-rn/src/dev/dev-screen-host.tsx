@@ -30,6 +30,10 @@ import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-deta
 import { EventDetailScreen } from '@/features/events/screens/event-detail-screen';
 import { EventsScreen } from '@/features/events/screens/events-screen';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
+import { resetGradingCheckSession } from '@/features/grading/grading-check-session';
+import { resetGradingCandidates } from '@/features/grading/use-grading-candidates';
+import { GradingCandidatesScreen } from '@/features/grading/screens/grading-candidates-screen';
+import { GradingCheckScreen } from '@/features/grading/screens/grading-check-screen';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
 import { InsightsScreen } from '@/features/insights/screens/insights-screen';
@@ -83,6 +87,7 @@ import { WishlistScreen } from '@/features/wishlist/screens/wishlist-screen';
 import { WatchlistTabScreen } from '@/features/wishlist/screens/watchlist-tab-screen';
 import {
   createDevRepository,
+  type DevGradingCandidates,
   DEV_EXPANSION_ID,
   DEV_EXPANSION_NAME,
   DEV_GRADED_CARD_ID,
@@ -379,6 +384,44 @@ const devScreens: Record<string, () => ReactElement> = {
   'grading-plan': () => (
     <GradingPlanScreen onClose={noop} onOpenCard={noop} rawCardCount={87} source="collection" />
   ),
+  // Cards to check (docs/grading-gems-plan-2026-12-29.md): the Collection button,
+  // the list in each state, and one card's check. Fixtures: devGradingCandidates.
+  'grading-candidates-button': () => <PortfolioScreen />,
+  'grading-candidates-button-scan-more': () => <PortfolioScreen />,
+  'grading-candidates-money': renderDevGradingCandidates,
+  'grading-candidates-single': renderDevGradingCandidates,
+  'grading-candidates-scan-more': renderDevGradingCandidates,
+  'grading-candidates-caught-up': renderDevGradingCandidates,
+  'grading-candidates-pending': renderDevGradingCandidates,
+  'grading-candidates-over-limit': renderDevGradingCandidates,
+  // A best bet goes straight to its answer; Umbreon asks "How does yours look?".
+  'grading-candidates-check': () => (
+    <GradingCheckScreen
+      cardId="base2-28"
+      cardNumber="28/64"
+      name="Vaporeon"
+      onClose={noop}
+      onOpenNext={noop}
+      setName="Jungle"
+      source="list"
+      variant="Unlimited"
+    />
+  ),
+  'grading-candidates-check-question': renderDevGradingQuestion,
+  'grading-candidates-check-keep-raw': () => (
+    <GradingCheckScreen
+      cardId="sv3pt5-168"
+      cardNumber="168/165"
+      name="Charmander"
+      onClose={noop}
+      onOpenNext={noop}
+      setName="151"
+      source="list"
+      variant="Holofoil"
+    />
+  ),
+  // Free checks used up: opens the paywall route.
+  'grading-candidates-check-over-limit': renderDevGradingQuestion,
   // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md): the paywall's
   // states with mock store packages, and gated surfaces with the flag on.
   'paywall': () => <PaywallScreen onClose={noop} services={DEV_PAYWALL_SERVICES} source="settings" />,
@@ -451,6 +494,41 @@ function DevProgressBarScreen() {
 
 function noop() {
   return undefined;
+}
+
+// All as a free user with the paywall on.
+const devGradingCandidates: Readonly<Record<string, DevGradingCandidates>> = {
+  'grading-candidates-button': 'money',
+  'grading-candidates-button-scan-more': 'scan_more',
+  'grading-candidates-money': 'money',
+  'grading-candidates-single': 'single',
+  'grading-candidates-scan-more': 'scan_more',
+  'grading-candidates-caught-up': 'caught_up',
+  'grading-candidates-pending': 'pending',
+  'grading-candidates-over-limit': 'over_limit',
+  'grading-candidates-check': 'money',
+  'grading-candidates-check-question': 'money',
+  'grading-candidates-check-keep-raw': 'caught_up',
+  'grading-candidates-check-over-limit': 'over_limit',
+};
+
+function renderDevGradingCandidates() {
+  return <GradingCandidatesScreen onClose={noop} onOpenCard={noop} onScan={noop} source="collection" />;
+}
+
+function renderDevGradingQuestion() {
+  return (
+    <GradingCheckScreen
+      cardId="swsh7-215"
+      cardNumber="215/203"
+      name="Umbreon VMAX"
+      onClose={noop}
+      onOpenNext={noop}
+      setName="Evolving Skies"
+      source="list"
+      variant="Holofoil"
+    />
+  );
 }
 
 // Mirrors app/(modal)/login.tsx: the signed-out stepper over the root auth
@@ -688,6 +766,8 @@ export function DevScreenHost({ screen }: { screen: string }) {
     clearCardDetailCache();
     // Each dev screen's mock decides the paywall flag; never reuse another's.
     clearProEntitlements(DEV_SESSION_OWNER_KEY);
+    resetGradingCandidates();
+    resetGradingCheckSession();
     if (screen === 'paywall-pro') {
       setRevenueCatPro(DEV_SESSION_OWNER_KEY, true);
     }
@@ -695,7 +775,8 @@ export function DevScreenHost({ screen }: { screen: string }) {
       rawPricingMatrices: devScannerPricingMatrices,
       seedFavorites: screen !== 'watchlist-empty',
       grading: screen.startsWith('grading-'),
-      proGate: screen.endsWith('-pro-locked'),
+      proGate: screen.endsWith('-pro-locked') || screen in devGradingCandidates,
+      gradingCandidates: devGradingCandidates[screen],
     }).then((repo) => {
       if (!cancelled) {
         setRepository(screen === 'feed' || screen === 'feed-empty' ? withDevFeedNews(repo, screen) : repo);
@@ -705,6 +786,8 @@ export function DevScreenHost({ screen }: { screen: string }) {
       cancelled = true;
       clearCardDetailCache();
       resetGradingPlanAvailability();
+      resetGradingCandidates();
+      resetGradingCheckSession();
       setDevFeedItemsOverride(null);
       setSocialOverridesInstalled(false);
       if (screen === 'feed' || screen === 'feed-empty' || screen === 'search-results-collectors') {

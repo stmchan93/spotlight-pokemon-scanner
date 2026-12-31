@@ -94,6 +94,7 @@ Use these docs for:
 ## Product Feature Specs (not yet built)
 
 - Social layer DB design (posts/comments/likes/DMs/moderation on Supabase Postgres; migrations `social_00`–`social_09` APPLIED, moderation worker still not on cron): [social-layer-database-design-2026-07-20.md](/Users/stephenchan/Code/spotlight/docs/social-layer-database-design-2026-07-20.md)
+- **Grading Gems (cards to check, condition check, paywall moments, submission tracker) — build plan split into subagent work packages; not built yet**: [grading-gems-plan-2026-12-29.md](/Users/stephenchan/Code/spotlight/docs/grading-gems-plan-2026-12-29.md)
 - Grading advisor + trade analyzer: [grading-advisor-and-trade-analyzer-spec-2026-07-16.md](/Users/stephenchan/Code/spotlight/docs/grading-advisor-and-trade-analyzer-spec-2026-07-16.md)
 - Notifications / market signals (tabled): [notifications-market-signals-plan-2026-07-15-TABLED.md](/Users/stephenchan/Code/spotlight/docs/notifications-market-signals-plan-2026-07-15-TABLED.md)
 - Marketplace strategy + business plan: [marketplace-business-plan-2026-07-07.txt](/Users/stephenchan/Code/spotlight/docs/marketplace-business-plan-2026-07-07.txt)

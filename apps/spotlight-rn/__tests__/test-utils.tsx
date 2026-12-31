@@ -303,6 +303,21 @@ export function createTestSpotlightRepository(
         ? overrides.getCollectionGradingPlanJob(...args)
         : baseRepository.getCollectionGradingPlanJob(...args);
     },
+    getGradingCandidates: (...args) => {
+      return overrides.getGradingCandidates
+        ? overrides.getGradingCandidates(...args)
+        : baseRepository.getGradingCandidates(...args);
+    },
+    answerGradingCheck: (...args) => {
+      return overrides.answerGradingCheck
+        ? overrides.answerGradingCheck(...args)
+        : baseRepository.answerGradingCheck(...args);
+    },
+    dismissGradingCandidate: (...args) => {
+      return overrides.dismissGradingCandidate
+        ? overrides.dismissGradingCandidate(...args)
+        : baseRepository.dismissGradingCandidate(...args);
+    },
     fetchMetaPulse: (...args) => {
       return overrides.fetchMetaPulse?.(...args)
         ?? baseRepository.fetchMetaPulse(...args);

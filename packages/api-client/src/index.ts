@@ -15,4 +15,6 @@ export * from './spotlight/grading-analysis-mock-data';
 export * from './spotlight/grading-analysis-wire';
 export * from './spotlight/grading-plan-mock-data';
 export * from './spotlight/grading-plan-wire';
+export * from './spotlight/grading-candidates-mock-data';
+export * from './spotlight/grading-candidates-wire';
 export * from './spotlight/entitlements-wire';

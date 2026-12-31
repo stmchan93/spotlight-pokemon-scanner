@@ -100,6 +100,52 @@ class CollectionGradingTests(unittest.TestCase):
         listed = collection_grading.collection_candidates(service, _db(), "u")
         self.assertEqual([card["card_id"] for card in listed["worth_grading"]], ["b"])
 
+    def test_untrusted_prices_give_a_leaning_and_no_gain(self):
+        service = FakeService({
+            "a": (244.65, {"8": 861.95, "9": 6008.11, "10": 49925.71}),  # XY69 Rayquaza-EX
+            "b": (0.18, {"8": 55.91, "9": 119.81, "10": 645.39}),  # Persian sv3pt5-53
+            "c": (21.44, {"8": 65.73, "9": 134.63, "10": 446.80}),  # Jungle Vaporeon
+        })
+        ray, persian, vaporeon = collection_grading.cards_candidates(service, None, ["a", "b", "c"])["cards"]
+        for line in (ray, persian):
+            self.assertEqual((line["gain_vs_raw_usd"], line["next_grade_gain_vs_raw_usd"], line["few_recent_sales"],
+                              line["verdict"]), (None, None, True, "could_be_worth_it"))
+        self.assertGreater(vaporeon["gain_vs_raw_usd"], 0)
+        listed = collection_grading.collection_candidates(service, _db(), "u")
+        self.assertEqual([card["card_id"] for card in listed["worth_grading"]], ["c"])
+        self.assertEqual((listed["checked_count"], listed["package_card_count"]), (3, 1))
+
+    def test_dropping_a_one_sale_ten_does_not_make_the_rest_trusted(self):
+        prices = {"a": (20.0, {"10": 9000.0, "9": 300.0})}
+        service = FakeService(prices, {"a": {("PSA", "10"): {9000.0}}})
+        listed = collection_grading.collection_candidates(service, _db(), "u")
+        self.assertEqual((listed["worth_grading"], listed["checked_count"]), ([], 1))
+
+    def test_untrusted_expected_grade_gives_no_gain(self):
+        service = FakeService({"a": (244.65, {"9": 6008.11, "10": 49925.71}), "c": (21.44, {"9": 134.63, "10": 446.80})})
+        ray, vaporeon = collection_grading.expected_grade_answer(service, None, ["a", "c"], "9")["cards"]
+        self.assertEqual((ray["gain_vs_raw_usd"], ray["verdict"], ray["few_recent_sales"]), (None, "could_be_worth_it", True))
+        self.assertIn("Could be worth it", ray["summary"])
+        self.assertIsNotNone(vaporeon["gain_vs_raw_usd"])
+
+    def test_untrusted_listing_estimates_give_no_gain(self):
+        found = {"a": {"10": {"price_usd": 320.0, "listing_count": 4}}}
+        service = FakeService({"a": (1.0, {})})
+        with mock.patch.object(collection_grading.graded_listing_estimate, "estimates_for_cards", return_value=found):
+            line = collection_grading.cards_candidates(service, None, ["a"])["cards"][0]
+            named = collection_grading.expected_grade_answer(service, None, ["a"], "10")["cards"][0]
+        for answer in (line, named):
+            self.assertEqual((answer["gain_vs_raw_usd"], answer["verdict"], answer["grade_price_basis"]),
+                             (None, "could_be_worth_it", "ebay_active_listings"))
+        self.assertIn("asking prices, not sales", named["summary"])
+
+    def test_chat_plan_line_has_no_exact_nets(self):
+        prices = {"PSA": {"9": 6008.11, "10": 49925.71}}
+        service = mock.Mock(grading_plan_inputs_with_thin=lambda card_id, variant: (244.65, prices, {}, set()))
+        line, = collection_grading.plans_for_cards(service, None, ["a"])
+        self.assertEqual((line["action"], line["few_recent_sales"], line["break_even_grade"]), ("hold", True, None))
+        self.assertEqual((line["graders"][0]["net_at_10_usd"], line["graders"][0]["net_at_9_usd"]), (None, None))
+
     def test_named_cheap_card_without_psa_data_is_a_probably_not(self):
         service = FakeService({"a": (1.0, {}), "b": (40.0, {}), "c": (0.36, {"10": 414.98, "9": 17.49})})
         with mock.patch.object(collection_grading.graded_listing_estimate, "estimates_for_cards", return_value={}) as search:

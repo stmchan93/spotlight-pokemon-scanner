@@ -338,6 +338,7 @@ SET_SPOTLIGHT_LOG_FILE="$LOG_DIR/set_spotlight.log"
 NEWS_FEED_LOG_FILE="$LOG_DIR/news_feed.log"
 SIMILAR_CARDS_LOG_FILE="$LOG_DIR/similar_cards.log"
 FOR_YOU_LOG_FILE="$LOG_DIR/for_you.log"
+GRADING_CANDIDATES_LOG_FILE="$LOG_DIR/grading_candidates.log"
 MARKET_ALERTS_LOG_FILE="$LOG_DIR/market_alerts.log"
 BOOTH_RECAPS_LOG_FILE="$LOG_DIR/booth_recaps.log"
 TORCH_CPU_INDEX_URL="${SPOTLIGHT_VM_TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}"
@@ -543,7 +544,8 @@ chmod +x \
   "$SCRIPT_DIR/run_market_alerts_vm.sh" \
   "$SCRIPT_DIR/run_booth_recaps_vm.sh" \
   "$SCRIPT_DIR/run_similar_cards_vm.sh" \
-  "$SCRIPT_DIR/run_for_you_vm.sh"
+  "$SCRIPT_DIR/run_for_you_vm.sh" \
+  "$SCRIPT_DIR/run_grading_candidates_vm.sh"
 
 sudo tee "$SERVICE_PATH" >/dev/null <<EOF
 [Unit]
@@ -669,6 +671,10 @@ SIMILAR_CARDS_LINE="40 7 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_similar_cards_vm
 # so both envs. :15 is clear of the
 # :05/:35 TCGCSV, :17 news, :41 hot-cards and :50 deal-scan minutes.
 FOR_YOU_LINE="15 12 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_for_you_vm.sh >> $FOR_YOU_LOG_FILE 2>&1"
+# "Cards to check" rows for every owned raw card — daily at 12:30 UTC (04:30 PST /
+# 05:30 PDT), after the 3 AM PT price sync and For you. DB-only (no AI, no
+# credits), so both envs; low priority and capped at 90 minutes.
+GRADING_CANDIDATES_LINE="30 12 * * * cd $REPO_ROOT && $SCRIPT_DIR/run_grading_candidates_vm.sh >> $GRADING_CANDIDATES_LOG_FILE 2>&1"
 # Post-show booth recaps — daily at 18:20 UTC (10:20 PT / 8:20 HST), the morning
 # after a show in both show timezones. Supabase-only and idempotent (the SQL
 # dedupes per claimer + show), so both envs; no-op without the service-role key.
@@ -730,6 +736,7 @@ PY
   echo "$MARKET_ALERTS_LINE"
   echo "$SIMILAR_CARDS_LINE"
   echo "$FOR_YOU_LINE"
+  echo "$GRADING_CANDIDATES_LINE"
   echo "$BOOTH_RECAPS_LINE"
   echo "$CRON_END"
 } | crontab -

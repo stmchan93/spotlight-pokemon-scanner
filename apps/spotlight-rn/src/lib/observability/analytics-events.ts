@@ -151,6 +151,16 @@ export const AnalyticsEvent = {
   marketSetCardsSorted: 'market_set_cards_sorted',
   marketSetCardsSearched: 'market_set_cards_searched',
 
+  // Cards to check (docs/grading-gems-plan-2026-12-29.md). nudge_shown {kind, count_bucket};
+  // candidates_opened {source}; pro_row_tapped {checks_used}; check_started {source};
+  // check_result {result, self_condition}. Never a card's dollars.
+  gradingNudgeShown: 'grading_nudge_shown',
+  gradingCandidatesOpened: 'grading_candidates_opened',
+  gradingProRowTapped: 'grading_pro_row_tapped',
+  gradingCheckStarted: 'grading_check_started',
+  gradingCheckResult: 'grading_check_result',
+  gradingCandidateDismissed: 'grading_candidate_dismissed',
+
   // Ekalight Pro (docs/ekalight-pro-revenuecat-plan-2026-11-29.md). paywall_viewed
   // {source}; purchase_started {package}; purchase_completed {package, trial};
   // purchase_failed {reason}; pro_gate_hit {gate}. `package` = annual | monthly | …

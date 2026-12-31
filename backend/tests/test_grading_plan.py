@@ -120,6 +120,75 @@ class ThinPlanTests(unittest.TestCase):
         self.assertEqual(self._plan(prices, {("PSA", "10")}, prefer="best")["verdict"]["grader"], "CGC")
 
 
+class NineIsThinRowTests(unittest.TestCase):
+    def _payload(self, prices, thin=()):
+        card_eval = grading_plan.evaluate_card(
+            raw_price_usd=100.0, grader_prices=prices, grader_trends=None, fees_by_grader=_all_fees(), thin=set(thin),
+        )
+        return grading_plan.build_collection_plan([({"id": "c"}, None, card_eval, prices)], _all_fees(), as_of="x")[0]
+
+    def _row(self, prices, thin=()):
+        row, = [row for rows in self._payload(prices, thin)["groups"].values() for row in rows]
+        return row
+
+    def test_flags_a_thin_or_missing_nine_of_the_verdict_grader(self) -> None:
+        both = {"PSA": {"10": 800.0, "9": 300.0}}
+        self.assertIs(self._row(both)["nineIsThin"], False)
+        self.assertIs(self._row(both, {("PSA", "9")})["nineIsThin"], True)
+        self.assertIs(self._row({"PSA": {"10": 800.0, "8": 300.0}})["nineIsThin"], True)
+        self.assertIs(self._row({**both, "CGC": {"9": 300.0}}, {("CGC", "9")})["nineIsThin"], False)
+
+    def test_nothing_else_in_the_plan_changes(self) -> None:
+        prices = {"PSA": {"10": 800.0, "9": 300.0}}
+        solid, thin = self._payload(prices), self._payload(prices, {("PSA", "9")})
+        for payload in (solid, thin):
+            payload["groups"]["grade"][0].pop("nineIsThin")
+        self.assertEqual(solid, thin)
+
+
+class UntrustedPlanTests(unittest.TestCase):
+    """Prices that look wrong are worded like thin ones: no exact profit anywhere."""
+
+    RAYQUAZA = {"8": 861.95, "9": 6008.11, "10": 49925.71}
+
+    def _plan(self, card_eval):
+        return grading_plan.build_card_plan(card_id="c", variant=None, card_eval=card_eval, sales_by_grade_90d=None,
+                                            fees_as_of=None, prices_as_of=None, as_of="x")
+
+    def test_card_page_shows_no_exact_profit(self) -> None:
+        plan = self._plan(_eval(244.65, {"PSA": self.RAYQUAZA}))
+        self.assertEqual((plan["verdict"]["action"], plan["verdict"]["headline"]), ("hold", "Could be worth it"))
+        self.assertEqual((plan["outcomes"], plan["verdict"]["facts"], plan["verdict"]["breakEvenGrade"]), ([], [], None))
+        self.assertEqual((plan["graders"][0]["netAt10Usd"], plan["graders"][0]["netAt9Usd"]), (None, None))
+
+    def test_a_cheap_card_that_never_pays_is_probably_not_worth_it(self) -> None:
+        plan = self._plan(_eval(1.0, {"PSA": {"10": 40.0, "9": 15.0}}))
+        self.assertEqual((plan["verdict"]["action"], plan["verdict"]["headline"]), ("skip", "Probably not worth grading"))
+
+    def test_fallback_grader_is_checked_too(self) -> None:
+        e = _eval(0.14, {"CGC": {"9": 1874.17}})  # Sudowoodo me4-43
+        self.assertEqual((e["fallbackFromPsa"], e["thin"], e["action"], e["thinGraders"]), (True, "9", "hold", ["CGC"]))
+
+    def test_an_untrusted_grader_is_never_the_better_alternative(self) -> None:
+        prices = {"PSA": {"10": 800.0, "9": 300.0}, "CGC": {"10": 900.0, "9": 2600.0}}
+        psa = _eval(100.0, prices)
+        self.assertEqual((psa["action"], psa["alternative"], psa["thinGraders"]), ("grade", None, ["CGC"]))
+        self.assertEqual(_eval(100.0, prices, prefer="best")["best"]["grader"], "PSA")
+
+    def test_collection_plan_and_submission_leave_it_out(self) -> None:
+        good = {"PSA": {"10": 800.0, "9": 300.0}}
+        entries = [
+            ({"id": "ray"}, None, _eval(244.65, {"PSA": self.RAYQUAZA}), {"PSA": self.RAYQUAZA}),
+            ({"id": "ok"}, None, _eval(100.0, good), good),
+        ]
+        payload, _ = grading_plan.build_collection_plan(entries, _all_fees(), as_of="x")
+        self.assertEqual([row["cardId"] for row in payload["groups"]["grade"]], ["ok"])
+        row, = payload["groups"]["hold"]
+        self.assertEqual((row["cardId"], row["netAt10Usd"], row["netAt9Usd"]), ("ray", None, None))
+        self.assertEqual(payload["suggestedSubmission"]["cardIds"], ["ok"])
+        self.assertEqual(payload["summary"]["expectedProfitUsd"], 110.0)
+
+
 class FeeParsingTests(unittest.TestCase):
     def test_parses_every_plan_grader_with_bulk_tiers_apart(self) -> None:
         fees = _all_fees()

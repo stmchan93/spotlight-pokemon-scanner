@@ -85,6 +85,19 @@ import {
   parseCollectionGradingPlanPayload,
 } from './grading-plan-wire';
 import {
+  buildMockGradingCandidates,
+  mockCardGradingPlanForCandidate,
+  mockGradingAnswer,
+  mockGradingCandidatesFixtures,
+  type MockGradingCandidatesFixture,
+  type MockGradingCandidatesFixtureName,
+} from './grading-candidates-mock-data';
+import {
+  gradingCandidateKey,
+  parseGradingCandidatesPayload,
+  parseGradingCheckAnswerPayload,
+} from './grading-candidates-wire';
+import {
   mockSpotlightEventMap,
   mockSpotlightEventsFeed,
   parseSpotlightEventMap,
@@ -242,6 +255,13 @@ import type {
   CardGradingAnalysisQuery,
   CardGradingPlan,
   CardGradingPlanQuery,
+  GradingCandidateRef,
+  GradingCandidates,
+  GradingCandidatesQuery,
+  GradingCheckAnswer,
+  GradingCheckAnswerRequest,
+  GradingCheckAnswerResponse,
+  GradingChecks,
   CollectionGradingPlan,
   CollectionGradingPlanJob,
   CollectionGradingPlanQuery,
@@ -752,6 +772,15 @@ export interface SpotlightRepository {
   startCollectionGradingPlanJob(query?: CollectionGradingPlanQuery): Promise<CollectionGradingPlanJob | null>;
   getCollectionGradingPlanJob(jobId: string): Promise<CollectionGradingPlanJob | null>;
   /*
+    Cards to check (docs/grading-gems-plan-2026-12-29.md §10). get: NULL only when
+    the server predates the route (404); everything else THROWS. answer: never
+    charges; call getCardGradingPlan first (it counts the check and throws the 429,
+    see isGradingMonthlyLimitError), else it throws a 409 (isGradingCheckRequiredError).
+  */
+  getGradingCandidates(query?: GradingCandidatesQuery): Promise<GradingCandidates | null>;
+  answerGradingCheck(request: GradingCheckAnswerRequest): Promise<GradingCheckAnswerResponse>;
+  dismissGradingCandidate(ref: GradingCandidateRef): Promise<void>;
+  /*
     Social feed "meta" blocks (docs/meta-feed-api-contracts-2026-09-23.md).
     Each resolves NULL when the server reports the feature disabled (404) so
     the block hides, and THROWS on any other transport/HTTP failure so callers
@@ -991,6 +1020,10 @@ export class SpotlightRepositoryRequestError extends Error {
   failure?: SpotlightRequestFailure;
   /** Server-requested wait from a Retry-After header, in ms. */
   retryAfterMs?: number | null;
+  /** The body's finer-grained `code` ("grading_monthly_limit"), when it carried one. */
+  code?: string;
+  /** The body said this limit is the free tier's, so the app can offer the paywall. */
+  paywall?: boolean;
   /** Total HTTP sends made for this logical request (scan match retries). */
   attemptCount?: number;
 }
@@ -1034,6 +1067,18 @@ export function spotlightDailyLimitKind(error: unknown): SpotlightDailyLimitKind
   return error.errorType === 'daily_limit' || error.errorType === 'collection_plan_daily_limit'
     ? error.errorType
     : null;
+}
+
+/** The free month's grading checks are used up: offer the paywall (not "try again tomorrow"). */
+export function isGradingMonthlyLimitError(error: unknown): boolean {
+  return isSpotlightRepositoryRequestError(error) && error.status === 429 && error.code === 'grading_monthly_limit';
+}
+
+/** answerGradingCheck before this card's check was served by getCardGradingPlan. */
+export function isGradingCheckRequiredError(error: unknown): boolean {
+  return isSpotlightRepositoryRequestError(error)
+    && error.status === 409
+    && [error.errorType, error.code, error.message].includes('check_required');
 }
 
 type JsonRequestResult<T> =
@@ -4372,7 +4417,7 @@ const maxRawErrorMessageLength = 200;
 async function safeResponseErrorDetail(
   response: Response,
   signal?: AbortSignal | null,
-): Promise<{ message: string; errorType?: string }> {
+): Promise<{ message: string; errorType?: string; code?: string; paywall?: boolean }> {
   const raw = (await safeResponseText(response, signal)).trim();
   if (!raw) {
     return { message: '' };
@@ -4381,7 +4426,11 @@ async function safeResponseErrorDetail(
     try {
       const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const field = (parsed as { error?: unknown; errorType?: unknown; message?: unknown });
+        const field = (parsed as { error?: unknown; errorType?: unknown; message?: unknown; code?: unknown; paywall?: unknown });
+        const extra = {
+          ...(typeof field.code === 'string' && field.code.trim() ? { code: field.code.trim() } : {}),
+          ...(field.paywall === true ? { paywall: true } : {}),
+        };
         const errorType = typeof field.errorType === 'string' && field.errorType.trim()
           ? field.errorType.trim()
           : undefined;
@@ -4391,10 +4440,10 @@ async function safeResponseErrorDetail(
             ? field.message
             : null;
         if (value) {
-          return { message: value.trim(), errorType };
+          return { message: value.trim(), errorType, ...extra };
         }
-        if (errorType) {
-          return { message: '', errorType };
+        if (errorType || extra.code) {
+          return { message: '', errorType, ...extra };
         }
       }
     } catch {
@@ -4997,6 +5046,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled || !query.cardId) {
       return null;
     }
+    this.serveMockGradingCheck(query);
     const askedBest = query.prefer === 'best';
     // Gated: Best Value Grader is answered as PSA.
     const best = askedBest && !this.proGateActive();
@@ -5004,7 +5054,7 @@ export class MockSpotlightRepository implements SpotlightRepository {
       ? mockCardGradingPlanSellRaw
       : query.cardId === mockCardGradingPlanAlternative.cardId
         ? (best ? mockCardGradingPlanAlternativeBest : mockCardGradingPlanAlternative)
-        : mockCardGradingPlanGrade;
+        : this.mockGradingCandidatePlan(query) ?? mockCardGradingPlanGrade;
     return this.gateCardGradingPlan({
       ...base,
       cardId: query.cardId,
@@ -5016,6 +5066,107 @@ export class MockSpotlightRepository implements SpotlightRepository {
       prefer: best ? 'best' : 'psa',
       alternative: base.alternative ? { ...base.alternative } : null,
     }, askedBest);
+  }
+
+  /*
+    Cards to check. Stateful: getCardGradingPlan serves (and, when gated, counts)
+    a check, answerGradingCheck stores the answer, dismiss hides the card.
+  */
+  private gradingCandidatesFixture: MockGradingCandidatesFixture = mockGradingCandidatesFixtures.money;
+  private readonly gradingAnswers = new Map<string, GradingCheckAnswer>();
+  private readonly gradingServed = new Set<string>();
+  private readonly gradingDismissed = new Set<string>();
+  private gradingChecksUsed = 0;
+
+  /** Swap the fixture (by name or custom) and start its state over. */
+  setGradingCandidatesFixture(fixture: MockGradingCandidatesFixtureName | MockGradingCandidatesFixture): void {
+    const next: MockGradingCandidatesFixture = typeof fixture === 'string' ? mockGradingCandidatesFixtures[fixture] : fixture;
+    this.gradingCandidatesFixture = next;
+    this.gradingAnswers.clear();
+    this.gradingServed.clear();
+    this.gradingDismissed.clear();
+    this.gradingChecksUsed = next.checksUsed ?? 0;
+    for (const [key, selfCondition] of Object.entries(next.answered ?? {})) {
+      const answer = mockGradingAnswer(next.cards.find((seed) => gradingCandidateKey(seed) === key), selfCondition);
+      if (answer) {
+        this.gradingAnswers.set(key, answer);
+        this.gradingServed.add(key);
+      }
+    }
+  }
+
+  private mockGradingChecks(): GradingChecks {
+    return {
+      used: this.gradingChecksUsed,
+      limit: this.proGateActive() ? this.proEntitlements?.limits.gradingChecksPerMonth ?? 3 : null,
+    };
+  }
+
+  /** The server's monthly gate: each card + printing counts once, reopening is free. */
+  private serveMockGradingCheck(ref: { cardId: string; variant?: string | null }): void {
+    const key = gradingCandidateKey(ref);
+    if (this.gradingServed.has(key)) {
+      return;
+    }
+    const { used, limit } = this.mockGradingChecks();
+    if (limit != null) {
+      if (used >= limit) {
+        const error = new SpotlightRepositoryRequestError(
+          `You've used your ${limit} free grading checks this month.`, 'request_failed', 429, 'daily_limit',
+        );
+        error.failure = 'http';
+        error.code = 'grading_monthly_limit';
+        error.paywall = true;
+        throw error;
+      }
+      this.gradingChecksUsed += 1;
+    }
+    this.gradingServed.add(key);
+  }
+
+  private mockGradingCandidatePlan(query: CardGradingPlanQuery): CardGradingPlan | null {
+    const seed = this.gradingCandidatesFixture.cards.find((item) => item.cardId === query.cardId);
+    return seed ? mockCardGradingPlanForCandidate(seed) : null;
+  }
+
+  async getGradingCandidates(query: GradingCandidatesQuery = {}): Promise<GradingCandidates | null> {
+    if (!this.gradingAgentEnabled) {
+      return null;
+    }
+    const { cards, pending } = this.gradingCandidatesFixture;
+    return buildMockGradingCandidates(
+      cards.filter((seed) => !this.gradingDismissed.has(gradingCandidateKey(seed))),
+      this.gradingAnswers,
+      this.mockGradingChecks(),
+      pending === true,
+      query,
+    );
+  }
+
+  async answerGradingCheck(request: GradingCheckAnswerRequest): Promise<GradingCheckAnswerResponse> {
+    this.requireMockGradingRoute();
+    const key = gradingCandidateKey(request);
+    if (!this.gradingServed.has(key)) {
+      throw new SpotlightRepositoryRequestError('check_required', 'request_failed', 409, 'check_required');
+    }
+    const seed = this.gradingCandidatesFixture.cards.find((item) => gradingCandidateKey(item) === key);
+    const answer = mockGradingAnswer(seed, request.selfCondition);
+    if (!answer) {
+      throw new SpotlightRepositoryRequestError('selfCondition is required.', 'request_failed', 400);
+    }
+    this.gradingAnswers.set(key, answer);
+    return { answer: { ...answer }, checks: this.mockGradingChecks() };
+  }
+
+  async dismissGradingCandidate(ref: GradingCandidateRef): Promise<void> {
+    this.requireMockGradingRoute();
+    this.gradingDismissed.add(gradingCandidateKey(ref));
+  }
+
+  private requireMockGradingRoute(): void {
+    if (!this.gradingAgentEnabled) {
+      throw new SpotlightRepositoryRequestError('Requested resource was not found.', 'request_failed', 404);
+    }
   }
 
   /** The server's Pro gate on one card: the verdict's grader only; best answered as PSA. */
@@ -10422,6 +10573,68 @@ export class HttpSpotlightRepository implements SpotlightRepository {
     return requireGradingPlanJob(response.data);
   }
 
+  async getGradingCandidates(query: GradingCandidatesQuery = {}): Promise<GradingCandidates | null> {
+    const params = new URLSearchParams();
+    if (query.limit != null) {
+      params.set('limit', String(query.limit));
+    }
+    if (query.offset != null) {
+      params.set('offset', String(query.offset));
+    }
+    const search = params.toString();
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/collection/grading-candidates${search ? `?${search}` : ''}`,
+      undefined,
+      { allowNotFound: true },
+    );
+    if (response.kind === 'not_found') {
+      return null;
+    }
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    const parsed = parseGradingCandidatesPayload(response.data);
+    if (!parsed) {
+      throw new SpotlightRepositoryRequestError('The grading candidates response was unusable.', 'invalid_response');
+    }
+    return parsed;
+  }
+
+  async answerGradingCheck(request: GradingCheckAnswerRequest): Promise<GradingCheckAnswerResponse> {
+    // Answering again replaces the old answer, so a busy 503 is safely retried.
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/cards/${encodeURIComponent(request.cardId)}/grading-answer`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ variant: request.variant ?? null, selfCondition: request.selfCondition ?? null }),
+      },
+    );
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+    const parsed = parseGradingCheckAnswerPayload(response.data);
+    if (!parsed) {
+      throw new SpotlightRepositoryRequestError('The grading answer response was unusable.', 'invalid_response');
+    }
+    return parsed;
+  }
+
+  async dismissGradingCandidate(ref: GradingCandidateRef): Promise<void> {
+    // 204: no body. Dismissing twice is harmless, so a busy 503 is retried.
+    const response = await this.requestJsonRead<unknown>(
+      `${this.baseUrl}/api/v1/collection/grading-candidates/dismiss`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cardId: ref.cardId, variant: ref.variant ?? null }),
+      },
+    );
+    if (response.kind !== 'success') {
+      throw response.error;
+    }
+  }
+
   // Meta feed reads. `allowNotFound` turns the flag-off 404 into a `null`
   // (block hidden); anything else throws so the caller keeps its last-good
   // payload, same as getTopMovers. `unauthorizedAsDisabled` does the same for
@@ -10766,6 +10979,12 @@ export class HttpSpotlightRepository implements SpotlightRepository {
           );
           httpError.failure = 'http';
           httpError.retryAfterMs = parseRetryAfterMs(response.headers?.get?.('Retry-After'));
+          if (detail.code) {
+            httpError.code = detail.code;
+          }
+          if (detail.paywall) {
+            httpError.paywall = true;
+          }
           return {
             kind: 'error',
             error: httpError,

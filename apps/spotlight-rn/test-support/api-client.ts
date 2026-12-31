@@ -13,4 +13,6 @@ export * from '../../../packages/api-client/src/spotlight/grading-analysis-mock-
 export * from '../../../packages/api-client/src/spotlight/grading-analysis-wire';
 export * from '../../../packages/api-client/src/spotlight/grading-plan-mock-data';
 export * from '../../../packages/api-client/src/spotlight/grading-plan-wire';
+export * from '../../../packages/api-client/src/spotlight/grading-candidates-mock-data';
+export * from '../../../packages/api-client/src/spotlight/grading-candidates-wire';
 export * from '../../../packages/api-client/src/spotlight/entitlements-wire';

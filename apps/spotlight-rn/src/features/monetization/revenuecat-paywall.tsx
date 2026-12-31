@@ -16,7 +16,10 @@ import {
  * lazy-required and a binary without it gets null (the screen keeps our own paywall).
  */
 type NativePaywallProps = {
-  /** Text the dashboard design reads as `{{ custom.headline }}` (it has its own default). */
+  /**
+   * Text the dashboard design reads as `{{ custom.headline }}` / `{{ custom.subtitle }}` (it has
+   * its own defaults). The SDK only looks up names the design uses, so an extra one does nothing.
+   */
   options?: { customVariables: Record<string, { type: 'string'; value: string }> };
   style?: StyleProp<ViewStyle>;
   onPurchaseStarted?: (event: { packageBeingPurchased: PurchasesPackageLike }) => void;
@@ -32,6 +35,8 @@ type NativePaywallProps = {
 
 export type RevenueCatPaywallProps = {
   headline: string;
+  /** Sent only when given; the design's own line shows otherwise. */
+  subtitle?: string;
   onPlanSelected: (kind: string) => void;
   onPurchaseStarted: (plan: { kind: string; trial: boolean }) => void;
   onPurchaseCompleted: (pro: boolean) => void;
@@ -62,6 +67,7 @@ export function createRevenueCatPaywall(
 ): ComponentType<RevenueCatPaywallProps> {
   return function RevenueCatPaywall({
     headline,
+    subtitle,
     onPlanSelected,
     onPurchaseStarted,
     onPurchaseCompleted,
@@ -73,8 +79,13 @@ export function createRevenueCatPaywall(
   }: RevenueCatPaywallProps) {
     // Stable, so a re-render never hands the native view new options mid-purchase.
     const options = useMemo(
-      () => ({ customVariables: { headline: { type: 'string' as const, value: headline } } }),
-      [headline],
+      () => ({
+        customVariables: {
+          headline: { type: 'string' as const, value: headline },
+          ...(subtitle ? { subtitle: { type: 'string' as const, value: subtitle } } : {}),
+        },
+      }),
+      [headline, subtitle],
     );
     return (
       <NativePaywall

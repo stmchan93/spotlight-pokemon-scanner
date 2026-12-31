@@ -4207,6 +4207,8 @@ export type CollectionGradingPlanRow = {
   reason: string;
   /** "CGC: +$180 more, back ~6 weeks sooner" (PSA mode, when the hint rule fires). */
   alternativeLine?: string | null;
+  /** The grade 9 price rests on few sales, so `netAt9Usd` isn't exact. Missing = false. */
+  nineIsThin?: boolean;
 };
 
 export type CollectionGradingPlanSummary = {
@@ -4274,6 +4276,92 @@ export type CollectionGradingPlanJob = {
    * last plan from earlier today. `message` is the server's copy.
    */
   dailyLimit?: { message: string | null; resetsAt: string | null } | null;
+};
+
+/*
+  Cards to check (docs/grading-gems-plan-2026-12-29.md §10). USD only. The server
+  never says anything about an unchecked card beyond its raw price; totals are
+  collection-wide.
+*/
+export type GradingCandidatesHeadlineKind = 'money' | 'single' | 'scan_more' | 'caught_up';
+
+export type GradingCandidatesHeadline = {
+  /** `money` always carries a positive `totalUpToUsd`. */
+  kind: GradingCandidatesHeadlineKind;
+  count: number;
+  /** Whole dollars, "up to". Null = show the count wording, never a number. */
+  totalUpToUsd: number | null;
+  bestBetCount: number | null;
+  /** Null when the server didn't say. */
+  foundUsd: number | null;
+  bestBetsFound: number;
+  /** Null when the server didn't say. */
+  avoidedUsd: number | null;
+  leftToCheck: number;
+};
+
+export type GradingCheckResult = 'grade' | 'only_at_top' | 'keep_raw' | 'could_be';
+export type GradingCheckSelfCondition = 'perfect' | 'flaws';
+
+export type GradingCheckAnswer = {
+  result: GradingCheckResult;
+  /** Always null for `could_be`. */
+  netUsd: number | null;
+  avoidedUsd: number | null;
+};
+
+/** One (card, printing) the owner holds raw. */
+export type GradingCandidateRef = {
+  cardId: string;
+  variant: string | null;
+};
+
+export type GradingCandidate = GradingCandidateRef & {
+  name: string;
+  setName: string;
+  number: string;
+  imageUrl: string | null;
+  rawPriceUsd: number | null;
+  quantity: number;
+  /** Null until this card has been checked. */
+  answer: GradingCheckAnswer | null;
+};
+
+/** This month's free checks. `limit` null = no limit applies (Pro, or the paywall is off). */
+export type GradingChecks = {
+  used: number;
+  limit: number | null;
+};
+
+/** The pinned card: the full row on current servers, only the id + printing on older ones. */
+export type GradingTryFirst = GradingCandidateRef & Partial<Omit<GradingCandidate, keyof GradingCandidateRef>>;
+
+export type GradingCandidates = {
+  headline: GradingCandidatesHeadline;
+  /** Pin this one; it also stays in its normal place in `candidates`. */
+  tryFirst: GradingTryFirst | null;
+  /** This page, raw price high to low. */
+  candidates: GradingCandidate[];
+  /** All pages. */
+  total: number;
+  checks: GradingChecks;
+  /** The server is still working some cards out; reload later for more. */
+  pending: boolean;
+};
+
+export type GradingCandidatesQuery = {
+  limit?: number;
+  offset?: number;
+};
+
+export type GradingCheckAnswerRequest = GradingCandidateRef & {
+  /** Null when the question wasn't asked (a 400 if the server needed it). */
+  selfCondition: GradingCheckSelfCondition | null;
+};
+
+export type GradingCheckAnswerResponse = {
+  answer: GradingCheckAnswer;
+  checks: GradingChecks;
 };
 
 /*

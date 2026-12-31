@@ -17,6 +17,7 @@ from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import Any, Callable
 
 import grading_analysis
+import grading_trust
 from grading_analysis import ALL_GRADES, OUTCOME_GRADES, NoGradingData, PsaFees, normalize_grade
 
 # --- Tunable verdict rules (docs/grading-agent-plan-2026-11-29.md "Rules") -------------
@@ -310,7 +311,8 @@ def evaluate_card(
     ``prefer="best"``: the best-value grader; ``sales90d(grader)`` (graded sales in 90 days,
     None = unknown) breaks near-ties. ``best`` is the verdict's grader in both modes.
     ``thin``: (grader, grade) prices resting on too few sales. When the verdict grader's top
-    grade is one, the verdict is a leaning (``thin`` = that grade), never GRADE or SELL RAW.
+    grade is one, or its prices look wrong (``grading_trust``), the verdict is a leaning
+    (``thin`` = that grade), never GRADE or SELL RAW.
     Raises NoGradingData when there's no raw price or no grader with prices AND fees."""
     if raw_price_usd is None or raw_price_usd <= 0:
         raise NoGradingData("no raw Near Mint USD price")
@@ -325,11 +327,15 @@ def evaluate_card(
     evaluations.sort(key=_rank)
     psa = next((e for e in evaluations if e["grader"] == "PSA"), None)
 
+    untrusted = {
+        e["grader"]: grading_trust.untrusted_reason(raw_price_usd, grader_prices[e["grader"]]) for e in evaluations
+    }
+
     def thin_grade(evaluation: dict[str, Any]) -> str | None:
         top = next(iter(evaluation["profits"]))
-        return top if (evaluation["grader"], top) in (thin or ()) else None
+        return top if untrusted[evaluation["grader"]] or (evaluation["grader"], top) in (thin or ()) else None
 
-    # A grader whose numbers rest on one sale never beats one with real sales.
+    # A grader whose numbers rest on one sale, or look wrong, never beats one with real sales.
     solid = [e for e in evaluations if thin_grade(e) is None]
     tie_break = None
     alternative = None
@@ -356,7 +362,11 @@ def evaluate_card(
         action = "hold" if best["profits"][thin_at] >= MIN_PROFIT_USD else "skip"
     return {
         "thin": thin_at,
-        # Graders whose top grade is thin: no exact nets for them anywhere.
+        # Every grade of the verdict grader resting on too few sales, not only its top one.
+        "thinGrades": [o["grade"] for o in best["outcomes"] if (best["grader"], o["grade"]) in (thin or ())],
+        # Why the verdict grader's prices can't be trusted (a code for logs), else None.
+        "untrustedReason": untrusted[best["grader"]],
+        # Graders whose top grade is thin or untrusted: no exact nets for them anywhere.
         "thinGraders": [e["grader"] for e in evaluations if e not in solid],
         "rawPriceUsd": _money(raw_price_usd),
         "evaluations": evaluations,
@@ -813,6 +823,8 @@ def collection_row(card: dict[str, Any], variant: str | None, card_eval: dict[st
         "breakEvenGrade": None if card_eval.get("thin") else best["breakEvenGrade"],
         "netAt10Usd": None if card_eval.get("thin") else best["netAt10Usd"],
         "netAt9Usd": None if card_eval.get("thin") else best["netAt9Usd"],
+        # True: don't show this row's 9 profit as exact. Older apps ignore it.
+        "nineIsThin": grading_trust.nine_is_thin(card_eval),
         "reason": rules_one_liner(card_eval),
         # PSA mode only: the one other grader that clearly beats PSA (best mode never).
         "alternativeLine": alt["line"] if card_eval.get("prefer") == "psa" and (alt := card_eval.get("alternative")) else None,

@@ -23,6 +23,7 @@ import {
   type TopMovers,
   type CardPricePositionQuery,
   type MarketAnalyticsQuery,
+  type MockGradingCandidatesFixtureName,
   type MarketHeatmapSetQuery,
   type MarketSetCardsQuery,
   type MarketSetPerformanceQuery,
@@ -1211,12 +1212,16 @@ function withLocalImages(
   });
 }
 
+/** The mock's fixtures, plus `over_limit`: money with this month's free checks used up. */
+export type DevGradingCandidates = MockGradingCandidatesFixtureName | 'over_limit';
+
 export async function createDevRepository(
   {
     rawPricingMatrices,
     seedFavorites = true,
     grading = false,
     proGate = false,
+    gradingCandidates,
   }: {
     /** Printings served by card id ahead of the mock (scanner dev screens). */
     rawPricingMatrices?: Readonly<Record<string, RawPricingMatrix>>;
@@ -1225,6 +1230,8 @@ export async function createDevRepository(
     grading?: boolean;
     /** Ekalight Pro paywall flag ON for a free user (the *-pro-locked screens). */
     proGate?: boolean;
+    /** "Cards to check" fixture (grading-candidates-* screens). */
+    gradingCandidates?: DevGradingCandidates;
   } = {},
 ): Promise<SpotlightRepository> {
   const mock = new MockSpotlightRepository();
@@ -1238,6 +1245,13 @@ export async function createDevRepository(
   }
   if (grading) {
     mock.gradingAgentEnabled = true;
+  }
+  if (gradingCandidates) {
+    mock.setGradingCandidatesFixture(gradingCandidates === 'over_limit' ? 'money' : gradingCandidates);
+    if (gradingCandidates === 'over_limit') {
+      // Private-field poke, as for favorites above: this month's free checks are gone.
+      (mock as unknown as { gradingChecksUsed: number }).gradingChecksUsed = 3;
+    }
   }
   if (proGate) {
     mock.proEntitlements = {

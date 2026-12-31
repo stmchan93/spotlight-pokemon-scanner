@@ -38,7 +38,13 @@ import {
 } from '@/features/monetization/purchases';
 import { revenueCatPaywall, type RevenueCatPaywallProps } from '@/features/monetization/revenuecat-paywall';
 import { TrialReminderRow } from '@/features/monetization/trial-reminder-row';
-import { PAYWALL_HEADLINES, useProEntitlement, type ProPaywallSource } from '@/features/monetization/use-pro-entitlement';
+import {
+  PAYWALL_HEADLINES,
+  PAYWALL_SUBTITLES,
+  parsePaywallHeadline,
+  useProEntitlement,
+  type ProPaywallSource,
+} from '@/features/monetization/use-pro-entitlement';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
@@ -218,6 +224,8 @@ type PackagesState =
 
 type PaywallScreenProps = {
   source: ProPaywallSource;
+  /** Title for this visit; anything but short plain text falls back to the source's default. */
+  headline?: string | null;
   onClose: () => void;
   services?: Partial<PaywallServices>;
   /** Dev screens only: render the guest state without signing out. */
@@ -352,6 +360,7 @@ function FeatureRow({ feature, first }: { feature: ProFeature; first: boolean })
  */
 export function PaywallScreen({
   source,
+  headline: requestedHeadline,
   onClose,
   services: overrides,
   forceGuest = false,
@@ -537,6 +546,12 @@ export function PaywallScreen({
     setRevenueCatPro(sessionOwnerKey, pro);
     void entitlement.refresh({ recheck: pro });
   };
+
+  const customHeadline = parsePaywallHeadline(requestedHeadline);
+  const headline = customHeadline ?? PAYWALL_HEADLINES[source];
+  const momentSubtitle = PAYWALL_SUBTITLES[source];
+  // Our own page leads with the headline only for moments that bring one; the rest keep "Ekalight Pro".
+  const showHeadline = !entitlement.isPro && (customHeadline != null || momentSubtitle != null);
 
   const [expanded, setExpanded] = useState(false);
   const showRestore = !isGuest && availability === 'available' && !entitlement.isPro;
@@ -727,7 +742,8 @@ export function PaywallScreen({
           </IconButton>
         </View>
         <HostedPaywall
-          headline={PAYWALL_HEADLINES[source]}
+          headline={headline}
+          subtitle={momentSubtitle}
           onDismiss={() => {
             // The SDK also dismisses after a purchase; stay to show "You're on Pro".
             if (!purchasedRef.current) {
@@ -781,11 +797,16 @@ export function PaywallScreen({
           <View style={[styles.glyphBadge, { backgroundColor: theme.colors.gray100 }]}>
             <EkalightMark height={layout.paywallMarkHeight} width={layout.paywallMarkWidth} />
           </View>
+          {showHeadline ? (
+            <Text style={[theme.typography.captionMedium, { color: theme.colors.gray600 }]} testID={`${testID}-product`}>
+              Ekalight Pro
+            </Text>
+          ) : null}
           <Text style={[theme.typography.display, styles.centered, { color: theme.colors.gray900 }]} testID={`${testID}-title`}>
-            Ekalight Pro
+            {showHeadline ? headline : 'Ekalight Pro'}
           </Text>
           <Text style={[theme.typography.body, styles.centered, { color: theme.colors.gray600 }]} testID={`${testID}-subtitle`}>
-            {PAYWALL_SUBTITLE}
+            {showHeadline && momentSubtitle ? momentSubtitle : PAYWALL_SUBTITLE}
           </Text>
           {preview && !entitlement.isPro && !isGuest ? (
             <View style={[styles.previewPill, { backgroundColor: theme.colors.gray100 }]} testID={`${testID}-preview-banner`}>

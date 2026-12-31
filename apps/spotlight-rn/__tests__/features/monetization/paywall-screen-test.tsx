@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
-import { AppState, Keyboard, Linking, type AppStateStatus } from 'react-native';
+import { AppState, Keyboard, Linking, Text, type AppStateStatus } from 'react-native';
 
 import type { ProEntitlements, SpotlightRepository } from '@spotlight/api-client';
 import { openLegalUrl } from '@/features/auth/legal-links';
@@ -18,6 +18,7 @@ import {
   trialFreeText,
   type PaywallServices,
 } from '@/features/monetization/screens/paywall-screen';
+import { useProGate } from '@/features/monetization/use-pro-entitlement';
 import { useAuth } from '@/providers/auth-provider';
 
 import { fakeScreenNavigation } from '../../../test-support/fake-screen-navigation';
@@ -113,6 +114,33 @@ describe('PaywallScreen', () => {
     expect(screen.queryByText(/wishlist/i)).toBeNull();
   });
 
+  it('our own page leads with the headline for the new moments, then with Pro once bought', async () => {
+    renderWithProviders(
+      <PaywallScreen
+        headline="You have 1 more best bet to find" onClose={jest.fn()} services={services()} source="grading_candidate_check"
+      />,
+      { spotlightRepository: createTestSpotlightRepository({ getEntitlements: async () => entitlements() }) },
+    );
+    await screen.findByTestId('paywall-ready');
+    expect(screen.getByTestId('paywall-title')).toHaveTextContent('You have 1 more best bet to find');
+    expect(screen.getByTestId('paywall-product')).toHaveTextContent('Ekalight Pro');
+    expect(screen.getByTestId('paywall-subtitle')).toHaveTextContent('See which cards to grade and how much you could make.');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('paywall-purchase'));
+    });
+    await screen.findByTestId('paywall-active');
+    expect(screen.getByTestId('paywall-title')).toHaveTextContent('Ekalight Pro');
+    expect(screen.queryByTestId('paywall-product')).toBeNull();
+  });
+
+  it('keeps today\'s title and subtitle for the other sources', async () => {
+    renderPaywall(services());
+    await screen.findByTestId('paywall-ready');
+    expect(screen.getByTestId('paywall-title')).toHaveTextContent('Ekalight Pro');
+    expect(screen.getByTestId('paywall-subtitle')).toHaveTextContent("Don't waste money grading the wrong cards.");
+    expect(screen.queryByTestId('paywall-product')).toBeNull();
+  });
+
   it('sells a lifetime plan as one payment, with no renewal line', async () => {
     const lifetime: PaywallPackage = { id: 'life', kind: 'lifetime', title: 'Lifetime', priceString: '$99.99', periodSuffix: null, trialText: null };
     renderPaywall(services({ loadPackages: jest.fn(async () => [...PACKAGES, lifetime]) }));
@@ -187,6 +215,45 @@ describe('PaywallScreen', () => {
     expect(mockCapture).toHaveBeenCalledWith('purchase_started', { package: 'annual' });
     expect(mockCapture).toHaveBeenCalledWith('purchase_completed', { package: 'annual', trial: true });
     await screen.findByTestId('paywall-active');
+  });
+
+  it.each([['our own'], ['the RevenueCat']])('buying on %s paywall makes the page underneath Pro at once, with the server still behind', async (which) => {
+    let hosted: RevenueCatPaywallProps | null = null;
+    const FakeHosted = (props: RevenueCatPaywallProps) => {
+      hosted = props;
+      return null;
+    };
+    function PageUnderneath() {
+      const { gateActive, isPro } = useProGate();
+      return <Text testID="underneath">{isPro && !gateActive ? 'pro' : 'free'}</Text>;
+    }
+    renderWithProviders(
+      <>
+        <PageUnderneath />
+        <PaywallScreen
+          onClose={jest.fn()}
+          services={services(which === 'our own' ? {} : { hostedPaywall: () => FakeHosted })}
+          source="grading_candidates"
+        />
+      </>,
+      {
+        spotlightRepository: createTestSpotlightRepository({
+          // The webhook hasn't landed: every server read still says free.
+          getEntitlements: async () => entitlements(),
+          refreshEntitlements: async () => entitlements(),
+        }),
+      },
+    );
+    await screen.findByTestId(which === 'our own' ? 'paywall-ready' : 'paywall-hosted');
+    expect(screen.getByTestId('underneath')).toHaveTextContent('free');
+    await act(async () => {
+      if (which === 'our own') {
+        fireEvent.press(screen.getByTestId('paywall-purchase'));
+      } else {
+        hosted?.onPurchaseCompleted(true);
+      }
+    });
+    expect(screen.getByTestId('underneath')).toHaveTextContent('pro');
   });
 
   it('logs a cancel as purchase_failed and stays on the offer', async () => {
@@ -308,6 +375,29 @@ describe('PaywallScreen with the RevenueCat dashboard paywall', () => {
   });
   const annual = { identifier: 'annual', packageType: 'ANNUAL', product: { identifier: 'p', priceString: '$59.99' } };
   const customer = (pro: boolean) => ({ customerInfo: { entitlements: { active: pro ? { pro: {} } : {} } } });
+
+  it('sends the visit\'s headline and subtitle for the new moments, and no subtitle for the rest', async () => {
+    const open = async (props: Pick<Parameters<typeof PaywallScreen>[0], 'source' | 'headline'>) => {
+      const view = renderWithProviders(
+        <PaywallScreen {...props} onClose={jest.fn()} services={services({ hostedPaywall: () => Hosted })} />,
+        { spotlightRepository: createTestSpotlightRepository({ getEntitlements: async () => entitlements() }) },
+      );
+      await screen.findByTestId('paywall-hosted');
+      view.unmount();
+      return native.options?.customVariables;
+    };
+    expect(await open({ source: 'grading_candidates', headline: '2 of your 5 cards are your best bets' })).toEqual({
+      headline: { type: 'string', value: '2 of your 5 cards are your best bets' },
+      subtitle: { type: 'string', value: 'See which ones and how much you could make.' },
+    });
+    expect(await open({ source: 'grading_candidate_check', headline: '{{ bad }}' })).toMatchObject({
+      headline: { type: 'string', value: 'Is this card worth grading?' },
+    });
+    expect(await open({ source: 'chat_limit' })).toEqual({ headline: { type: 'string', value: 'Got more questions?' } });
+    // Analytics never carry the text.
+    expect(JSON.stringify(mockCapture.mock.calls)).not.toContain('best bets');
+    expect(mockCapture).toHaveBeenCalledWith('paywall_viewed', { source: 'grading_candidates' });
+  });
 
   function renderHosted(overrides: Partial<PaywallServices> = {}) {
     const onClose = jest.fn();

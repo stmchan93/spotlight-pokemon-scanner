@@ -12,6 +12,7 @@ from typing import Any
 
 import grading_analysis
 import grading_plan
+import grading_trust
 from graded_price_check import BASIS_SOLD, BASIS_UNSUPPORTED
 from catalog_tools import DEFAULT_RAW_CONDITION, PSA_GRADE_PRICING_MODE, RAW_CONDITION_PRIORITY, card_by_id
 from mcp_server import graded_listing_estimate
@@ -73,6 +74,7 @@ def psa_analysis(
     a named card keeps them, listed in ``singlePointGrades``."""
     raw = raw_price(service, card_id, variant)
     grade_prices, thin = psa_prices_and_thin(service, card_id, variant)
+    all_prices = grade_prices
     trusted = grading_analysis.trusted_grade_prices(grade_prices, points=service.single_point_grade_prices(card_id))
     single = [grade for grade in grade_prices if grade not in trusted]
     if trusted_only:
@@ -87,6 +89,8 @@ def psa_analysis(
     top = analysis["outcomes"][0]["grade"] if analysis.get("outcomes") else None
     # The original top grade decides: dropping an untrusted 10 must not leave a firm 9 behind.
     first = max(set(grade_prices) | set(single), key=_grade_number, default=None)
+    if grading_trust.untrusted_reason(raw, all_prices):
+        thin = {first, top}  # prices that look wrong get words, not a gain (as in evaluate_card)
     return {**analysis, "singlePointGrades": single, "thinTop": first if first in thin else (top if top in thin else None)}
 
 
@@ -304,6 +308,8 @@ def listing_estimate_candidate(
             "next_grade_gain_vs_raw_usd": None, "grading_cost_usd": None, "verdict": None, **listed,
         }
     outcomes = analysis["outcomes"]
+    if grading_trust.untrusted_reason(raw, prices):
+        return {**_thin_candidate(card, None, {**analysis, "thinTop": outcomes[0]["grade"], "singlePointGrades": []}), **listed}
     best = max(outcomes, key=lambda outcome: outcome["gainVsRawUsd"])
     below = next(
         (outcome for outcome in outcomes if _grade_number(outcome["grade"]) == _grade_number(best["grade"]) - 1),
@@ -482,14 +488,20 @@ def expected_grade_line(
         shipping_usd=shipping, grading_cost_usd=cost,
     )
     worth = f"At a {label}, {name} is worth about {usd(price)}."
+    # Judged on the Near Mint price, like the card page, even when comparing a worn copy.
+    doubtful = raw is not None and grading_trust.untrusted_reason(
+        raw_price(service, card_id) or raw, prices or {grade: price}
+    ) is not None
+    thin = doubtful or (not asking and grade in psa_prices_and_thin(service, card_id)[1])
     if asking:
         line["grade_price_basis"] = graded_listing_estimate.PRICE_BASIS
         worth = f"{label} copies of {name} are listed around {usd(price)} (asking prices, not sales)."
-    elif grade in psa_prices_and_thin(service, card_id)[1]:
+    elif thin:
         if grading_analysis.is_single_point(service.single_point_grade_prices(card_id), "PSA", grade, price):
             line["single_sale_grades"] = [label]
-        line["few_recent_sales"] = True
         worth = f"A {label} of {name} is roughly {usd(price)}, but few have sold lately."
+    if thin:
+        line["few_recent_sales"] = True
         if raw is not None:
             pays = round(price - cost - raw, 2) >= grading_plan.MIN_PROFIT_USD
             return {

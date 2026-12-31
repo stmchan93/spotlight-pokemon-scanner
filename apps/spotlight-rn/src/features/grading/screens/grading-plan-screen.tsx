@@ -27,6 +27,8 @@ import { AssistantThinkingIndicator } from '@/features/assistant/components/assi
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
 import {
   GRADING_GROUP_TITLES,
+  bestCardsToGrade,
+  couldBeWorthIt,
   PLAN_CHIP_LABELS,
   planCounts,
   planGradeCount,
@@ -130,7 +132,8 @@ function GradingProgress({ rawCardCount }: { rawCardCount: number | null | undef
 export type RowHeadline = {
   /** The one big number: the gain for GRADE rows, the raw price for SELL RAW rows. */
   value: string;
-  kind: 'gain' | 'loss' | 'raw';
+  /** `maybe`: words instead of a number (too few sales at a 9). */
+  kind: 'gain' | 'loss' | 'raw' | 'maybe';
   caption: string | null;
   /** The 10's upside, when it's a different number: "+$1,295 at a 10" / "a 10 makes +$42". */
   ten: { text: string; positive: boolean } | null;
@@ -141,6 +144,9 @@ export type RowHeadline = {
  * SELL RAW: "$48" / "grading loses $26" (the loss at a 9), plus the 10 only if it still pays.
  */
 export function rowHeadline(row: CollectionGradingPlanRow): RowHeadline | null {
+  if (couldBeWorthIt(row)) {
+    return { value: 'Could be worth it', kind: 'maybe', caption: null, ten: null };
+  }
   if (row.action === 'sell_raw') {
     if (row.rawPriceUsd == null) {
       return null;
@@ -250,7 +256,7 @@ function PlanRow({ row, onPress }: { row: CollectionGradingPlanRow; onPress: () 
         <View style={styles.rowRight}>
           <Text
             numberOfLines={1}
-            style={[theme.typography.titleLarge, { color: headlineColor }]}
+            style={[headline.kind === 'maybe' ? theme.typography.captionMedium : theme.typography.titleLarge, { color: headlineColor }]}
             testID={`grading-plan-row-${row.cardId}-value`}
           >
             {headline.value}
@@ -287,7 +293,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Every open starts on PSA; Best Value Grader is a per-visit choice.
   const [prefer, setPrefer] = useState<GradingPrefer>(DEFAULT_GRADING_PREFER);
-  const { isPro, limits: proLimits, noteWouldHit, openGate, paywallEnabled, requirePro, serverPro } = useProGate();
+  const { gateActive, isPro, limits: proLimits, noteWouldHit, openGate, paywallEnabled, requirePro, serverPro } = useProGate();
   useEffect(() => {
     setPlanGradingPrefer(prefer);
   }, [prefer]);
@@ -295,7 +301,10 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   // The server answered Best Value Grader as PSA (Pro gate): back to PSA + the paywall.
   const openGateRef = useRef(openGate);
   openGateRef.current = openGate;
-  const load = useCallback(() => {
+  const planRef = useRef<CollectionGradingPlan | null>(null);
+  /** `keepPlan`: leave the plan on screen up (same scroll and tab) until the new one replaces it. */
+  const load = useCallback(({ keepPlan = false }: { keepPlan?: boolean } = {}) => {
+    const kept = keepPlan ? planRef.current : null;
     const request = ++requestRef.current;
     const preferWasLocked = (locked: boolean | undefined) => {
       if (!locked || prefer !== 'best') {
@@ -380,7 +389,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           kind: 'running',
           checked: job.checked,
           total: job.total,
-          plan: job.plan,
+          plan: job.plan ?? kept,
           queuePosition: job.status === 'queued' ? (job.queuePosition ?? 1) : null,
         });
         await wait(JOB_POLL_MS);
@@ -412,7 +421,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       }
     };
 
-    setState({ kind: 'loading' });
+    setState(kept ? { kind: 'running', checked: 0, total: 0, plan: kept, queuePosition: null } : { kind: 'loading' });
     run().catch((error: unknown) => {
       if (live()) {
         setState(spotlightDailyLimitKind(error) === 'collection_plan_daily_limit' ? { kind: 'limit' } : { kind: 'error' });
@@ -438,6 +447,8 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   }, []);
 
   const plan = state.kind === 'ready' || state.kind === 'running' ? state.plan : null;
+  planRef.current = plan;
+  const best = useMemo(() => (plan && isPro ? bestCardsToGrade(plan) : null), [isPro, plan]);
   const chips = useMemo<FilterChipItem<GradingAction>[]>(() => {
     if (!plan) {
       return [];
@@ -464,7 +475,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
       setFilter(next);
     }
   }, [plan, state.kind]);
-  const rows = plan ? plan.groups[filter] : [];
+  const rows = !plan ? [] : filter === 'grade' && best ? best.rows : plan.groups[filter];
 
   // Paywall off: a finished plan with more GRADE rows than the free tier shows
   // (once per open), and each tap on one of those rows.
@@ -497,11 +508,12 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
     setPrefer(next);
   }, [prefer, requirePro]);
 
-  // Bought Pro on the paywall: rebuild without the free cut, once the server knows.
+  // Bought Pro on the paywall: rebuild without the free cut, once the server knows. The free
+  // plan stays up meanwhile, so they come back to the page they left.
   const wasProRef = useRef(serverPro);
   useEffect(() => {
     if (serverPro && !wasProRef.current) {
-      load();
+      load({ keepPlan: true });
     }
     wasProRef.current = serverPro;
   }, [load, serverPro]);
@@ -509,7 +521,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const locked = plan?.locked && !isPro && paywallEnabled ? plan.locked : null;
 
   return (
-    <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title="Plan my grading">
+    <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title={gateActive ? 'Plan my grading' : 'Best cards to grade'}>
       {state.kind !== 'unavailable' ? (
         <SegmentedControl
           items={PREFER_ITEMS}
@@ -547,7 +559,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
           actionLabel="Try again"
           actionTestID="grading-plan-retry"
           message="Check your connection and try again."
-          onActionPress={load}
+          onActionPress={() => load()}
           testID="grading-plan-error"
           title="Couldn’t build your plan"
         />
@@ -573,9 +585,27 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
                 {`Showing today's ${PREFER_ITEMS.find((item) => item.value === plan.prefer)?.label ?? 'earlier'} plan.`}
               </Text>
             ) : null}
-            <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
-              {keepMoneyTogether(planHeadline(plan))}
-            </Text>
+            {best ? (
+              <View>
+                <Text style={[theme.typography.titleLarge, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
+                  {best.title}
+                </Text>
+                {best.total ? (
+                  <Text style={[theme.typography.titleLarge, { color: theme.colors.gray900 }]} testID="grading-plan-best-total">
+                    {keepMoneyTogether(best.total)}
+                  </Text>
+                ) : null}
+                {best.note ? (
+                  <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-best-note">
+                    {best.note}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <Text style={[theme.typography.titleMedium, { color: theme.colors.gray900 }]} testID="grading-plan-headline">
+                {keepMoneyTogether(planHeadline(plan))}
+              </Text>
+            )}
             {planCheckedLine(plan) ? (
               <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-plan-checked-count">
                 {planCheckedLine(plan)}

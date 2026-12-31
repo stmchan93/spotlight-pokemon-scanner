@@ -1800,6 +1800,13 @@ export function PortfolioScreen({
           {currentUser && !auth.isGuest ? (
             <View style={styles.gradingActionsWrap}>
               <GradingCollectionActions
+                nudge={{
+                  hideMoney: isSummaryHidden,
+                  isCollectionLoaded: model.hasLoadedInventory && !(model.isLoadingDashboard && !model.hasLoadedDashboard),
+                  isVisible: isPortfolioPageActive && activeProfileTab === 'collection',
+                  onOpenCandidates: () => router.push({ pathname: '/grading/candidates', params: { source: 'collection' } } as never),
+                  onOpenScanner: handleScanToAddPress,
+                }}
                 onOpenPlan={() => router.push({ pathname: '/grading/plan', params: { source: 'collection', count: String(rawCardCount) } } as never)}
                 rawCardCount={rawCardCount}
               />

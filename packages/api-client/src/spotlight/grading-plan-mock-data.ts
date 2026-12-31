@@ -169,6 +169,7 @@ function row(partial: Partial<CollectionGradingPlanRow> & Pick<CollectionGrading
     netAt9Usd: null,
     reason: '',
     alternativeLine: null,
+    nineIsThin: false,
     ...partial,
   };
 }
@@ -190,7 +191,7 @@ export const mockCollectionGradingPlan: CollectionGradingPlan = {
       row({ cardId: 'sv2-232', variant: 'Holofoil', name: 'Mega Dragonite', setName: 'Paldea Evolved', number: '232/193', imageUrl: `${cdn}/sv2/232.png`, rawPriceUsd: 1120, action: 'grade', grader: 'PSA', tier: 'super_express', breakEvenGrade: '9', netAt10Usd: 2010, netAt9Usd: 120, reason: 'A 9 still pays; 10s sell 3× raw.' }),
       row({ cardId: 'swsh7-215', variant: 'Holofoil', name: 'Umbreon VMAX', setName: 'Evolving Skies', number: '215/203', imageUrl: `${cdn}/swsh7/215.png`, rawPriceUsd: 420, action: 'grade', grader: 'PSA', tier: 'standard', breakEvenGrade: '9', netAt10Usd: 1295, netAt9Usd: 310, reason: 'PSA 9s sell steadily above raw.', alternativeLine: UMBREON_ALTERNATIVE_LINE }),
       row({ cardId: 'swshp-SWSH176', name: 'Hoopa V', setName: 'Sword & Shield Promo', number: 'SWSH176', imageUrl: `${cdn}/swshp/SWSH176.png`, rawPriceUsd: 64, action: 'grade', grader: 'PSA', tier: 'standard', breakEvenGrade: '9', netAt10Usd: 210, netAt9Usd: 35, reason: 'Steady 9 and 10 sales; the gap covers the fee.' }),
-      row({ cardId: 'xyp-111', variant: 'Holofoil', name: 'Celebi', setName: 'XY Black Star Promos', number: 'XY111', imageUrl: `${cdn}/xyp/XY111.png`, rawPriceUsd: 38, action: 'grade', grader: 'PSA', tier: 'standard', breakEvenGrade: '9', netAt10Usd: 160, netAt9Usd: 22, reason: 'Graded copies are scarce; a 9 clears costs.' }),
+      row({ cardId: 'xyp-111', variant: 'Holofoil', name: 'Celebi', setName: 'XY Black Star Promos', number: 'XY111', imageUrl: `${cdn}/xyp/XY111.png`, rawPriceUsd: 38, action: 'grade', grader: 'PSA', tier: 'standard', breakEvenGrade: '9', netAt10Usd: 160, netAt9Usd: 22, reason: 'Graded copies are scarce; a 9 clears costs.', nineIsThin: true }),
     ],
     sell_raw: [
       row({ cardId: 'sv-p-47', name: 'Charmander', setName: 'Scarlet & Violet Promo', number: '038', imageUrl: `${cdn}/svp/47.png`, rawPriceUsd: 22, action: 'sell_raw', grader: 'PSA', tier: 'standard', breakEvenGrade: '10', netAt10Usd: 95, netAt9Usd: -4, reason: 'Loses a little at a 9; only a 10 pays.' }),

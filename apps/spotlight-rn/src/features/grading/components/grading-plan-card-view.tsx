@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { IconBulb, IconStarFilled } from '@tabler/icons-react-native';
 import { NavArrowDown } from 'iconoir-react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import type { CardGradingPlan, CardGradingPlanGrader, CardGradingPlanOutcome, GradingAction } from '@spotlight/api-client';
 import {
@@ -19,7 +20,9 @@ import {
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
 // The app's one-pick option sheet (Events' Location / Date dropdowns), reused as is.
 import { EventFilterSheet } from '@/features/events/components/event-filter-sheet';
+import type { CheckVerdict } from '@/features/grading/grading-candidates-format';
 import { alternativeHint, shortDate, signedUsd, usd } from '@/features/grading/grading-format';
+import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
 import { AnalyticsEvent } from '@/lib/observability/analytics-events';
 import { capturePostHogEvent } from '@/lib/observability/posthog';
 
@@ -33,6 +36,12 @@ type GradingPlanCardViewProps = {
   onUnlockCompare?: () => void;
   /** Compare graders opened while unlocked (the caller logs Pro demand). */
   onCompareOpened?: () => void;
+  /** "Cards to check" only: its own verdict wording. The card page and chat keep the server's. */
+  verdictOverride?: CheckVerdict;
+  /** Leave Compare graders out altogether. */
+  hideCompare?: boolean;
+  /** Too few sales for an exact profit: no receipt and no bars. */
+  hideProfit?: boolean;
   testID?: string;
 };
 
@@ -48,6 +57,41 @@ function useActionTone(action: GradingAction) {
     default:
       return { surface: colors.red50, text: colors.red500 };
   }
+}
+
+const REVEAL_MS = 320;
+
+/** The "Cards to check" verdict: slides in when it first shows, and again when the answer changes it. */
+function RevealedVerdict({ verdict, testID }: { verdict: CheckVerdict; testID: string }) {
+  const theme = useSpotlightTheme();
+  const reduceMotion = useReduceMotion();
+  const tones = {
+    good: useActionTone('grade'),
+    caution: useActionTone('sell_raw'),
+    neutral: useActionTone('hold'),
+  };
+  const tone = tones[verdict.tone];
+  return (
+    <Animated.View
+      entering={reduceMotion ? undefined : FadeInDown.duration(REVEAL_MS)}
+      key={`${verdict.headline}|${verdict.reason ?? ''}`}
+      style={[styles.verdict, { backgroundColor: tone.surface }]}
+      testID={`${testID}-verdict`}
+    >
+      <Text
+        accessibilityRole="header"
+        style={[theme.typography.titleMedium, { color: tone.text }]}
+        testID={`${testID}-headline`}
+      >
+        {verdict.headline}
+      </Text>
+      {verdict.reason ? (
+        <Text style={[theme.typography.body, { color: theme.colors.gray900 }]} testID={`${testID}-reason`}>
+          {verdict.reason}
+        </Text>
+      ) : null}
+    </Animated.View>
+  );
 }
 
 function Verdict({
@@ -579,6 +623,9 @@ export function GradingPlanCardView({
   compareLocked = false,
   onUnlockCompare,
   onCompareOpened,
+  verdictOverride,
+  hideCompare = false,
+  hideProfit = false,
   testID = 'grading-plan-card',
 }: GradingPlanCardViewProps) {
   const theme = useSpotlightTheme();
@@ -617,18 +664,24 @@ export function GradingPlanCardView({
   };
   return (
     <View style={styles.root} testID={testID}>
-      <Verdict onAlternativePress={onAlternativePress} plan={plan} showFactsToggle={!hasMath} testID={testID} />
-      <GradingMath grader={selected} plan={plan} testID={testID} />
-      {plan.outcomes.length > 0 ? <OutcomeBars plan={plan} testID={testID} /> : null}
-      <CompareGraders
-        onSelect={setSelected}
-        locked={compareLocked}
-        onToggle={toggleCompare}
-        open={compareOpen && !compareLocked}
-        plan={plan}
-        selected={selected}
-        testID={testID}
-      />
+      {verdictOverride ? (
+        <RevealedVerdict testID={testID} verdict={verdictOverride} />
+      ) : (
+        <Verdict onAlternativePress={onAlternativePress} plan={plan} showFactsToggle={!hasMath} testID={testID} />
+      )}
+      {hideProfit ? null : <GradingMath grader={selected} plan={plan} testID={testID} />}
+      {plan.outcomes.length > 0 && !hideProfit ? <OutcomeBars plan={plan} testID={testID} /> : null}
+      {hideCompare ? null : (
+        <CompareGraders
+          onSelect={setSelected}
+          locked={compareLocked}
+          onToggle={toggleCompare}
+          open={compareOpen && !compareLocked}
+          plan={plan}
+          selected={selected}
+          testID={testID}
+        />
+      )}
       <Market plan={plan} testID={testID} />
       <Checklist items={plan.checklist} testID={testID} />
       <Button

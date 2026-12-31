@@ -1,4 +1,4 @@
-import { keepMoneyTogether } from '@/features/grading/grading-format';
+import { bestCardsToGrade, keepMoneyTogether } from '@/features/grading/grading-format';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 
@@ -9,6 +9,7 @@ import {
   mockCollectionGradingPlanBestValue,
   type CollectionGradingPlan,
   type CollectionGradingPlanJob,
+  type ProEntitlements,
   type SpotlightRepository,
 } from '@spotlight/api-client';
 import {
@@ -19,6 +20,7 @@ import {
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
+import { __resetProEntitlementsForTests, recheckProEntitlements } from '@/features/monetization/pro-entitlement-store';
 import { setPlanGradingPrefer } from '@/features/grading/grading-prefer-store';
 import { GradingCardScreen } from '@/features/grading/screens/grading-card-screen';
 import { GradingPlanScreen } from '@/features/grading/screens/grading-plan-screen';
@@ -489,13 +491,13 @@ describe('GradingPlanScreen', () => {
         ...mockCollectionGradingPlan,
         groups: {
           ...mockCollectionGradingPlan.groups,
-          grade: mockCollectionGradingPlan.groups.grade.map((item) => (item.cardId === 'xyp-111' ? { ...item, netAt10Usd: null } : item)),
+          grade: mockCollectionGradingPlan.groups.grade.map((item) => (item.cardId === 'swshp-SWSH176' ? { ...item, netAt10Usd: null } : item)),
         },
       }),
     });
     renderPlan(repository);
-    expect(await screen.findByTestId('grading-plan-row-xyp-111-value')).toHaveTextContent('+$22');
-    expect(screen.queryByTestId('grading-plan-row-xyp-111-ten')).toBeNull();
+    expect(await screen.findByTestId('grading-plan-row-swshp-SWSH176-value')).toHaveTextContent('+$35');
+    expect(screen.queryByTestId('grading-plan-row-swshp-SWSH176-ten')).toBeNull();
     expect(screen.getByTestId('grading-plan-row-sv2-232-ten')).toHaveTextContent('+$2,010 at a 10');
     expect(screen.queryByTestId('grading-plan-row-sm7-1-raw')).toBeNull();
   });
@@ -709,6 +711,131 @@ describe('GradingPlanScreen', () => {
     const { repository } = gradingRepository({ getCollectionGradingPlan: async () => null });
     renderPlan(repository);
     expect(await screen.findByTestId('grading-plan-unavailable')).toBeTruthy();
+  });
+});
+
+describe('Best cards to grade', () => {
+  const entitlements = (pro: boolean, paywallEnabled = true): ProEntitlements => ({
+    pro,
+    source: pro ? 'grant' : null,
+    expiresAt: null,
+    paywallEnabled,
+    limits: { chatPerDay: 3, priceAlertCards: 3, gradingPlanFreeRows: 3 },
+    usage: { chatToday: 0, priceAlertCards: 0 },
+  });
+  const gradeRows = mockCollectionGradingPlan.groups.grade.map((row) => ({ ...row, nineIsThin: false }));
+  const withGrade = (grade: CollectionGradingPlan['groups']['grade']): CollectionGradingPlan => ({
+    ...mockCollectionGradingPlan, groups: { ...mockCollectionGradingPlan.groups, grade },
+  });
+
+  function renderPlan(repository: SpotlightRepository) {
+    return renderWithProviders(
+      <GradingPlanScreen onClose={jest.fn()} onOpenCard={jest.fn()} rawCardCount={87} source="collection" />,
+      { spotlightRepository: repository },
+    );
+  }
+  const rowOrder = () => screen.getAllByTestId(/^grading-plan-row-.*-value$/)
+    .map((node) => (node.props.testID as string).replace(/^grading-plan-row-(.*)-value$/, '$1'));
+
+  beforeEach(() => __resetProEntitlementsForTests());
+  afterAll(() => __resetProEntitlementsForTests());
+
+  it('Pro: approved title and header, ranked by profit at a PSA 9, tabs and graders still there', async () => {
+    renderPlan(gradingRepository({ getEntitlements: async () => entitlements(true) }).repository);
+    expect(await screen.findByTestId('grading-plan-best-total')).toHaveTextContent(keepMoneyTogether('About +$465'));
+    expect(screen.getByText('Best cards to grade')).toBeTruthy();
+    // The mock's Celebi has a thin 9: listed, not counted.
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent('3 cards worth grading');
+    expect(screen.getByTestId('grading-plan-best-note')).toHaveTextContent('If each gets a PSA 9, after fees and shipping');
+    expect(rowOrder()).toEqual(['swsh7-215', 'sv2-232', 'swshp-SWSH176', 'xyp-111']);
+    expect(screen.queryByTestId('grading-plan-unlock')).toBeNull();
+    fireEvent.press(screen.getByTestId('grading-plan-chip-sell_raw'));
+    expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('grading-plan-prefer-best'));
+    await waitFor(() => expect(screen.getByTestId('grading-plan-best-note')).toHaveTextContent('If each gets a 9, after fees and shipping'));
+  });
+
+  it('free on a gated account: today\'s title, headline, order and unlock row', async () => {
+    const gated = { ...withGrade(gradeRows.slice(0, 3)), locked: { count: 1, expectedProfitUsd: 22 } };
+    renderPlan(gradingRepository({
+      getEntitlements: async () => entitlements(false), getCollectionGradingPlan: async () => gated,
+    }).repository);
+    expect(await screen.findByTestId('grading-plan-unlock')).toBeTruthy();
+    expect(screen.getByText('Plan my grading')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlan.headline));
+    expect(screen.queryByTestId('grading-plan-best-total')).toBeNull();
+    expect(rowOrder()).toEqual(['sv2-232', 'swsh7-215', 'swshp-SWSH176']);
+  });
+
+  it('paywall off: only the title changes', async () => {
+    renderPlan(gradingRepository({ getEntitlements: async () => entitlements(false, false) }).repository);
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlan.headline));
+    expect(screen.getByText('Best cards to grade')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-best-total')).toBeNull();
+    expect(rowOrder()[0]).toBe('sv2-232');
+  });
+
+  it('after buying, the page they left stays up until the full plan replaces it', async () => {
+    const gated = { ...withGrade(gradeRows.slice(0, 3)), locked: { count: 1, expectedProfitUsd: 22 } };
+    let pro = false;
+    let finish: (job: CollectionGradingPlanJob) => void = () => {};
+    const startCollectionGradingPlanJob = jest.fn()
+      .mockResolvedValueOnce(doneJob(gated))
+      .mockImplementationOnce(() => new Promise<CollectionGradingPlanJob>((resolve) => { finish = resolve; }));
+    const { repository } = gradingRepository({
+      getEntitlements: async () => entitlements(pro),
+      refreshEntitlements: async () => entitlements(true),
+      startCollectionGradingPlanJob,
+    });
+    renderPlan(repository);
+    fireEvent.press(await screen.findByTestId('grading-plan-chip-sell_raw'));
+    await screen.findByText('Plan my grading');
+    pro = true;
+    await act(async () => {
+      await recheckProEntitlements(repository, 'anonymous');
+    });
+    expect(startCollectionGradingPlanJob).toHaveBeenCalledTimes(2);
+    // Same tab, same rows, no blank page while it rebuilds.
+    expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-progress')).toBeTruthy();
+    // A partial total is never shown.
+    expect(screen.queryByTestId('grading-plan-best-total')).toBeNull();
+    await act(async () => finish(doneJob(mockCollectionGradingPlan, 'job-2')));
+    expect(screen.getByTestId('grading-plan-row-sm7-1')).toBeTruthy();
+    expect(screen.getByTestId('grading-plan-best-total')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-progress')).toBeNull();
+  });
+
+  it('a thin 9 price: listed last as "Could be worth it", out of the count and the total', async () => {
+    // Umbreon would otherwise rank first (+$310).
+    const thin = withGrade(gradeRows.map((row) => (row.cardId === 'swsh7-215' ? { ...row, nineIsThin: true } : row)));
+    renderPlan(gradingRepository({
+      getEntitlements: async () => entitlements(true), getCollectionGradingPlan: async () => thin,
+    }).repository);
+    expect(await screen.findByTestId('grading-plan-best-total')).toHaveTextContent(keepMoneyTogether('About +$177'));
+    expect(screen.getByTestId('grading-plan-headline')).toHaveTextContent('3 cards worth grading');
+    expect(rowOrder()).toEqual(['sv2-232', 'swshp-SWSH176', 'xyp-111', 'swsh7-215']);
+    expect(screen.getByTestId('grading-plan-row-swsh7-215-value')).toHaveTextContent('Could be worth it');
+    expect(screen.queryByTestId('grading-plan-row-swsh7-215-caption')).toBeNull();
+    expect(screen.queryByTestId('grading-plan-row-swsh7-215-ten')).toBeNull();
+  });
+
+  it('only thin 9 prices: says so with no dollar total', () => {
+    const best = bestCardsToGrade(withGrade(gradeRows.slice(0, 2).map((row) => ({ ...row, nineIsThin: true }))));
+    expect(best).toMatchObject({ title: '2 cards could be worth grading', total: null, note: null });
+    expect(best?.rows).toHaveLength(2);
+  });
+
+  it('counts and totals only cards that pay at a 9; other graders rank after PSA in PSA mode', () => {
+    const [dragonite, umbreon, hoopa, celebi] = gradeRows as [typeof gradeRows[0], typeof gradeRows[0], typeof gradeRows[0], typeof gradeRows[0]];
+    const mixed = bestCardsToGrade(withGrade([{ ...dragonite, netAt9Usd: null }, { ...umbreon, grader: 'CGC' }, celebi, hoopa]));
+    expect(mixed?.rows.map((row) => row.cardId)).toEqual([hoopa.cardId, celebi.cardId, umbreon.cardId, dragonite.cardId]);
+    expect(mixed).toMatchObject({ title: '3 cards worth grading', total: 'About +$367', note: 'If each gets a 9, after fees and shipping' });
+    expect(bestCardsToGrade(withGrade([umbreon]))).toMatchObject({
+      title: '1 card worth grading', note: 'If it gets a PSA 9, after fees and shipping',
+    });
+    expect(bestCardsToGrade(withGrade([]))).toBeNull();
+    expect(bestCardsToGrade({ ...mockCollectionGradingPlan, locked: { count: 1, expectedProfitUsd: null } })).toBeNull();
   });
 });
 

@@ -2,6 +2,7 @@ import {
   spotlightDailyLimitKind,
   type CardGradingPlanAlternative,
   type CollectionGradingPlan,
+  type CollectionGradingPlanRow,
   type GradingAction,
 } from '@spotlight/api-client';
 
@@ -131,6 +132,60 @@ export function planHeadline(plan: CollectionGradingPlan): string {
   // Older servers: the suggested package's profit.
   const profit = plan.suggestedSubmission?.expectedProfitUsd;
   return `Grade ${plural(count, 'card')}${profit != null ? ` → about ${signedUsd(profit)} after fees` : ''}`;
+}
+
+export type BestCardsToGrade = {
+  /** The GRADE rows, most profit at a PSA 9 first. */
+  rows: CollectionGradingPlanRow[];
+  /** "4 cards worth grading"; "2 cards could be worth grading" when none has a solid 9 price. */
+  title: string;
+  /** "About +$203"; null when there is no profit we can stand behind. */
+  total: string | null;
+  /** "If each gets a PSA 9, after fees and shipping"; null with `total`. */
+  note: string | null;
+};
+
+/** A GRADE row whose 9 rests on too few sales: "Could be worth it", never an exact profit. */
+export function couldBeWorthIt(row: CollectionGradingPlanRow): boolean {
+  return row.action === 'grade' && row.nineIsThin === true;
+}
+
+function pays(row: CollectionGradingPlanRow): boolean {
+  return !couldBeWorthIt(row) && row.netAt9Usd != null && row.netAt9Usd > 0;
+}
+
+/**
+ * Ekalight Pro: the GRADE group ranked by what each card makes at a 9, with the total of
+ * those same numbers. Rows without that profit, or with a thin 9 price, go last in the
+ * server's order and are never counted. In PSA mode a card only another grader prices has no PSA 9, so it ranks after the
+ * PSA ones. Null when there is nothing to rank, or the server held rows back (the total would be partial).
+ */
+export function bestCardsToGrade(plan: CollectionGradingPlan): BestCardsToGrade | null {
+  const paying = plan.groups.grade.filter(pays);
+  if (plan.locked) {
+    return null;
+  }
+  if (paying.length === 0) {
+    const maybe = plan.groups.grade.filter(couldBeWorthIt).length;
+    // Not the server's headline: its total would include these.
+    return maybe > 0
+      ? { rows: plan.groups.grade, title: `${plural(maybe, 'card')} could be worth grading`, total: null, note: null }
+      : null;
+  }
+  const tier = (row: CollectionGradingPlanRow) => (
+    !pays(row) ? 2 : plan.prefer !== 'best' && row.grader !== 'PSA' ? 1 : 0
+  );
+  const rows = [...plan.groups.grade].sort((a, b) => (
+    tier(a) - tier(b) || (pays(a) ? (b.netAt9Usd ?? 0) - (a.netAt9Usd ?? 0) : 0)
+  ));
+  const total = paying.reduce((sum, row) => sum + (row.netAt9Usd ?? 0), 0);
+  const grade = paying.every((row) => row.grader === 'PSA') ? 'PSA 9' : '9';
+  return {
+    rows,
+    title: `${plural(paying.length, 'card')} worth grading`,
+    total: `About ${signedUsd(total)}`,
+    note: `If ${paying.length === 1 ? 'it' : 'each'} gets a ${grade}, after fees and shipping`,
+  };
 }
 
 /** "2 cards checked · 1 without graded prices yet" (null when nothing was checked). */

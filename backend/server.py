@@ -231,9 +231,11 @@ import graded_price_check
 import grading_plan
 import grading_plan_jobs
 import binder_scan_caps
+import grading_candidates
 import grading_daily_caps
 import client_day
 import grading_submissions
+import grading_trust
 import pro_entitlements
 import public_collection_page
 import collection_grading
@@ -2807,6 +2809,8 @@ class SpotlightScanService:
             # Free-release daily caps: card checks served today + collection plan runs.
             grading_daily_caps.ensure_schema(bootstrap_connection)
             binder_scan_caps.ensure_schema(bootstrap_connection)
+            # Cards to check: per-card grading rows + per-owner answers/dismissals (new, small).
+            grading_candidates.ensure_schema(bootstrap_connection)
             # Daily trending-search aggregates (no user ids).
             search_trends.ensure_schema(bootstrap_connection)
             # The vendor pricing + Bought log feature was deleted (owner, 2026-12-01); drop its tables.
@@ -2845,6 +2849,9 @@ class SpotlightScanService:
         self._collection_grading_plan_cache = grading_analysis.GradingAnalysisCache(max_entries=500)
         # Grading chunks yield to running scans, then take only a SPARE heavy-read slot.
         self._grading_plan_jobs = grading_plan_jobs.GradingPlanJobs(
+            self, slot=_background_heavy_read_slot, scans_busy=lambda: _scan_inference_slots_held() > 0
+        )
+        self._grading_candidates = grading_candidates.CandidateRefresher(
             self, slot=_background_heavy_read_slot, scans_busy=lambda: _scan_inference_slots_held() > 0
         )
         # Payloads run up to ~1.3MB of JSON (several MB as Python objects), and a
@@ -8699,6 +8706,9 @@ class SpotlightScanService:
                     grade_prices_usd=grade_prices,
                     prices_as_of=prices_as_of,
                 )
+                # Prices that look wrong never show as a profit here either.
+                if analysis["verdict"] != "not_worth_it" and grading_trust.untrusted_reason(raw_price, grade_prices):
+                    raise grading_analysis.NoGradingData("untrusted graded prices")
             except grading_analysis.NoGradingData:
                 outcome = "no_content"
                 raise
@@ -12084,6 +12094,7 @@ class SpotlightScanService:
         *grading_submissions.OWNER_SCOPED_TABLES,
         *pro_entitlements.OWNER_SCOPED_TABLES,
         *grading_daily_caps.OWNER_SCOPED_TABLES,
+        *grading_candidates.OWNER_SCOPED_TABLES,
         *binder_scan_caps.OWNER_SCOPED_TABLES,
         ("card_views", "owner_user_id = :owner"),
         ("card_transactions", "owner_user_id = :owner"),
@@ -28850,6 +28861,8 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         stored = grading_daily_caps.stored_card_result(connection, owner, key, kind, day)
         if stored is not None:
             return "stored", stored
+        if grading_candidates.has_answer(connection, owner, card_id, variant):
+            return "go", None
         month_limit = grading_daily_caps.month_limit(connection, owner)
         if month_limit is not None:
             if grading_daily_caps.month_check_allowed(connection, owner, key, limit=month_limit, month=day[:7]):
@@ -28885,6 +28898,8 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         day = client_day.local_day(self._client_timezone())
         key = grading_daily_caps.card_key(card_id, variant)
         grading_daily_caps.store_card_result(connection, owner, key, kind, day, payload)
+        if grading_candidates.has_answer(connection, owner, card_id, variant):
+            return  # answered before: reopening is free, any month
         if grading_daily_caps.month_limit(connection, owner) is not None:
             grading_daily_caps.charge_month_check(connection, owner, key, day)
         else:
@@ -30032,6 +30047,9 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
             return
         # Grading submissions (grading_submissions.py).
         if grading_submissions.handle_http(self, "GET", parsed):
+            return
+        # Cards to check (grading_candidates.py).
+        if grading_candidates.handle_http(self, "GET", parsed):
             return
         # Ekalight Pro entitlements (pro_entitlements.py).
         if pro_entitlements.handle_http(self, "GET", parsed):
@@ -32294,6 +32312,8 @@ class SpotlightRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
 
         if grading_submissions.handle_http(self, "POST", parsed):
+            return
+        if grading_candidates.handle_http(self, "POST", parsed):
             return
 
         # Ekalight Pro: entitlements refresh, RevenueCat webhook, ops grant/flag routes.

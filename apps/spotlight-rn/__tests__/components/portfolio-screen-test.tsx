@@ -3,7 +3,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { AppState, Platform, Share, StyleSheet, Text } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { MockSpotlightRepository } from '@spotlight/api-client';
+import { MockSpotlightRepository, type MockGradingCandidatesFixtureName } from '@spotlight/api-client';
 import { cardGrid, colors } from '@spotlight/design-system';
 import type {
   Collection,
@@ -15,6 +15,7 @@ import type {
 import { TabsPageContext } from '@/contexts/tabs-page-context';
 import * as loadDeadline from '@/lib/load-deadline';
 import * as posthog from '@/lib/observability/posthog';
+import { resetGradingCandidates } from '@/features/grading/use-grading-candidates';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import {
   portfolioSummaryHiddenStorageKey,
@@ -386,6 +387,60 @@ describe('PortfolioScreen', () => {
     expect(screen.queryByTestId('collection-add-fab')).toBeNull();
     // "Grade my collection" came back with Ekalight Pro (owner, 12/26).
     expect(screen.getByTestId('collection-grading-actions')).toBeTruthy();
+  });
+
+  describe('grading button', () => {
+    const inventory = [buildInventoryEntry({ id: 'a', name: 'Card A', marketPrice: 5 })];
+
+    function gradingRepository(fixture: MockGradingCandidatesFixtureName) {
+      const mock = new MockSpotlightRepository();
+      mock.gradingAgentEnabled = true;
+      mock.setGradingCandidatesFixture(fixture);
+      const getGradingCandidates = jest.fn(() => mock.getGradingCandidates());
+      const repository = createTestSpotlightRepository({
+        getGradingCandidates,
+        loadInventoryEntries: async () => ({ state: 'success' as const, data: inventory, errorMessage: null }),
+        loadPortfolioDashboard: async () => ({
+          state: 'success' as const, data: buildDashboardWithInventory(inventory), errorMessage: null,
+        }),
+      });
+      return { getGradingCandidates, repository };
+    }
+
+    // Earlier tests leave the shared store answered (and fresh) for this account.
+    beforeEach(() => resetGradingCandidates());
+    afterEach(() => resetGradingCandidates());
+
+    it('opens the list, and drops the dollars when the eye hides balances', async () => {
+      renderPortfolioScreen({ repository: gradingRepository('money').repository });
+      await waitFor(() => {
+        expect(screen.getByTestId('collection-plan-grading')).toHaveTextContent('Make up to $6,379 more by grading');
+      });
+      fireEvent.press(screen.getByTestId('collection-plan-grading'));
+      expect(push).toHaveBeenCalledWith({ pathname: '/grading/candidates', params: { source: 'collection' } });
+
+      fireEvent.press(screen.getByTestId('portfolio-summary-visibility-toggle'));
+      expect(screen.getByTestId('collection-plan-grading')).toHaveTextContent('5 cards could be worth grading');
+    });
+
+    it('opens the scanner when there is nothing to check', async () => {
+      renderPortfolioScreen({ repository: gradingRepository('scan_more').repository });
+      await waitFor(() => {
+        expect(screen.getByTestId('collection-plan-grading')).toHaveTextContent('Scan more cards to find ones worth grading');
+      });
+      fireEvent.press(screen.getByTestId('collection-plan-grading'));
+      expect(push).toHaveBeenCalledWith('/scan');
+    });
+
+    it('is absent, and reads nothing, for a guest', async () => {
+      mockIsGuest = true;
+      const { getGradingCandidates, repository } = gradingRepository('money');
+      renderPortfolioScreen({ repository });
+      await screen.findByTestId('portfolio-header-title');
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      expect(screen.queryByTestId('collection-plan-grading')).toBeNull();
+      expect(getGradingCandidates).not.toHaveBeenCalled();
+    });
   });
 
   it('names the collection above its balance, in place of the old "My Portfolio" title', async () => {

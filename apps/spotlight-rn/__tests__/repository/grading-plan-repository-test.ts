@@ -112,6 +112,13 @@ describe('grading plan wire', () => {
     expect(parseCollectionGradingPlanPayload({ groups: {}, summary: { gradeCount: 3 } })?.summary).toBeNull();
   });
 
+  it('reads nineIsThin only as a real true', () => {
+    const plan = parseCollectionGradingPlanPayload({
+      groups: { grade: [{ cardId: 'a', nineIsThin: true }, { cardId: 'b' }, { cardId: 'c', nineIsThin: 'yes' }] },
+    });
+    expect(plan?.groups.grade.map((row) => row.nineIsThin)).toEqual([true, false, false]);
+  });
+
   it('rejects unusable or non-USD payloads', () => {
     expect(parseCardGradingPlanPayload(null)).toBeNull();
     expect(parseCardGradingPlanPayload({ ...cardPlanWire, currencyCode: 'JPY' })).toBeNull();
