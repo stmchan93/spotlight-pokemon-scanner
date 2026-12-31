@@ -440,6 +440,39 @@ class WebhookTests(DbCase):
                 pe.apply_webhook(self.conn, body)
 
 
+class SubscriptionAnalyticsTests(DbCase):
+    """Sales counted from the store's own webhook: a sandbox purchase is never a sale."""
+
+    def counted(self, body: dict):
+        return pe.subscription_analytics(body["event"], pe.apply_webhook(self.conn, body, now=NOW))
+
+    def test_a_real_sale_and_a_test_one(self) -> None:
+        month = NOW + timedelta(days=30)
+        owner, sale = self.counted(_event("INITIAL_PURCHASE", event_id="1", expires=month,
+                                          environment="PRODUCTION", price=6.99))
+        self.assertEqual((owner, sale["is_test"], sale["price_usd"], sale["store"]), ("alice", False, 6.99, "app_store"))
+        _, test = self.counted(_event("INITIAL_PURCHASE", event_id="2", user="reviewer", expires=month, price=6.99))
+        self.assertTrue(test["is_test"])
+        _, unknown = self.counted(_event("RENEWAL", event_id="3", expires=month, environment=None))
+        self.assertTrue(unknown["is_test"])
+
+    def test_refund_keeps_its_negative_amount(self) -> None:
+        _, refund = self.counted(_event("CANCELLATION", event_id="4", expires=NOW, environment="PRODUCTION",
+                                        cancel_reason="CUSTOMER_SUPPORT", price=-6.99))
+        self.assertEqual((refund["price_usd"], refund["cancel_reason"]), (-6.99, "CUSTOMER_SUPPORT"))
+
+    def test_repeats_and_bookkeeping_are_not_counted(self) -> None:
+        body = _event("INITIAL_PURCHASE", event_id="5", expires=NOW + timedelta(days=30), environment="PRODUCTION")
+        self.assertIsNotNone(self.counted(body))
+        self.assertIsNone(self.counted(body))
+        self.assertIsNone(self.counted(_event("TEST", event_id="6")))
+        self.assertIsNone(self.counted(_event("RENEWAL", event_id="7", user="$RCAnonymousID:x")))
+
+    def test_a_failed_send_never_breaks_the_webhook(self) -> None:
+        with patch("mcp_server.assistant.analytics.TurnAnalytics.from_env", side_effect=RuntimeError):
+            pe.report_subscription_event(_event("RENEWAL", event_id="8")["event"], {"outcome": "active"})
+
+
 class RecheckTests(DbCase):
     def test_no_key_means_no_network(self) -> None:
         fetch = Mock(side_effect=AssertionError("no network"))

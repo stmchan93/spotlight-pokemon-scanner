@@ -949,6 +949,50 @@ def apply_webhook(connection: sqlite3.Connection, body: Any, *, now: datetime | 
     return {"ok": True, "duplicate": False, "eventId": event_id, "outcome": outcome}
 
 
+# RevenueCat types that say what happened to a subscription; the rest are bookkeeping.
+REPORTED_EVENTS = frozenset({
+    "INITIAL_PURCHASE", "NON_RENEWING_PURCHASE", "RENEWAL", "CANCELLATION", "UNCANCELLATION",
+    "BILLING_ISSUE", "EXPIRATION", "PRODUCT_CHANGE", "REFUND_REVERSED",
+})
+SUBSCRIPTION_ANALYTICS_EVENT = "pro_subscription_event"
+
+
+def subscription_analytics(event: Mapping[str, Any], result: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """(user id, PostHog properties) for a webhook worth counting, else None. The app's own
+    purchase_completed can't tell a sale from a sandbox one (App Review, TestFlight); the store can."""
+    owner = str(event.get("app_user_id") or "").strip()
+    kind = str(event.get("type") or "").strip().upper()
+    if result.get("duplicate") or kind not in REPORTED_EVENTS or not owner or _is_anonymous_rc_id(owner):
+        return None
+    if str(result.get("outcome") or "").startswith("ignored"):
+        return None
+    price = event.get("price")
+    return owner, {
+        "event_type": kind,
+        # Anything not plainly a store sale is a test, so a missing field never counts as money.
+        "is_test": str(event.get("environment") or "").strip().upper() != "PRODUCTION",
+        "store": str(event.get("store") or "").strip().lower() or None,
+        "product_id": event.get("product_id"),
+        "period_type": _period(event.get("period_type")),
+        # RevenueCat's `price` is USD before the store's cut; negative on a refund.
+        "price_usd": float(price) if isinstance(price, (int, float)) and not isinstance(price, bool) else None,
+        "cancel_reason": event.get("cancel_reason"),
+        "trial_converted": event.get("is_trial_conversion") is True,
+    }
+
+
+def report_subscription_event(event: Mapping[str, Any], result: Mapping[str, Any]) -> None:
+    """Send it from a thread of its own; analytics never delays or fails a webhook."""
+    try:
+        counted = subscription_analytics(event, result)
+        if counted is not None:
+            from mcp_server.assistant.analytics import TurnAnalytics  # noqa: PLC0415
+
+            TurnAnalytics.from_env().capture_from_thread(*counted, SUBSCRIPTION_ANALYTICS_EVENT)
+    except Exception as error:  # noqa: BLE001
+        print(f"[pro] subscription analytics failed: {type(error).__name__}", flush=True)
+
+
 def _apply_event(
     connection: sqlite3.Connection,
     event: dict[str, Any],
@@ -1288,6 +1332,7 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
             handler._write_json(HTTPStatus(error.status), {"error": str(error)})
             return True
         handler._write_json(HTTPStatus.OK, result)
+        report_subscription_event(body["event"], result)
         if result.get("outcome") == REFUND_RECHECK:
             start_refund_check(service, body["event"])
         return True
