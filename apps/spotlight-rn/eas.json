@@ -47,6 +47,7 @@
         "EXPO_PUBLIC_SPOTLIGHT_SUPABASE_ANON_KEY": "sb_publishable_tHLxhYJbYDtBo2Pokx6tKg_wY6PBmfi",
         "EXPO_PUBLIC_SPOTLIGHT_SUPABASE_URL": "https://mphjenaaorntwkyivqtm.supabase.co",
         "SPOTLIGHT_ANDROID_PACKAGE": "com.ekalight.app.staging",
+        "EXPO_PUBLIC_CARDS_TO_CHECK": "1",
         "SPOTLIGHT_APP_ENV": "staging",
         "SPOTLIGHT_APP_SCHEME": "spotlight,spotlight-staging",
         "SPOTLIGHT_EAS_PROJECT_ID": "bd29d8aa-8a70-45ba-907e-f7136f2be4ff",
