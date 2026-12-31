@@ -98,6 +98,7 @@ import { DEV_FEED_FOLLOWED_AUTHOR_ID, devFeedItems, devFeedNews } from '@/dev/de
 import { devImageUriForUrl } from '@/dev/dev-fixtures';
 import { candidateFor, DevScannerScreen, devScannerPricingMatrices } from '@/dev/dev-scanner-screen';
 import { DEV_SCAN_BINDER, DEV_SCAN_SINGLE } from '@/dev/dev-scanner-fixtures';
+import { DevPackRipScreen } from '@/dev/dev-pack-rip';
 import {
   DEV_CONVERSATION_ID,
   DEV_POST_ID,
@@ -254,6 +255,7 @@ const devScreens: Record<string, () => ReactElement> = {
   // in the reticle, and the 3x3 binder page with all nine rows.
   scanner: () => <DevScannerScreen mode="single" />,
   'scanner-binder': () => <DevScannerScreen mode="binder" />,
+  'pack-rip': () => <DevPackRipScreen />,
   // ── Typography audit routes (2026-10-18). Repository-backed screens read the
   // seeded mock; the Supabase-backed social screens read the fixtures installed
   // through the services' setDev*Overrides seams (see dev-social-data.ts).
