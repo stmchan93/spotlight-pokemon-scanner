@@ -52,7 +52,12 @@ from raw_visual_art_version import (
     prepare_art_reference,
     reference_is_tcgplayer_image,
 )
-from raw_visual_index import PLACEHOLDER_DENYLIST_FILENAME, RawVisualIndex, is_alt_reference_entry
+from raw_visual_index import (
+    PLACEHOLDER_DENYLIST_FILENAME,
+    SCRYDEX_VARIANT_REFERENCE_SOURCE,
+    RawVisualIndex,
+    is_alt_reference_entry,
+)
 from visual_index_placeholders import (
     KNOWN_CARD_BACK_SHA256,
     ReferenceImageHashes,
@@ -876,10 +881,9 @@ def _append_missing_cards(
 
 # --- alternate artwork from the catalog's own Scrydex variant images ---
 
-# A row for another ARTWORK of a card that already has a base row. It keeps the
-# real card id, so the matcher's per-card max-collapse lets either art win. Any
-# value but "scrydex" makes is_alt_reference_entry() treat it as an alt row.
-SCRYDEX_VARIANT_REFERENCE_SOURCE = "scrydex_variant"
+# SCRYDEX_VARIANT_REFERENCE_SOURCE marks a row for another ARTWORK of a card that
+# already has a base row. It keeps the real card id, so the matcher's per-card
+# max-collapse lets either art win.
 # Comma-separated games whose nightly refresh also adds new alternate art. Unset = off.
 ALT_ART_GAMES_ENV = "SPOTLIGHT_VISUAL_INDEX_ALT_ART_GAMES"
 # Same filter values as tools/build_tcgplayer_altart_index.py, which imports them.

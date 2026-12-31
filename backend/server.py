@@ -254,7 +254,14 @@ import youtube_feed
 from anthropic_adapter import identify_pokemon_lookalike
 from pricecharting_adapter import PriceChartingProvider
 from pricing_provider import PricingProviderRegistry
-from raw_visual_index import RawVisualSearchMatch, is_alt_reference_entry, matched_variant_for_entry
+from raw_visual_index import (
+    SCRYDEX_VARIANT_REFERENCE_SOURCE,
+    RawVisualSearchMatch,
+    entry_reference_source,
+    is_alt_reference_entry,
+    matched_variant_for_entry,
+    tcgplayer_product_image_url,
+)
 from scrydex_adapter import (
     SCRYDEX_FULL_CATALOG_SYNC_SCOPE,
     SCRYDEX_PROVIDER,
@@ -2573,7 +2580,7 @@ class CandidateEncodingItem:
     final_score: float
     reasons: tuple[str, ...]
     scored_fields: dict[str, Any] | None = None
-    # Alt-art row the photo matched (see matched_variant_for_entry); omitted when None.
+    # Alt-art row the photo matched (see _matched_variant_for_entry); omitted when None.
     matched_variant: dict[str, Any] | None = None
 
 
@@ -3791,7 +3798,7 @@ class SpotlightScanService:
                     final_score=float(summary["similarity"]),
                     reasons=("visual_similarity",),
                     scored_fields={"visualScore": round(float(summary["similarity"]), 4)},
-                    matched_variant=matched_variant_for_entry(match.entry),
+                    matched_variant=self._matched_variant_for_entry(match.entry),
                 )
                 for match, summary in zip(matches[:10], ranked_matches[:10], strict=True)
             ],
@@ -3831,7 +3838,7 @@ class SpotlightScanService:
                 "nameScore": 0.0,
                 "finalScore": round(similarity, 4),
             }
-            matched_variant = matched_variant_for_entry(match.entry)
+            matched_variant = self._matched_variant_for_entry(match.entry)
             if matched_variant is not None:
                 pool_row["matchedVariant"] = matched_variant
             storage_candidates.append(pool_row)
@@ -3868,7 +3875,7 @@ class SpotlightScanService:
                             "visualScore": round(similarity, 4),
                             "crossLanguageSwitch": True,
                         },
-                        matched_variant=matched_variant_for_entry(match.entry),
+                        matched_variant=self._matched_variant_for_entry(match.entry),
                     )
                 )
             if cross_lang_items:
@@ -18198,6 +18205,54 @@ class SpotlightScanService:
         )
         return response, scored_candidates
 
+    def _matched_variant_for_entry(self, entry: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The art version a winning index row stands for, or None.
+
+        A Scrydex variant row is named only when the card's price matrix has a USD
+        price for that same version. The app shows the name at once but keeps the
+        regular price when the matrix lacks it: a wrong price under the right name."""
+        if not isinstance(entry, dict) or entry_reference_source(entry) != SCRYDEX_VARIANT_REFERENCE_SOURCE:
+            return matched_variant_for_entry(entry)
+        card_id = str(entry.get("providerCardId") or "").strip()
+        key = printing_images.printing_label_key(entry.get("scrydexVariant") or entry.get("variantLabel"))
+        if not card_id or not key:
+            return None
+        # A label's price is its first listed product's (same as the TCGCSV sync),
+        # so another product under that label must not borrow it.
+        products = [
+            str(row[0])
+            for row in self.connection.execute(
+                "SELECT product_id, variant_label FROM card_tcgplayer_products WHERE card_id = ? ORDER BY ordinal",
+                (card_id,),
+            )
+            if printing_images.printing_label_key(row[1]) == key
+        ]
+        product_id = str(entry.get("tcgplayerProductId") or "").strip() or None
+        if product_id is None and len(products) == 1:
+            product_id = products[0]  # listed on TCGplayer after the row was added
+        if product_id != (products[0] if products else None):
+            return None
+        matrix = self.raw_pricing_matrix(card_id)
+        if matrix["currencyCode"] != "USD":
+            return None
+        for variant in matrix["variants"]:
+            if printing_images.printing_label_key(variant["variant"]) != key:
+                continue
+            # The condition the app opens the version on: NM, else the first one.
+            conditions = variant["conditions"]
+            opened = next((row for row in conditions if row["code"] == DEFAULT_RAW_CONDITION), conditions[0])
+            if not opened.get("market"):
+                return None
+            return {
+                "label": variant["variant"],
+                "tcgplayerProductId": product_id,
+                "imageUrl": (
+                    tcgplayer_product_image_url(product_id) if product_id else entry.get("altReferenceImageUrl")
+                ),
+                "source": SCRYDEX_VARIANT_REFERENCE_SOURCE,
+            }
+        return None
+
     def _visual_candidate_stub(self, entry: dict[str, Any]) -> dict[str, Any]:
         provider_card_id = str(entry.get("providerCardId") or "").strip()
         cached_card = self._cached_card_by_id(provider_card_id)
@@ -18390,7 +18445,7 @@ class SpotlightScanService:
                 ),
                 "_cachePresence": False,
                 "_retrievalRoutes": [visual_phase_source],
-                "_matchedVariant": matched_variant_for_entry(match.entry),
+                "_matchedVariant": self._matched_variant_for_entry(match.entry),
             }
             for match, summary in zip(matches, visual_matches, strict=True)
         ]

@@ -23,6 +23,8 @@ PLACEHOLDER_DENYLIST_FILENAME = "placeholder_card_ids.json"
 # Base rows carry no referenceSource.
 BASE_REFERENCE_SOURCE = "scrydex"
 TCGPLAYER_REFERENCE_SOURCE = "tcgplayer"
+# Alternate art embedded from a variant picture in the Scrydex payload.
+SCRYDEX_VARIANT_REFERENCE_SOURCE = "scrydex_variant"
 
 
 def entry_reference_source(entry: dict[str, Any]) -> str:
@@ -38,7 +40,10 @@ def tcgplayer_product_image_url(product_id: str) -> str:
 
 
 def matched_variant_for_entry(entry: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The art version a winning TCGplayer row stands for; None for base rows."""
+    """The art version a winning TCGplayer row stands for; None for base rows.
+
+    Scrydex variant rows also answer None here: naming one needs the card's
+    prices, which SpotlightScanService._matched_variant_for_entry checks."""
     if not isinstance(entry, dict) or entry_reference_source(entry) != TCGPLAYER_REFERENCE_SOURCE:
         return None
     product_id = str(entry.get("tcgplayerProductId") or "").strip()

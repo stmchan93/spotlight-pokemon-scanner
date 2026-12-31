@@ -5,11 +5,13 @@ response path: single scan, binder batch, rerank, and the persisted pool."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_ROOT.parent
@@ -166,6 +168,95 @@ class AltArtScanResponseTests(unittest.TestCase):
         response = self.service.visual_match_scan(raw_payload(scan_id="scan-base"))
         for item in response["topCandidates"]:
             self.assertNotIn("matchedVariant", item)
+
+    # Rows added from the Scrydex variant pictures (visual_index_incremental).
+    def _scan_scrydex_variant(self, *, entry_product: str | None, products: list[tuple[str, str]],
+                              prices: dict[str, float], currency: str = "USD", graded: dict | None = None) -> dict:
+        connection = self.service.connection
+        connection.executemany(
+            "INSERT INTO card_tcgplayer_products (card_id, ordinal, product_id, variant_label) VALUES ('alt-00', ?, ?, ?)",
+            [(ordinal, pid, label) for ordinal, (pid, label) in enumerate(products)],
+        )
+        contexts = {
+            "variants": {
+                label: {"variant": label, "variantKey": label, "conditions": {"NM": {
+                    "variant": label, "variantKey": label, "condition": "NM", "currencyCode": currency, "market": price,
+                }}}
+                for label, price in prices.items()
+            }
+        }
+        connection.execute("DELETE FROM card_price_snapshots WHERE card_id = 'alt-00'")
+        connection.execute(
+            "INSERT INTO card_price_snapshots (card_id, provider, display_currency_code, default_raw_variant, "
+            "default_raw_condition, default_raw_market_price, raw_contexts_json, graded_contexts_json, updated_at) "
+            "VALUES ('alt-00', 'scrydex', ?, 'Holofoil', 'NM', ?, ?, ?, '2026-12-28T00:00:00Z')",
+            (currency, prices.get("Holofoil"), json.dumps(contexts), json.dumps(graded or {})),
+        )
+        connection.commit()
+        match = _match("alt-00", 0.95)
+        match.entry.update(referenceSource="scrydex_variant", scrydexVariant="premiumAltArt",
+                           variantLabel="Premium Alt Art", altReferenceImageUrl="https://images.example/alt-00B/large")
+        if entry_product:
+            match.entry["tcgplayerProductId"] = entry_product
+        self.service._raw_visual_matcher = _FakeVisualMatcher([match, _match("alt-01", 0.9)])  # noqa: SLF001
+        with patch.dict(os.environ, {"RAW_MAIN_PRICE_SOURCE": "scrydex"}):
+            return self.service.visual_match_scan(raw_payload(scan_id="scan-sv"))["topCandidates"][0]
+
+    BASE_AND_ALT = [("1", "Holofoil"), ("2", "Premium Alt Art")]
+
+    def test_scrydex_variant_with_its_own_price_is_named(self) -> None:
+        top = self._scan_scrydex_variant(
+            entry_product="2", products=self.BASE_AND_ALT, prices={"Holofoil": 4.45, "Premium Alt Art": 66.38}
+        )
+        self.assertEqual(top["matchedVariant"], {
+            "label": "Premium Alt Art",
+            "tcgplayerProductId": "2",
+            "imageUrl": "https://tcgplayer-cdn.tcgplayer.com/product/2_in_1000x1000.jpg",
+            "source": "scrydex_variant",
+        })
+        # The name the app gets is a row of the price list it opens.
+        prices = {row["variant"]: row["conditions"][0]["market"] for row in self.service.raw_pricing_matrix("alt-00")["variants"]}
+        self.assertEqual(prices[top["matchedVariant"]["label"]], 66.38)
+
+    def test_scrydex_variant_without_a_product_uses_its_scrydex_price_and_picture(self) -> None:
+        top = self._scan_scrydex_variant(
+            entry_product=None, products=self.BASE_AND_ALT[:1], prices={"Holofoil": 4.45, "Premium Alt Art": 60.0}
+        )
+        self.assertIsNone(top["matchedVariant"]["tcgplayerProductId"])
+        self.assertEqual(top["matchedVariant"]["imageUrl"], "https://images.example/alt-00B/large")
+
+    def test_scrydex_variant_product_listed_later_is_picked_up(self) -> None:
+        top = self._scan_scrydex_variant(
+            entry_product=None, products=self.BASE_AND_ALT, prices={"Holofoil": 4.45, "Premium Alt Art": 60.0}
+        )
+        self.assertEqual(top["matchedVariant"]["tcgplayerProductId"], "2")
+
+    def test_scrydex_variant_that_cannot_be_priced_is_not_named(self) -> None:
+        priced = {"Holofoil": 4.45, "Premium Alt Art": 66.38}
+        cases = {
+            "no price for the version": dict(entry_product="2", products=self.BASE_AND_ALT, prices={"Holofoil": 4.45}),
+            "only another version has a price": dict(
+                entry_product="2", products=self.BASE_AND_ALT, prices={"Holofoil": 4.45, "Alt Art": 30.0}),
+            "price belongs to another product": dict(
+                entry_product="3", products=[*self.BASE_AND_ALT, ("3", "Premium Alt Art")], prices=priced),
+            "two products and no telling which": dict(
+                entry_product=None, products=[*self.BASE_AND_ALT, ("3", "Premium Alt Art")], prices=priced),
+            "only a graded price": dict(
+                entry_product="2", products=self.BASE_AND_ALT, prices={"Holofoil": 4.45},
+                graded={"variants": {"Premium Alt Art": {"PSA": {"10": {"market": 900.0, "currencyCode": "USD"}}}}}),
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                self.service.connection.execute("DELETE FROM card_tcgplayer_products WHERE card_id = 'alt-00'")
+                self.assertNotIn("matchedVariant", self._scan_scrydex_variant(**case))
+
+    def test_scrydex_variant_priced_in_yen_is_not_named(self) -> None:
+        matrix = {"cardID": "alt-00", "currencyCode": "JPY", "variants": [
+            {"variant": "Premium Alt Art", "variantKey": "premiumAltArt", "conditions": [{"code": "NM", "market": 9000.0}]}
+        ]}
+        with patch.object(self.service, "raw_pricing_matrix", return_value=matrix):
+            top = self._scan_scrydex_variant(entry_product="2", products=self.BASE_AND_ALT, prices={"Holofoil": 4.45})
+        self.assertNotIn("matchedVariant", top)
 
 
 if __name__ == "__main__":
