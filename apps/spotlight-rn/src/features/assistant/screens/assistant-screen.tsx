@@ -345,6 +345,8 @@ export function AssistantScreen({
   // card is only for limits Pro can't lift (and guests).
   // Just bought: the server is still catching up, so the old free count doesn't block either.
   const composerBlocked = limitReached && !proLimited && !(isPro && !serverPro);
+  // Only the last question is announced (owner, 2026-12-30), never a running count.
+  const lastQuestionLeft = !limitReached && !isPro && chat.usage?.limit != null && chat.usage.remainingToday === 1;
   // Bought Pro: read the Pro count once the server knows.
   const refreshChatUsage = chat.refreshUsage;
   const wasProRef = useRef(serverPro);
@@ -1273,6 +1275,14 @@ iosGlyphs="iconoir"
               limitBlock
             ) : (
               <>
+                {lastQuestionLeft && !isSending ? (
+                  <Text
+                    style={[theme.typography.caption, styles.centerText, styles.lastQuestion, { color: theme.colors.gray600 }]}
+                    testID="assistant-last-question"
+                  >
+                    1 question left today
+                  </Text>
+                ) : null}
                 <AssistantComposer
                   attachment={photo ? (
                     <AssistantPhotoChip
@@ -1310,6 +1320,9 @@ const styles = StyleSheet.create({
   },
   hidden: {
     opacity: 0,
+  },
+  lastQuestion: {
+    paddingBottom: spacing.xxs,
   },
   // Figma toolbar 6530:17088: 16pt sides, 8pt above and below the 40pt controls.
   header: {

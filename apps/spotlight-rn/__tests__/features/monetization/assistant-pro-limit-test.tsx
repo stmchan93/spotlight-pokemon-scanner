@@ -68,6 +68,24 @@ beforeEach(() => {
 });
 
 describe('Ask Ekalight daily limit (Ekalight Pro)', () => {
+  it.each([
+    ['one left', mockAssistantUsage(2), false, true],
+    ['two left', mockAssistantUsage(1), false, false],
+    ['none left', mockAssistantUsage(3), false, false],
+    ['one left, Pro', mockAssistantUsage(99, 100), true, false],
+  ])('says "1 question left today" only for the last free question: %s', async (_name, usage, pro, shown) => {
+    renderWithProviders(<AssistantScreen onBack={jest.fn()} onOpenCard={jest.fn()} source="home" />, {
+      spotlightRepository: createTestSpotlightRepository({
+        listAssistantThreads: async () => ({ threads: [], nextCursor: null }),
+        getEntitlements: async () => entitlements(true, pro),
+        getAssistantUsage: async () => usage,
+      }),
+    });
+    await screen.findByTestId('assistant-input');
+    await act(async () => {});
+    expect(screen.queryByTestId('assistant-last-question') != null).toBe(shown);
+  });
+
   it('past the free questions, sending opens the paywall and keeps the question in the composer', async () => {
     renderAssistant({ paywall: true, flag: true });
     await ask();
