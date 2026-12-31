@@ -17,20 +17,29 @@ describe('requestAgeAccess', () => {
     mockRequest.mockResolvedValueOnce({ status: 'unavailable' }).mockResolvedValueOnce({ status: 'shared', upper: 12 });
     const access = requestAgeAccess();
     await jest.advanceTimersByTimeAsync(2000);
-    expect(await access).toBe('blocked');
+    expect((await access).access).toBe('blocked');
   });
 
   it('never asks people no age law applies to', async () => {
     mockRequest.mockResolvedValue({ status: 'notRequired' });
-    expect(await requestAgeAccess()).toBe('exempt');
+    expect((await requestAgeAccess()).access).toBe('exempt');
     expect(mockRequest).toHaveBeenCalledWith(false);
+  });
+
+  it.each([
+    [false, true],
+    [true, false],
+    [null, false],
+  ])('Google Play parent answer %s -> needsParent %s', async (parentApproved, needsParent) => {
+    mockRequest.mockResolvedValue({ status: 'shared', lower: 13, upper: 15, parentApproved });
+    expect(await requestAgeAccess()).toEqual({ access: 'limited', needsParent });
   });
 
   it('gives up after three tries', async () => {
     mockRequest.mockRejectedValue(new Error('offline'));
     const access = requestAgeAccess();
     await jest.advanceTimersByTimeAsync(5000);
-    expect(await access).toBe('unknown');
+    expect((await access).access).toBe('unknown');
     expect(mockRequest).toHaveBeenCalledTimes(3);
   });
 });

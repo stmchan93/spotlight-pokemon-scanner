@@ -10,6 +10,7 @@ import {
 
 import { syncDmLimit } from '@/features/age/age-access-service';
 import { saveBlocked, wasBlocked } from '@/features/age/blocked-store';
+import { onParentAnswer, runChangeNotice } from '@/features/age/change-notice';
 import { requestAgeAccess, type AgeAccess } from '@/features/age/age-signals';
 import { UnderAgeScreen } from '@/features/age/screens/under-age-screen';
 import { PENDING_GUEST_USER_ID } from '@/features/auth/auth-models';
@@ -19,9 +20,15 @@ import { useAuth } from '@/providers/auth-provider';
 export const LIMITED_DM_MESSAGE = 'You can only message people you follow who follow you back.';
 
 const AgeAccessContext = createContext<AgeAccess>('unknown');
+const NeedsParentContext = createContext(false);
 
 export function useAgeAccess(): AgeAccess {
   return useContext(AgeAccessContext);
+}
+
+/** True while a parent still has to approve Ekalight Pro. */
+export function useNeedsParentForPro(): boolean {
+  return useContext(NeedsParentContext);
 }
 
 /**
@@ -31,6 +38,7 @@ export function useAgeAccess(): AgeAccess {
 export function AgeGate({ children }: { children: ReactNode }) {
   const { currentUser } = useAuth();
   const [access, setAccess] = useState<AgeAccess>('unknown');
+  const [needsParent, setNeedsParent] = useState(false);
   const requestedRef = useRef(false);
 
   const check = useCallback(async () => {
@@ -38,7 +46,7 @@ export function AgeGate({ children }: { children: ReactNode }) {
     if (blockedBefore) {
       setAccess('blocked');
     }
-    const next = await requestAgeAccess();
+    const { access: next, needsParent: parentPending } = await requestAgeAccess();
     // Once we know someone is under 13, only a real older age reopens the app: not being offline,
     // a store error, or leaving the state.
     if (blockedBefore && (next === 'unknown' || next === 'exempt')) {
@@ -46,7 +54,12 @@ export function AgeGate({ children }: { children: ReactNode }) {
     }
     await saveBlocked(next === 'blocked');
     setAccess(next);
+    if (next === 'adult' || next === 'limited') {
+      setNeedsParent(parentPending || (await runChangeNotice()));
+    }
   }, []);
+
+  useEffect(() => onParentAnswer((approved) => setNeedsParent(!approved)), []);
 
   useEffect(() => {
     if (!requestedRef.current) {
@@ -72,5 +85,9 @@ export function AgeGate({ children }: { children: ReactNode }) {
     return <UnderAgeScreen hasAccount={userId !== null} onCheckAgain={check} />;
   }
 
-  return <AgeAccessContext.Provider value={access}>{children}</AgeAccessContext.Provider>;
+  return (
+    <AgeAccessContext.Provider value={access}>
+      <NeedsParentContext.Provider value={needsParent}>{children}</NeedsParentContext.Provider>
+    </AgeAccessContext.Provider>
+  );
 }

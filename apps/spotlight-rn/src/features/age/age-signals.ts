@@ -17,7 +17,11 @@ export type NativeAgeResult = {
   status: 'notRequired' | 'shared' | 'declined' | 'unavailable';
   lower?: number | null;
   upper?: number | null;
+  /** Android: a parent's answer to a big change announced in Play Console. */
+  parentApproved?: boolean | null;
 };
+
+export type AgeAnswer = { access: AgeAccess; needsParent: boolean };
 
 // Optional: an OTA can land on a build made before this module existed.
 const nativeModule = requireOptionalNativeModule<{
@@ -50,26 +54,28 @@ export function resolveAgeAccess(result: NativeAgeResult): AgeAccess {
   }
 }
 
-export async function requestAgeAccess(): Promise<AgeAccess> {
+const NO_ANSWER: AgeAnswer = { access: 'unknown', needsParent: false };
+
+export async function requestAgeAccess(): Promise<AgeAnswer> {
   if (__DEV__) {
     const fake = process.env.EXPO_PUBLIC_DEV_AGE_ACCESS;
     if (fake === 'blocked' || fake === 'limited' || fake === 'adult') {
-      return fake;
+      return { access: fake, needsParent: process.env.EXPO_PUBLIC_DEV_NEEDS_PARENT === '1' };
     }
   }
   if (!nativeModule) {
-    return 'unknown';
+    return NO_ANSWER;
   }
   // Right after launch there may be no screen to show the prompt on yet, so ask again.
   for (let attempt = 1; ; attempt += 1) {
     try {
       const result = await nativeModule.requestAgeRange(false);
       if (result.status !== 'unavailable' || attempt === ATTEMPTS) {
-        return resolveAgeAccess(result);
+        return { access: resolveAgeAccess(result), needsParent: result.parentApproved === false };
       }
     } catch {
       if (attempt === ATTEMPTS) {
-        return 'unknown';
+        return NO_ANSWER;
       }
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_MS));

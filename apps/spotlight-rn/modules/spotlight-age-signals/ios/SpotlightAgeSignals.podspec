@@ -17,8 +17,8 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
 
-  # The framework only exists from iOS 26; the app still launches on 15.5.
-  s.weak_frameworks = 'DeclaredAgeRange'
+  # These frameworks only exist from iOS 26; the app still launches on 15.5.
+  s.weak_frameworks = 'DeclaredAgeRange', 'PermissionKit'
 
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

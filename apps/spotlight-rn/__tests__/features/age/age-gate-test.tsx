@@ -4,11 +4,13 @@ import { Text } from 'react-native';
 
 import { SpotlightThemeProvider } from '@spotlight/design-system';
 
-import { AgeGate, useAgeAccess } from '@/features/age/age-gate';
+import { AgeGate, useAgeAccess, useNeedsParentForPro } from '@/features/age/age-gate';
 import { requestAgeAccess } from '@/features/age/age-signals';
 import { setPostHogCollectionAllowed } from '@/lib/observability/posthog';
 
 const mockRpc = jest.fn(async (..._args: unknown[]) => ({ data: null, error: null }));
+const mockNotice = jest.fn(async () => false);
+let mockAnswer: (approved: boolean) => void = () => {};
 let mockUser: { id: string } | null = { id: 'user-1' };
 
 jest.mock('@/features/age/age-signals', () => ({ requestAgeAccess: jest.fn() }));
@@ -21,6 +23,13 @@ jest.mock('@react-native-async-storage/async-storage', () => {
     setItem: async (key: string, value: string) => void store.set(key, value),
   };
 });
+jest.mock('@/features/age/change-notice', () => ({
+  onParentAnswer: (listener: (approved: boolean) => void) => {
+    mockAnswer = listener;
+    return () => {};
+  },
+  runChangeNotice: () => mockNotice(),
+}));
 jest.mock('@/lib/supabase', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
 jest.mock('@/lib/observability/posthog', () => ({ setPostHogCollectionAllowed: jest.fn() }));
 jest.mock('@/providers/auth-provider', () => ({
@@ -33,7 +42,12 @@ jest.mock('@/providers/app-providers', () => ({
 const mockRequest = jest.mocked(requestAgeAccess);
 
 function Child() {
-  return <Text>app:{useAgeAccess()}</Text>;
+  return (
+    <>
+      <Text>app:{useAgeAccess()}</Text>
+      <Text>parent:{String(useNeedsParentForPro())}</Text>
+    </>
+  );
 }
 
 async function renderGate() {
@@ -54,7 +68,7 @@ beforeEach(async () => {
 });
 
 it('closes the app and stops analytics under 13', async () => {
-  mockRequest.mockResolvedValue('blocked');
+  mockRequest.mockResolvedValue({ access: 'blocked', needsParent: false });
   await renderGate();
   expect(screen.getByTestId('under-age-screen')).toBeTruthy();
   expect(screen.queryByText(/^app:/)).toBeNull();
@@ -63,7 +77,7 @@ it('closes the app and stops analytics under 13', async () => {
 });
 
 it('stays closed when a re-check gets no answer, and opens on a corrected age', async () => {
-  mockRequest.mockResolvedValueOnce('blocked').mockResolvedValueOnce('unknown').mockResolvedValueOnce('adult');
+  mockRequest.mockResolvedValueOnce({ access: 'blocked', needsParent: false }).mockResolvedValueOnce({ access: 'unknown', needsParent: false }).mockResolvedValueOnce({ access: 'adult', needsParent: false });
   await renderGate();
   fireEvent.press(screen.getByTestId('under-age-check-again'));
   await act(async () => {});
@@ -77,27 +91,27 @@ it.each([
   ['limited', true],
   ['adult', false],
 ] as const)('%s keeps the app open and sends limited=%s', async (access, limited) => {
-  mockRequest.mockResolvedValue(access);
+  mockRequest.mockResolvedValue({ access: access, needsParent: false });
   await renderGate();
   expect(screen.getByText(`app:${access}`)).toBeTruthy();
   expect(mockRpc).toHaveBeenCalledWith('set_my_dm_limit', { p_limited: limited });
 });
 
 it.each(['exempt', 'unknown'] as const)('%s never changes the saved limit', async (access) => {
-  mockRequest.mockResolvedValue(access);
+  mockRequest.mockResolvedValue({ access: access, needsParent: false });
   await renderGate();
   expect(mockRpc).not.toHaveBeenCalled();
 });
 
 it('offers no account deletion when signed out', async () => {
   mockUser = null;
-  mockRequest.mockResolvedValue('blocked');
+  mockRequest.mockResolvedValue({ access: 'blocked', needsParent: false });
   await renderGate();
   expect(screen.queryByTestId('under-age-delete')).toBeNull();
 });
 
 it.each(['unknown', 'exempt'] as const)('stays closed after a restart when the store says %s', async (answer) => {
-  mockRequest.mockResolvedValueOnce('blocked').mockResolvedValueOnce(answer);
+  mockRequest.mockResolvedValueOnce({ access: 'blocked', needsParent: false }).mockResolvedValueOnce({ access: answer, needsParent: false });
   await renderGate();
   await waitFor(() => expect(screen.getByTestId('under-age-screen')).toBeTruthy());
   screen.unmount();
@@ -108,7 +122,7 @@ it.each(['unknown', 'exempt'] as const)('stays closed after a restart when the s
 });
 
 it('reopens for good after a real older age', async () => {
-  mockRequest.mockResolvedValueOnce('blocked').mockResolvedValueOnce('adult').mockResolvedValueOnce('unknown');
+  mockRequest.mockResolvedValueOnce({ access: 'blocked', needsParent: false }).mockResolvedValueOnce({ access: 'adult', needsParent: false }).mockResolvedValueOnce({ access: 'unknown', needsParent: false });
   await renderGate();
   screen.unmount();
   await renderGate();
@@ -116,4 +130,21 @@ it('reopens for good after a real older age', async () => {
   screen.unmount();
   await renderGate();
   expect(screen.queryByTestId('under-age-screen')).toBeNull();
+});
+
+it('locks Pro until a parent says yes, and again if they say no', async () => {
+  mockNotice.mockResolvedValueOnce(true);
+  mockRequest.mockResolvedValue({ access: 'limited', needsParent: false });
+  await renderGate();
+  await waitFor(() => expect(screen.getByText('parent:true')).toBeTruthy());
+  act(() => mockAnswer(true));
+  expect(screen.getByText('parent:false')).toBeTruthy();
+  act(() => mockAnswer(false));
+  expect(screen.getByText('parent:true')).toBeTruthy();
+});
+
+it.each(['exempt', 'unknown'] as const)('shows no notice when the store says %s', async (access) => {
+  mockRequest.mockResolvedValue({ access, needsParent: false });
+  await renderGate();
+  expect(mockNotice).not.toHaveBeenCalled();
 });

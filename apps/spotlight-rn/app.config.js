@@ -325,6 +325,7 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-12-26: production 1.5.1 -> 1.6.0 (store version 1.6.0): react-native-purchases-ui + Ekalight Pro launch.
 // 2026-12-30: spotlight-age-signals (App Store / Play age range) moved staging 0.1.8 -> 0.1.9,
 // then 0.1.10 (the beta can ask everyone).
+// 2026-12-31: change notice for paid Pro + androidx.sqlite 2.6.2 moved staging 0.1.10 -> 0.1.11.
 // 2026-12-30: production 1.6.0 -> 1.6.1 (store version 1.6.1) ships spotlight-age-signals.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
   production: "1.6.1",
@@ -589,6 +590,11 @@ function buildExpoConfigForEnv(
       },
     },
   ]);
+
+  resolvedPlugins = withPlugin(
+    resolvedPlugins,
+    "./plugins/with-android-sqlite-16kb",
+  );
 
   // iOS Notification Service Extension (targets/notification-service/): lets a
   // push carry card art (Expo `richContent.image`). Android needs nothing.

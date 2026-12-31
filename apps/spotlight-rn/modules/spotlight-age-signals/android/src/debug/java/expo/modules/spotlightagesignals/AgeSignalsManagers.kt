@@ -10,12 +10,14 @@ import com.google.android.play.agesignals.ApplicableAgeFeaturesResult
 import com.google.android.play.agesignals.model.AgeSignalsErrorCode
 import com.google.android.play.agesignals.model.AgeSignalsStatus
 import com.google.android.play.agesignals.model.ApplicableAgeFeature
+import com.google.android.play.agesignals.model.SignificantChangeStatus
 import com.google.android.play.agesignals.testing.FakeAgeSignalsManager
 
 /**
  * Debug builds only (the release source set has the real one). Google Play answers only on real
  * phones, so an emulator can fake it:
  *   adb shell setprop debug.ekalight.age 0-12 | 13-15 | 16-17 | 18 | declined | none | error
+ * Add /pending, /declined or /approved for a parent's answer to a big change: 13-15/pending
  */
 internal fun createAgeSignalsManager(context: Context): AgeSignalsManager {
   val fake = Runtime.getRuntime().exec(arrayOf("getprop", "debug.ekalight.age"))
@@ -34,9 +36,17 @@ internal fun createAgeSignalsManager(context: Context): AgeSignalsManager {
     )
     val status = if (fake == "declined") AgeSignalsStatus.NOT_SHARED else AgeSignalsStatus.SHARED
     setNextAgeSignalsAccessResult(AgeSignalsAccessResult.builder().setAgeSignalsStatus(status).build())
-    val ages = fake.split("-").map { it.toIntOrNull() }
+    val ages = fake.substringBefore("/").split("-").map { it.toIntOrNull() }
     setNextAgeSignalsResult(
-      AgeSignalsResult.builder().setAgeLower(ages[0]).setAgeUpper(ages.getOrNull(1)).build()
+      AgeSignalsResult.builder().setAgeLower(ages[0]).setAgeUpper(ages.getOrNull(1))
+        .setSignificantChangeStatus(
+          when (fake.substringAfter("/", "")) {
+            "pending" -> SignificantChangeStatus.PENDING
+            "declined" -> SignificantChangeStatus.DECLINED
+            "approved" -> SignificantChangeStatus.APPROVED
+            else -> null
+          }
+        ).build()
     )
   }
 }

@@ -7,13 +7,14 @@ import com.google.android.play.agesignals.AgeSignalsRequest
 import com.google.android.play.agesignals.ApplicableAgeFeaturesRequest
 import com.google.android.play.agesignals.model.AgeSignalsStatus
 import com.google.android.play.agesignals.model.ApplicableAgeFeature
+import com.google.android.play.agesignals.model.SignificantChangeStatus
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 /**
- * Contract shared with iOS: { status, lower?, upper? }.
+ * Contract shared with iOS: { status, lower?, upper?, parentApproved? (Android only) }.
  * status: notRequired | shared | declined | unavailable
  */
 class SpotlightAgeSignalsModule : Module() {
@@ -68,7 +69,17 @@ class SpotlightAgeSignalsModule : Module() {
       .addOnFailureListener { fail(promise, it) }
       .addOnSuccessListener { result ->
         promise.resolve(
-          mapOf("status" to "shared", "lower" to result.ageLower(), "upper" to result.ageUpper())
+          mapOf(
+            "status" to "shared",
+            "lower" to result.ageLower(),
+            "upper" to result.ageUpper(),
+            // Set once a big change was announced in Play Console and a parent has to approve it.
+            "parentApproved" to when (result.significantChangeStatus()) {
+              SignificantChangeStatus.APPROVED -> true
+              SignificantChangeStatus.PENDING, SignificantChangeStatus.DECLINED -> false
+              else -> null
+            }
+          )
         )
       }
   }
