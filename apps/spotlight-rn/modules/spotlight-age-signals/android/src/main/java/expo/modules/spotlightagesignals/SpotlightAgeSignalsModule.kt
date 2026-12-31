@@ -3,7 +3,6 @@ package expo.modules.spotlightagesignals
 import com.google.android.play.agesignals.AgeSignalsAccessRequest
 import com.google.android.play.agesignals.AgeSignalsException
 import com.google.android.play.agesignals.AgeSignalsManager
-import com.google.android.play.agesignals.AgeSignalsManagerFactory
 import com.google.android.play.agesignals.AgeSignalsRequest
 import com.google.android.play.agesignals.ApplicableAgeFeaturesRequest
 import com.google.android.play.agesignals.model.AgeSignalsStatus
@@ -24,7 +23,7 @@ class SpotlightAgeSignalsModule : Module() {
     // alwaysAsk skips "does a law apply here?" so beta testers anywhere can see the prompt.
     AsyncFunction("requestAgeRange") { alwaysAsk: Boolean, promise: Promise ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-      val manager = AgeSignalsManagerFactory.create(context.applicationContext)
+      val manager = createAgeSignalsManager(context.applicationContext)
 
       if (alwaysAsk) {
         requestAccess(manager, promise)
