@@ -307,8 +307,9 @@ Additive; older apps keep working (they never send `origin` and, without the `di
 
 `"origin": "typed" | "app_prompt"` (optional; default `"typed"`; any other value = 400).
 - `typed`: the user wrote it. Counts toward the daily limit (`assistant_usage.questions`).
-- `app_prompt`: the app wrote it for the user (grading button, suggestion chips). Never counts toward
-  the daily limit; counted in `assistant_usage.app_prompts` against its own cap
+- `app_prompt`: the app wrote it for the user. Since 2026-12-30 a tapped suggestion or starter chip counts
+  toward the daily limit like a typed question. Only a tapped "which one?" card, a photo and adding its
+  cards, and the grading buttons (`free_app_prompt`) don't: counted in `assistant_usage.app_prompts` against its own cap
   (`ASSISTANT_APP_PROMPT_DAILY_LIMIT`, default 30/day; unlimited users exempt). Past that cap:
   `429 {"error":"daily_limit","usage":{...},"origin":"app_prompt"}`.
 - `usage` (every reply + `GET /usage`) gains `app_prompt_limit` (int | null) and `app_prompts_used_today` (int).

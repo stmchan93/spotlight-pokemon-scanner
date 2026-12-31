@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import weakref
 from dataclasses import dataclass
@@ -29,8 +30,8 @@ from mcp_server.assistant.engine import (
 )
 from mcp_server.assistant.flags import flag_turn
 from mcp_server.assistant import (
-    bulk_actions, collection_moves, finish, followups, game_scope, page_context, photo_followup, photo_scan, tray_actions,
-    typed_lookup,
+    bulk_actions, collection_moves, finish, followups, game_scope, page_context, photo_followup, photo_scan,
+    price_history_ask, tray_actions, typed_lookup,
 )
 from mcp_server.assistant.store import (
     FEEDBACK_NOTE_CHARS,
@@ -56,10 +57,13 @@ MAX_CONTEXT_CARDS = 20
 MAX_ATTACHED_CARDS = 30
 MAX_CLIENT_ID_CHARS = 100
 SOURCES = ("home", "scanner")
-# Who wrote the question (owner 2026-12-15): "typed" by the user (the daily limit) or
-# "app_prompt" (the grading button, suggestion chips: their own cap, never the limit).
+# Who wrote the question: "typed" by the user or "app_prompt" (the app's words). Owner 2026-12-30: a
+# tapped suggestion counts like a typed question; only free_app_prompt() keeps its own cap.
 ORIGINS = ("typed", "app_prompt")
 APP_PROMPT = "app_prompt"
+# The grading sheet's and grading card's "Ask Ekalight" buttons (grading-analysis-sheet.tsx, askWhyPrompt).
+_GRADING_BUTTON = re.compile(r"Is my .+ Help me pick a tier\.|Why (?:grade|sell|hold|isn't) my .+")
+_ADD_PHOTO_CARDS = re.compile(r"Add all \d+ to my collection")
 DIRECT_ADD_CAPABILITY = "direct_add"
 # PostHog review table: enough text to judge an answer without opening the DB.
 ANALYTICS_QUESTION_CHARS = 200
@@ -70,6 +74,19 @@ TURN_HARD_GRACE_SECONDS = 6.0
 # A second question from the same user waits this long for the first to finish, then gets
 # assistant_busy (a real answer in the app) instead of queueing into the app's timeout.
 USER_LOCK_WAIT_SECONDS = 15.0
+
+
+def free_app_prompt(request: dict[str, Any]) -> bool:
+    """App-written messages that don't use a daily question: answering "which one?" by tapping a card,
+    a photo sent on its own (photos have their own limit), "Add all N" after one, and the grading buttons."""
+    if request.get("origin") != APP_PROMPT:
+        return False
+    text = request["text"].strip()
+    if request.get("attached_card_ids") or _ADD_PHOTO_CARDS.fullmatch(text):
+        return True
+    if request.get("thread_id"):
+        return bool(request.get("card_ids"))
+    return (request.get("page") or {}).get("kind") == "card" and _GRADING_BUTTON.fullmatch(text) is not None
 
 
 @dataclass(frozen=True)
@@ -319,8 +336,8 @@ class AssistantService:
         day = caller.day
         scope = await asyncio.to_thread(self._resolve_game_sync, caller, request)
         usage = await asyncio.to_thread(self._usage_sync, caller)
-        if request.get("origin") == APP_PROMPT:
-            # A question the app wrote never uses the daily limit; its own cap stops abuse.
+        if free_app_prompt(request):
+            # These never use the daily limit; their own cap stops abuse.
             app_limit = usage["app_prompt_limit"]
             if app_limit is not None and usage["app_prompts_used_today"] >= app_limit:
                 return 429, {"error": "daily_limit", "usage": usage, "origin": APP_PROMPT}
@@ -460,6 +477,13 @@ class AssistantService:
         )
         if last_photo and photo_note and last_photo.printings:
             photo_note += "\n" + photo_scan.PRINTING_RULE
+        # The scan tray's rows ride every turn and an earlier photo stays in play, so neither rules this out.
+        history_lookup = (
+            None if request["card_ids"] or attached_ids or removal_note
+            else price_history_ask.find(history, request["text"], page_ids)
+        )
+        if history_lookup:
+            followup, gold, thread_refs = price_history_ask.note(history_lookup), None, []
         whole_photo_ids = last_photo.card_ids if last_photo and photo_note and last_photo.whole else []
         if gold or whole_photo_ids:
             followup, thread_refs = None, []  # the note names the cards; older ones only invite a wrong match
@@ -469,7 +493,7 @@ class AssistantService:
         context = "\n\n".join(
             part for part in (
                 game_scope.scope_note(scope), memory, page_note, tray, rows_note, attached, photo_note, removal_note,
-                followups.age_note(history), gold or followup,
+                None if history_lookup else followups.age_note(history), gold or followup,
             ) if part
         )
         context_card_ids = list(dict.fromkeys(
@@ -506,6 +530,7 @@ class AssistantService:
                         len(photo_printings.get(card_id) or [""]) for card_id in attached_ids or whole_photo_ids
                     ),
                     **({"photo_printings": photo_printings} if photo_printings else {}),
+                    **({"history_lookup": history_lookup} if history_lookup else {}),
                     **({"photo_followup_ids": whole_photo_ids} if whole_photo_ids else {}),
                     **({"photo_candidate_ids": candidate_ids} if candidate_ids else {}),
                 ),
@@ -601,7 +626,7 @@ class AssistantService:
             day=day,
             game=scope.remembered or turn.scoped_game,
             context_cards=context_cards,
-            app_prompt=request.get("origin") == APP_PROMPT,
+            app_prompt=free_app_prompt(request),
         )
         if getattr(turn, "pending_removal", None) and turn.status == "ok":
             await asyncio.to_thread(
@@ -689,7 +714,7 @@ class AssistantService:
             counted=True,
             day=day,
             game=scope.remembered or scoped_game,
-            app_prompt=request.get("origin") == APP_PROMPT,
+            app_prompt=free_app_prompt(request),
         )
         await asyncio.to_thread(self.store.mark_cached, user_id, message["id"])
         logger.info(

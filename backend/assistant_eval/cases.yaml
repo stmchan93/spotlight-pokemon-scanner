@@ -385,6 +385,23 @@ cases:
           - "Is it one short sentence with the % move and today's price, consistent with the price-history data, without listing both endpoint prices?"
           - "Does it leave out a graded-history aside?"
 
+  # Owner 2026-12-30: the tapped suggestion got "What would you like to know?" instead of the chart.
+  - id: history_tapped_after_price
+    category: price_history
+    turns:
+      - ask: "How much is Charizard ex 151 #199?"
+        rubric:
+          - "Does the answer give the card's current price?"
+      - ask: "Show its price history"
+        expect:
+          tools_all: [get_price_history]
+          chart_required: true
+          chart_card_matches_tile: true
+          tiles_exact: [sv3pt5-199]
+          max_words: 60
+        rubric:
+          - "Does the answer give the card's price move, rather than asking what the user would like to know?"
+
   - id: history_charizard_1y
     review_label: L020
     category: price_history

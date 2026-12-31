@@ -24,7 +24,7 @@ from mcp_server.assistant.direct_add import ADD_NOW_TOOL, TurnWrites
 from mcp_server.assistant.expected_grade import fill_expected_grade
 from mcp_server.assistant.tray_actions import TRAY_TOOLS
 from mcp_server.assistant import choice as pick_choice
-from mcp_server.assistant import followups, length_guard, mover_pages, photo_followup, photo_scan, printings
+from mcp_server.assistant import followups, length_guard, mover_pages, photo_followup, photo_scan, price_history_ask, printings
 from mcp_server.assistant import self_correction
 from mcp_server.assistant.collection_scope import CollectionRead, reads_answered, without_other_scopes
 from mcp_server.assistant.shared_answers import tool_record
@@ -1049,13 +1049,14 @@ class AssistantEngine:
     def _has_time(deadline: float | None, seconds: float) -> bool:
         return deadline is None or deadline - time.monotonic() >= seconds
 
-    async def _create(self, messages: list[dict[str, Any]], *, final: bool) -> Any:
+    async def _create(self, messages: list[dict[str, Any]], *, final: bool, force_tool: str | None = None) -> Any:
+        choice = {"type": "tool", "name": force_tool} if force_tool else {"type": "auto"}
         return await self.client.messages.create(
             model=self.config.model,
             max_tokens=self.config.max_output_tokens,
             system=SYSTEM_PAYLOAD,
             tools=TOOLS_PAYLOAD,
-            tool_choice={"type": "none"} if final else {"type": "auto"},
+            tool_choice={"type": "none"} if final else choice,
             output_config={"effort": self.config.effort},
             # Breakpoints (max 4): tools, system, end of history (with_history_breakpoint), and this
             # automatic one on the last block, so round 2+ reads round 1.
@@ -1267,6 +1268,7 @@ class AssistantEngine:
         photo_card_count: int = 0,
         photo_candidate_ids: list[str] | None = None,
         photo_followup_ids: list[str] | None = None,
+        history_lookup: dict[str, Any] | None = None,
         photo_printings: dict[str, list[str]] | None = None,
         bulk: bool = False,
         link_actions: bool = False,
@@ -1276,6 +1278,7 @@ class AssistantEngine:
         `photo_candidate_ids`: the closest matches of one photo the scanner wasn't sure about (photo_scan.py);
         the reply asks which one it is, with these as the tap-to-pick tiles.
         `photo_followup_ids`: "all the cards" about an earlier photo (photo_followup.py): exactly these tiles.
+        `history_lookup`: the price history the turn must look up first (price_history_ask.py).
         `photo_printings`: the printings seen in the photo (photo_scan.photo_printings)."""
         started = time.monotonic()
         if deadline is None:
@@ -1346,8 +1349,10 @@ class AssistantEngine:
             # Out of rounds or near the deadline: tools off, answer with what the turn has.
             out_of_time = out_of_time or not self._has_time(deadline, FINAL_ANSWER_RESERVE_SECONDS)
             final = tool_rounds >= self.config.max_tool_rounds or out_of_time
+            pinned_history = history_lookup if tool_rounds == 0 and not final else None
+            force_tool = price_history_ask.TOOL if pinned_history and price_history_ask.can_force(self.config.model) else None
             try:
-                response = await self._within(self._create(messages, final=final), deadline)
+                response = await self._within(self._create(messages, final=final, force_tool=force_tool), deadline)
             except TimeoutError:
                 logger.warning("assistant turn deadline hit waiting for the model (round %d)", result.rounds + 1)
                 return self._timed_out(result, started)
@@ -1370,6 +1375,8 @@ class AssistantEngine:
                     # Market-wide rankings cover the server-resolved game, not the model's guess.
                     arguments, scoped = enforce_game(block.name, arguments, game_scope)
                     result.scoped_game = result.scoped_game or scoped
+                if block.name == price_history_ask.TOOL and pinned_history:
+                    arguments = {**arguments, **pinned_history}
                 if block.name == mover_pages.TOOL:
                     if next_movers is not None:
                         arguments = dict(next_movers)

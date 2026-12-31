@@ -221,18 +221,39 @@ class DirectMoveTests(ChatCase):
 
 
 class AppPromptOriginTests(ChatCase):
-    def test_app_prompts_skip_the_daily_limit_and_have_their_own_cap(self) -> None:
-        self.build(daily_limit=1, app_prompt_daily_limit=2)
-        self.assertEqual(self.post("hi", cmid="t1").status_code, 200)
-        self.assertEqual(self.post("hi again", cmid="t2").status_code, 429)  # typed limit reached
-        first = self.post("Should I grade this?", cmid="p1", origin="app_prompt")
-        self.assertEqual(first.status_code, 200, first.text)
-        usage = first.json()["usage"]
-        self.assertEqual((usage["used_today"], usage["app_prompts_used_today"], usage["app_prompt_limit"]), (1, 1, 2))
-        self.assertEqual(self.post("Is it worth grading?", cmid="p2", origin="app_prompt").status_code, 200)
-        capped = self.post("Grade this?", cmid="p3", origin="app_prompt")
+    def test_tapped_suggestions_use_the_daily_limit(self) -> None:
+        # Owner 2026-12-30: 12 of 15 messages in a day were free taps.
+        self.build(daily_limit=2)
+        first = self.post("What's my collection worth?", cmid="s1", origin="app_prompt")
+        self.assertEqual(first.json()["usage"]["used_today"], 1)
+        second = self.post("Is it worth grading?", cmid="s2", thread_id=first.json()["thread_id"], origin="app_prompt")
+        usage = second.json()["usage"]
+        self.assertEqual((usage["used_today"], usage["app_prompts_used_today"]), (2, 0))
+        capped = self.post("Show its price history", cmid="s3", thread_id=first.json()["thread_id"], origin="app_prompt")
         self.assertEqual(capped.status_code, 429)
-        self.assertEqual(capped.json()["origin"], "app_prompt")
+        self.assertNotIn("origin", capped.json())
+
+    def test_free_app_prompts_keep_their_own_cap(self) -> None:
+        self.build(daily_limit=0, app_prompt_daily_limit=1)
+        self.assertEqual(self.post("Add all 2 to my collection", cmid="p1", origin="app_prompt").status_code, 200)
+        capped = self.post("Add all 3 to my collection", cmid="p2", origin="app_prompt")
+        self.assertEqual((capped.status_code, capped.json()["origin"]), (429, "app_prompt"))
+
+    def test_which_app_prompts_are_free(self) -> None:
+        from mcp_server.assistant.service import free_app_prompt
+
+        card_page = {"kind": "card", "params": {"card_id": "c"}}
+        for free, request in (
+            (True, {"text": "I mean Pikachu", "thread_id": "t", "card_ids": ["c"]}),
+            (True, {"text": "What cards are in this photo?", "attached_card_ids": ["c"]}),
+            (True, {"text": "Is my Pikachu (SSP 1) worth grading with PSA? Help me pick a tier.", "page": card_page}),
+            (True, {"text": "Why isn't my Pikachu worth grading?", "page": card_page}),
+            (False, {"text": "Is it worth grading?", "page": card_page}),
+            (False, {"text": "Is my collection worth grading?"}),
+            (False, {"text": "Should I grade this card?", "card_ids": ["c"]}),
+            (False, {"text": "I mean Pikachu", "thread_id": "t", "card_ids": ["c"], "origin": "typed"}),
+        ):
+            self.assertIs(free_app_prompt({"origin": "app_prompt", **request}), free, request["text"])
 
     def test_bad_origin_is_400(self) -> None:
         self.assertEqual(self.post("hi", cmid="bad", origin="robot").status_code, 400)
