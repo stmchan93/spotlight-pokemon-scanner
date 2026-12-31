@@ -53,10 +53,11 @@ class Base(CapsBase):
     owners: list = []
 
     def setUp(self) -> None:
-        super().setUp()
+        # Before CapsBase's own settings: stopping puts back everything as it was at the start.
         switch = patch.dict(os.environ, {gc.ENABLED_ENV: "1"})
         switch.start()
         self.addCleanup(switch.stop)
+        super().setUp()
         self.spawned: list = []
         self.service._grading_candidates = self.refresher()
         # Cards made by add() have no real prices: working one out gives back what row() set.
