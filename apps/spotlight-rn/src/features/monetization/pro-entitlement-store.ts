@@ -15,20 +15,53 @@ import { isPurchasesAvailable } from '@/features/monetization/purchases';
 
 /** Re-read on app open/foreground once this old. */
 export const PRO_ENTITLEMENT_STALE_MS = 60_000;
+/**
+ * A failed read is asked again this soon. The read is also how the server learns this app can
+ * sell Pro: on the first open of 1.6.0 it was refused (expired sign-in), nothing asked again,
+ * and that whole session ran without the free limits or the paywall (owner, 2026-12-30).
+ */
+export const PRO_ENTITLEMENT_RETRY_MS = [3_000, 10_000, 30_000] as const;
 
 export type ProEntitlementEntry = {
   server: ProEntitlements | null;
   loadedAt: number | null;
   loading: boolean;
+  /** The last read got no answer: `loadedAt` doesn't make this entry fresh. */
+  failed?: boolean;
   /** RevenueCat's `pro` for this owner (null = no answer yet / unavailable). */
   revenueCatPro: boolean | null;
 };
 
-const EMPTY_ENTRY: ProEntitlementEntry = { server: null, loadedAt: null, loading: false, revenueCatPro: null };
+const EMPTY_ENTRY: ProEntitlementEntry = {
+  server: null, loadedAt: null, loading: false, failed: false, revenueCatPro: null,
+};
 
 const entries = new Map<string, ProEntitlementEntry>();
 const inflight = new Map<string, Promise<ProEntitlements | null>>();
 const listeners = new Set<() => void>();
+const retries = new Map<string, { attempt: number; timer: ReturnType<typeof setTimeout> | null }>();
+
+function stopRetrying(ownerKey: string) {
+  const timer = retries.get(ownerKey)?.timer;
+  if (timer) {
+    clearTimeout(timer);
+  }
+  retries.delete(ownerKey);
+}
+
+function retryLater(repository: SpotlightRepository, ownerKey: string) {
+  const { attempt, timer } = retries.get(ownerKey) ?? { attempt: 0, timer: null };
+  if (timer || attempt >= PRO_ENTITLEMENT_RETRY_MS.length) {
+    return;
+  }
+  retries.set(ownerKey, {
+    attempt: attempt + 1,
+    timer: setTimeout(() => {
+      retries.set(ownerKey, { attempt: attempt + 1, timer: null });
+      void loadProEntitlements(repository, ownerKey, { force: true });
+    }, PRO_ENTITLEMENT_RETRY_MS[attempt]),
+  });
+}
 
 function notify() {
   for (const listener of listeners) {
@@ -59,7 +92,7 @@ export function loadProEntitlements(
   options: { force?: boolean; staleAfterMs?: number } = {},
 ): Promise<ProEntitlements | null> {
   const current = getProEntitlementEntry(ownerKey);
-  const fresh = current.loadedAt != null
+  const fresh = current.loadedAt != null && !current.failed
     && Date.now() - current.loadedAt < (options.staleAfterMs ?? PRO_ENTITLEMENT_STALE_MS);
   if (!options.force && fresh) {
     return Promise.resolve(current.server);
@@ -75,9 +108,18 @@ export function loadProEntitlements(
     .catch(() => null)
     .then((server) => {
       inflight.delete(ownerKey);
+      // Signed out meanwhile: nothing to keep or ask again.
+      if (!entries.has(ownerKey)) {
+        return server;
+      }
+      if (server) {
+        stopRetrying(ownerKey);
+      } else {
+        retryLater(repository, ownerKey);
+      }
       // A failed read keeps the last good answer rather than flipping gates.
       const previous = getProEntitlementEntry(ownerKey).server;
-      patch(ownerKey, { server: server ?? previous, loadedAt: Date.now(), loading: false });
+      patch(ownerKey, { server: server ?? previous, loadedAt: Date.now(), loading: false, failed: server == null });
       return server ?? previous;
     });
   inflight.set(ownerKey, request);
@@ -97,7 +139,8 @@ export async function recheckProEntitlements(
     .then(() => repository.refreshEntitlements({ purchasesAvailable: isPurchasesAvailable() }))
     .catch(() => null);
   if (server) {
-    patch(ownerKey, { server, loadedAt: Date.now() });
+    stopRetrying(ownerKey);
+    patch(ownerKey, { server, loadedAt: Date.now(), failed: false });
   }
   return server ?? getProEntitlementEntry(ownerKey).server;
 }
@@ -111,6 +154,7 @@ export function setRevenueCatPro(ownerKey: string, active: boolean | null) {
 
 /** Sign-out: drop what this owner had. */
 export function clearProEntitlements(ownerKey: string) {
+  stopRetrying(ownerKey);
   if (entries.delete(ownerKey)) {
     notify();
   }
@@ -151,6 +195,9 @@ export function resolveProEntitlementState(entry: ProEntitlementEntry, isGuest: 
 }
 
 export function __resetProEntitlementsForTests() {
+  for (const ownerKey of [...retries.keys()]) {
+    stopRetrying(ownerKey);
+  }
   entries.clear();
   inflight.clear();
   notify();

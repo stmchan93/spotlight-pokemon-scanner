@@ -102,6 +102,42 @@ describe('useProEntitlement', () => {
   });
 });
 
+describe('a failed entitlement read', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('is asked again until the server answers, so the free limits apply', async () => {
+    const getEntitlements = jest.fn<Promise<ProEntitlements | null>, []>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(entitlements());
+    const repository = { getEntitlements } as unknown as SpotlightRepository;
+    await loadProEntitlements(repository, 'owner-r');
+    expect(getProEntitlementEntry('owner-r').server).toBeNull();
+    await jest.advanceTimersByTimeAsync(3_000);
+    expect(getEntitlements).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(getProEntitlementEntry('owner-r').server?.paywallEnabled).toBe(true);
+    await jest.advanceTimersByTimeAsync(120_000);
+    expect(getEntitlements).toHaveBeenCalledTimes(3);
+  });
+
+  it('gives up after three tries, asks again when a screen needs it, and stops on sign-out', async () => {
+    const getEntitlements = jest.fn(async () => null);
+    const repository = { getEntitlements } as unknown as SpotlightRepository;
+    await loadProEntitlements(repository, 'owner-r');
+    await jest.advanceTimersByTimeAsync(300_000);
+    expect(getEntitlements).toHaveBeenCalledTimes(4);
+    await loadProEntitlements(repository, 'owner-r');
+    expect(getEntitlements).toHaveBeenCalledTimes(5);
+
+    await loadProEntitlements(repository, 'owner-s');
+    clearProEntitlements('owner-s');
+    await jest.advanceTimersByTimeAsync(300_000);
+    expect(getEntitlements).toHaveBeenCalledTimes(6);
+  });
+});
+
 describe('pro entitlement store', () => {
   it('tells the server whether this build can buy', async () => {
     const getEntitlements = jest.fn(async () => entitlements());
