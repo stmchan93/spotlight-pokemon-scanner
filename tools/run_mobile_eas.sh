@@ -304,6 +304,28 @@ log_testflight_notes_skipped() {
   echo "Set SPOTLIGHT_EAS_TESTFLIGHT_CHANGELOG_ENABLED=1 to pass --what-to-test explicitly." >&2
 }
 
+# `eas update` never applies eas.json's build-profile env (only `eas build` does),
+# so fill in whatever the env file left unset. Values already set win.
+load_missing_profile_env() {
+  local exports
+  exports="$(python3 - "$REPO_ROOT" "$PROFILE" <<'PY'
+import os
+import shlex
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "tools"))
+from mobile_env_resolver import load_eas_profile
+
+for key, value in (load_eas_profile(root, sys.argv[2]).get("env") or {}).items():
+    if not os.environ.get(key, "").strip():
+        print(f"export {key}={shlex.quote(str(value))}")
+PY
+)"
+  eval "$exports"
+}
+
 run_update() {
   local channel_name="$ENVIRONMENT"
   local expected_commit
@@ -317,6 +339,17 @@ run_update() {
   # Refuse an OTA whose native fingerprint differs from the build this
   # runtimeVersion was cut from (see tools/native_fingerprint_guard.py).
   python3 "$FINGERPRINT_GUARD" check-update --environment "$ENVIRONMENT" --platform "$PLATFORM"
+
+  # After the guard on purpose: its records were made without GOOGLE_*_CLIENT_ID.
+  load_missing_profile_env
+  local revenuecat_key="EXPO_PUBLIC_REVENUECAT_IOS_KEY"
+  if [ "$PLATFORM" = "android" ]; then
+    revenuecat_key="EXPO_PUBLIC_REVENUECAT_ANDROID_KEY"
+  fi
+  require_non_placeholder_env "$revenuecat_key"
+  case "${!revenuecat_key}" in
+    *_TBD) echo "Placeholder value detected for $revenuecat_key." >&2; exit 1 ;;
+  esac
 
   pnpm dlx eas-cli "${UPDATE_ARGS[@]}"
   verify_channel_head_matches_git_commit "$channel_name" "$PLATFORM" "$expected_commit" >/dev/null
