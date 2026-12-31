@@ -1,5 +1,7 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
+import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
+
 /**
  * What the app does with the store's age range:
  *   blocked  under 13, the whole app is closed (Terms: 13+)
@@ -21,7 +23,7 @@ export type NativeAgeResult = {
 
 // Optional: an OTA can land on a build made before this module existed.
 const nativeModule = requireOptionalNativeModule<{
-  requestAgeRange(): Promise<NativeAgeResult>;
+  requestAgeRange(alwaysAsk: boolean): Promise<NativeAgeResult>;
 }>('SpotlightAgeSignals');
 
 const ATTEMPTS = 3;
@@ -59,10 +61,12 @@ export async function requestAgeAccess(): Promise<AgeAccess> {
   if (!nativeModule) {
     return 'unknown';
   }
+  // Temporary, for testing the real prompt: the beta asks everyone. Production never does.
+  const alwaysAsk = resolveRuntimeAppEnv() === 'staging';
   // Right after launch there may be no screen to show the prompt on yet, so ask again.
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const result = await nativeModule.requestAgeRange();
+      const result = await nativeModule.requestAgeRange(alwaysAsk);
       if (result.status !== 'unavailable' || attempt === ATTEMPTS) {
         return resolveAgeAccess(result);
       }

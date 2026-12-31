@@ -8,14 +8,17 @@ public final class SpotlightAgeSignalsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SpotlightAgeSignals")
 
-    AsyncFunction("requestAgeRange") { () -> [String: Any] in
+    // alwaysAsk skips "does a law apply here?" so beta testers anywhere can see the prompt.
+    AsyncFunction("requestAgeRange") { (alwaysAsk: Bool) -> [String: Any] in
       guard #available(iOS 26.2, *) else {
         // Before 26.2 the system can't say whether the law applies to this person.
         return ["status": "unavailable"]
       }
       do {
-        guard try await Self.isRequired() else {
-          return ["status": "notRequired"]
+        if !alwaysAsk {
+          guard try await Self.isRequired() else {
+            return ["status": "notRequired"]
+          }
         }
         guard let viewController = await MainActor.run(body: { [appContext] in
           appContext?.utilities?.currentViewController()

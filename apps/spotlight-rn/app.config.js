@@ -323,7 +323,8 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-12-22: production 1.5.0 -> 1.5.1 (store version 1.5.1): Dec 9-22 work, no native change.
 // 2026-12-26: react-native-purchases-ui (RevenueCat dashboard paywall) moved staging 0.1.7 -> 0.1.8.
 // 2026-12-26: production 1.5.1 -> 1.6.0 (store version 1.6.0): react-native-purchases-ui + Ekalight Pro launch.
-// 2026-12-30: spotlight-age-signals (App Store / Play age range) moved staging 0.1.8 -> 0.1.9.
+// 2026-12-30: spotlight-age-signals (App Store / Play age range) moved staging 0.1.8 -> 0.1.9,
+// then 0.1.10 (the beta can ask everyone).
 // Production must move off 1.6.0 with the store build that ships it.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
   production: "1.6.0",

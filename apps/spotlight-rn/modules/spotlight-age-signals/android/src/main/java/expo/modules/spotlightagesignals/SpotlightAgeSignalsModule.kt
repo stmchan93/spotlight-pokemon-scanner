@@ -21,9 +21,15 @@ class SpotlightAgeSignalsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("SpotlightAgeSignals")
 
-    AsyncFunction("requestAgeRange") { promise: Promise ->
+    // alwaysAsk skips "does a law apply here?" so beta testers anywhere can see the prompt.
+    AsyncFunction("requestAgeRange") { alwaysAsk: Boolean, promise: Promise ->
       val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
       val manager = AgeSignalsManagerFactory.create(context.applicationContext)
+
+      if (alwaysAsk) {
+        requestAccess(manager, promise)
+        return@AsyncFunction
+      }
 
       manager.getApplicableAgeFeatures(ApplicableAgeFeaturesRequest.builder().build())
         .addOnCanceledListener { promise.resolve(status("unavailable")) }
