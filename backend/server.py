@@ -8690,7 +8690,8 @@ class SpotlightScanService:
             grade_prices: dict[str, float] = {}
             for row in graded_trends.get("rows") or []:
                 parts = str((row or {}).get("key") or "").split()
-                if len(parts) != 2 or parts[0].upper() != "PSA":
+                # Another printing's slab price says nothing about grading this one.
+                if len(parts) != 2 or parts[0].upper() != "PSA" or row.get("otherPrinting"):
                     continue
                 grade = grading_analysis.normalize_grade(parts[1])
                 price = self._usd_trend_price({"rows": [row]}, row.get("key"))
@@ -8774,7 +8775,7 @@ class SpotlightScanService:
         unsupported: set[str] = set()  # graders with a price hidden as unsupported
         for row in graded_trends.get("rows") or []:
             parts = str((row or {}).get("key") or "").split()
-            if len(parts) != 2 or parts[0].upper() not in grading_analysis.PLAN_GRADERS:
+            if len(parts) != 2 or parts[0].upper() not in grading_analysis.PLAN_GRADERS or row.get("otherPrinting"):
                 continue
             grader = parts[0].upper()
             grade = grading_analysis.normalize_grade(parts[1])
@@ -9123,6 +9124,10 @@ class SpotlightScanService:
             return trend_list
         card = card_by_id(self.connection, card_id)
         nine_price = self._usd_trend_price(trend_list, "PSA 9")
+        # A 10 is judged beside its own printing's 9 only.
+        printings = {row.get("key"): row.get("variant") for row in trend_list["rows"] if isinstance(row, dict)}
+        if printings.get("PSA 9") != printings.get("PSA 10"):
+            nine_price = None
         rows: list[Any] = []
         for row in trend_list["rows"]:
             parts = str(row.get("key") or "").replace("|", " ").split() if isinstance(row, dict) else []
@@ -9138,7 +9143,8 @@ class SpotlightScanService:
                 limit=RECENT_SALES_MAX_LIMIT,
             )
             filtered = _filter_recent_sales_rows(
-                cached, variant_key=variant, limit=RECENT_SALES_MAX_LIMIT, card=card
+                cached, variant_key=row.get("variant") if row.get("otherPrinting") else variant,
+                limit=RECENT_SALES_MAX_LIMIT, card=card,
             )
             # Graded one-liner = cached sales count only; the series may not be
             # the source the headline shows once comps load.
@@ -9154,7 +9160,7 @@ class SpotlightScanService:
             verdict, sold_price = graded_price_check.check(
                 self.connection, card_id, parts[0].upper(), parts[1].upper(),
                 self._usd_trend_price({"rows": [row]}, row.get("key")),
-                variant=variant,
+                variant=row.get("variant") or variant,
                 fetched_at=(cached or {}).get("fetchedAt"),
                 sales=(filtered or {}).get("sales") or [],
                 nine_price=nine_price if parts[0].upper() == "PSA" and parts[1] == "10" else None,

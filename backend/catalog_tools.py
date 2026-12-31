@@ -8511,6 +8511,44 @@ def _amount_to_usd(
     return float(amount) * float(rate)
 
 
+# Labels different sources use for one printing.
+_SAME_PRINTING = {"unlimited": "normal", "standard": "normal", "raw": "normal", "": "normal", "unlimitedholofoil": "holofoil"}
+
+
+def graded_printing_key(label: Any) -> str:
+    key = _variant_match_key(_normalized_variant_label(label))
+    return _SAME_PRINTING.get(key, key)
+
+
+def _printing_family(key: str) -> str:
+    """"firsteditionholofoil" -> "firstedition"; "holofoil", "foil", "coldfoil" -> "normal"."""
+    return re.sub(r"(cold|holo)?foil$|^normal$", "", key) or "normal"
+
+
+def label_other_printings(
+    rows: list[dict[str, Any]], *, requested: str | None, main_printing: str | None
+) -> list[dict[str, Any]]:
+    """Graded rows priced from another printing than the page's say which one, in place:
+    "PSA 4 · Reverse Holofoil" with ``otherPrinting``. A grade with no regular copy on file
+    takes the reverse holo's price, and Legendary Collection Snorlax read PSA 6 $30, PSA 4 $1,166."""
+    named = [row["variant"] for row in rows if row.get("variant")]
+    if not named:
+        return rows
+    page = graded_printing_key(requested or main_printing or min(named, key=lambda label: (
+        _graded_variant_base_rank(label), _graded_variant_demerit(label), str(label),
+    )))
+    same = {page}
+    if page not in map(graded_printing_key, named):
+        # Not one row under the page's name: a source may just name its finish differently
+        # ("First Edition" / "First Edition Holofoil"). Never across reverse holo or another art.
+        same = {key for key in map(graded_printing_key, named) if _printing_family(key) == _printing_family(page)} or same
+    for row in rows:
+        if row.get("variant") and graded_printing_key(row["variant"]) not in same:
+            row["label"] = f"{row['label']} · {row['variant']}"
+            row["otherPrinting"] = True
+    return rows
+
+
 # How far back a trend row whose source stopped updating looks for its points.
 PRICE_TREND_LOOKBACK_ROWS = 400
 
@@ -8657,25 +8695,33 @@ def card_price_trend_list(
             current_entry = _resolve_graded_context_entry(
                 snapshot_graded, grader=grader_key, grade=grade_key, variant=graded_variant
             )
+            # One line, one printing: a day priced from another one is not a move.
+            row_variant = graded_variant
             if isinstance(current_entry, dict):
                 point_currency = current_entry.get("currencyCode")
+                row_variant = current_entry.get("variant") or graded_variant
+            row_printing = graded_printing_key(row_variant) if row_variant else None
             for row in source_rows:
                 if use_cells:
                     cell = resolve_graded_entry_from_cells(
                         source_cells.get(str(row["price_date"]), []),
                         grader=grader_key,
                         grade=grade_key,
-                        variant=graded_variant,
+                        variant=row_variant,
                     )
+                    day_variant = _cell_field(cell, "variant_key") if cell is not None else None
                     market = _price_trend_float(_cell_field(cell, "market")) if cell is not None else None
                 else:
                     entry = _resolve_graded_context_entry(
                         _graded_contexts_payload(row["graded_contexts_json"]),
                         grader=grader_key,
                         grade=grade_key,
-                        variant=graded_variant,
+                        variant=row_variant,
                     )
+                    day_variant = entry.get("variant") if isinstance(entry, dict) else None
                     market = _price_trend_float(entry.get("market")) if isinstance(entry, dict) else None
+                if row_printing and day_variant and graded_printing_key(day_variant) != row_printing:
+                    continue
                 if market is not None and not junk_guard.rejects_amount(
                     grader_key, grade_key, market, _to_usd(market, point_currency)
                 ):
@@ -8706,8 +8752,14 @@ def card_price_trend_list(
                     "currencyCode": currency_code,
                     "points": points,
                     "trendPct": _trend_pct_from_points(points, snapshot_entry),
+                    **({"variant": _normalized_variant_label(snapshot_entry.get("variant"))}
+                       if isinstance(snapshot_entry, dict) and snapshot_entry.get("variant") else {}),
                 }
             )
+        main_printing = None
+        if snapshot_row is not None:
+            main_printing = _cell_field(snapshot_row, "main_raw_variant") or _cell_field(snapshot_row, "default_raw_variant")
+        label_other_printings(rows, requested=graded_variant, main_printing=main_printing)
         return {"mode": PSA_GRADE_PRICING_MODE, "provider": response_provider, "rows": rows}
 
     # Raw mode.

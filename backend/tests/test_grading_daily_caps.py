@@ -170,7 +170,7 @@ class CardCheckTests(CapsBase):
     def test_a_different_printing_counts_again(self) -> None:
         with patch.object(anthropic_adapter, "anthropic_messages_request", _card_llm()):
             self.request("/api/v1/cards/c1/grading-plan")
-            self.request("/api/v1/cards/c1/grading-plan?variant=Reverse Holofoil")
+            self.request("/api/v1/cards/c1/grading-plan?variant=Holofoil")
         self.assertEqual(self.used(), 2)
 
     def test_unlimited_ids_and_guests_are_not_capped(self) -> None:

@@ -42,7 +42,7 @@ def psa_prices_and_thin(
     unsupported = False
     for row in graded_trends.get("rows") or []:
         parts = str((row or {}).get("key") or "").split()
-        if len(parts) != 2 or parts[0].upper() != "PSA":
+        if len(parts) != 2 or parts[0].upper() != "PSA" or row.get("otherPrinting"):
             continue
         grade = grading_analysis.normalize_grade(parts[1])
         price = service._usd_trend_price({"rows": [row]}, row.get("key"))
@@ -394,7 +394,7 @@ def _psa_prices_with_halves(service: Any, card_id: str) -> dict[str, float]:
     prices: dict[str, float] = {}
     for row in trends.get("rows") or []:
         parts = str((row or {}).get("key") or "").split()
-        if len(parts) != 2 or parts[0].upper() != "PSA":
+        if len(parts) != 2 or parts[0].upper() != "PSA" or row.get("otherPrinting"):
             continue
         grade = normalize_expected_grade(parts[1])
         price = service._usd_trend_price({"rows": [row]}, row.get("key"))
