@@ -1,6 +1,6 @@
 # Grading Gems: build plan (2026-12-29)
 
-Status: BUILDING the first version (owner said go, 2026-12-30): phases 1 and 2, staging only. Centering comes next. Owner answers 2026-12-30: no cards = "scan more", never $0; one card = no dollar total; replace the free top 3 with 3 checks in new versions; measure for two weeks.
+Status: SWITCHED OFF everywhere (owner, 2026-12-30). The first version is built and tested; EXPO_PUBLIC_CARDS_TO_CHECK=1 (app) and GRADING_CANDIDATES_ENABLED=1 (server) bring it back. The false-price filter stays on. Earlier status: BUILDING the first version (owner said go, 2026-12-30): phases 1 and 2, staging only. Centering comes next. Owner answers 2026-12-30: no cards = "scan more", never $0; one card = no dollar total; replace the free top 3 with 3 checks in new versions; measure for two weeks.
 Visual direction: ~/Downloads/ekalight-grading-flow/flow-overview.png (2026-12-30, real app components with sample data). It replaces the look of the first mockup, which only shows the flow: https://claude.ai/artifact/PjoGwP2ub6RGwDWtgCQs2T
 
 ## 1. Plain English

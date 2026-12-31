@@ -16,6 +16,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
+from urllib.parse import urlparse
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -53,6 +54,9 @@ class Base(CapsBase):
 
     def setUp(self) -> None:
         super().setUp()
+        switch = patch.dict(os.environ, {gc.ENABLED_ENV: "1"})
+        switch.start()
+        self.addCleanup(switch.stop)
         self.spawned: list = []
         self.service._grading_candidates = self.refresher()
         # Cards made by add() have no real prices: working one out gives back what row() set.
@@ -759,6 +763,22 @@ class RefreshTests(Base):
             while self.service._grading_candidates._running and time.monotonic() < deadline:
                 time.sleep(0.02)
         self.assertFalse(self.get()["pending"])
+
+
+class SwitchedOffTests(Base):
+    def test_routes_are_404_and_nothing_runs(self) -> None:
+        self.add("gem", "gem", net9=50, net10=100)
+        with patch.dict(os.environ, {gc.ENABLED_ENV: ""}):
+            answer = f"{gc.ANSWER_PREFIX}gem{gc.ANSWER_SUFFIX}"
+            for method, path in (("GET", gc.LIST_PATH), ("POST", gc.DISMISS_PATH), ("POST", answer)):
+                handler = Mock()
+                self.assertTrue(gc.handle_http(handler, method, urlparse(path)))
+                self.assertEqual(handler._write_json.call_args.args[0], HTTPStatus.NOT_FOUND)
+                handler._require_request_identity.assert_not_called()
+            self.assertEqual(self.spawned, [])
+            with patch.object(nightly, "run") as run:
+                self.assertEqual(nightly.main(["--database-path", "/nowhere.sqlite"]), 0)
+            run.assert_not_called()
 
 
 class NightlyTests(Base):

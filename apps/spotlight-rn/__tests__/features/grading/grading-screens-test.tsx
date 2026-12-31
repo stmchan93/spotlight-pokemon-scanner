@@ -18,6 +18,7 @@ import {
   clearGradingAnalysisCache,
 } from '@/features/cards/components/grading-analysis-sheet';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
+import { setCardsToCheckOverride } from '@/features/grading/cards-to-check-flag';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { resetGradingPlanJobs } from '@/features/grading/grading-plan-jobs';
 import { __resetProEntitlementsForTests, recheckProEntitlements } from '@/features/monetization/pro-entitlement-store';
@@ -715,6 +716,9 @@ describe('GradingPlanScreen', () => {
 });
 
 describe('Best cards to grade', () => {
+  beforeEach(() => setCardsToCheckOverride(true));
+  afterEach(() => setCardsToCheckOverride(null));
+
   const entitlements = (pro: boolean, paywallEnabled = true): ProEntitlements => ({
     pro,
     source: pro ? 'grant' : null,
@@ -739,6 +743,15 @@ describe('Best cards to grade', () => {
 
   beforeEach(() => __resetProEntitlementsForTests());
   afterAll(() => __resetProEntitlementsForTests());
+
+  it('switched off: Pro keeps the plan page as it was', async () => {
+    setCardsToCheckOverride(null);
+    renderPlan(gradingRepository({ getEntitlements: async () => entitlements(true) }).repository);
+    expect(await screen.findByTestId('grading-plan-headline')).toHaveTextContent(keepMoneyTogether(mockCollectionGradingPlan.headline));
+    expect(screen.getByText('Plan my grading')).toBeTruthy();
+    expect(screen.queryByTestId('grading-plan-best-total')).toBeNull();
+    expect(screen.queryByText('Could be worth it')).toBeNull();
+  });
 
   it('Pro: approved title and header, ranked by profit at a PSA 9, tabs and graders still there', async () => {
     renderPlan(gradingRepository({ getEntitlements: async () => entitlements(true) }).repository);

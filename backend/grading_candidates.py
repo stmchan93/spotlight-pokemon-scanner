@@ -12,6 +12,7 @@ Contract: docs/grading-gems-plan-2026-12-29.md section 10.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -29,6 +30,7 @@ import grading_trust
 import pro_entitlements
 from catalog_tools import RAW_CONDITION_PRIORITY, _normalized_condition_code, cards_by_ids
 
+ENABLED_ENV = "GRADING_CANDIDATES_ENABLED"  # off unless "1" (owner, 2026-12-30: not shipping yet)
 LIST_PATH = "/api/v1/collection/grading-candidates"
 DISMISS_PATH = f"{LIST_PATH}/dismiss"
 ANSWER_PREFIX, ANSWER_SUFFIX = "/api/v1/cards/", "/grading-answer"
@@ -683,6 +685,10 @@ def _text(value: Any, field: str) -> str | None:
     return value.strip()[:200] or None
 
 
+def is_enabled() -> bool:
+    return os.environ.get(ENABLED_ENV, "").strip() == "1"
+
+
 def handle_http(handler: Any, method: str, parsed: Any) -> bool:
     """The three routes of section 10. True = handled."""
     from http import HTTPStatus  # noqa: PLC0415
@@ -694,6 +700,9 @@ def handle_http(handler: Any, method: str, parsed: Any) -> bool:
     is_answer = method == "POST" and path.startswith(ANSWER_PREFIX) and path.endswith(ANSWER_SUFFIX)
     if not (is_list or is_dismiss or is_answer):
         return False
+    if not is_enabled():  # the same 404 as a server without the feature: the app keeps today's button
+        handler._write_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+        return True
     identity = handler._require_request_identity()
     if identity is None:
         return True

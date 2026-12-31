@@ -6,6 +6,8 @@ import {
   type GradingAction,
 } from '@spotlight/api-client';
 
+import { isCardsToCheckEnabled } from '@/features/grading/cards-to-check-flag';
+
 /* Pure helpers for the grading agent screens. USD only. */
 
 // Estimates: whole dollars from $10 up, cents below.
@@ -147,7 +149,7 @@ export type BestCardsToGrade = {
 
 /** A GRADE row whose 9 rests on too few sales: "Could be worth it", never an exact profit. */
 export function couldBeWorthIt(row: CollectionGradingPlanRow): boolean {
-  return row.action === 'grade' && row.nineIsThin === true;
+  return isCardsToCheckEnabled() && row.action === 'grade' && row.nineIsThin === true;
 }
 
 function pays(row: CollectionGradingPlanRow): boolean {

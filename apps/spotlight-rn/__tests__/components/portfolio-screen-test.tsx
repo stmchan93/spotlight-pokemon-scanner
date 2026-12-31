@@ -15,6 +15,7 @@ import type {
 import { TabsPageContext } from '@/contexts/tabs-page-context';
 import * as loadDeadline from '@/lib/load-deadline';
 import * as posthog from '@/lib/observability/posthog';
+import { setCardsToCheckOverride } from '@/features/grading/cards-to-check-flag';
 import { resetGradingCandidates } from '@/features/grading/use-grading-candidates';
 import { PortfolioScreen } from '@/features/portfolio/screens/portfolio-screen';
 import {
@@ -408,8 +409,25 @@ describe('PortfolioScreen', () => {
     }
 
     // Earlier tests leave the shared store answered (and fresh) for this account.
-    beforeEach(() => resetGradingCandidates());
-    afterEach(() => resetGradingCandidates());
+    beforeEach(() => {
+      setCardsToCheckOverride(true);
+      resetGradingCandidates();
+    });
+    afterEach(() => {
+      setCardsToCheckOverride(null);
+      resetGradingCandidates();
+    });
+
+    it('switched off: today\'s button and plan, and the list is never read', async () => {
+      setCardsToCheckOverride(null);
+      const { getGradingCandidates, repository } = gradingRepository('money');
+      renderPortfolioScreen({ repository });
+      const button = await screen.findByTestId('collection-plan-grading');
+      expect(button).toHaveTextContent('Grade my collection');
+      fireEvent.press(button);
+      expect(push).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/grading/plan' }));
+      expect(getGradingCandidates).not.toHaveBeenCalled();
+    });
 
     it('opens the list, and drops the dollars when the eye hides balances', async () => {
       renderPortfolioScreen({ repository: gradingRepository('money').repository });

@@ -24,6 +24,7 @@ import {
 
 import { FilterChipRow, type FilterChipItem } from '@/components/filter-chip-row';
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
+import { isCardsToCheckEnabled } from '@/features/grading/cards-to-check-flag';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
 import {
   GRADING_GROUP_TITLES,
@@ -448,7 +449,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
 
   const plan = state.kind === 'ready' || state.kind === 'running' ? state.plan : null;
   planRef.current = plan;
-  const best = useMemo(() => (plan && isPro ? bestCardsToGrade(plan) : null), [isPro, plan]);
+  const best = useMemo(() => (plan && isPro && isCardsToCheckEnabled() ? bestCardsToGrade(plan) : null), [isPro, plan]);
   const chips = useMemo<FilterChipItem<GradingAction>[]>(() => {
     if (!plan) {
       return [];
@@ -521,7 +522,7 @@ export function GradingPlanScreen({ source, rawCardCount, onClose, onOpenCard }:
   const locked = plan?.locked && !isPro && paywallEnabled ? plan.locked : null;
 
   return (
-    <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title={gateActive ? 'Plan my grading' : 'Best cards to grade'}>
+    <GradingScreenChrome onClose={onClose} testID="grading-plan-screen" title={gateActive || !isCardsToCheckEnabled() ? 'Plan my grading' : 'Best cards to grade'}>
       {state.kind !== 'unavailable' ? (
         <SegmentedControl
           items={PREFER_ITEMS}

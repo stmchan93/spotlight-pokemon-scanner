@@ -3,10 +3,11 @@ import { render } from '@testing-library/react-native';
 
 import GradingCandidatesRoute from '@/app/(sheet)/grading/candidates';
 import GradingCheckRoute from '@/app/(sheet)/grading/check/[cardId]';
+import { setCardsToCheckOverride } from '@/features/grading/cards-to-check-flag';
 import { GradingCandidatesScreen } from '@/features/grading/screens/grading-candidates-screen';
 import { GradingCheckScreen } from '@/features/grading/screens/grading-check-screen';
 
-jest.mock('expo-router', () => ({ useRouter: jest.fn(), useLocalSearchParams: jest.fn() }));
+jest.mock('expo-router', () => ({ Redirect: jest.fn(() => null), useRouter: jest.fn(), useLocalSearchParams: jest.fn() }));
 jest.mock('@/features/grading/screens/grading-candidates-screen', () => ({ GradingCandidatesScreen: jest.fn(() => null) }));
 jest.mock('@/features/grading/screens/grading-check-screen', () => ({ GradingCheckScreen: jest.fn(() => null) }));
 
@@ -19,9 +20,21 @@ const params = { cardId: 'base2-28', variant: 'Unlimited', name: 'Vaporeon', set
 const propsOf = (component: unknown) => (component as jest.Mock).mock.calls.at(-1)[0];
 
 beforeEach(() => {
+  setCardsToCheckOverride(true);
   jest.clearAllMocks();
   router.canGoBack.mockReturnValue(true);
   (useRouter as jest.Mock).mockReturnValue(router);
+});
+
+afterEach(() => setCardsToCheckOverride(null));
+
+it('switched off: a link to either page goes home and never draws it', () => {
+  setCardsToCheckOverride(false);
+  (useLocalSearchParams as jest.Mock).mockReturnValue(params);
+  render(<GradingCandidatesRoute />);
+  render(<GradingCheckRoute />);
+  expect(GradingCandidatesScreen).not.toHaveBeenCalled();
+  expect(GradingCheckScreen).not.toHaveBeenCalled();
 });
 
 it('list: opens a check, the scanner, and closes even from a deep link', () => {

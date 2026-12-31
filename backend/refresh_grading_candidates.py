@@ -110,6 +110,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-minutes", type=float, default=MAX_MINUTES)
     args = parser.parse_args(argv)
 
+    if not grading_candidates.is_enabled():
+        print("[grading-candidates] switched off")
+        return 0
+
     from server import SpotlightScanService  # noqa: PLC0415 - heavy import
 
     service = SpotlightScanService(Path(args.database_path), Path(__file__).resolve().parent.parent)

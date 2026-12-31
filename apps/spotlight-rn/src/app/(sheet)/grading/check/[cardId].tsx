@@ -1,5 +1,6 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 
+import { isCardsToCheckEnabled } from '@/features/grading/cards-to-check-flag';
 import { GradingCheckScreen } from '@/features/grading/screens/grading-check-screen';
 import type { GradingCheckSource } from '@/features/grading/use-open-grading-check';
 
@@ -15,6 +16,9 @@ export default function GradingCheckRoute() {
   const params = useLocalSearchParams<Record<string, string | string[]>>();
   const cardId = first(params.cardId);
   const variant = first(params.variant) || null;
+  if (!isCardsToCheckEnabled()) {
+    return <Redirect href="/" />;
+  }
   return (
     <GradingCheckScreen
       cardId={cardId}

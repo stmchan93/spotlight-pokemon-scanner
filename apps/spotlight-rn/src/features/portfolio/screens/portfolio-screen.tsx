@@ -62,6 +62,7 @@ import {
 } from '@/features/portfolio/components/portfolio-formatting';
 import { SalePriceEditSheet } from '@/features/portfolio/components/sale-price-edit-sheet';
 import { CollectionPickerSheet } from '@/features/portfolio/components/collection-picker-sheet';
+import { isCardsToCheckEnabled } from '@/features/grading/cards-to-check-flag';
 import { GradingCollectionActions } from '@/features/grading/components/grading-collection-actions';
 import { CollectionSearchRow } from '@/features/portfolio/components/collection-search-row';
 import {
@@ -1800,7 +1801,7 @@ export function PortfolioScreen({
           {currentUser && !auth.isGuest ? (
             <View style={styles.gradingActionsWrap}>
               <GradingCollectionActions
-                nudge={{
+                nudge={!isCardsToCheckEnabled() ? undefined : {
                   hideMoney: isSummaryHidden,
                   isCollectionLoaded: model.hasLoadedInventory && !(model.isLoadingDashboard && !model.hasLoadedDashboard),
                   isVisible: isPortfolioPageActive && activeProfileTab === 'collection',

@@ -29,6 +29,7 @@ import { addRecentSearch, clearRecentSearches } from '@/features/catalog/recent-
 import { ExpansionDetailScreen } from '@/features/catalog/screens/expansion-detail-screen';
 import { EventDetailScreen } from '@/features/events/screens/event-detail-screen';
 import { EventsScreen } from '@/features/events/screens/events-screen';
+import { setCardsToCheckOverride } from '@/features/grading/cards-to-check-flag';
 import { resetGradingPlanAvailability } from '@/features/grading/grading-plan-availability';
 import { resetGradingCheckSession } from '@/features/grading/grading-check-session';
 import { resetGradingCandidates } from '@/features/grading/use-grading-candidates';
@@ -768,6 +769,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
     clearCardDetailCache();
     // Each dev screen's mock decides the paywall flag; never reuse another's.
     clearProEntitlements(DEV_SESSION_OWNER_KEY);
+    setCardsToCheckOverride(screen.startsWith('grading-candidates') ? true : null);
     resetGradingCandidates();
     resetGradingCheckSession();
     if (screen === 'paywall-pro') {
@@ -788,6 +790,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
       cancelled = true;
       clearCardDetailCache();
       resetGradingPlanAvailability();
+      setCardsToCheckOverride(null);
       resetGradingCandidates();
       resetGradingCheckSession();
       setDevFeedItemsOverride(null);
