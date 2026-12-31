@@ -390,7 +390,7 @@ def _quality_ok(connection: sqlite3.Connection, priced: dict[str, _Priced], *, t
         if item.source == SOURCE_MAIN_RAW:
             pricing["mainPriceSource"] = "tcgcsv"
         verdict = price_quality.assess_price(
-            pricing, item.price, facts.get(card_id), graded=False, cutoff=cutoff
+            pricing, item.price, facts.get(card_id), graded=False, cutoff=cutoff, market_list=True
         )
         if verdict is None:
             ok.add(card_id)
@@ -1586,14 +1586,7 @@ def _fill_set_cards(
     if not priced:
         return
 
-    # Untrusted only: the "0000" cutoff never calls a price stale.
-    facts = price_quality.load_price_quality(connection, list(priced))
     for card_id, item in priced.items():
-        pricing = {"refreshedAt": item.now_date, "variant": item.variant}
-        if item.source == SOURCE_MAIN_RAW:
-            pricing["mainPriceSource"] = "tcgcsv"
-        if price_quality.assess_price(pricing, item.price, facts.get(card_id), graded=False, cutoff="0000"):
-            continue
         row = rows_out[card_id]
         row["variant"] = item.variant
         row["priceUsd"] = round(item.price, 2)
@@ -1861,11 +1854,6 @@ def price_position(
         return None
     points = _drop_spikes(points)
     current = points[-1][1]
-    if not graded and condition_code in (None, "NM"):
-        facts = price_quality.load_price_quality(connection, [card_id]).get(card_id) or {}
-        psa10 = (facts.get("psa10") or {}).get(_variant_match_key(_normalized_variant_label(variant)))
-        if psa10 is not None and current > psa10 * price_quality.RAW_OVER_PSA10_MARGIN:
-            return None
     first = date.fromisoformat(points[0][0])
     label = NEUTRAL_WINDOW
     window_points = points

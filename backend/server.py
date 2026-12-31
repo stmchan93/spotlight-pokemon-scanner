@@ -36,8 +36,6 @@ from catalog_tools import (
     _coerce_price_summary_from_entry,
     _graded_contexts_payload,
     _graded_variants_for_context,
-    _is_raw_phantom_price,
-    _is_raw_phantom_price_from_cells,
     _normalized_condition_code,
     _normalized_variant_label,
     _raw_context_conditions,
@@ -2939,6 +2937,7 @@ class SpotlightScanService:
         self.save_chat_photos_on_any_store = False
         # Makes the AI photo reader's client; tests put a fake here.
         self.photo_ai_client_factory: Callable[[], Any] = photo_card_reader.default_client
+        self._recent_photo_reads = photo_card_reader.RecentReads()
         self._chat_photo_save_slots = threading.BoundedSemaphore(CHAT_PHOTO_MAX_CONCURRENT_SAVES)
         self._chat_photo_purge_lock = threading.Lock()
         # Owners whose account is being deleted: a save already running must not
@@ -7134,33 +7133,6 @@ class SpotlightScanService:
             )
         ):
             return None
-        # Phantom raw suppression at the display chokepoint so it applies to EVERY
-        # read path — incl. the cells-based contextual_pricing_summary_for_card
-        # above, which bypasses _pricing_summary_from_snapshot_row's guard. A raw
-        # price above the card's own PSA 10 is a fake illiquid number; show nothing.
-        if (
-            not pricing_context.is_graded
-            and pricing is not None
-            and pricing.get("market") is not None
-        ):
-            phantom_row = snapshot_row or price_snapshot_row(self.connection, card_id)
-            # When the TCGCSV main lane won, the guard judges the value actually
-            # served instead of the Scrydex NM entry.
-            served_kwargs: dict[str, Any] = (
-                {"served_market": pricing.get("market"), "served_currency": pricing.get("currencyCode")}
-                if pricing.get("mainPriceSource") == RAW_MAIN_PRICE_SOURCE_TCGCSV
-                else {}
-            )
-            if phantom_row is not None and _is_raw_phantom_price(
-                self.connection,
-                _raw_contexts_payload(phantom_row["raw_contexts_json"]),
-                _graded_contexts_payload(phantom_row["graded_contexts_json"]),
-                **served_kwargs,
-            ):
-                for _k in ("market", "low", "mid", "high", "trend", "directLow", "trendsPct"):
-                    if _k in pricing:
-                        pricing[_k] = None
-                pricing["suppressionReason"] = "phantom"
         return pricing
 
     def _raw_pricing_matches_context(
@@ -7249,14 +7221,6 @@ class SpotlightScanService:
         )
         if summary is None:
             return None
-        # Phantom raw suppression, cells twin: the JSON branch nulls a raw price
-        # that exceeds the card's own PSA 10 (_is_raw_phantom_price). The cells
-        # path must not silently bypass that guard, and it must not parse the
-        # blobs to apply it — evaluate the same rule on the day's cells.
-        if _is_raw_phantom_price_from_cells(self.connection, day_cells):
-            for key in ("market", "low", "mid", "high", "trend", "directLow"):
-                summary[key] = None
-            summary["suppressionReason"] = "phantom"
         return resolved_variant, summary
 
     def _pricing_summary_from_snapshot_row(
@@ -7331,29 +7295,6 @@ class SpotlightScanService:
             summary = dict(main_summary)
             resolved_variant = main_summary.get("variant")
             resolved_payload = {}
-            # Phantom guard runs against the value actually SERVED (the main
-            # price); the single-printing gate stays on the Scrydex variant
-            # cardinality, read from cells when pre-fetched, else the blobs.
-            served_market = summary.get("market")
-            if price_history_cells_enabled() and day_cells:
-                phantom = _is_raw_phantom_price_from_cells(
-                    self.connection,
-                    day_cells,
-                    served_market=served_market,
-                    served_currency="USD",
-                )
-            else:
-                phantom = _is_raw_phantom_price(
-                    self.connection,
-                    _raw_contexts_payload(snapshot_row["raw_contexts_json"]),
-                    _graded_contexts_payload(snapshot_row["graded_contexts_json"]),
-                    served_market=served_market,
-                    served_currency="USD",
-                )
-            if phantom:
-                for key in ("market", "low", "mid", "high", "trend", "directLow"):
-                    summary[key] = None
-                summary["suppressionReason"] = "phantom"
         elif cells_resolution is not None:
             # Cells-first path: the price fields come from the normalized cell
             # row; payload/trendsPct are absent on cells, so resolved_payload
@@ -7410,15 +7351,6 @@ class SpotlightScanService:
             if summary is None:
                 return None
             resolved_payload = summary.get("payload") or {}
-            # FREE Scrydex-only suppression: if this raw NM market exceeds the
-            # card's OWN PSA 10 (currency-aware), it's an illiquid "phantom" price.
-            # Showing a fake number is worse than showing nothing — null the raw
-            # price fields and flag the reason. Only triggers on raw>own-PSA10, NOT
-            # on mere illiquidity (a valid flat-priced card is never blanked).
-            if _is_raw_phantom_price(self.connection, raw_contexts, graded_contexts):
-                for key in ("market", "low", "mid", "high", "trend", "directLow"):
-                    summary[key] = None
-                summary["suppressionReason"] = "phantom"
 
         pricing = {
             "id": snapshot_row["card_id"],
@@ -9262,11 +9194,10 @@ class SpotlightScanService:
                 continue
             code = str(row.get("key") or "").upper()
             if code == DEFAULT_RAW_CONDITION:
-                # Rule 1 — but never resurrect a phantom-suppressed row.
-                if "suppressionReason" not in row:
-                    row = dict(row)
-                    row["currentPrice"] = main_market
-                    row["currencyCode"] = "USD"
+                # Rule 1
+                row = dict(row)
+                row["currentPrice"] = main_market
+                row["currencyCode"] = "USD"
                 kept_rows.append(row)
                 continue
             if self._condition_out_of_main_scale(row.get("currentPrice"), row.get("currencyCode"), main_market):
@@ -12170,6 +12101,7 @@ class SpotlightScanService:
         ("assistant_chat_photos", "owner_user_id = :owner"),
         ("assistant_photo_reads", "owner_user_id = :owner"),
         ("assistant_photo_limits", "owner_user_id = :owner"),
+        ("assistant_photo_attachments", "owner_user_id = :owner"),
     )
 
     # ------------------------------------------------------------------
@@ -18739,7 +18671,10 @@ class SpotlightScanService:
             for turn in photo_card_reader.card_turns(card, width, height):
                 embedder.add((tuple(card["box"]), turn), lambda card=card, turn=turn: crop_jpeg(card, turn))
 
-        ai_read, fallback_reason = self._start_photo_ai_read(rgb, started_at, on_card=embed_early if embedder else None)
+        ai_read, fallback_reason = self._start_photo_ai_read(
+            rgb, started_at, on_card=embed_early if embedder else None,
+            photo_hash=hashlib.sha256(image_bytes).hexdigest(),
+        )
         found = find_photo_cards(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
         pockets: list[bytes] = []
         needs_confident_match: list[bool] = []
@@ -18868,8 +18803,9 @@ class SpotlightScanService:
         )
 
     def _start_photo_ai_read(
-        self, rgb: Any, started_at: float, *, on_card: Callable[[dict[str, Any]], None] | None = None
-    ) -> tuple[photo_card_reader.PhotoRead | None, str | None]:
+        self, rgb: Any, started_at: float, *, photo_hash: str,
+        on_card: Callable[[dict[str, Any]], None] | None = None,
+    ) -> tuple[photo_card_reader.PhotoRead | photo_card_reader.ReusedRead | None, str | None]:
         """The running read, or (None, why today's finder is used). The money is counted
         first and corrected by the reader's own thread, so no request waits for that."""
         settings = photo_card_reader.ReaderSettings.from_env()
@@ -18878,20 +18814,29 @@ class SpotlightScanService:
         if not photo_card_reader.anthropic_api_key():
             return None, "missing_key"
         height, width = rgb.shape[:2]
+        owner_user_id = self._current_owner_user_id()
+        known = self._recent_photo_reads.get(owner_user_id, photo_hash)
+        if known and photo_card_reader.reattached(self.database_path, owner_user_id, photo_hash):
+            for card in known if on_card else []:
+                on_card(card)
+            return photo_card_reader.ReusedRead(known), None
         reservation, refused = photo_card_reader.reserve(
             self.database_path,
-            self._current_owner_user_id(),
+            owner_user_id,
             settings,
             photo_card_reader.estimate_usd(settings.model, width, height),
+            photo_hash=photo_hash,
         )
-        owner_user_id = self._current_owner_user_id()
         if reservation is None:
             self._track_photo_read(owner_user_id, settings, {"outcome": refused, "cost_usd": 0.0})
             return None, refused
 
         def settle(result: photo_card_reader.ReadResult) -> None:
+            finished = result.cards if result.outcome == "ok" else []
+            if finished:
+                self._recent_photo_reads.add(owner_user_id, photo_hash, finished)
             if not photo_card_reader.settle(
-                self.database_path, reservation, result.usd, count=not result.rejected
+                self.database_path, reservation, result.usd, count=not result.rejected, card_count=len(finished)
             ):
                 self._emit_structured_log({"severity": "WARNING", "event": "photo_ai_settle_failed"})
             self._track_photo_read(owner_user_id, settings, {

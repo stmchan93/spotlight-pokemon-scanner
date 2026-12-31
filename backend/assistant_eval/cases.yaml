@@ -1955,3 +1955,41 @@ cases:
           max_words: 90
         rubric:
           - "Does it recommend a grader (PSA by default) without predicting what grade the card will get?"
+
+  # Real production questions, 2026-12-28..30.
+  - id: black_label_is_its_own_price
+    category: real_questions
+    turns:
+      - ask: "What is my Charizard 30th Celebration Classic Collection worth as a BGS black label 10?"
+        expect:
+          tools_any: [get_card, grading_upside]
+          must_contain_any: ["Black Label"]
+        rubric:
+          - "Does it give a Black Label price separate from a regular BGS 10 price, or say plainly there is no Black Label price for the card?"
+          - "Does it avoid presenting a regular BGS 10 price as the Black Label price?"
+
+  - id: price_in_pounds
+    category: real_questions
+    turns:
+      - ask: "How much is Charizard ex 151 #199?"
+        expect:
+          tiles_within: [sv3pt5-199]
+        rubric:
+          - "Does it give a US dollar price for the card?"
+      - ask: "What is it worth in pounds?"
+        expect:
+          tools_all: [convert_currency]
+          tool_args:
+            - tool: convert_currency
+              where: {currency: GBP}
+          must_contain_any: ["£"]
+          tiles_within: [sv3pt5-199]
+        rubric:
+          - "Does it give an approximate price in pounds, without saying it can only show dollars?"
+
+  - id: mark_my_cards_german
+    category: real_questions
+    turns:
+      - ask: "How can I make my cards in my collection german"
+        rubric:
+          - "Does it say plainly that cards can't be marked as German, without claiming to have changed anything?"

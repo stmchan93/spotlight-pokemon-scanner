@@ -1742,6 +1742,7 @@ class CollectionTools:
                 similar.append(neighbour)
 
         counterpart = self.service._card_counterpart(card_id)
+        black_label = self._black_label_comp(card, summary.get("price_usd"))
         return {
             **summary,
             "tags": (art or {}).get("tags"),
@@ -1749,6 +1750,7 @@ class CollectionTools:
             "similar": similar[:MAX_SIMILAR],
             "language_pair": counterpart["counterpart_card_id"] if counterpart is not None else None,
             "my_holdings": self._holdings_for_card(owner_user_id, card_id) if include_holdings else [],
+            **({"black_label_price_usd": black_label["price"]} if black_label else {}),
         }
 
     def _holding_summary(
@@ -3057,6 +3059,14 @@ class CollectionTools:
                         listing_comps=listing_comps.get(card_id),
                     )
                 )
+                if "BGS" in scenario_graders and (perfect := self._black_label_comp(card, raw, comp_memo)):
+                    tier = fees.fee_for("BGS", perfect["price"])
+                    fee, shipping = tier.fee_usd if tier else None, fees.shipping_for("BGS", perfect["price"])
+                    item["black_label"] = {
+                        "price_usd": perfect["price"], "as_of": perfect["as_of"], "fee_usd": fee, "shipping_usd": shipping,
+                        "net_usd": round(perfect["price"] - raw - fee - shipping, 2)
+                        if raw is not None and fee is not None else None,
+                    }
             else:
                 item.update({"scenarios": [], "break_even": {}, "recommendation": "no_comps"})
             out.append(item)
@@ -3267,9 +3277,46 @@ class CollectionTools:
             "variant": printing_name(_normalized_variant_label(quoted)) if quoted else None,
         }
 
-    def _own_graded_entries(self, card_id: str) -> list[dict[str, Any]]:
+    def _black_label_comp(
+        self, card: dict[str, Any], raw: float | None, memo: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """{price, as_of} of the quoted printing's BGS Black Label (a perfect BGS 10), else None.
+        Never below the card's regular BGS 10: that is a mislabelled sale."""
+        if not GAMES[str(card.get("game") or GAME)].has_graded_pricing:
+            return None
+        cutoff = self._price_stale_cutoff()
+        entries = [
+            entry for entry in self._own_graded_entries(card["id"], perfect=True)
+            if entry["grader"] == "BGS" and entry["grade"] == "10" and entry["as_of"] >= cutoff
+        ]
+        if not entries:
+            return None
+        facts = self._comp_facts(card, memo)
+
+        def printing(entry: dict[str, Any]) -> str:
+            return _variant_match_key(_normalized_variant_label(entry["variant"]))
+
+        if facts["quoted"]:
+            want = _variant_match_key(_normalized_variant_label(facts["quoted"]))
+            entries = [entry for entry in entries if printing(entry) == want]
+        regular: dict[str, float] = {}
+        for entry in facts["own"]:
+            if entry["grader"] == "BGS" and entry["grade"] == "10":
+                regular[printing(entry)] = max(entry["market"], regular.get(printing(entry), 0.0))
+        entries = [
+            entry for entry in entries
+            if entry["market"] > regular.get(printing(entry), 0.0)
+            and self._graded_distrust_reason(entry, facts["own"], raw) is None
+        ]
+        if not entries:
+            return None
+        pick = min(entries, key=lambda entry: entry["market"])
+        return {"price": round(float(pick["market"]), 2), "as_of": pick["as_of"]}
+
+    def _own_graded_entries(self, card_id: str, *, perfect: bool = False) -> list[dict[str, Any]]:
         """Every plain graded cell (all graders/grades/printings) on the card's newest
-        Scrydex graded day, USD (FX-converted), in the peer-entry shape."""
+        Scrydex graded day, USD (FX-converted), in the peer-entry shape. ``perfect``: the
+        perfect-10 cells (BGS Black Label) instead."""
         if not self._has_table("card_price_history_cell"):
             return []
         provider = pricing_provider()
@@ -3285,8 +3332,8 @@ class CollectionTools:
         for grader, grade, variant, market, currency in self.conn.execute(
             "SELECT grader, grade, variant_key, market, currency_code FROM card_price_history_cell "
             "WHERE card_id = ? AND price_date = ? AND provider = ? AND +lane = 'graded' AND market > 0 "
-            "AND COALESCE(is_perfect, 0) = 0 AND COALESCE(is_signed, 0) = 0 AND COALESCE(is_error, 0) = 0",
-            (card_id, price_date, provider),
+            "AND COALESCE(is_perfect, 0) = ? AND COALESCE(is_signed, 0) = 0 AND COALESCE(is_error, 0) = 0",
+            (card_id, price_date, provider, 1 if perfect else 0),
         ).fetchall():
             usd = _amount_to_usd(self.conn, market, currency or "USD")
             if usd is None or usd <= 0:

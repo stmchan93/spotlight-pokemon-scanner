@@ -336,50 +336,26 @@ class MainRawPriceServingTests(unittest.TestCase):
         self.assertEqual(flag_on["market"], 500.0)
         self.assertNotIn("mainPriceSource", flag_on)
 
-    # --- phantom guard ----------------------------------------------------
+    # --- a raw price is never hidden for its PSA 10 -------------------------
 
-    def test_phantom_guard_evaluates_served_main_price(self):
-        # Single printing, Scrydex NM $30 vs own PSA 10 $25: NOT phantom today
-        # (30 < 25*1.5). A $100 TCGCSV main IS phantom and must be suppressed.
-        self._seed_raw(variant="Normal", condition="NM", market=30.0)
-        self._seed_graded(grader="PSA", grade="10", variant="Normal", market=25.0)
-        self._set_main_snapshot(market=100.0, variant="Normal")
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("RAW_MAIN_PRICE_SOURCE", None)
-            baseline = self._resolve()
-            self.assertEqual(baseline["market"], 30.0)
-            self.assertIsNone(baseline.get("suppressionReason"))
-        with patch.dict(os.environ, FLAG_ON):
-            pricing = self._resolve()
-            self.assertIsNone(pricing["market"])
-            self.assertEqual(pricing["suppressionReason"], "phantom")
-            self.assertEqual(pricing["mainPriceSource"], "tcgcsv")
-
-    def test_phantom_guard_served_main_on_cells_path(self):
-        self._seed_raw(variant="Normal", condition="NM", market=30.0)
-        self._seed_graded(grader="PSA", grade="10", variant="Normal", market=25.0)
-        self._set_main_snapshot(market=100.0, variant="Normal")
+    def test_main_price_far_above_psa10_is_served(self):
+        # Infernape LV.X DP10 (2026-12-30): raw $350, a junk $19.75 PSA 10.
+        self._seed_raw(variant="Normal", condition="NM", market=350.0)
+        self._seed_graded(grader="PSA", grade="10", variant="Normal", market=19.75)
+        self._set_main_snapshot(market=350.0, variant="Normal")
         day_cells = self.connection.execute(
             "SELECT * FROM card_price_history_cell WHERE card_id = 'c1' AND price_date = ? ORDER BY +rowid",
             (PRICE_DATE,),
         ).fetchall()
-        with patch.dict(os.environ, {**FLAG_ON, "PRICE_HISTORY_SOURCE": "cells"}):
-            pricing = self.shim._pricing_summary_from_snapshot_row(
-                self._snapshot_row(),
-                pricing_context=self.shim._raw_pricing_context(),
-                day_cells=day_cells,
-            )
-        self.assertIsNone(pricing["market"])
-        self.assertEqual(pricing["suppressionReason"], "phantom")
-
-    def test_honest_main_price_is_not_suppressed(self):
-        self._seed_raw(variant="Normal", condition="NM", market=30.0)
-        self._seed_graded(grader="PSA", grade="10", variant="Normal", market=25.0)
-        self._set_main_snapshot(market=28.0, variant="Normal")
         with patch.dict(os.environ, FLAG_ON):
             pricing = self._resolve()
-        self.assertEqual(pricing["market"], 28.0)
-        self.assertIsNone(pricing.get("suppressionReason"))
+        with patch.dict(os.environ, {**FLAG_ON, "PRICE_HISTORY_SOURCE": "cells"}):
+            from_cells = self.shim._pricing_summary_from_snapshot_row(
+                self._snapshot_row(), pricing_context=self.shim._raw_pricing_context(), day_cells=day_cells,
+            )
+        for served in (pricing, from_cells):
+            self.assertEqual(served["market"], 350.0)
+            self.assertIsNone(served.get("suppressionReason"))
 
     # --- writer protection ------------------------------------------------
 

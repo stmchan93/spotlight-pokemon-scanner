@@ -166,7 +166,7 @@ class NotCountedTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_DEPS, "assistant deps missing")
 class NotCountedEngineTests(price_quality.PriceQualityCase):
-    _seed = price_quality.StaleAndUntrustedTests._seed  # 2 fresh copies, 1 stale, 1 untrusted
+    _seed = price_quality.StaleAndUntrustedTests._seed  # 2 fresh copies, 1 stale, 1 above its PSA 10
 
     def run_turn(self, answer: str) -> tuple[str, str]:
         client = FakeClient([
@@ -180,8 +180,8 @@ class NotCountedEngineTests(price_quality.PriceQualityCase):
         return turn.text, payload
 
     def test_no_not_counted_line_and_answer_unchanged(self) -> None:
-        # $561.96 counts the stale copy at its last price (the untrusted one stays out, as in the app).
-        answer = "Your collection is worth **$561.96** across 3 holdings."
+        # Counts the stale copy at its last price and the one above its PSA 10, as in the app.
+        answer = "Your collection is worth **$1,061.96** across 3 holdings."
         said, payload = self.run_turn(answer)
         self.assertEqual(said, answer)
         self.assertNotIn("aren't counted", payload)

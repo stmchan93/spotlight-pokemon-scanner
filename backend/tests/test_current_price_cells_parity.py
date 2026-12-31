@@ -20,8 +20,7 @@ against the SAME snapshot row.
 - A preferred variant with no cell falls back internally (tier 1 of
   ``_resolve_best_graded_cell`` falls through to tiers 2/3); no explicit
   retry-without-variant remains, and the fallback test pins the parity.
-- Raw phantom suppression (raw NM > own PSA 10) applies on the cells path too,
-  via the ``_is_raw_phantom_price_from_cells`` twin.
+- A raw price above the card's own PSA 10 is served on both paths.
 """
 from __future__ import annotations
 
@@ -364,21 +363,13 @@ class CurrentPriceCellsParityTests(unittest.TestCase):
         self.assertIsNone(json_pricing)
         self.assertIsNone(cells_pricing)
 
-    def test_raw_phantom_suppression_parity(self) -> None:
-        # Single-printing card whose raw NM sits far above its own PSA 10: the
-        # JSON branch nulls the price fields (phantom guard). The cells branch
-        # must apply the same suppression via _is_raw_phantom_price_from_cells,
-        # not silently resurface the fake number.
+    def test_raw_above_psa10_is_served_on_both_paths(self) -> None:
         self._seed_raw("c1", variant="Normal", condition="NM", market=500.0)
         self._seed_graded("c1", grader="PSA", grade="10", variant="Normal", market=100.0)
         self.connection.commit()
         json_pricing, cells_pricing = self._both_paths("c1", self.shim._raw_pricing_context())
-        self.assertIsNotNone(json_pricing)
-        self.assertIsNotNone(cells_pricing)
         self.assertEqual(self._sig(json_pricing), self._sig(cells_pricing))
-        self.assertIsNone(cells_pricing["market"])
-        self.assertEqual(cells_pricing["suppressionReason"], "phantom")
-        self.assertEqual(json_pricing["suppressionReason"], "phantom")
+        self.assertEqual((json_pricing["market"], cells_pricing["market"]), (500.0, 500.0))
 
     def test_scalar_default_only_card_parity(self) -> None:
         # Card with only default_raw_* scalars and no context entries / raw cells.

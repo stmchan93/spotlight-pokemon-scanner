@@ -49,7 +49,7 @@ TOOLS = frozenset(
      "find_top_graded", "grading_upside", "worth_grading", "add_to_collection", "update_holding", "add_to_watchlist", "show_cards",
      "remove_from_collection", "check_deal", "compare_trade", "list_my_collections", "remove_from_watchlist",
      "move_to_collection", "create_collection", "sell_my_cards", "camera_settings_help", "share_collection_link",
-     "tray_propose_add", "tray_propose_swap", "tray_propose_remove"}
+     "tray_propose_add", "tray_propose_swap", "tray_propose_remove", "convert_currency"}
 )
 
 DEFAULTS = {

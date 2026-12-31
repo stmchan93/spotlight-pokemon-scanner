@@ -536,6 +536,10 @@ class AssistantService:
             chip = photo_followup.add_suggestion(len(photo_followup.copies(photo_ids, photo_printings)))
             turn.suggestions = [chip, *(item for item in turn.suggestions if "collection" not in item.casefold())][:3]
         if request.get("attached_card_ids") and turn.status == "ok":
+            try:
+                await asyncio.to_thread(lambda: photo_card_reader.mark_sent(self.store.conn, user_id))
+            except Exception:  # noqa: BLE001 - counting a photo must never fail an answer
+                logger.exception("assistant photo count failed")
             limit_message = await asyncio.to_thread(
                 lambda: photo_card_reader.limit_message(self.store.conn, user_id)
             )

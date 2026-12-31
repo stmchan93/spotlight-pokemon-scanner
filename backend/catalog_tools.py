@@ -8491,16 +8491,6 @@ def _trend_pct_from_points(points: list[float], entry: dict[str, Any] | None) ->
     return None
 
 
-# Below this raw-vs-graded sanity floor we don't bother suppressing — sub-$20 raw
-# noise isn't worth a "no price" surface (matches the phantom-price analysis).
-_RAW_PHANTOM_MIN_USD = 20.0
-
-# Raw must exceed the PSA 10 by this multiple to count as "phantom". A margin keeps
-# thin/under-traded PSA 10 data (which can read artificially low) from suppressing a
-# legit raw price that's merely near or slightly above the slab.
-_RAW_PHANTOM_MARGIN = 1.5
-
-
 def _amount_to_usd(
     connection: sqlite3.Connection,
     amount: float | None,
@@ -8519,125 +8509,6 @@ def _amount_to_usd(
     if not isinstance(rate, (int, float)) or isinstance(rate, bool):
         return None
     return float(amount) * float(rate)
-
-
-def _is_raw_phantom_price(
-    connection: sqlite3.Connection,
-    raw_contexts: dict[str, Any] | None,
-    graded_contexts: dict[str, Any] | None,
-    *,
-    served_market: float | None = None,
-    served_currency: str | None = None,
-) -> bool:
-    """True when a SINGLE-PRINTING card's RAW NM market sits well above its OWN PSA
-    10 market (USD) — an illiquid "phantom" raw price (a raw card cannot be worth
-    much more than its graded slab). CURRENCY-AWARE: both sides convert to USD via
-    the cached FX snapshot before comparing.
-
-    Conservative by design:
-    - **Single raw variant only.** Multi-printing cards are NEVER judged: a high-
-      value parallel (e.g. Reverse Holofoil) legitimately exceeds the base printing's
-      PSA 10, so a cross-variant raw-vs-slab comparison false-flags the whole card
-      (it nulled common vintage Machops). One printing = unambiguous to compare.
-    - No PSA 10 (or PSA 10 <= 0) -> False (never suppress when we can't compare).
-    - Raw NM USD below ``_RAW_PHANTOM_MIN_USD`` -> False (skip sub-$20 trivia).
-    - Suppress only when raw_nm_usd > psa10_usd * ``_RAW_PHANTOM_MARGIN``."""
-    if not isinstance(raw_contexts, dict) or not isinstance(graded_contexts, dict):
-        return False
-
-    variants = raw_contexts.get("variants")
-    if not isinstance(variants, dict) or len(variants) != 1:
-        return False
-    (variant_bucket,) = variants.values()
-    if not isinstance(variant_bucket, dict):
-        return False
-    # ``served_market`` overrides the NM cell: the guard must judge the value
-    # actually served (the TCGCSV main price when that lane wins), while the
-    # single-printing gate above stays on the Scrydex variant cardinality.
-    if served_market is not None:
-        raw_nm_usd = _amount_to_usd(connection, served_market, served_currency)
-    else:
-        conditions = variant_bucket.get("conditions")
-        cell = conditions.get("NM") if isinstance(conditions, dict) else None
-        if not isinstance(cell, dict):
-            return False
-        raw_nm_usd = _amount_to_usd(connection, cell.get("market"), cell.get("currencyCode"))
-    if raw_nm_usd is None or raw_nm_usd < _RAW_PHANTOM_MIN_USD:
-        return False
-
-    psa10_entry = _resolve_graded_context_entry(graded_contexts, grader="PSA", grade="10")
-    if not isinstance(psa10_entry, dict):
-        return False
-    psa10_usd = _amount_to_usd(connection, psa10_entry.get("market"), psa10_entry.get("currencyCode"))
-    if psa10_usd is None or psa10_usd <= 0:
-        return False
-
-    return raw_nm_usd > psa10_usd * _RAW_PHANTOM_MARGIN
-
-
-def _is_raw_phantom_price_from_cells(
-    connection: sqlite3.Connection,
-    day_cells: list[Any] | None,
-    *,
-    served_market: float | None = None,
-    served_currency: str | None = None,
-) -> bool:
-    """Cells twin of ``_is_raw_phantom_price`` for the cells-first CURRENT-price
-    path: evaluates the same raw-NM-vs-own-PSA-10 rule on a card's latest-day
-    normalized cells instead of the snapshot JSON blobs, so the cells path keeps
-    the phantom suppression WITHOUT parsing the very blobs it exists to avoid.
-
-    Mirrors the JSON rule exactly:
-    - Single raw printing only (one normalized raw variant bucket across the
-      day's cells; the Normal/raw/standard/"" spellings collapse to one bucket
-      like the JSON variants map does).
-    - The NM cell's market, FX-converted to USD, must be >= _RAW_PHANTOM_MIN_USD.
-    - The card's own PSA 10 must exist with a positive USD market; suppress only
-      when raw NM USD > PSA-10 USD * _RAW_PHANTOM_MARGIN.
-
-    One deliberate asymmetry: the PSA-10 side resolves through
-    ``resolve_graded_entry_from_cells``, which carries the cells-only
-    corrupt-pull guard — a guard-tripped PSA 10 yields False here (no
-    suppression), the conservative direction (never blanks a price the JSON
-    path would show because of a *guarded* comparison target)."""
-    if not day_cells:
-        return False
-    raw_variant_keys: set[str] = set()
-    nm_cell: Any | None = None
-    for cell in day_cells:
-        if str(_cell_field(cell, "lane") or "") != "raw":
-            continue
-        match_key = _variant_match_key(_cell_field(cell, "variant_key"))
-        match_key = "normal" if match_key in _NORMAL_VARIANT_MATCH_KEYS else match_key
-        raw_variant_keys.add(match_key)
-        if len(raw_variant_keys) > 1:
-            return False
-        if _normalized_condition_code(_cell_field(cell, "condition")) == "NM":
-            nm_cell = cell
-    if len(raw_variant_keys) != 1:
-        return False
-    # Same override as the JSON twin: judge the value actually served.
-    if served_market is not None:
-        raw_nm_usd = _amount_to_usd(connection, served_market, served_currency)
-    elif nm_cell is None:
-        return False
-    else:
-        raw_nm_usd = _amount_to_usd(
-            connection, _cell_field(nm_cell, "market"), _cell_field(nm_cell, "currency_code")
-        )
-    if raw_nm_usd is None or raw_nm_usd < _RAW_PHANTOM_MIN_USD:
-        return False
-
-    psa10_cell = resolve_graded_entry_from_cells(day_cells, grader="PSA", grade="10")
-    if psa10_cell is None:
-        return False
-    psa10_usd = _amount_to_usd(
-        connection, _cell_field(psa10_cell, "market"), _cell_field(psa10_cell, "currency_code")
-    )
-    if psa10_usd is None or psa10_usd <= 0:
-        return False
-
-    return raw_nm_usd > psa10_usd * _RAW_PHANTOM_MARGIN
 
 
 # How far back a trend row whose source stopped updating looks for its points.
@@ -8847,12 +8718,6 @@ def card_price_trend_list(
         # The printing we QUOTE must be resolvable here, or the fallback below
         # serves another printing's condition ladder under its label.
         snapshot_raw = with_served_main_printing(snapshot_row, snapshot_raw)
-    # Suppress illiquid "phantom" raw prices (raw NM > own PSA 10): null the
-    # currentPrice and flag the row so the trend surface matches the headline read.
-    snapshot_graded_for_phantom = (
-        _graded_contexts_payload(snapshot_row["graded_contexts_json"]) if snapshot_row is not None else _empty_graded_contexts()
-    )
-    raw_is_phantom = _is_raw_phantom_price(connection, snapshot_raw, snapshot_graded_for_phantom)
     resolved_variant = _normalized_variant_label(variant) if variant else None
     if resolved_variant is None or not _raw_context_conditions(snapshot_raw, resolved_variant):
         default_variant, _, _ = _resolve_default_raw_context(snapshot_raw)
@@ -8951,12 +8816,6 @@ def card_price_trend_list(
             "trendPct": _trend_pct_from_points(points, snapshot_entry),
             "insight": compute_price_insight(insight_series, currency_code=insight_currency),
         }
-        if raw_is_phantom:
-            row_dict["currentPrice"] = None
-            row_dict["points"] = []
-            row_dict["trendPct"] = None
-            row_dict["insight"] = None
-            row_dict["suppressionReason"] = "phantom"
         rows.append(row_dict)
     return {"mode": RAW_PRICING_MODE, "provider": response_provider, "rows": rows}
 

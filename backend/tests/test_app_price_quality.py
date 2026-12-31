@@ -1,10 +1,10 @@
 """The app's collection surfaces withhold the same prices the chat tools do
-(price_quality): a stale price (no observation in 14 days) or a raw price above
-the card's own PSA 10 shows no price, is left out of the total, and is left out
-of EVERY chart point (no cliff)."""
+(price_quality). A raw price above the card's own PSA 10 is shown and counted
+(owner, 2026-12-30); so is a stale one."""
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -48,32 +48,30 @@ class AppPriceQualityTests(PriceQualityCase):
     def test_collection_rows_and_total(self) -> None:
         payload = self.service.deck_entries_for_owner(USER_A)
         # A stale price is still the last known value: shown and counted.
-        self.assertEqual(payload["summary"]["totalValue"], 561.96)
+        self.assertEqual(payload["summary"]["totalValue"], 1061.96)
         self.assertEqual(payload["summary"]["stalePriceCount"], 0)
-        self.assertEqual(payload["summary"]["untrustedPriceCount"], 1)
+        self.assertEqual(payload["summary"]["untrustedPriceCount"], 0)
         rows = self.entries_by_id(payload)
         stale = rows["h-stale"]["card"]["pricing"]
         self.assertEqual(stale["market"], 461.96)
         self.assertNotIn("priceStatus", stale)
         phantom = rows["h-phantom"]["card"]["pricing"]
-        self.assertIsNone(phantom["market"])
-        self.assertEqual((phantom["priceStatus"], phantom["ownPsa10Price"]), ("untrusted", 351.94))
-        self.assertIsNone(rows["h-phantom"]["sparkPoints"])
-        self.assertIsNone(rows["h-phantom"]["sinceAddedChangeAmount"])
+        self.assertEqual(phantom["market"], 500.0)
+        self.assertNotIn("priceStatus", phantom)
+        self.assertIsNotNone(rows["h-phantom"]["sparkPoints"])
         fresh = rows["h-fresh"]["card"]["pricing"]
         self.assertEqual(fresh["market"], 50.0)
         self.assertNotIn("priceStatus", fresh)
 
-    def test_chart_leaves_untrusted_holdings_out_of_every_point(self) -> None:
+    def test_chart_counts_a_raw_price_above_its_psa10(self) -> None:
         with self.as_user():
             history = self.service.deck_history(range_label="30D", time_zone_name="UTC")
         values = {point["totalValue"] for point in history["points"]}
-        # No cliff: the untrusted holding is out of every day; the stale one counts.
-        self.assertEqual(values, {561.96})
-        self.assertEqual(history["summary"]["currentValue"], 561.96)
+        self.assertEqual(values, {1061.96})
+        self.assertEqual(history["summary"]["currentValue"], 1061.96)
         self.assertEqual(history["summary"]["deltaValue"], 0.0)
         self.assertEqual(history["coverage"]["stalePriceCount"], 0)
-        self.assertEqual(history["coverage"]["untrustedPriceCount"], 1)
+        self.assertEqual(history["coverage"]["untrustedPriceCount"], 0)
 
     def test_chart_keeps_a_card_whose_price_is_current_again(self) -> None:
         # A gap in observations that ended is not stale: the holding counts.
@@ -81,7 +79,7 @@ class AppPriceQualityTests(PriceQualityCase):
         self.conn.commit()
         with self.as_user():
             history = self.service.deck_history(range_label="30D", time_zone_name="UTC")
-        self.assertEqual(history["summary"]["currentValue"], 561.96)
+        self.assertEqual(history["summary"]["currentValue"], 1061.96)
         self.assertEqual(history["coverage"]["stalePriceCount"], 0)
 
     def test_watchlist_row(self) -> None:
@@ -99,7 +97,7 @@ class AppPriceQualityTests(PriceQualityCase):
             rows = {row["entryId"]: row for row in self.service._compute_portfolio_performance()["rows"]}
         self.assertEqual(rows["h-stale"]["currentPrice"], 461.96)
         self.assertIsNone(rows["h-stale"]["priceStatus"])
-        self.assertEqual(rows["h-phantom"]["priceStatus"], "untrusted")
+        self.assertEqual((rows["h-phantom"]["currentPrice"], rows["h-phantom"]["priceStatus"]), (500.0, None))
         self.assertEqual(rows["h-fresh"]["currentPrice"], 50.0)
         self.assertIsNone(rows["h-fresh"]["priceStatus"])
 
@@ -112,19 +110,66 @@ class AppPriceQualityTests(PriceQualityCase):
         self.assertEqual(fresh["card"]["pricing"]["market"], 50.0)
 
     def test_chat_counts_match_the_app(self) -> None:
-        # Same total as the app's chart (561.96): the stale copy counts, the untrusted one doesn't.
+        # Same total as the app's chart.
         result = self.call("get_my_collection")
-        self.assertEqual(result["total_value_usd"], 561.96)
+        self.assertEqual(result["total_value_usd"], 1061.96)
         self.assertNotIn("stale_price_count", result)
-        self.assertEqual(result["untrusted_price_count"], 1)
+        self.assertNotIn("untrusted_price_count", result)
+
+
+class OddSlabPriceTests(PriceQualityCase):
+    """An odd slab price is shown and counted, never hidden (owner, 2026-12-30). Infernape LV.X DP10:
+    PSA 10 $19.75 beside a $2,182 PSA 9."""
+
+    def _seed(self) -> None:
+        self.any_card("dpp-DP10", "Infernape LV.X")
+        self.scrydex_price("dpp-DP10", 350.0)
+        graders = {"PSA": {}}
+        for grade, price in (("10", 19.75), ("9", 2182.02), ("8", 1096.77), ("7", 428.53)):
+            graders["PSA"][grade] = [{
+                "grader": "PSA", "grade": grade, "variant": "Holofoil", "variantKey": "holofoil",
+                "market": price, "low": price, "currencyCode": "USD",
+            }]
+            for day in range(0, 40):
+                self.cell("dpp-DP10", day, price, lane="graded", grader="PSA", grade=grade, variant="holofoil")
+        self.conn.execute(
+            "UPDATE card_price_snapshots SET graded_contexts_json = ? WHERE card_id = 'dpp-DP10'",
+            (json.dumps({"graders": graders}),),
+        )
+        for grade in ("10", "9"):
+            self.holding(f"h-{grade}", USER_A, "dpp-DP10", added_days_ago=60)
+            self.conn.execute(
+                "UPDATE deck_entries SET item_kind = 'slab', grader = 'PSA', grade = ?, condition = NULL WHERE id = ?",
+                (grade, f"h-{grade}"),
+            )
+        self.conn.commit()
+
+    def as_user(self):
+        return self.service.request_identity_context(RequestIdentity(user_id=USER_A, auth_source="test"))
+
+    def test_card_page_and_chart_show_it(self) -> None:
+        ten = self.service._display_pricing_summary_for_card("dpp-DP10", grader="PSA", grade="10")
+        self.assertEqual(ten["market"], 19.75)
+        chart = self.service.card_market_history("dpp-DP10", grader="PSA", grade="10")
+        self.assertEqual(chart["currentPrice"], 19.75)
+        rows = {row["key"]: row for row in self.service.card_price_trends("dpp-DP10", mode="graded")["rows"]}
+        self.assertEqual(rows["PSA 10"]["currentPrice"], 19.75)
+
+    def test_collection_value_and_chart_count_it(self) -> None:
+        payload = self.service.deck_entries_for_owner(USER_A)
+        self.assertEqual(payload["summary"]["totalValue"], 2201.77)
+        self.assertEqual(payload["summary"]["untrustedPriceCount"], 0)
+        with self.as_user():
+            history = self.service.deck_history(range_label="30D", time_zone_name="UTC")
+        self.assertEqual({point["totalValue"] for point in history["points"]}, {2201.77})
 
 
 class AssessPriceTests(unittest.TestCase):
     CUTOFF = "2026-11-08"
 
-    def assess(self, pricing, facts, *, graded=False):
+    def assess(self, pricing, facts, *, graded=False, market_list=False):
         return price_quality.assess_price(
-            pricing, price_quality.served_price(pricing), facts, graded=graded, cutoff=self.CUTOFF
+            pricing, price_quality.served_price(pricing), facts, graded=graded, cutoff=self.CUTOFF, market_list=market_list
         )
 
     def test_scrydex_raw_uses_the_raw_cell_clock(self) -> None:
@@ -143,13 +188,16 @@ class AssessPriceTests(unittest.TestCase):
         pricing = {"market": 300.0, "refreshedAt": "2026-07-01T00:00:00+00:00"}
         self.assertEqual(self.assess(pricing, {"graded_date": "2026-07-19"}, graded=True)["status"], "stale")
 
-    def test_untrusted_is_same_printing_only(self) -> None:
+    def test_raw_above_psa10_only_matters_to_market_lists(self) -> None:
         facts = {"raw_date": "2026-11-20", "psa10": {"holofoil": 351.94}}
         pricing = {"market": 461.96, "variant": "Holofoil"}
-        self.assertEqual(self.assess(pricing, facts), {"status": "untrusted", "psa10_usd": 351.94})
-        self.assertIsNone(self.assess({"market": 461.96, "variant": "Reverse Holofoil"}, facts))
-        self.assertIsNone(self.assess({"market": 351.94, "variant": "Holofoil"}, facts))
-        self.assertIsNone(self.assess(pricing, facts, graded=True))
+        self.assertIsNone(self.assess(pricing, facts))
+        self.assertEqual(
+            self.assess(pricing, facts, market_list=True), {"status": "untrusted", "psa10_usd": 351.94}
+        )
+        self.assertIsNone(self.assess({"market": 461.96, "variant": "Reverse Holofoil"}, facts, market_list=True))
+        self.assertIsNone(self.assess({"market": 351.94, "variant": "Holofoil"}, facts, market_list=True))
+        self.assertIsNone(self.assess(pricing, facts, graded=True, market_list=True))
 
     def test_app_serves_stale_prices(self) -> None:
         pricing = {"market": 10.0, "low": 9.0, "variant": "Holofoil"}

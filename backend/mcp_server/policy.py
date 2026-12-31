@@ -155,6 +155,9 @@ USER_CARD_FIELDS = frozenset(
         "comp_missing",
         "gross_premium_usd",
         "gross_premium_pct",
+        # BGS Black Label (perfect 10), apart from a regular BGS 10
+        "black_label_price_usd",
+        "black_label",
         # grading_upside scenarios (net of grading fee + shipping)
         "scenarios",
         "break_even",

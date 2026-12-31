@@ -626,8 +626,8 @@ class SetCardsTests(MarketAnalyticsFixture):
             {"variant": None, "priceUsd": 18.0, "thenPriceUsd": 20.0, "changePct": -10.0, "changeUsd": -2.0},
         )
         nulls = {"priceUsd": None, "thenPriceUsd": None, "changePct": None, "changeUsd": None}
-        for card_id in ("nohist", "untrusted"):
-            self.assertEqual({k: rows[card_id][k] for k in nulls}, nulls, card_id)
+        self.assertEqual({k: rows["nohist"][k] for k in nulls}, nulls)
+        self.assertEqual(rows["untrusted"]["priceUsd"], 300.0)  # shown, never hidden for its PSA 10
         self.assertEqual((rows["new"]["priceUsd"], rows["new"]["changePct"]), (70.0, None))
         # Stale: the last value (20 days ago) vs 30 days ago (45.0 on the 40 -> 50 ramp).
         self.assertEqual(
@@ -711,7 +711,7 @@ class PricePositionTests(MarketAnalyticsFixture):
         self._card("over-slab")
         self._path("over-slab", [(60, 300.0), (0, 320.0)])
         self._graded("over-slab", "10", 100.0)
-        self.assertIsNone(market_analytics.price_position(self.connection, "over-slab", variant="Holofoil", today=TODAY))
+        self.assertIsNotNone(market_analytics.price_position(self.connection, "over-slab", variant="Holofoil", today=TODAY))
         self._card("stale")
         for days_ago in range(90, 29, -1):
             self._daily("stale", days_ago, main=100.0 + (90 - days_ago))

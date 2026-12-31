@@ -619,11 +619,11 @@ class ToolLoopTests(AssistantCase):
         self.assertEqual(call["system"][-1]["cache_control"], {"type": "ephemeral"})
         self.assertEqual(call["tools"][-1]["cache_control"], {"type": "ephemeral"})
         names = [tool["name"] for tool in call["tools"]]
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 33)
         for name in ("check_deal", "compare_trade", "list_my_collections", "remove_from_collection",
                      "remove_from_watchlist", "add_to_collection", "add_to_watchlist",
                      "move_to_collection", "create_collection", "update_holding", "sell_my_cards",
-                     "camera_settings_help", "share_collection_link"):
+                     "camera_settings_help", "share_collection_link", "convert_currency"):
             self.assertIn(name, names)
         for retired in ("add_to_collection_now", "propose_add_to_collection", "propose_watch_card",
                         "propose_remove_holding", "propose_move_holding", "propose_create_collection",

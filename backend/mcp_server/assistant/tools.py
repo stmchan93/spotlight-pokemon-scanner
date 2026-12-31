@@ -27,6 +27,7 @@ import grading_analysis
 import grading_daily_caps
 import pro_entitlements
 from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, card_by_id, game_display_name
+from fx_rates import ensure_fx_rate_snapshot
 
 from mcp_server.filters import ToolInputError, uses_art_filters
 from mcp_server.policy import USER_POLICY
@@ -221,6 +222,8 @@ DEAL_ITEM_SCHEMA = _obj(
     [*TRADE_ITEM_SCHEMA["required"], "asking_price_usd"],
 )
 VERDICT_TOOLS = ("check_deal", "compare_trade")
+# What convert_currency offers. Never JPY (owner: never show yen).
+CHAT_CURRENCIES = {"GBP": "£", "EUR": "€", "CAD": "CA$", "AUD": "A$"}
 COLLECTION_ACTION_TOOLS = ("propose_remove_holding", *collection_moves.TOOLS)
 MAX_CREATE_MOVES = 20
 
@@ -589,6 +592,21 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     *help_actions.TOOL_DEFINITIONS,
     *bulk_actions.BULK_TOOL_DEFINITIONS,
     *tray_actions.TRAY_TOOL_DEFINITIONS,
+    {
+        "name": "convert_currency",
+        "description": (
+            "USD amounts in the currency the user asked for, at the latest daily European Central Bank rate. "
+            "converted[] is in the same order as amounts_usd. Only when the user names that currency."
+        ),
+        "input_schema": _obj(
+            {
+                "amounts_usd": {"type": "array", "items": {"type": "number"}, "description": "1-20 USD amounts."},
+                "currency": {"type": "string", "enum": list(CHAT_CURRENCIES)},
+            },
+            ["amounts_usd", "currency"],
+        ),
+        "strict": True,
+    },
     {
         "name": "show_cards",
         "description": (
@@ -1818,6 +1836,8 @@ class AssistantToolbox:
                     return self._propose_watch(dict(arguments or {}), owner_user_id)
                 if name in VERDICT_TOOLS:
                     return self._verdict(name, dict(arguments or {}), owner_user_id, turn)
+                if name == "convert_currency":
+                    return ToolOutcome(self._convert_currency(dict(arguments or {})))
                 if name == "list_my_collections":
                     return ToolOutcome(self.list_my_collections(owner_user_id))
                 if name == "propose_remove_holding":
@@ -1834,6 +1854,26 @@ class AssistantToolbox:
             return ToolOutcome({"error": "Ekalight could not complete this lookup."}, is_error=True)
 
     # --- reads ---------------------------------------------------------------
+
+    def _convert_currency(self, args: dict[str, Any]) -> dict[str, Any]:
+        currency = str(args.get("currency") or "").strip().upper()
+        amounts = args.get("amounts_usd")
+        if currency not in CHAT_CURRENCIES:
+            raise ToolInputError(f"currency must be one of {', '.join(CHAT_CURRENCIES)}.")
+        if not isinstance(amounts, list) or not 1 <= len(amounts) <= 20 or not all(
+            isinstance(amount, (int, float)) and not isinstance(amount, bool) for amount in amounts
+        ):
+            raise ToolInputError("amounts_usd needs 1 to 20 numbers.")
+        snapshot = ensure_fx_rate_snapshot(self.conn, base_currency="USD", quote_currency=currency)
+        rate = (snapshot or {}).get("rate")
+        if not isinstance(rate, (int, float)) or rate <= 0:
+            return {"error": "No exchange rate right now: give the USD price and say so."}
+        return {
+            "currency": currency,
+            "symbol": CHAT_CURRENCIES[currency],
+            "converted": [{"usd": amount, "amount": round(amount * rate, 2)} for amount in amounts],
+            "note": "Approximate: say 'about'.",
+        }
 
     def _pro_gated(self, owner_user_id: str) -> bool:
         """Ekalight Pro free-tier limits apply to this caller. Never blocks on a read error."""

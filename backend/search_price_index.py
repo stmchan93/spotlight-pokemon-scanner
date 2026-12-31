@@ -6,11 +6,11 @@ A card's facets are the current prices its card page shows, all in USD:
 
 - ``main``   — the headline raw price the search tile already shows (the
   service's display pricing summary: TCGCSV main lane, else Scrydex default
-  raw, phantom-guarded, FX-converted). One row per non-sealed card, NULL when
+  raw, FX-converted). One row per non-sealed card, NULL when
   the card has no price, so a condition=all browse still lists unpriced cards.
 - ``raw``    — one row per condition (NM/LP/MP/HP/DM) of the card's default
   printing, as the Price Trend raw rows build them (served main printing, the
-  phantom guard, the TCGCSV NM overlay and its out-of-scale sibling drop).
+  TCGCSV NM overlay and its out-of-scale sibling drop).
 - ``graded`` — one row per PSA/CGC/BGS numeric grade, as the Price Trend graded
   rows build their current price (snapshot entry for the base printing).
 
@@ -42,7 +42,6 @@ from typing import Any, Callable, Iterable
 from catalog_tools import (
     _GAME_ALIASES,
     _graded_contexts_payload,
-    _is_raw_phantom_price,
     _normalized_game_key,
     _price_trend_float,
     _raw_context_conditions,
@@ -69,7 +68,8 @@ from tcgcsv_adapter import scrydex_variant_label_for_subtype
 # 2: junk graded prices dropped (price_quality.graded_price_guard).
 # 3: `language` column (the `language=en|ja` filter browses on it).
 # 4: a card listed twice is stored once (duplicate_cards.py).
-SCHEMA_VERSION = 4
+# 5: raw prices above the card's PSA 10 are kept.
+SCHEMA_VERSION = 5
 
 # Card language filter: API code -> the codes a card's `language` maps to.
 LANGUAGE_ENGLISH = "en"
@@ -242,26 +242,25 @@ def raw_and_graded_facets(connection: sqlite3.Connection, row: Any, fx: _FxCache
     raw = with_served_main_printing(row, _raw_contexts_payload(row["raw_contexts_json"]))
     graded = _graded_contexts_payload(row["graded_contexts_json"])
 
-    if not _is_raw_phantom_price(connection, raw, graded):
-        variant, _, _ = _resolve_default_raw_context(raw)
-        if variant:
-            overlay = _main_condition_overlay(row)
-            printing = overlay.get(_variant_match_key(variant)) if overlay else None
-            main_market = _price_trend_float(printing.get("market")) if printing else None
-            for code in _raw_context_conditions(raw, variant):
-                if code not in RAW_CONDITIONS:
-                    continue
-                entry = _raw_context_entry(raw, variant=variant, condition=code)
-                if not isinstance(entry, dict):
-                    continue
-                usd = fx.to_usd(entry.get("market"), entry.get("currencyCode"))
-                if printing is not None:
-                    if code == "NM":
-                        usd = main_market if main_market and main_market > 0 else None  # Rule 1
-                    elif usd is not None and main_market and main_market > 0 and usd > MAIN_CONDITION_SCALE_MARGIN * main_market:
-                        continue  # Rule 2
-                if usd is not None and usd > 0:
-                    facets.append(Facet(LANE_RAW, usd, condition=code))
+    variant, _, _ = _resolve_default_raw_context(raw)
+    if variant:
+        overlay = _main_condition_overlay(row)
+        printing = overlay.get(_variant_match_key(variant)) if overlay else None
+        main_market = _price_trend_float(printing.get("market")) if printing else None
+        for code in _raw_context_conditions(raw, variant):
+            if code not in RAW_CONDITIONS:
+                continue
+            entry = _raw_context_entry(raw, variant=variant, condition=code)
+            if not isinstance(entry, dict):
+                continue
+            usd = fx.to_usd(entry.get("market"), entry.get("currencyCode"))
+            if printing is not None:
+                if code == "NM":
+                    usd = main_market if main_market and main_market > 0 else None  # Rule 1
+                elif usd is not None and main_market and main_market > 0 and usd > MAIN_CONDITION_SCALE_MARGIN * main_market:
+                    continue  # Rule 2
+            if usd is not None and usd > 0:
+                facets.append(Facet(LANE_RAW, usd, condition=code))
 
     graders = graded.get("graders") if isinstance(graded.get("graders"), dict) else {}
     guard = graded_price_guard(graded, variant=None, to_usd=fx.to_usd)

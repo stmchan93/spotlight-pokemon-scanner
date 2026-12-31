@@ -1147,8 +1147,20 @@ CREATE TABLE IF NOT EXISTS assistant_photo_reads (
     usd REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (day, model, owner_user_id)
 );
+-- Photos the AI read when they were attached. `calls` above goes up only when the photo is
+-- sent with a question (photo_card_reader.mark_sent). A hash and a count, never what was read.
+CREATE TABLE IF NOT EXISTS assistant_photo_attachments (
+    owner_user_id TEXT NOT NULL,
+    photo_hash TEXT NOT NULL,
+    day TEXT NOT NULL,
+    model TEXT NOT NULL,
+    card_count INTEGER NOT NULL DEFAULT 0,
+    attached_at TEXT NOT NULL,
+    sent_at TEXT,
+    PRIMARY KEY (owner_user_id, photo_hash)
+);
 -- The user's last photo was not read by the AI because a limit was reached (user_limit |
--- month_limit | daily_cap); the chat says so. The next photo that is read removes it.
+-- month_limit | daily_cap | attach_limit); the chat says so. The next photo that is read removes it.
 CREATE TABLE IF NOT EXISTS assistant_photo_limits (
     owner_user_id TEXT PRIMARY KEY,
     reason TEXT NOT NULL,

@@ -4,6 +4,8 @@ PHOTO_AI_READER=off|sonnet|opus     (off)
 PHOTO_AI_TIMEOUT_SECONDS            (12, also the most: the app gives up at 20 s, upload included)
 PHOTO_AI_DAILY_CAP_USD              (1, everyone together, UTC day)
 PHOTO_AI_USER_DAILY_LIMIT           (3 photos per user, UTC day)
+A photo is read when it is attached but counts for its owner only when it is sent with a
+question (mark_sent). Attaching has its own, looser limit (attach_limit_for).
 While the Ekalight Pro paywall applies: PRO_FREE_PHOTOS_PER_DAY (1) for free users,
 PRO_PHOTOS_PER_MONTH (50) for Pro, who spend from PHOTO_AI_PRO_DAILY_CAP_USD (5), not the shared cap.
 PHOTO_AI_EFFORT=low|medium|high|xhigh|max  (low)
@@ -20,6 +22,7 @@ Errors carry a type and a status code only.
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import json
 import math
@@ -54,6 +57,12 @@ FINISH_GRACE_SECONDS = 0.25
 MAX_CARDS = 30
 # A photo is sent soon after it is read; an older limit says nothing about it.
 LIMIT_NOTE_MINUTES = 30
+# Photos a day someone may attach, sent or not: this many times their daily reads, at least MIN.
+ATTACH_MULTIPLE = 3
+MIN_ATTACH_LIMIT = 6
+# The same photo attached again within this time is not read (or paid for) twice.
+REUSE_SECONDS = 30 * 60
+REUSE_MAX_PHOTOS = 200
 MIN_BOX_PX = 8
 
 # High-resolution tier limits (Claude 4.7 and later). Larger images are shrunk by the
@@ -231,6 +240,7 @@ class Reservation:
     model: str
     owner_user_id: str
     usd: float
+    photo_hash: str | None = None
 
 
 def _user_limit(settings: ReaderSettings, tier: str | None) -> int:
@@ -240,10 +250,17 @@ def _user_limit(settings: ReaderSettings, tier: str | None) -> int:
     return min(settings.user_daily_limit, pro_entitlements.free_limits()["photosPerDay"])
 
 
+def attach_limit_for(settings: ReaderSettings, tier: str | None) -> int:
+    reads = settings.pro_monthly_limit if tier == "pro" else ATTACH_MULTIPLE * _user_limit(settings, tier)
+    return max(MIN_ATTACH_LIMIT, reads)
+
+
 def reserve(
-    database_path: Path | str, owner_user_id: str, settings: ReaderSettings, usd: float, *, now: datetime | None = None
+    database_path: Path | str, owner_user_id: str, settings: ReaderSettings, usd: float, *,
+    now: datetime | None = None, photo_hash: str | None = None,
 ) -> tuple[Reservation | None, str | None]:
-    """Count the call and its estimated cost before it is made, or (None, why not).
+    """Count the estimated cost before the call is made, or (None, why not). With a
+    ``photo_hash`` the photo itself counts later, when it is sent (mark_sent).
     BEGIN IMMEDIATE: of two requests at once, the second sees the first one's money."""
     day = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
     connection = None
@@ -280,6 +297,13 @@ def reserve(
                 "user_limit" if calls >= user_limit
                 else "daily_cap" if spent + usd > settings.daily_cap_usd else None
             )
+        if refused is None and photo_hash is not None:
+            attached = connection.execute(
+                "SELECT COUNT(*) FROM assistant_photo_attachments WHERE owner_user_id = ? AND day = ? AND photo_hash != ?",
+                (owner_user_id, day, photo_hash),
+            ).fetchone()[0]
+            if attached >= attach_limit_for(settings, tier):
+                refused = "attach_limit"
         if refused:
             connection.execute(
                 "INSERT OR REPLACE INTO assistant_photo_limits (owner_user_id, reason, created_at) VALUES (?, ?, ?)",
@@ -289,12 +313,23 @@ def reserve(
             return None, refused
         connection.execute("DELETE FROM assistant_photo_limits WHERE owner_user_id = ?", (owner_user_id,))
         connection.execute(
-            "INSERT INTO assistant_photo_reads (day, model, owner_user_id, calls, usd) VALUES (?, ?, ?, 1, ?) "
-            "ON CONFLICT (day, model, owner_user_id) DO UPDATE SET calls = calls + 1, usd = usd + excluded.usd",
-            (day, settings.model, owner_user_id, usd),
+            "INSERT INTO assistant_photo_reads (day, model, owner_user_id, calls, usd) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT (day, model, owner_user_id) DO UPDATE SET calls = calls + excluded.calls, usd = usd + excluded.usd",
+            (day, settings.model, owner_user_id, 0 if photo_hash else 1, usd),
         )
+        if photo_hash is not None:
+            moment = now or datetime.now(timezone.utc)
+            connection.execute(
+                "DELETE FROM assistant_photo_attachments WHERE day < ?",
+                ((moment - timedelta(days=2)).strftime("%Y-%m-%d"),),
+            )
+            connection.execute(
+                "INSERT OR REPLACE INTO assistant_photo_attachments "
+                "(owner_user_id, photo_hash, day, model, card_count, attached_at, sent_at) VALUES (?, ?, ?, ?, 0, ?, NULL)",
+                (owner_user_id, photo_hash, day, settings.model, moment.isoformat()),
+            )
         connection.commit()
-        return Reservation(day, str(settings.model), owner_user_id, usd), None
+        return Reservation(day, str(settings.model), owner_user_id, usd, photo_hash), None
     except sqlite3.Error:
         return None, "ledger_unavailable"  # never spend what can't be counted
     finally:
@@ -302,17 +337,28 @@ def reserve(
             connection.close()  # rolls back an open transaction
 
 
-def settle(database_path: Path | str, reservation: Reservation, usd: float, *, count: bool = True) -> bool:
+def settle(
+    database_path: Path | str, reservation: Reservation, usd: float, *, count: bool = True, card_count: int = 0
+) -> bool:
     """Replace the reserved estimate with the real cost. `count` False gives the call back
-    too (the API turned it down). An UPDATE only: a deleted account gets no new row."""
+    too (the API turned it down). ``card_count``: cards a finished read found; 0 never counts
+    against the user. An UPDATE only: a deleted account gets no new row."""
     connection = None
     try:
         connection = connect(database_path, timeout_seconds=15.0)
         connection.execute(
             "UPDATE assistant_photo_reads SET usd = MAX(0, usd + ?), calls = MAX(0, calls - ?) "
             "WHERE day = ? AND model = ? AND owner_user_id = ?",
-            (usd - reservation.usd, 0 if count else 1, reservation.day, reservation.model, reservation.owner_user_id),
+            (
+                usd - reservation.usd, 0 if count or reservation.photo_hash else 1,
+                reservation.day, reservation.model, reservation.owner_user_id,
+            ),
         )
+        if reservation.photo_hash is not None:
+            connection.execute(
+                "UPDATE assistant_photo_attachments SET card_count = ? WHERE owner_user_id = ? AND photo_hash = ?",
+                (card_count if count else 0, reservation.owner_user_id, reservation.photo_hash),
+            )
         connection.commit()
         return True
     except sqlite3.Error:
@@ -320,6 +366,57 @@ def settle(database_path: Path | str, reservation: Reservation, usd: float, *, c
     finally:
         if connection is not None:
             connection.close()
+
+
+def reattached(
+    database_path: Path | str, owner_user_id: str, photo_hash: str, *, now: datetime | None = None
+) -> bool:
+    """The same photo attached again: it is the one in the composer now. False when it has no row."""
+    connection = None
+    try:
+        connection = connect(database_path, timeout_seconds=1.0)
+        found = connection.execute(
+            "UPDATE assistant_photo_attachments SET attached_at = ? WHERE owner_user_id = ? AND photo_hash = ?",
+            ((now or datetime.now(timezone.utc)).isoformat(), owner_user_id, photo_hash),
+        ).rowcount
+        if found:
+            connection.execute("DELETE FROM assistant_photo_limits WHERE owner_user_id = ?", (owner_user_id,))
+        connection.commit()
+        return bool(found)
+    except sqlite3.Error:
+        return False
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def mark_sent(connection: sqlite3.Connection, owner_user_id: str, *, now: datetime | None = None) -> bool:
+    """Count the photo that was just sent with a question; True when it used one of the user's
+    reads. The app holds one photo at a time, so it is the last one attached. Nothing counts
+    when that one was turned down by a limit, found no card, or was already counted."""
+    now = now or datetime.now(timezone.utc)
+    if connection.execute(
+        "SELECT 1 FROM assistant_photo_limits WHERE owner_user_id = ?", (owner_user_id,)
+    ).fetchone():
+        return False
+    row = connection.execute(
+        "SELECT photo_hash, day, model, card_count, sent_at FROM assistant_photo_attachments "
+        "WHERE owner_user_id = ? AND attached_at >= ? ORDER BY attached_at DESC LIMIT 1",
+        (owner_user_id, (now - timedelta(days=1)).isoformat()),
+    ).fetchone()
+    if row is None or not row[3] or row[4] is not None:
+        return False
+    marked = connection.execute(
+        "UPDATE assistant_photo_attachments SET sent_at = ? WHERE owner_user_id = ? AND photo_hash = ? AND sent_at IS NULL",
+        (now.isoformat(), owner_user_id, row[0]),
+    ).rowcount
+    if marked:
+        connection.execute(
+            "UPDATE assistant_photo_reads SET calls = calls + 1 WHERE day = ? AND model = ? AND owner_user_id = ?",
+            (row[1], row[2], owner_user_id),
+        )
+    connection.commit()
+    return bool(marked)
 
 
 def usd_today(database_path: Path | str, *, now: datetime | None = None) -> float | None:
@@ -350,6 +447,10 @@ def limit_message(connection: sqlite3.Connection, owner_user_id: str, *, now: da
     if row is None:
         return None
     settings = ReaderSettings.from_env()
+    if row[0] == "attach_limit":
+        return (
+            "**You've added a lot of photos today**, so this one got a simpler check and cards may be missing or wrong."
+        )
     if row[0] == "month_limit":
         return (
             f"**You've used your {settings.pro_monthly_limit} detailed photo reads for this month.** This photo got a "
@@ -496,6 +597,39 @@ class ReadResult:
     seconds: float = 0.0
     error: str | None = None
     rejected: bool = False  # turned down before any work, so not billed
+
+
+class RecentReads:
+    """Finished reads by (owner, photo hash), in memory only: what a photo shows is never stored."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._reads: dict[tuple[str, str], tuple[float, list[dict[str, Any]]]] = {}
+
+    def add(self, owner_user_id: str, photo_hash: str, cards: list[dict[str, Any]]) -> None:
+        with self._lock:
+            self._reads.pop((owner_user_id, photo_hash), None)
+            self._reads[(owner_user_id, photo_hash)] = (monotonic(), copy.deepcopy(cards))
+            while len(self._reads) > REUSE_MAX_PHOTOS:
+                self._reads.pop(next(iter(self._reads)))
+
+    def get(self, owner_user_id: str, photo_hash: str) -> list[dict[str, Any]] | None:
+        with self._lock:
+            read_at, cards = self._reads.get((owner_user_id, photo_hash), (0.0, None))
+            if cards is None or monotonic() - read_at > REUSE_SECONDS:
+                self._reads.pop((owner_user_id, photo_hash), None)
+                return None
+            return copy.deepcopy(cards)
+
+
+class ReusedRead:
+    """A RecentReads hit in PhotoRead's shape: free and already finished."""
+
+    def __init__(self, cards: list[dict[str, Any]]) -> None:
+        self._cards = cards
+
+    def result(self) -> ReadResult:
+        return ReadResult("ok", 0.0, self._cards, exact_cost=True)
 
 
 class PhotoRead:

@@ -8,15 +8,17 @@ One rule set shared by the chat/MCP tools and the app's collection endpoints:
   ``raw`` cell day (the snapshot's ``updated_at`` also moves on graded-only
   writes); a graded price takes the newer of the newest ``graded`` cell day and
   the snapshot refresh (staging writes no graded cells).
-- UNTRUSTED: a raw price above the same card's own PSA 10 for the same printing
-  (``RAW_OVER_PSA10_MARGIN``, JPY converted to USD) — a raw copy can't be worth
-  more than its own gem-mint slab (Scrydex raw-JP anchors).
 - JUNK GRADED: a stored graded price that is a placeholder (``999999``) or
   dwarfs every other grade of the same card (``graded_price_guard``). Search
   facets, the Price Trend graded rows and "Worth grading?" all drop it.
 
-Both are withheld: the caller shows no price and leaves the holding out of
-totals. ``load_price_quality`` reads every card's facts in one query per chunk
+A raw price is NEVER hidden for being above the card's PSA 10 (owner,
+2026-12-30): the PSA 10 is often the wrong number. Infernape LV.X DP10's was $19.75, from two
+sales of Infernape V, and it hid a real $350 raw price.
+
+Only the market-wide mover lists still skip such a card (``market_list``).
+
+The chat shows no price for a stale one; the app still shows and counts it. ``load_price_quality`` reads every card's facts in one query per chunk
 of ids; ``assess_price`` judges one served pricing summary against them.
 """
 
@@ -38,6 +40,8 @@ from catalog_tools import (
 )
 
 PRICE_STALE_DAYS = 14
+
+# Market-wide mover lists only: raw above the card's own PSA 10 is too doubtful to feature.
 RAW_OVER_PSA10_MARGIN = 1.0
 
 STATUS_STALE = "stale"
@@ -152,10 +156,11 @@ def assess_price(
     *,
     graded: bool,
     cutoff: str | None = None,
+    market_list: bool = False,
 ) -> dict[str, Any] | None:
     """None for a usable current price (or no price), else the verdict:
     {"status": "stale", "as_of": "YYYY-MM-DD"} or
-    {"status": "untrusted", "psa10_usd": float}."""
+    {"status": "untrusted", "psa10_usd": float} (``market_list`` only)."""
     if price is None or not isinstance(pricing, dict):
         return None
     facts = facts or {}
@@ -168,7 +173,7 @@ def assess_price(
         observed = facts.get("raw_date") or refreshed
     if observed and observed < (cutoff or stale_cutoff()):
         return {"status": STATUS_STALE, "as_of": observed}
-    if not graded:
+    if market_list and not graded:
         psa10 = (facts.get("psa10") or {}).get(
             _variant_match_key(_normalized_variant_label(pricing.get("variant")))
         )

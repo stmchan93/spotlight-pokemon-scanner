@@ -544,6 +544,16 @@ class NamedMatcher:
         return self._ranked(rows)
 
 
+def _other_photo(shade: int) -> bytes:
+    """The usual photo with one corner recoloured: another file, the same cards."""
+    with Image.open(io.BytesIO(_photo())) as image:
+        image = image.convert("RGB")
+        image.paste((40 * shade, 90, 200), (0, 0, 16, 16))
+        out = io.BytesIO()
+        image.save(out, format="JPEG")
+    return out.getvalue()
+
+
 class ServerCase(BinderPageStoreTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -563,7 +573,9 @@ class ServerCase(BinderPageStoreTestCase):
 
         self.service.photo_ai_client_factory = factory
 
-    def prepare(self, jpeg: bytes | None = None) -> dict:
+    def prepare(self, jpeg: bytes | None = None, *, reuse: bool = False) -> dict:
+        if not reuse:  # tests send one photo with many answers
+            self.service._recent_photo_reads = reader.RecentReads()
         response = self.service.prepare_binder_page(
             {"detectCards": True, "pageImage": {"jpegBase64": base64.b64encode(jpeg or _photo()).decode("ascii")}}
         )
@@ -596,7 +608,8 @@ class PrepareTests(ServerCase):
         for pocket in server_module._binder_page_store[response["pageToken"]]["pockets"]:
             with Image.open(io.BytesIO(pocket)) as decoded:
                 self.assertEqual(decoded.size, (630, 880))
-        self.assertEqual(self.ledger(), [(SONNET, self.service._current_owner_user_id(), 1, 0.014)])
+        # Read and paid for, but not one of the user's photos until it is sent.
+        self.assertEqual(self.ledger(), [(SONNET, self.service._current_owner_user_id(), 0, 0.014)])
         self.assertEqual((self.log()["source"], self.log()["aiOutcome"], self.log()["aiUsd"]), ("ai", "ok", 0.014))
 
     def test_a_turned_card_is_cut_upright(self) -> None:
@@ -665,8 +678,8 @@ class PrepareTests(ServerCase):
             self.answer(items)
             self.assertEqual(len(self.prepare()["cards"]), 9, reason)
             self.assertEqual(self.log()["fallbackReason"], reason)
-        # The turned-down call was given back; the other two were billed.
-        self.assertEqual(self.ledger()[0][2:], (2, 0.028))
+        # Two were billed; none delivered a card, so none counts for the user.
+        self.assertEqual(self.ledger()[0][2:], (0, 0.028))
 
     def test_a_missing_ledger_table_means_no_call(self) -> None:
         self.service.connection.execute("DROP TABLE assistant_photo_reads")
@@ -684,7 +697,7 @@ class PrepareTests(ServerCase):
             )
         self.assertLess(time.monotonic() - started, 2.5)
         self.assertEqual((len(response["cards"]), self.log()["fallbackReason"]), (9, "timeout"))
-        self.assertEqual(self.ledger()[0][2], 1)
+        self.assertEqual(self.ledger()[0][2], 0)
         self.assertGreater(self.ledger()[0][3], 0.03)
         for thread in threading.enumerate():
             if thread.name == "photo-ai-read":
@@ -696,6 +709,78 @@ class PrepareTests(ServerCase):
         text = json.dumps(self.logs)
         for secret in ("Charizard", "223/197", "sk-test-secret", self.service._current_owner_user_id()):
             self.assertNotIn(secret, text)
+
+
+class SentPhotoTests(ServerCase):
+    """A photo counts for its owner when it is sent, not when it is attached (prod 2026-12-30:
+    three reads were gone before the first question)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.owner = self.service._current_owner_user_id()
+
+    def calls(self) -> int:
+        return sum(row[2] for row in self.ledger())
+
+    def send(self) -> bool:
+        return reader.mark_sent(self.service.connection, self.owner)
+
+    def test_counts_once_when_sent(self) -> None:
+        self.answer(events([ai_card()]))
+        self.prepare()
+        self.assertEqual(self.calls(), 0)
+        self.assertEqual([self.send(), self.send()], [True, False])
+        self.assertEqual(self.calls(), 1)
+
+    def test_unsent_photos_leave_the_daily_reads_alone(self) -> None:
+        self.answer(events([ai_card()]))
+        for shade in range(4):
+            self.prepare(_other_photo(shade))
+        self.assertEqual((self.log()["source"], self.calls()), ("ai", 0))
+        self.assertTrue(self.send())
+        self.assertEqual(self.calls(), 1)
+
+    def test_same_photo_again_is_free_and_counts_once(self) -> None:
+        self.answer(events([ai_card()]))
+        first = self.prepare(reuse=True)
+        self.assertTrue(self.send())
+        again = self.prepare(reuse=True)
+        self.assertEqual(again["cards"], first["cards"])
+        self.assertEqual((len(self.clients), self.log()["source"], self.log()["aiUsd"]), (1, "ai", 0.0))
+        self.assertFalse(self.send())
+        self.assertEqual(self.ledger(), [(SONNET, self.owner, 1, 0.014)])
+
+    def test_a_read_that_found_nothing_never_counts(self) -> None:
+        self.answer(events([]))
+        self.prepare()
+        self.assertFalse(self.send())
+        self.assertEqual(self.calls(), 0)
+
+    def test_a_photo_past_the_limit_does_not_count_the_one_before(self) -> None:
+        self.answer(events([ai_card()]))
+        self.prepare()
+        with patch.dict("os.environ", {"PHOTO_AI_USER_DAILY_LIMIT": "0"}):
+            self.prepare(_other_photo(1))
+        self.assertFalse(self.send())
+
+    def test_attaching_has_its_own_limit(self) -> None:
+        settings = reader.ReaderSettings(SONNET, user_daily_limit=3)
+        reasons = [
+            reader.reserve(self.database_path, "u", settings, 0.001, photo_hash=str(index))[1] for index in range(10)
+        ]
+        self.assertEqual(reasons, [None] * 9 + ["attach_limit"])
+        self.assertIn("a lot of photos", reader.limit_message(self.service.connection, "u"))
+
+    def test_only_a_hash_and_a_count_are_stored(self) -> None:
+        self.answer(events([ai_card("Charizard ex")]))
+        self.prepare()
+        rows = [dict(row) for row in self.service.connection.execute("SELECT * FROM assistant_photo_attachments")]
+        self.assertEqual([row["card_count"] for row in rows], [1])
+        self.assertNotIn("Charizard", json.dumps(rows))
+        self.assertIn(
+            ("assistant_photo_attachments", "owner_user_id = :owner"),
+            SpotlightScanService._ACCOUNT_DELETION_TABLE_PREDICATES,
+        )
 
 
 class LedgerTests(ServerCase):
