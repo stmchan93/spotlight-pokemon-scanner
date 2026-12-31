@@ -2,6 +2,11 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { onParentAnswer, runChangeNotice } from '@/features/age/change-notice';
 
+let mockAppEnv = 'production';
+jest.mock('@/lib/runtime-config', () => ({
+  ...jest.requireActual('@/lib/runtime-config'),
+  resolveRuntimeAppEnv: () => mockAppEnv,
+}));
 let mockInstalled = new Date('2026-11-01');
 
 // The module is read at import time, so the fake lives inside the factory.
@@ -32,6 +37,7 @@ const mockNative = jest.requireMock('expo-modules-core').native as Record<string
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockAppEnv = 'production';
   await AsyncStorage.clear();
   mockInstalled = new Date('2026-11-01');
   mockNative.askParentAboutChange.mockResolvedValue(undefined);
@@ -82,4 +88,12 @@ it.each([
   expect(await runChangeNotice()).toBe(false);
   expect(mockNative.showAdultChangeNotice).not.toHaveBeenCalled();
   expect(mockNative.askParentAboutChange).not.toHaveBeenCalled();
+});
+
+it('shows the adult notice on the beta even where no law applies', async () => {
+  mockAppEnv = 'staging';
+  mockInstalled = new Date('2027-01-05');
+  mockNative.getChangeNoticeKind.mockResolvedValue('none');
+  expect(await runChangeNotice()).toBe(false);
+  expect(mockNative.showAdultChangeNotice).toHaveBeenCalledTimes(1);
 });

@@ -3,6 +3,8 @@ import * as Application from 'expo-application';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
 
+import { pretendLawApplies } from '@/features/age/age-signals';
+
 /**
  * Texas counts a new way to pay as a big change: adults have to be told, and a parent has to
  * agree before someone under 18 can use it. Apple says which applies to this person and shows
@@ -51,6 +53,9 @@ async function saveAnswer(answer: SavedAnswer): Promise<void> {
 
 /** Someone who installed after the change agreed to the app with it (a minor through a parent). */
 async function hadAppBeforeChange(): Promise<boolean> {
+  if (pretendLawApplies()) {
+    return true;
+  }
   try {
     return (await Application.getInstallationTimeAsync()) < CHANGE.liveSince;
   } catch {
@@ -68,7 +73,8 @@ export async function runChangeNotice(): Promise<boolean> {
     return false;
   }
   try {
-    const kind = await nativeModule.getChangeNoticeKind();
+    const real = await nativeModule.getChangeNoticeKind();
+    const kind = real === 'none' && pretendLawApplies() ? 'adult' : real;
     if (kind === 'none') {
       return false;
     }

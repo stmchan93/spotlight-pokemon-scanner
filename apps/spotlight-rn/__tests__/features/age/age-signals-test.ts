@@ -1,6 +1,11 @@
 import { requestAgeAccess, resolveAgeAccess } from '@/features/age/age-signals';
 
 const mockRequest = jest.fn();
+let mockAppEnv = 'production';
+jest.mock('@/lib/runtime-config', () => ({
+  ...jest.requireActual('@/lib/runtime-config'),
+  resolveRuntimeAppEnv: () => mockAppEnv,
+}));
 jest.mock('expo-modules-core', () => ({
   ...jest.requireActual('expo-modules-core'),
   requireOptionalNativeModule: () => ({ requestAgeRange: (alwaysAsk: boolean) => mockRequest(alwaysAsk) }),
@@ -20,10 +25,14 @@ describe('requestAgeAccess', () => {
     expect((await access).access).toBe('blocked');
   });
 
-  it('never asks people no age law applies to', async () => {
+  it.each([
+    ['production', false],
+    ['staging', true],
+  ])('%s asks people no age law applies to: %s', async (appEnv, asks) => {
+    mockAppEnv = appEnv;
     mockRequest.mockResolvedValue({ status: 'notRequired' });
     expect((await requestAgeAccess()).access).toBe('exempt');
-    expect(mockRequest).toHaveBeenCalledWith(false);
+    expect(mockRequest).toHaveBeenCalledWith(asks);
   });
 
   it.each([
