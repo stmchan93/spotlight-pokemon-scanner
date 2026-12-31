@@ -64,8 +64,14 @@ def candidate_band(card_eval: dict[str, Any]) -> str | None:
         return "thin" if action == "hold" else None  # a thin "hold" is one that could pay
     if action == "grade":
         # A best bet's PSA 9 profit is shown as real money, so that price must be solid.
-        return "thin" if nine_is_thin(card_eval) else "gem"
-    if action == "sell_raw" and (best["netAt10Usd"] or 0.0) >= MIN_PROFIT_USD:
+        if nine_is_thin(card_eval):
+            return "thin"
+        if best["netAt9Usd"] >= MIN_PROFIT_USD:
+            return "gem"
+        # A few dollars at a 9 is no best bet: it is worth sending only for the 10.
+    elif action != "sell_raw":
+        return None
+    if (best["netAt10Usd"] or 0.0) >= MIN_PROFIT_USD:
         return "needs_ten" if _solid_ten(card_eval) else "thin"
     return None
 

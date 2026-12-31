@@ -209,7 +209,7 @@ def untrusted_reason(raw_price_usd: float, prices: dict[str, float]) -> str | No
 def candidate_band(card_eval: dict) -> str | None: ...
     # card_eval = grading_plan.evaluate_card(...) result. None = not a candidate.
 ```
-- `gem`: PSA is the verdict grader without fallback, trusted, not thin, action `grade`.
+- `gem`: PSA is the verdict grader without fallback, trusted, not thin, action `grade`, and at least $10 profit at a 9 (less than that = `needs_ten`).
 - `needs_ten`: same, action `sell_raw` (loses at a 9, profit at a 10 is at least MIN_PROFIT_USD).
 - `thin`: PSA, trusted, thin prices, possible profit. Listed, never in a dollar total.
 - Everything else, including every untrusted price: None. An untrusted card is not listed at all.

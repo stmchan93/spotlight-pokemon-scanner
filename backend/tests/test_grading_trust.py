@@ -88,7 +88,9 @@ class CandidateBandTests(unittest.TestCase):
         for name, (raw, prices) in KEPT.items():
             with self.subTest(name):
                 card_eval = evaluate(raw, {"PSA": prices})
-                self.assertEqual((candidate_band(card_eval), ten_counts_in_total(card_eval)), ("gem", True))
+                # Kecleon makes under $10 at a 9 with these fees: worth sending only for the 10.
+                band = "needs_ten" if "Kecleon" in name else "gem"
+                self.assertEqual((candidate_band(card_eval), ten_counts_in_total(card_eval)), (band, True))
         for name, (raw, prices, reason) in REJECTED.items():
             with self.subTest(name):
                 card_eval = evaluate(raw, {"PSA": prices})
@@ -111,6 +113,11 @@ class CandidateBandTests(unittest.TestCase):
         self.assertEqual((one_sale["thin"], one_sale["thinGrades"], one_sale["action"]), (None, ["9"], "grade"))
         self.check(100.0, {"10": 800.0, "8": 300.0}, "thin", False)
         self.check(100.0, {"10": 800.0, "9": 300.0, "8": 200.0}, "gem", True, thin=("8",))
+
+    def test_a_gem_makes_at_least_the_minimum_at_a_nine(self) -> None:
+        small = self.check(19.26, {"10": 345.20, "9": 87.36}, "needs_ten", True)
+        self.assertTrue(0 < small["best"]["netAt9Usd"] < grading_plan.MIN_PROFIT_USD)
+        self.assertEqual(small["action"], "grade")  # the card page's verdict is unchanged
 
     def test_a_ten_far_above_its_nine_is_left_out_of_totals(self) -> None:
         self.check(50.0, {"10": 2250.0, "9": 150.0}, "gem", True)  # exactly 15x

@@ -182,10 +182,29 @@ def pair_values(connection: sqlite3.Connection, pairs: list[Pair]) -> dict[str, 
     return values
 
 
+def _drop_blank_twins(pairs: list[Pair]) -> list[Pair]:
+    """One card saved once with no printing and once with its only named printing is the same
+    card: keep the named row with both quantities, so its dollars count once."""
+    named: dict[str, list[Pair]] = {}
+    for pair in pairs:
+        if pair.key:
+            named.setdefault(pair.card_id, []).append(pair)
+    kept = []
+    for pair in pairs:
+        twins = named.get(pair.card_id, [])
+        if not pair.key and len(twins) == 1:
+            twins[0].quantity += pair.quantity
+        else:
+            kept.append(pair)
+    return kept
+
+
 def owned_pairs(connection: sqlite3.Connection, owner: str, limit: int = MAX_PAIRS) -> list[Pair]:
     """The owner's raw (card, printing) pairs, copies added up across collections. Past
     ``limit`` only the most valuable are kept (prices are read only then)."""
-    pairs = _merge_pairs(connection.execute(_OWNED_RAW_SQL.format(owner="d.owner_user_id = ? AND"), (owner,)))
+    pairs = _drop_blank_twins(
+        _merge_pairs(connection.execute(_OWNED_RAW_SQL.format(owner="d.owner_user_id = ? AND"), (owner,)))
+    )
     if len(pairs) > limit:
         values = pair_values(connection, pairs)
         pairs = sorted(pairs, key=lambda p: (-values.get(p.card_id, 0.0), p.id))[:limit]

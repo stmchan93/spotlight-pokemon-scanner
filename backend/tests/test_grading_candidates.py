@@ -240,10 +240,10 @@ class ListTests(Base):
         self.own("a", variant="Holofoil")
         self.row("a", "needs_ten", raw=5, net10=20, variant="holofoil")
         self.assertEqual([(c["cardId"], c["variant"]) for c in self.get()["candidates"]],
-                         [("d", None), ("c", None), ("a", None), ("a", "Holofoil"), ("b", None)])
+                         [("d", None), ("c", None), ("a", "Holofoil"), ("b", None)])
         page = self.get("?limit=2&offset=1")
-        self.assertEqual((self.ids(page), page["total"], page["headline"]["count"]), (["c", "a"], 5, 5))
-        self.assertEqual(self.ids(self.get("?limit=x&offset=-3")), ["d", "c", "a", "a", "b"])
+        self.assertEqual((self.ids(page), page["total"], page["headline"]["count"]), (["c", "a"], 4, 4))
+        self.assertEqual(self.ids(self.get("?limit=x&offset=-3")), ["d", "c", "a", "b"])
         self.assertEqual(self.ids(self.get("?offset=99")), [])
 
     def test_copies_merge_across_entries_and_collections(self) -> None:
@@ -255,8 +255,21 @@ class ListTests(Base):
         self.own("holo", variant="holofoil", quantity=3)
         self.row("holo", "needs_ten", raw=1, net10=50, variant="holofoil")
         payload = self.get()
-        self.assertEqual([(c["cardId"], c["quantity"]) for c in payload["candidates"]], [("gem", 3), ("holo", 5)])
+        self.assertEqual([(c["cardId"], c["quantity"]) for c in payload["candidates"]], [("gem", 3), ("holo", 6)])
         self.assertEqual(payload["headline"]["totalUpToUsd"], 350)  # each card once, not per copy
+
+    def test_a_blank_printing_joins_its_only_named_twin(self) -> None:
+        self.add("one", "needs_ten", raw=20, net10=100)
+        self.add("two", "needs_ten", raw=10, net10=50)
+        self.own("one", variant="Holofoil")
+        self.row("one", "needs_ten", raw=20, net10=100, variant="holofoil")
+        for variant in ("Holofoil", "Reverse Holofoil"):  # which one the blank copy is can't be known
+            self.own("two", variant=variant)
+            self.row("two", "needs_ten", raw=10, net10=50, variant=variant.lower())
+        payload = self.get()
+        self.assertEqual([(c["cardId"], c["variant"], c["quantity"]) for c in payload["candidates"]],
+                         [("one", "Holofoil", 2), ("two", None, 1), ("two", "Holofoil", 1), ("two", "Reverse Holofoil", 1)])
+        self.assertEqual(payload["headline"]["totalUpToUsd"], 250)
 
     def test_slabs_sealed_and_zero_quantity_are_ignored(self) -> None:
         for card in ("slab", "graded", "zero"):
