@@ -189,6 +189,7 @@ class BlackLabelTests(PriceQualityCase):
             self.scrydex_price(card_id, 124.21)
             self.scrydex_raw_cell(card_id, 1, 124.21)
             self.cell(card_id, 1, 686.97, lane="graded", grader="BGS", grade="10", variant="holofoil")
+            self.cell(card_id, 1, 232.08, lane="graded", grader="BGS", grade="9.5", variant="holofoil")
             if black is not None:
                 self.cell(card_id, 1, black, lane="graded", grader="BGS", grade="10", variant="holofoil ")
                 self.conn.execute(

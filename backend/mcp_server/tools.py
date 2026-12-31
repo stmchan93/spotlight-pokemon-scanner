@@ -1742,7 +1742,7 @@ class CollectionTools:
                 similar.append(neighbour)
 
         counterpart = self.service._card_counterpart(card_id)
-        black_label = self._black_label_comp(card, summary.get("price_usd"))
+        black_label = self._black_label_comp(card)
         return {
             **summary,
             "tags": (art or {}).get("tags"),
@@ -3059,7 +3059,7 @@ class CollectionTools:
                         listing_comps=listing_comps.get(card_id),
                     )
                 )
-                if "BGS" in scenario_graders and (perfect := self._black_label_comp(card, raw, comp_memo)):
+                if "BGS" in scenario_graders and (perfect := self._black_label_comp(card, comp_memo)):
                     tier = fees.fee_for("BGS", perfect["price"])
                     fee, shipping = tier.fee_usd if tier else None, fees.shipping_for("BGS", perfect["price"])
                     item["black_label"] = {
@@ -3278,10 +3278,11 @@ class CollectionTools:
         }
 
     def _black_label_comp(
-        self, card: dict[str, Any], raw: float | None, memo: dict[str, Any] | None = None
+        self, card: dict[str, Any], memo: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:
         """{price, as_of} of the quoted printing's BGS Black Label (a perfect BGS 10), else None.
-        Never below the card's regular BGS 10: that is a mislabelled sale."""
+        Never below the card's regular BGS 10: that is a mislabelled sale. No check against lower
+        grades: a real one is often 25x+ the BGS 9.5 (30th Celebration Charizard, $6,507 vs $232)."""
         if not GAMES[str(card.get("game") or GAME)].has_graded_pricing:
             return None
         cutoff = self._price_stale_cutoff()
@@ -3305,8 +3306,7 @@ class CollectionTools:
                 regular[printing(entry)] = max(entry["market"], regular.get(printing(entry), 0.0))
         entries = [
             entry for entry in entries
-            if entry["market"] > regular.get(printing(entry), 0.0)
-            and self._graded_distrust_reason(entry, facts["own"], raw) is None
+            if entry["market"] > regular.get(printing(entry), 0.0) and not self._is_placeholder_price(entry["market"])
         ]
         if not entries:
             return None
