@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import { syncDmLimit } from '@/features/age/age-access-service';
+import { saveBlocked, wasBlocked } from '@/features/age/blocked-store';
 import { requestAgeAccess, type AgeAccess } from '@/features/age/age-signals';
 import { UnderAgeScreen } from '@/features/age/screens/under-age-screen';
 import { PENDING_GUEST_USER_ID } from '@/features/auth/auth-models';
@@ -33,9 +34,18 @@ export function AgeGate({ children }: { children: ReactNode }) {
   const requestedRef = useRef(false);
 
   const check = useCallback(async () => {
+    const blockedBefore = await wasBlocked();
+    if (blockedBefore) {
+      setAccess('blocked');
+    }
     const next = await requestAgeAccess();
-    // A failed re-check must not reopen the app for someone already blocked.
-    setAccess((current) => (next === 'unknown' ? current : next));
+    // Once we know someone is under 13, only a real older age reopens the app: not being offline,
+    // a store error, or leaving the state.
+    if (blockedBefore && (next === 'unknown' || next === 'exempt')) {
+      return;
+    }
+    await saveBlocked(next === 'blocked');
+    setAccess(next);
   }, []);
 
   useEffect(() => {

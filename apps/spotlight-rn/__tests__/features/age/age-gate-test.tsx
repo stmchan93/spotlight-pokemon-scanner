@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
@@ -11,6 +12,15 @@ const mockRpc = jest.fn(async (..._args: unknown[]) => ({ data: null, error: nul
 let mockUser: { id: string } | null = { id: 'user-1' };
 
 jest.mock('@/features/age/age-signals', () => ({ requestAgeAccess: jest.fn() }));
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store = new Map<string, string>();
+  return {
+    clear: async () => store.clear(),
+    getItem: async (key: string) => store.get(key) ?? null,
+    removeItem: async (key: string) => void store.delete(key),
+    setItem: async (key: string, value: string) => void store.set(key, value),
+  };
+});
 jest.mock('@/lib/supabase', () => ({ supabase: { rpc: (...args: unknown[]) => mockRpc(...args) } }));
 jest.mock('@/lib/observability/posthog', () => ({ setPostHogCollectionAllowed: jest.fn() }));
 jest.mock('@/providers/auth-provider', () => ({
@@ -37,8 +47,9 @@ async function renderGate() {
   await act(async () => {});
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  await AsyncStorage.clear();
   mockUser = { id: 'user-1' };
 });
 
@@ -83,4 +94,26 @@ it('offers no account deletion when signed out', async () => {
   mockRequest.mockResolvedValue('blocked');
   await renderGate();
   expect(screen.queryByTestId('under-age-delete')).toBeNull();
+});
+
+it.each(['unknown', 'exempt'] as const)('stays closed after a restart when the store says %s', async (answer) => {
+  mockRequest.mockResolvedValueOnce('blocked').mockResolvedValueOnce(answer);
+  await renderGate();
+  await waitFor(() => expect(screen.getByTestId('under-age-screen')).toBeTruthy());
+  screen.unmount();
+  await renderGate();
+  await waitFor(() => expect(mockRequest).toHaveBeenCalledTimes(2));
+  await act(async () => {});
+  expect(screen.getByTestId('under-age-screen')).toBeTruthy();
+});
+
+it('reopens for good after a real older age', async () => {
+  mockRequest.mockResolvedValueOnce('blocked').mockResolvedValueOnce('adult').mockResolvedValueOnce('unknown');
+  await renderGate();
+  screen.unmount();
+  await renderGate();
+  await waitFor(() => expect(screen.getByText('app:adult')).toBeTruthy());
+  screen.unmount();
+  await renderGate();
+  expect(screen.queryByTestId('under-age-screen')).toBeNull();
 });

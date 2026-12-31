@@ -325,9 +325,9 @@ function withPlugin(existingPlugins, pluginEntry) {
 // 2026-12-26: production 1.5.1 -> 1.6.0 (store version 1.6.0): react-native-purchases-ui + Ekalight Pro launch.
 // 2026-12-30: spotlight-age-signals (App Store / Play age range) moved staging 0.1.8 -> 0.1.9,
 // then 0.1.10 (the beta can ask everyone).
-// Production must move off 1.6.0 with the store build that ships it.
+// 2026-12-30: production 1.6.0 -> 1.6.1 (store version 1.6.1) ships spotlight-age-signals.
 const SPOTLIGHT_RUNTIME_VERSION_BY_ENV = {
-  production: "1.6.0",
+  production: "1.6.1",
 };
 
 function resolveSpotlightRuntimeVersionForEnv(
