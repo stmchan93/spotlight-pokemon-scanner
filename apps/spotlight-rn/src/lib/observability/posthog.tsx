@@ -292,6 +292,16 @@ export function identifyPostHogUser(user: AppUser | null) {
   });
 }
 
+/** Under-13 devices send nothing. The opt-out persists, so it is lifted when the answer changes. */
+export function setPostHogCollectionAllowed(allowed: boolean) {
+  const client = getPostHogClient();
+  if (!client || client.optedOut === !allowed) {
+    return;
+  }
+
+  void (allowed ? client.optIn() : client.optOut());
+}
+
 export function PostHogAppProvider({ children }: { children: ReactNode }) {
   const client = getPostHogClient();
 

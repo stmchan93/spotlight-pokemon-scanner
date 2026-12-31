@@ -363,6 +363,13 @@ export async function findOrCreateDm(otherUserId: string): Promise<string | null
       return existing;
     }
 
+    // social_35: checked before creating, or a refused DM would leave a thread only I can see.
+    // A missing RPC (older project) or an error reads as "not limited"; RLS still decides.
+    const { data: limited } = await supabase.rpc('dm_limited_with', { p_other: other });
+    if (limited === true) {
+      return null;
+    }
+
     const conversationId = deriveConversationId(dmKey);
 
     // Deliberately no `.select()` — see `deriveConversationId`.
@@ -706,10 +713,18 @@ export async function fetchConversationBlocked(conversationId: string): Promise<
     return null;
   }
   try {
-    const { data, error } = await supabase.rpc(CONVERSATION_HAS_BLOCK_RPC, {
-      p_conversation: trimmed,
-      p_user: me,
-    });
+    const [{ data, error }, ageLimit] = await Promise.all([
+      supabase.rpc(CONVERSATION_HAS_BLOCK_RPC, {
+        p_conversation: trimmed,
+        p_user: me,
+      }),
+      supabase.rpc('conversation_dm_limited', { p_conversation: trimmed }),
+    ]);
+    // social_35 freezes a thread the same way a block does. The UI says the same thing for both,
+    // so nobody can tell that the other person is under 18.
+    if (ageLimit?.data === true) {
+      return true;
+    }
     if (error) {
       return null;
     }

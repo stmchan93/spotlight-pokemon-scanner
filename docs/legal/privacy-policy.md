@@ -407,9 +407,15 @@ Deletion is permanent and cannot be undone.
 ## 10. Children
 
 The Service is **not directed to children under 13**, and we do not knowingly collect personal
-information from them. We do not currently ask for a date of birth or operate an age gate. If
-you believe a child under 13 has provided us personal information, email **team@ekalight.com**
-and we will delete it.
+information from them. If you believe a child under 13 has provided us personal information,
+email **team@ekalight.com** and we will delete it.
+
+We do not ask for a date of birth. Where the law requires it, the app asks the App Store or
+Google Play for your **age range** (not your birthday). We use it only to close the app to
+children under 13 and to limit direct messages for people under 18, or for people who choose not
+to share it, to people who follow each other. The age range stays on your device: our servers
+store only whether your direct messages are limited, and we never use it for advertising or
+analytics.
 
 ---
 

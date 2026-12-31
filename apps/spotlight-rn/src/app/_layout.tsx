@@ -38,6 +38,7 @@ import {
 } from '@spotlight/design-system';
 
 import { StagingSmokeDiagnostics } from '@/components/staging-smoke-diagnostics';
+import { AgeGate } from '@/features/age/age-gate';
 import { AssistantRouteTracker } from '@/features/assistant/page-context/assistant-route-tracker';
 import { AccessGate } from '@/features/auth/components/access-gate';
 import { AuthGate } from '@/features/auth/components/auth-gate';
@@ -180,7 +181,9 @@ function RootNavigator() {
 
   return (
     <View onLayout={handleFirstFrameLayout} style={{ flex: 1 }}>
-      <AuthenticatedRoot />
+      <AgeGate>
+        <AuthenticatedRoot />
+      </AgeGate>
     </View>
   );
 }

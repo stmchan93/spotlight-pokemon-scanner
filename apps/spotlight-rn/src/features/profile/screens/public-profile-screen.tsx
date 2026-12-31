@@ -55,6 +55,7 @@ import {
   ProfileHeader,
   ProfileTabRail,
 } from '@/features/profile/components/profile-header';
+import { LIMITED_DM_MESSAGE, useAgeAccess } from '@/features/age/age-gate';
 import { findOrCreateDm } from '@/features/social/dm-service';
 import { useGuestGate } from '@/features/auth/use-guest-gate';
 import { useAppServices } from '@/providers/app-providers';
@@ -204,6 +205,7 @@ export function PublicProfileScreen({
   // landing in the same tick would both read a stale `false` from state and push
   // the thread twice (same reason `loadingMoreRef` exists below).
   const [messagePending, setMessagePending] = useState(false);
+  const ageAccess = useAgeAccess();
   const [messageFailed, setMessageFailed] = useState(false);
   const messagePendingRef = useRef(false);
   // One scroller per page tab. The pager keeps their vertical offsets in step so
@@ -1049,7 +1051,11 @@ export function PublicProfileScreen({
         and nothing has to be dismissed to keep browsing.
       */}
       <Toast
-        message="Couldn't open that conversation. Please try again."
+        message={
+          ageAccess === 'limited'
+            ? LIMITED_DM_MESSAGE
+            : "Couldn't open that conversation. Please try again."
+        }
         onDismiss={() => setMessageFailed(false)}
         style={[
           styles.messageToast,

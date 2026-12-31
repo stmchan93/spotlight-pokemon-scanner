@@ -1,0 +1,6 @@
+{
+  "name": "spotlight-age-signals",
+  "version": "0.1.0",
+  "description": "Age range from the App Store (Declared Age Range) and Google Play (Age Signals).",
+  "private": true
+}

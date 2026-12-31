@@ -20,6 +20,7 @@ import { profileRouteSlug } from '@/features/social/profile-link';
 import { MessageBodyText } from '@/features/social/components/message-body-text';
 import { SharedPostBubble } from '@/features/social/components/shared-post-bubble';
 import { SharedProfileBubble } from '@/features/social/components/shared-profile-bubble';
+import { LIMITED_DM_MESSAGE, useAgeAccess } from '@/features/age/age-gate';
 import {
   DEFAULT_MESSAGE_LIMIT,
   type DmMessage,
@@ -248,6 +249,7 @@ export function DmThreadScreen({
    * NEXT delivery attempt synchronously, including one already queued behind a
    * retry tap.
    */
+  const ageAccess = useAgeAccess();
   const [isBlocked, setIsBlocked] = useState(false);
   const isBlockedRef = useRef(false);
   const applyBlocked = useCallback((blocked: boolean | null) => {
@@ -1142,7 +1144,9 @@ export function DmThreadScreen({
             <Text
               style={[theme.typography.label, styles.blockedText, { color: theme.colors.gray600 }]}
             >
-              You can&apos;t reply to this conversation.
+              {ageAccess === 'limited'
+                ? LIMITED_DM_MESSAGE
+                : "You can't reply to this conversation."}
             </Text>
           </View>
         ) : (
