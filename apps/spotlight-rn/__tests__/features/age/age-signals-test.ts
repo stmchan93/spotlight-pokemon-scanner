@@ -27,7 +27,7 @@ describe('requestAgeAccess', () => {
 
   it.each([
     ['production', false],
-    ['staging', true],
+    ['staging', false],
   ])('%s asks people no age law applies to: %s', async (appEnv, asks) => {
     mockAppEnv = appEnv;
     mockRequest.mockResolvedValue({ status: 'notRequired' });

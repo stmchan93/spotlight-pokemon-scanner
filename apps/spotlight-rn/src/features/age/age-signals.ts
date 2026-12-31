@@ -1,7 +1,5 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
-import { resolveRuntimeAppEnv } from '@/lib/runtime-config';
-
 /**
  * What the app does with the store's age range:
  *   blocked  under 13, the whole app is closed (Terms: 13+)
@@ -57,11 +55,11 @@ export function resolveAgeAccess(result: NativeAgeResult): AgeAccess {
 }
 
 /**
- * Temporary: the beta acts as if a law applied to everyone, so Apple's real screens can be seen.
- * Never on production. Turn off once they were checked.
+ * Set to `resolveRuntimeAppEnv() === 'staging'` to see Apple's real screens on a beta where no law
+ * applies. Checked on a phone 2026-12-30/31, so it is off everywhere.
  */
 export function pretendLawApplies(): boolean {
-  return resolveRuntimeAppEnv() === 'staging';
+  return false;
 }
 
 const NO_ANSWER: AgeAnswer = { access: 'unknown', needsParent: false };
