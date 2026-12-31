@@ -18,6 +18,7 @@ import {
 
 import { ChromeBackButton } from '@/components/chrome-back-button';
 import { getResolvedDisplayName, getUserInitials } from '@/features/auth/auth-models';
+import { getLastStoreAnswer } from '@/features/age/age-signals';
 import { clearHasSignedIn, isFirstLaunchResetAvailable } from '@/features/auth/guest-first-launch';
 import {
   PRIVACY_POLICY_URL,
@@ -692,6 +693,7 @@ export function AccountScreen() {
           testID="account-build-stamp"
         >
           {buildStamp}
+          {canResetToFirstLaunch ? `\nAge check: ${getLastStoreAnswer()}` : null}
         </Text>
       </ScrollView>
     </SafeAreaView>

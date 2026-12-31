@@ -1,4 +1,34 @@
-import { resolveAgeAccess } from '@/features/age/age-signals';
+import { getLastStoreAnswer, requestAgeAccess, resolveAgeAccess } from '@/features/age/age-signals';
+
+const mockRequest = jest.fn();
+jest.mock('expo-modules-core', () => ({
+  ...jest.requireActual('expo-modules-core'),
+  requireOptionalNativeModule: () => ({ requestAgeRange: () => mockRequest() }),
+}));
+
+describe('requestAgeAccess', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockRequest.mockReset();
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('asks again when the store had no answer yet', async () => {
+    mockRequest.mockResolvedValueOnce({ status: 'unavailable' }).mockResolvedValueOnce({ status: 'shared', upper: 12 });
+    const access = requestAgeAccess();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(await access).toBe('blocked');
+    expect(getLastStoreAnswer()).toBe('shared');
+  });
+
+  it('gives up after three tries', async () => {
+    mockRequest.mockRejectedValue(new Error('offline'));
+    const access = requestAgeAccess();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(await access).toBe('unknown');
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('resolveAgeAccess', () => {
   it.each([
