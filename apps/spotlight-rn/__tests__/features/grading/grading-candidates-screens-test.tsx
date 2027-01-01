@@ -12,6 +12,7 @@ import {
   type MockGradingCandidateSeed,
   type ProEntitlements,
 } from '@spotlight/api-client';
+import { setCardsToCheckOverride } from '@/features/grading/cards-to-check-flag';
 import { colors } from '@spotlight/design-system';
 import { resetGradingCheckSession } from '@/features/grading/grading-check-session';
 import { GradingCandidatesScreen } from '@/features/grading/screens/grading-candidates-screen';
@@ -104,7 +105,7 @@ function renderList(mock: MockSpotlightRepository) {
 }
 
 function renderCheck(mock: MockSpotlightRepository, seed: MockGradingCandidateSeed = vaporeon) {
-  const handlers = { onClose: jest.fn(), onOpenNext: jest.fn() };
+  const handlers = { onClose: jest.fn() };
   const element = (
     <GradingCheckScreen
       cardId={seed.cardId}
@@ -143,6 +144,9 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
+beforeAll(() => setCardsToCheckOverride(true));
+afterAll(() => setCardsToCheckOverride(null));
+
 describe('Cards to check: list', () => {
   it('shows the header, counter, pinned card and the rest, without repeating the pinned one', async () => {
     renderList(repository());
@@ -174,9 +178,9 @@ describe('Cards to check: list', () => {
       },
       checksUsed: 2,
     }));
-    expect(await screen.findByTestId(`${rowId(venusaur)}-result`)).toHaveTextContent('Worth grading');
+    expect(await screen.findByTestId(`${rowId(venusaur)}-result`)).toHaveTextContent('Pays off at PSA 9');
     expect(screen.getByTestId(`${rowId(umbreon)}-result`)).toHaveTextContent('Keep it raw');
-    expect(screen.getByTestId(`${rowId(charmander)}-result`)).toHaveTextContent("Only if it's a 10");
+    expect(screen.getByTestId(`${rowId(charmander)}-result`)).toHaveTextContent('Only pays off at PSA 10');
     expect(screen.queryByTestId(`${rowId(venusaur)}-grade`)).toBeNull();
     expect(screen.getByTestId('grading-candidates-title')).toHaveTextContent(/\$76 found so far/);
     expect(screen.getByTestId('grading-candidates-counter')).toHaveTextContent('1 free check left this month · $392 in grading costs avoided');
@@ -503,7 +507,7 @@ describe('Cards to check: Pro and the 4th check', () => {
     await act(async () => {
       await refreshPro();
     });
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Worth grading');
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Pays off at PSA 9 or better');
   });
 
   it('an answered card opens with no checks left, without asking the server first', async () => {
@@ -523,12 +527,12 @@ describe('Cards to check: Pro and the 4th check', () => {
     limit.code = code;
     jest.spyOn(mock, 'getCardGradingPlan').mockRejectedValueOnce(limit).mockImplementation(read);
     const { onClose } = renderCheck(mock, venusaur);
-    expect(await screen.findByTestId('grading-check-error')).toHaveTextContent(/^Worth grading/);
+    expect(await screen.findByTestId('grading-check-error')).toHaveTextContent(/^Pays off at PSA 9/);
     expect(screen.queryByText(/free grading checks|No free checks/)).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     expect(paywallPushes()).toEqual([]);
     fireEvent.press(screen.getByTestId('grading-check-retry'));
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Worth grading');
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Pays off at PSA 9 or better');
   });
 
   it("today's cap shows its message, not the paywall", async () => {
@@ -545,29 +549,28 @@ describe('Check screen', () => {
   it('a best bet answers at once', async () => {
     const mock = repository();
     const answerCheck = jest.spyOn(mock, 'answerGradingCheck');
-    const { onOpenNext } = renderCheck(mock);
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Worth grading');
+    renderCheck(mock);
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Pays off at PSA 9 or better');
     expect(screen.queryByText('How does yours look?')).toBeNull();
     expect(answerCheck).toHaveBeenCalledTimes(1);
     expect(answerCheck).toHaveBeenCalledWith({ cardId: vaporeon.cardId, variant: vaporeon.variant, selfCondition: null });
     expect(mockCapture).toHaveBeenCalledWith('grading_check_started', { source: 'list' });
     expect(mockCapture).toHaveBeenCalledWith('grading_check_result', { result: 'grade', self_condition: null });
-    // The next card is the pinned one.
-    fireEvent.press(screen.getByTestId('grading-check-next'));
-    await waitFor(() => expect(onOpenNext).toHaveBeenCalledWith(expect.objectContaining({ cardId: venusaur.cardId }), 'next'));
+    // Back is the way on: no "next card" button (owner, 2026-12-31).
+    expect(screen.queryByTestId('grading-check-footer')).toBeNull();
   });
 
   it.each([
-    ['perfect', "Only if it's a 10", 'only_at_top', /Only a PSA 10 pays, about \$264/],
-    ['flaws', 'Keep it raw', 'keep_raw', /You avoided \$88 in grading costs\./],
+    ['perfect', 'Only pays off at PSA 10', 'only_at_top', /Check it under a bright light first\./],
+    ['flaws', 'Keep it raw', 'keep_raw', /You said it has flaws, and only a PSA 10 pays off\./],
   ] as const)('a card that needs a top grade asks first: %s', async (choice, headline, result, reason) => {
     renderCheck(repository(), charmander);
     expect(await screen.findByText('How does yours look?')).toBeTruthy();
-    expect(screen.getByTestId('grading-plan-card-reason')).toHaveTextContent('A PSA 9 loses money. A PSA 10 makes about $264.');
-    expect(screen.queryByTestId('grading-check-next')).toBeNull();
+    expect(screen.getByTestId('grading-plan-card-reason')).toHaveTextContent('A PSA 9 leaves you with $44. Selling it today gets you $84.');
+    expect(screen.queryByTestId('grading-check-change')).toBeNull();
     fireEvent.press(screen.getByTestId(`grading-check-${choice}`));
     fireEvent.press(screen.getByTestId(`grading-check-${choice}`));
-    await waitFor(() => expect(screen.getByTestId('grading-check-next')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('grading-check-change')).toBeTruthy());
     expect(screen.getByTestId('grading-plan-card-headline')).toHaveTextContent(headline);
     expect(screen.getByTestId('grading-plan-card-reason')).toHaveTextContent(reason);
     expect(mockCapture.mock.calls.filter(([event]) => event === 'grading_check_result'))
@@ -587,7 +590,7 @@ describe('Check screen', () => {
     const plan = jest.spyOn(mock, 'getCardGradingPlan');
     fireEvent.press(screen.getByTestId('grading-check-change'));
     fireEvent.press(screen.getByTestId('grading-check-perfect'));
-    await waitFor(() => expect(screen.getByTestId('grading-plan-card-reason')).toHaveTextContent(/Only a PSA 10 pays/));
+    await waitFor(() => expect(screen.getByTestId('grading-plan-card-reason')).toHaveTextContent(/bright light/));
     const saved = await mock.getGradingCandidates();
     expect(saved?.checks.used).toBe(1);
     expect(saved?.candidates.find((item) => item.cardId === charmander.cardId)?.answer?.result).toBe('only_at_top');
@@ -608,7 +611,7 @@ describe('Check screen', () => {
 
   it('a best bet has no answer to change', async () => {
     renderCheck(repository());
-    await screen.findByTestId('grading-check-next');
+    await screen.findByTestId('grading-plan-card-headline');
     expect(screen.queryByTestId('grading-check-change')).toBeNull();
   });
 
@@ -619,12 +622,11 @@ describe('Check screen', () => {
     expect(verdict.props.entering === undefined).toBe(reduceMotion);
   });
 
-  it('too few sales: could be worth it, with no profit on screen', async () => {
+  it('too few sales: says so, and marks the rows', async () => {
     const thin = { ...vaporeon, band: 'thin' as const };
     renderCheck(repository({ cards: [thin, umbreon, charmander] }), thin);
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Could be worth it');
-    expect(screen.queryByTestId('grading-plan-card-math')).toBeNull();
-    expect(screen.queryByTestId('grading-plan-card-outcomes')).toBeNull();
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Not enough sales to be sure');
+    expect(screen.getByTestId('grading-plan-card-row-10')).toHaveTextContent(/few sales/);
   });
 
   it('hides Compare graders · Pro until there is one answer', async () => {
@@ -647,7 +649,7 @@ describe('Check screen', () => {
     jest.spyOn(mock, 'answerGradingCheck').mockRejectedValueOnce(offline());
     renderCheck(mock);
     fireEvent.press(await screen.findByTestId('grading-check-retry'));
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Worth grading');
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Pays off at PSA 9 or better');
     expect(plan).toHaveBeenCalledTimes(1);
     expect((await mock.getGradingCandidates())?.checks.used).toBe(1);
   });
@@ -669,7 +671,7 @@ describe('Check screen', () => {
     jest.spyOn(mock, 'answerGradingCheck')
       .mockRejectedValueOnce(new SpotlightRepositoryRequestError('check_required', 'request_failed', 409, 'check_required'));
     renderCheck(mock);
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Worth grading');
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Pays off at PSA 9 or better');
     expect(plan).toHaveBeenCalledTimes(2);
   });
 
@@ -688,27 +690,19 @@ describe('Check screen', () => {
     await act(async () => {
       gate.resolve();
     });
-    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Worth grading');
+    expect(await screen.findByTestId('grading-plan-card-headline')).toHaveTextContent('Pays off at PSA 9 or better');
     expect(plan).toHaveBeenCalledTimes(1);
     const saved = await mock.getGradingCandidates();
     expect(saved?.checks.used).toBe(1);
     expect(saved?.candidates.find((item) => item.cardId === vaporeon.cardId)?.answer?.result).toBe('grade');
   });
 
-  it('no graded sales: says so and moves on', async () => {
+  it('no graded sales: says so', async () => {
     const mock = repository();
     jest.spyOn(mock, 'getCardGradingPlan').mockResolvedValue(null);
     renderCheck(mock);
     expect(await screen.findByTestId('grading-check-unavailable')).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId('grading-check-next')).toHaveTextContent('Check next card'));
-  });
-
-  it('after the last card the button goes back to the list', async () => {
-    const { onClose } = renderCheck(repository('single'));
-    await screen.findByTestId('grading-check-next');
-    await waitFor(() => expect(screen.getByTestId('grading-check-next')).toHaveTextContent('Back to your cards'));
-    fireEvent.press(screen.getByTestId('grading-check-next'));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('grading-check-footer')).toBeNull();
   });
 });
 

@@ -404,7 +404,6 @@ const devScreens: Record<string, () => ReactElement> = {
       cardNumber="28/64"
       name="Vaporeon"
       onClose={noop}
-      onOpenNext={noop}
       setName="Jungle"
       source="list"
       variant="Unlimited"
@@ -417,7 +416,6 @@ const devScreens: Record<string, () => ReactElement> = {
       cardNumber="168/165"
       name="Charmander"
       onClose={noop}
-      onOpenNext={noop}
       setName="151"
       source="list"
       variant="Holofoil"
@@ -526,7 +524,6 @@ function renderDevGradingQuestion() {
       cardNumber="215/203"
       name="Umbreon VMAX"
       onClose={noop}
-      onOpenNext={noop}
       setName="Evolving Skies"
       source="list"
       variant="Holofoil"

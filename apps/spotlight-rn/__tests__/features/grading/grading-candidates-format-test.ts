@@ -9,7 +9,6 @@ import {
   checkVerdict,
   checksLine,
   hasAnyAnswer,
-  nextUnchecked,
   outOfChecks,
   splitAmount,
 } from '@/features/grading/grading-candidates-format';
@@ -17,6 +16,11 @@ import {
 const money: GradingCandidatesHeadline = {
   kind: 'money', count: 5, totalUpToUsd: 6379, bestBetCount: 2, foundUsd: 0, bestBetsFound: 0, avoidedUsd: 0, leftToCheck: 5,
 };
+
+it('no card is answered in a fresh list', () => {
+  const data = buildMockGradingCandidates(mockGradingCandidatesFixtures.money.cards, new Map(), { used: 0, limit: 3 }, false);
+  expect(hasAnyAnswer(data)).toBe(false);
+});
 
 describe('candidatesHeader', () => {
   it('follows the approved copy', () => {
@@ -66,14 +70,6 @@ describe('small helpers', () => {
     expect(outOfChecks({ used: 3, limit: 3 })).toBe(true);
     expect(outOfChecks({ used: 3, limit: null })).toBe(false);
   });
-
-  it('picks the pinned card next, skipping the current one', () => {
-    const data = buildMockGradingCandidates(mockGradingCandidatesFixtures.money.cards, new Map(), { used: 0, limit: 3 }, false);
-    expect(hasAnyAnswer(data)).toBe(false);
-    expect(nextUnchecked(data, { cardId: 'swsh7-215', variant: 'Holofoil' })?.name).toBe('Venusaur');
-    expect(nextUnchecked(data, { cardId: 'base1-15', variant: 'unlimited holofoil' })?.name).toBe('Umbreon VMAX');
-    expect(nextUnchecked(null, { cardId: 'x', variant: null })).toBeNull();
-  });
 });
 
 describe('checkVerdict', () => {
@@ -83,15 +79,15 @@ describe('checkVerdict', () => {
 
   it('uses the approved wording for every answer', () => {
     expect(checkVerdict(solid, { result: 'grade', netUsd: 68, avoidedUsd: null }))
-      .toEqual({ headline: 'Worth grading', reason: 'It can still beat selling raw at a PSA 9.', tone: 'good' });
+      .toEqual({ headline: 'Pays off at PSA 9', reason: 'It can still beat selling raw at a PSA 9.', tone: 'good' });
     expect(checkVerdict(risky, null))
-      .toEqual({ headline: "Only if it's a 10", reason: 'A PSA 9 loses money. A PSA 10 makes about $264.', tone: 'caution' });
+      .toEqual({ headline: 'Only pays off at PSA 10', reason: 'A PSA 9 loses money. A PSA 10 makes about $264.', tone: 'caution' });
     expect(checkVerdict(risky, { result: 'only_at_top', netUsd: 264, avoidedUsd: null }).reason)
       .toBe('Only a PSA 10 pays, about $264. Check it under a bright light first.');
     expect(checkVerdict(risky, { result: 'keep_raw', netUsd: null, avoidedUsd: 88 }))
       .toEqual({ headline: 'Keep it raw', reason: 'You avoided $88 in grading costs.', tone: 'caution' });
     const thin = checkVerdict(risky, { result: 'could_be', netUsd: null, avoidedUsd: null });
-    expect(thin.headline).toBe('Could be worth it');
+    expect(thin.headline).toBe('Not enough sales');
     expect(thin.reason).not.toMatch(/\$/);
   });
 });

@@ -8,6 +8,7 @@ import type {
   GradingCheckAnswer,
   GradingCheckSelfCondition,
   GradingChecks,
+  GradingSheet,
 } from './types';
 
 /*
@@ -212,5 +213,37 @@ export function mockCardGradingPlanForCandidate(seed: MockGradingCandidateSeed):
     owned: true,
     prefer: 'psa',
     alternative: null,
+    sheet: mockGradingSheet(seed),
+  };
+}
+
+/** PSA's real services and postage; lower grades slide down from the raw price. */
+function mockGradingSheet(seed: MockGradingCandidateSeed): GradingSheet {
+  const { rawPriceUsd, costUsd, net9Usd, net10Usd } = seed;
+  const thin = seed.band === 'thin';
+  const price: Record<string, number> = {
+    10: rawPriceUsd + costUsd + net10Usd, 9: rawPriceUsd + costUsd + net9Usd,
+    8: rawPriceUsd * 1.3, 7: rawPriceUsd * 1.1, 6: rawPriceUsd, 5: rawPriceUsd * 0.9, 3: rawPriceUsd * 0.8, 1: rawPriceUsd * 1.5,
+  };
+  return {
+    grader: 'PSA',
+    unsure: thin,
+    grades: ['10', '9', '8', '7', '6', '5', '4', '3', '2', '1'].map((grade) => ({
+      grade, priceUsd: price[grade] ?? null, fewSales: price[grade] != null && (thin || Number(grade) <= 3),
+    })),
+    services: [
+      { id: 'value', name: 'Value', feeUsd: 39.99, valueCapUsd: 500, waitText: '~90–100 business days' },
+      { id: 'standard', name: 'Standard', feeUsd: 59.99, valueCapUsd: 1000, waitText: '~70–80 business days' },
+      { id: 'priority', name: 'Priority', feeUsd: 79.99, valueCapUsd: 1500, waitText: '~50–60 business days' },
+      { id: 'express', name: 'Express', feeUsd: 199, valueCapUsd: 2500, waitText: '~20–30 business days' },
+      { id: 'super_express', name: 'Super Express', feeUsd: 349, valueCapUsd: 5000, waitText: '~10–15 business days' },
+    ],
+    shipping: {
+      inboundUsd: 8,
+      returnFees: [
+        { valueCapUsd: 2000, upTo4Usd: 19.99, upTo9Usd: 24.99, upTo19Usd: 29.99, extraCardUsd: 0.39 },
+        { valueCapUsd: 12500, upTo4Usd: 34.99, upTo9Usd: 39.99, upTo19Usd: 44.99, extraCardUsd: 0.39 },
+      ],
+    },
   };
 }

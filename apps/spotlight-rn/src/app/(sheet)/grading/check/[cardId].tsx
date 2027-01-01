@@ -23,7 +23,7 @@ export default function GradingCheckRoute() {
     <GradingCheckScreen
       cardId={cardId}
       cardNumber={first(params.number)}
-      // The next card replaces this one: never carry state across.
+      // Never carry one card's state into another.
       key={`${cardId}|${variant ?? ''}`}
       name={first(params.name) || 'This card'}
       onClose={() => {
@@ -32,19 +32,6 @@ export default function GradingCheckRoute() {
         } else {
           router.replace('/grading/candidates' as never);
         }
-      }}
-      onOpenNext={(card, source) => {
-        router.replace({
-          pathname: '/grading/check/[cardId]',
-          params: {
-            cardId: card.cardId,
-            ...(card.variant ? { variant: card.variant } : {}),
-            name: card.name,
-            setName: card.setName,
-            number: card.number,
-            source,
-          },
-        } as never);
       }}
       setName={first(params.setName)}
       source={SOURCES.find((item) => item === first(params.source)) ?? 'link'}

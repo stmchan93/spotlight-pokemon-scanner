@@ -2,7 +2,6 @@ import {
   gradingCandidateKey,
   type CardGradingPlan,
   type GradingCandidate,
-  type GradingCandidateRef,
   type GradingCandidates,
   type GradingCandidatesHeadline,
   type GradingCheckAnswer,
@@ -101,10 +100,10 @@ export function checksLine(checks: GradingChecks, avoidedUsd: number | null, isP
 }
 
 export const RESULT_LABELS: Record<GradingCheckResult, string> = {
-  grade: 'Worth grading',
-  only_at_top: "Only if it's a 10",
+  grade: 'Pays off at PSA 9',
+  only_at_top: 'Only pays off at PSA 10',
   keep_raw: 'Keep it raw',
-  could_be: 'Could be worth it',
+  could_be: 'Not enough sales',
 };
 
 export function outOfChecks(checks: GradingChecks | null | undefined): boolean {
@@ -115,18 +114,6 @@ export function outOfChecks(checks: GradingChecks | null | undefined): boolean {
 export function hasAnyAnswer(data: GradingCandidates | null): boolean {
   return data != null
     && (data.headline.leftToCheck < data.headline.count || data.candidates.some((item) => item.answer != null));
-}
-
-/** The card to check after this one: the pinned one, else the next unchecked in list order. */
-export function nextUnchecked(data: GradingCandidates | null, current: GradingCandidateRef): GradingCandidate | null {
-  if (!data) {
-    return null;
-  }
-  const currentKey = gradingCandidateKey(current);
-  const pinned = pinnedCandidate(data);
-  return pinned && gradingCandidateKey(pinned) !== currentKey
-    ? pinned
-    : data.candidates.find((item) => item.answer == null && gradingCandidateKey(item) !== currentKey) ?? null;
 }
 
 /** "Jungle · #28/64"; the printing too when another row is the same card. */

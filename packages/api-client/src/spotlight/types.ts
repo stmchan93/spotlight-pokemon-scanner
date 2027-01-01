@@ -4177,6 +4177,45 @@ export type CardGradingPlan = {
   gradersLocked?: boolean;
   /** Pro gate: Best Value Grader was asked for but answered as PSA. */
   preferLocked?: boolean;
+  /** Every PSA grade and the fees the app can switch between. Missing on older servers. */
+  sheet?: GradingSheet | null;
+};
+
+export type GradingSheetGrade = {
+  grade: string;
+  /** null = no sales found. */
+  priceUsd: number | null;
+  /** The price rests on too few sales to lean on. */
+  fewSales: boolean;
+};
+
+export type GradingSheetService = {
+  id: string;
+  name: string;
+  feeUsd: number;
+  /** The most a card may be worth in this service; null = no limit. */
+  valueCapUsd: number | null;
+  waitText: string;
+};
+
+/** The grader's return fee by package size, for a package insured up to `valueCapUsd`. */
+export type GradingSheetReturnFee = {
+  valueCapUsd: number | null;
+  upTo4Usd: number | null;
+  upTo9Usd: number | null;
+  upTo19Usd: number | null;
+  extraCardUsd: number | null;
+};
+
+export type GradingSheet = {
+  grader: string;
+  /** No firm answer: too few sales, or prices that look wrong. */
+  unsure: boolean;
+  /** Best grade first. */
+  grades: GradingSheetGrade[];
+  /** Cheapest first. */
+  services: GradingSheetService[];
+  shipping: { inboundUsd: number; returnFees: GradingSheetReturnFee[] };
 };
 
 export type CardGradingPlanQuery = {

@@ -229,6 +229,7 @@ import watch_printings
 import grading_analysis
 import graded_price_check
 import grading_plan
+import grading_sheet
 import grading_plan_jobs
 import binder_scan_caps
 import grading_candidates
@@ -8904,6 +8905,10 @@ class SpotlightScanService:
             source = plan["verdict"]["source"]
             # Per caller, never cached: whether THIS caller holds the card.
             plan["owned"] = self._owner_holds_card(owner_user_id, card_id) if owner_user_id else None
+            plan["sheet"] = self._grading_sheet(
+                card_id, variant, fees.get("PSA"),
+                thin={grade for grader, grade in thin if grader == "PSA"}, unsure=bool(card_eval["thin"]),
+            )
             return plan
         except grading_analysis.NoGradingData:
             raise
@@ -8924,6 +8929,20 @@ class SpotlightScanService:
                     "elapsedMs": round((perf_counter() - started_at) * 1000.0, 1),
                 }
             )
+
+    def _grading_sheet(
+        self, card_id: str, variant: str | None, fees: Any, *, thin: set[str], unsure: bool
+    ) -> dict[str, Any] | None:
+        """Every PSA grade for the plan's table (grading_sheet); the plan never fails over it."""
+        try:
+            trend = self.card_price_trends(card_id, mode=PSA_GRADE_PRICING_MODE, variant=variant, grader="PSA") or {}
+            return grading_sheet.build_sheet(
+                rows=trend.get("rows") or [], fees=fees, single_points=self.single_point_grade_prices(card_id),
+                thin=thin, unsure=unsure,
+            )
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return None
 
     def collection_grading_plan_context(self, owner_user_id: str, prefer: str) -> dict[str, Any]:
         """Inputs of one collection plan run: fees, the owner's raw singles (most valuable

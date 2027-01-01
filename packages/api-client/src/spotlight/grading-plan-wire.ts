@@ -13,6 +13,7 @@ import {
   type CollectionGradingPlanSummary,
   type GradingAction,
   type GradingPrefer,
+  type GradingSheet,
 } from './types';
 
 /*
@@ -167,6 +168,47 @@ function stringList(value: unknown, limit: number): string[] {
   return asArray(value).map(str).filter((item): item is string => item != null).slice(0, limit);
 }
 
+/** The grade table; null unless it has a grade, a service and USD numbers to work with. */
+export function parseGradingSheet(value: unknown): GradingSheet | null {
+  const raw = asRecord(value);
+  const grades = asArray(raw.grades).flatMap((item) => {
+    const row = asRecord(item);
+    const grade = str(row.grade);
+    return grade ? [{ grade, priceUsd: numOrNull(row.priceUsd), fewSales: row.fewSales === true }] : [];
+  }).sort((a, b) => Number(b.grade) - Number(a.grade));
+  const services = asArray(raw.services).flatMap((item) => {
+    const row = asRecord(item);
+    const id = str(row.id);
+    const feeUsd = numOrNull(row.feeUsd);
+    return id && feeUsd != null
+      ? [{ id, name: str(row.name) ?? id, feeUsd, valueCapUsd: numOrNull(row.valueCapUsd), waitText: str(row.waitText) ?? '' }]
+      : [];
+  }).sort((a, b) => a.feeUsd - b.feeUsd);
+  if (services.length === 0 || !grades.some((item) => item.priceUsd != null)) {
+    return null;
+  }
+  const shipping = asRecord(raw.shipping);
+  return {
+    grader: str(raw.grader) ?? 'PSA',
+    unsure: raw.unsure === true,
+    grades,
+    services,
+    shipping: {
+      inboundUsd: numOrNull(shipping.inboundUsd) ?? 0,
+      returnFees: asArray(shipping.returnFees).map((item) => {
+        const row = asRecord(item);
+        return {
+          valueCapUsd: numOrNull(row.valueCapUsd),
+          upTo4Usd: numOrNull(row.upTo4Usd),
+          upTo9Usd: numOrNull(row.upTo9Usd),
+          upTo19Usd: numOrNull(row.upTo19Usd),
+          extraCardUsd: numOrNull(row.extraCardUsd),
+        };
+      }),
+    },
+  };
+}
+
 export function parseCardGradingPlanPayload(value: unknown): CardGradingPlan | null {
   if (value == null || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -220,6 +262,7 @@ export function parseCardGradingPlanPayload(value: unknown): CardGradingPlan | n
     owned: typeof raw.owned === 'boolean' ? raw.owned : null,
     prefer: parseGradingPrefer(raw.prefer),
     alternative: alternative(raw.alternative),
+    sheet: parseGradingSheet(raw.sheet),
     // Pro gates: only ever sent as true; anything else is "not locked".
     ...(raw.gradersLocked === true ? { gradersLocked: true } : {}),
     ...(raw.preferLocked === true ? { preferLocked: true } : {}),

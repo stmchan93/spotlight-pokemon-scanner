@@ -7,29 +7,26 @@ import {
   isGradingMonthlyLimitError,
   isSpotlightRepositoryRequestError,
   type CardGradingPlan,
-  type GradingCandidate,
   type GradingCandidates,
   type GradingCheckAnswer,
   type GradingCheckSelfCondition,
 } from '@spotlight/api-client';
-import { Button, StateCard, Text, borderWidths, spacing, useSpotlightTheme } from '@spotlight/design-system';
+import { Button, CardThumbnail, StateCard, Text, borderWidths, spacing, useSpotlightTheme } from '@spotlight/design-system';
 
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
 import { GradingPlanCardView } from '@/features/grading/components/grading-plan-card-view';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
-import { RESULT_LABELS, canChangeAnswer, checkVerdict, hasAnyAnswer, nextUnchecked } from '@/features/grading/grading-candidates-format';
+import { RESULT_LABELS, canChangeAnswer, checkVerdict, hasAnyAnswer } from '@/features/grading/grading-candidates-format';
 import { readCheckPlan, saveCheckAnswer } from '@/features/grading/grading-check-session';
 import { gradingCheckLimitMessage } from '@/features/grading/grading-format';
 import {
   currentGradingCandidates,
-  loadMoreGradingCandidates,
   useGradingCandidates,
 } from '@/features/grading/use-grading-candidates';
 import { useGradingCardActions } from '@/features/grading/use-grading-card-actions';
 import {
   fourthCheckPaywall,
   handBackBlockedCheck,
-  useOpenGradingCheck,
   type GradingCheckSource,
 } from '@/features/grading/use-open-grading-check';
 import { useProGate } from '@/features/monetization/use-pro-entitlement';
@@ -45,8 +42,6 @@ type GradingCheckScreenProps = {
   cardNumber: string;
   source: GradingCheckSource | 'link';
   onClose: () => void;
-  /** Replaces this screen, so back always returns to the list. */
-  onOpenNext: (candidate: GradingCandidate, source: GradingCheckSource) => void;
 };
 
 type Phase =
@@ -79,16 +74,13 @@ export function GradingCheckScreen({
   cardNumber,
   source,
   onClose,
-  onOpenNext,
 }: GradingCheckScreenProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
   const { sessionOwnerKey, spotlightRepository } = useAppServices();
   const { data, refresh } = useGradingCandidates();
   const { gateActive, isPro, openGate, paywallEnabled, refresh: refreshPro, serverPro } = useProGate();
-  const { open, openingKey } = useOpenGradingCheck(onOpenNext);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
-  const [findingNext, setFindingNext] = useState(false);
 
   const key = gradingCandidateKey({ cardId, variant });
   const savedAnswer = answerIn(data, key);
@@ -239,40 +231,8 @@ export function GradingCheckScreen({
   const { askWhy } = useGradingCardActions(plan, { cardName: name, setName, cardNumber });
   const compareLocked = plan?.gradersLocked === true && !isPro && paywallEnabled;
 
-  const next = nextUnchecked(data, { cardId, variant });
-  // More may be waiting on a page not loaded yet.
-  const maybeMore = data != null && data.candidates.length < data.total && data.headline.leftToCheck > 0;
-  const checkNext = async () => {
-    if (findingNext) {
-      return;
-    }
-    let target = next;
-    setFindingNext(true);
-    try {
-      let current = data;
-      while (!target && current && current.candidates.length < current.total) {
-        await loadMoreGradingCandidates(spotlightRepository, sessionOwnerKey);
-        const loaded = currentGradingCandidates(sessionOwnerKey);
-        if (!loaded || loaded.candidates.length === current.candidates.length) {
-          break;
-        }
-        current = loaded;
-        target = nextUnchecked(current, { cardId, variant });
-      }
-    } catch {
-      // The list shows what's left and can retry.
-    } finally {
-      setFindingNext(false);
-    }
-    if (target) {
-      await open(target, 'next');
-    } else {
-      onClose();
-    }
-  };
-
-  const showNext = phase.kind === 'result' || phase.kind === 'unavailable';
-  const busy = findingNext || openingKey != null;
+  const imageUrl = data?.candidates.find((item) => gradingCandidateKey(item) === key)?.imageUrl ?? null;
+  const meta = [setName, cardNumber ? `#${cardNumber.replace(/^#/, '')}` : null].filter(Boolean).join(' · ');
 
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.gray0 }]}>
@@ -328,9 +288,16 @@ export function GradingCheckScreen({
             title="No answer yet"
           />
         ) : null}
+        {plan && (imageUrl || meta) ? (
+          <View style={styles.card} testID="grading-check-card">
+            <CardThumbnail size="lg" source={imageUrl ? { uri: imageUrl } : null} />
+            <Text style={[theme.typography.body, styles.cardCopy, { color: theme.colors.gray600 }]}>{meta}</Text>
+          </View>
+        ) : null}
         {plan ? (
           <GradingPlanCardView
             analyticsSource="plan"
+            checkResult={answer?.result ?? null}
             compareLocked={compareLocked}
             hideCompare={compareLocked && answer == null && !hasAnyAnswer(data)}
             hideProfit={answer?.result === 'could_be'}
@@ -341,7 +308,7 @@ export function GradingCheckScreen({
           />
         ) : null}
       </GradingScreenChrome>
-      {phase.kind === 'question' || showNext ? (
+      {phase.kind === 'question' || (phase.kind === 'result' && canChangeAnswer(phase.answer)) ? (
         <View
           style={[
             styles.footer,
@@ -406,19 +373,8 @@ export function GradingCheckScreen({
             </>
           ) : (
             <>
-              <Button
-                disabled={busy}
-                label={busy ? 'Loading…' : next || maybeMore ? 'Check next card' : 'Back to your cards'}
-                onPress={() => {
-                  void checkNext();
-                }}
-                shape="rounded"
-                size="lg"
-                testID="grading-check-next"
-              />
-              {phase.kind === 'result' && canChangeAnswer(phase.answer) ? (
+              {phase.kind === 'result' ? (
                 <Button
-                  disabled={busy}
                   label="Change answer"
                   onPress={() => setPhase({ kind: 'question', plan: phase.plan, saving: null, failed: false, previous: phase.answer })}
                   testID="grading-check-change"
@@ -434,6 +390,14 @@ export function GradingCheckScreen({
 }
 
 const styles = StyleSheet.create({
+  card: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  cardCopy: {
+    flex: 1,
+  },
   footer: {
     borderTopWidth: borderWidths.ruleSnapped,
     gap: spacing.xs,

@@ -4,7 +4,13 @@ import { IconBulb, IconStarFilled } from '@tabler/icons-react-native';
 import { NavArrowDown } from 'iconoir-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
-import type { CardGradingPlan, CardGradingPlanGrader, CardGradingPlanOutcome, GradingAction } from '@spotlight/api-client';
+import type {
+  CardGradingPlan,
+  CardGradingPlanGrader,
+  CardGradingPlanOutcome,
+  GradingAction,
+  GradingCheckResult,
+} from '@spotlight/api-client';
 import {
   Button,
   Checkbox,
@@ -20,6 +26,8 @@ import {
 import { EkalightAiFlare } from '@/components/ekalight-ai-glyph';
 // The app's one-pick option sheet (Events' Location / Date dropdowns), reused as is.
 import { EventFilterSheet } from '@/features/events/components/event-filter-sheet';
+import { isCardsToCheckEnabled } from '@/features/grading/cards-to-check-flag';
+import { GradeSheetView } from '@/features/grading/components/grade-sheet-view';
 import type { CheckVerdict } from '@/features/grading/grading-candidates-format';
 import { alternativeHint, shortDate, signedUsd, usd } from '@/features/grading/grading-format';
 import { useReduceMotion } from '@/features/scanner/use-reduce-motion';
@@ -38,6 +46,8 @@ type GradingPlanCardViewProps = {
   onCompareOpened?: () => void;
   /** "Cards to check" only: its own verdict wording. The card page and chat keep the server's. */
   verdictOverride?: CheckVerdict;
+  /** "Cards to check" only: the saved answer, for the grade table's sentence. */
+  checkResult?: GradingCheckResult | null;
   /** Leave Compare graders out altogether. */
   hideCompare?: boolean;
   /** Too few sales for an exact profit: no receipt and no bars. */
@@ -461,7 +471,8 @@ function CompareGraders({
 }: {
   plan: CardGradingPlan;
   selected: string | null;
-  onSelect: (grader: string) => void;
+  /** Missing = the rows are only read (the grade table above is PSA's). */
+  onSelect?: (grader: string) => void;
   open: boolean;
   onToggle: () => void;
   locked?: boolean;
@@ -511,12 +522,13 @@ function CompareGraders({
             const isSelected = item.grader === selected;
             return (
               <Pressable
-                accessibilityHint="Shows this grader's math above"
-                accessibilityRole="button"
-                accessibilityState={{ selected: isSelected }}
+                accessibilityHint={onSelect ? "Shows this grader's math above" : undefined}
+                accessibilityRole={onSelect ? 'button' : 'text'}
+                accessibilityState={onSelect ? { selected: isSelected } : undefined}
+                disabled={!onSelect}
                 key={`${item.grader}-${item.tier}`}
-                onPress={() => onSelect(item.grader)}
-                style={[styles.graderRow, styles.graderRowTappable, isSelected ? { backgroundColor: theme.colors.gray50 } : null]}
+                onPress={() => onSelect?.(item.grader)}
+                style={[styles.graderRow, styles.graderRowTappable, onSelect && isSelected ? { backgroundColor: theme.colors.gray50 } : null]}
                 testID={`${testID}-grader-${item.grader}`}
               >
                 <View style={styles.graderCopy}>
@@ -624,6 +636,7 @@ export function GradingPlanCardView({
   onUnlockCompare,
   onCompareOpened,
   verdictOverride,
+  checkResult = null,
   hideCompare = false,
   hideProfit = false,
   testID = 'grading-plan-card',
@@ -662,6 +675,30 @@ export function GradingPlanCardView({
       openCompare();
     }
   };
+  const footnote = (
+    <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-footnote`}>
+      {`Estimates from recent sales, never a predicted grade${feesAsOf ? ` · fees as of ${feesAsOf}` : ''}`}
+    </Text>
+  );
+  // The owner's table (2026-12-31): one sentence, every PSA grade, fees you can change.
+  if (plan.sheet && isCardsToCheckEnabled()) {
+    return (
+      <View style={styles.root} testID={testID}>
+        <GradeSheetView answer={checkResult} rawPriceUsd={plan.rawPriceUsd} sheet={plan.sheet} testID={testID} />
+        {hideCompare ? null : (
+          <CompareGraders
+            locked={compareLocked}
+            onToggle={toggleCompare}
+            open={compareOpen && !compareLocked}
+            plan={plan}
+            selected={null}
+            testID={testID}
+          />
+        )}
+        {footnote}
+      </View>
+    );
+  }
   return (
     <View style={styles.root} testID={testID}>
       {verdictOverride ? (
@@ -693,9 +730,7 @@ export function GradingPlanCardView({
         testID={`${testID}-ask`}
         variant="outline"
       />
-      <Text style={[theme.typography.overline, { color: theme.colors.gray600 }]} testID={`${testID}-footnote`}>
-        {`Estimates from recent sales, never a predicted grade${feesAsOf ? ` · fees as of ${feesAsOf}` : ''}`}
-      </Text>
+      {footnote}
     </View>
   );
 }

@@ -53,14 +53,11 @@ it('list: opens a check, the scanner, and closes even from a deep link', () => {
   expect(router.replace).toHaveBeenCalledWith('/');
 });
 
-it('check: reads its params, and the next card replaces this one', () => {
+it('check: reads its params', () => {
   (useLocalSearchParams as jest.Mock).mockReturnValue({ ...params, source: 'list' });
   render(<GradingCheckRoute />);
   const props = propsOf(GradingCheckScreen);
   expect(props).toMatchObject({ cardId: 'base2-28', variant: 'Unlimited', name: 'Vaporeon', cardNumber: '28/64', source: 'list' });
-  props.onOpenNext(card, 'next');
-  expect(router.replace).toHaveBeenCalledWith({ pathname: '/grading/check/[cardId]', params: { ...params, source: 'next' } });
-  expect(router.push).not.toHaveBeenCalled();
 });
 
 it('check: a bare link still works', () => {
