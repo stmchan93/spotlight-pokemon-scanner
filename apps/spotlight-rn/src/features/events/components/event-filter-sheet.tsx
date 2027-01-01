@@ -15,11 +15,14 @@ import {
 const CHECK_SIZE = 20;
 const ROW_MIN_HEIGHT = 52;
 
-export type EventFilterOption = { value: string; label: string };
+/** `detail`: a second, quieter line that explains the choice. */
+export type EventFilterOption = { value: string; label: string; detail?: string | null };
 
 type EventFilterSheetProps = {
   visible: boolean;
   title: string;
+  /** A sentence or two under the title. */
+  note?: string;
   options: readonly EventFilterOption[];
   selected: string;
   onSelect: (value: string) => void;
@@ -28,7 +31,7 @@ type EventFilterSheetProps = {
 };
 
 /** The Location / Date dropdowns on Events: one pick, applied on tap. */
-export function EventFilterSheet({ visible, title, options, selected, onSelect, onClose, testID }: EventFilterSheetProps) {
+export function EventFilterSheet({ visible, title, note, options, selected, onSelect, onClose, testID }: EventFilterSheetProps) {
   const theme = useSpotlightTheme();
   const insets = useSafeAreaInsets();
 
@@ -44,6 +47,9 @@ export function EventFilterSheet({ visible, title, options, selected, onSelect, 
         />
         <SheetSurface style={{ paddingBottom: Math.max(insets.bottom, spacing.md) }} testID={testID}>
           <SheetHeader title={title} />
+          {note ? (
+            <Text style={[theme.typography.body, styles.note, { color: theme.colors.gray700 }]} testID={`${testID}-note`}>{note}</Text>
+          ) : null}
           <ScrollView style={styles.list}>
             {options.map((option) => {
               const isSelected = option.value === selected;
@@ -59,16 +65,20 @@ export function EventFilterSheet({ visible, title, options, selected, onSelect, 
                   ]}
                   testID={`${testID}-option-${option.value}`}
                 >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      isSelected ? theme.typography.bodyStrong : theme.typography.body,
-                      styles.label,
-                      { color: theme.colors.gray900 },
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
+                  <View style={[styles.label, option.detail ? styles.withDetail : null]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        isSelected ? theme.typography.bodyStrong : theme.typography.body,
+                        { color: theme.colors.gray900 },
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                    {option.detail ? (
+                      <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]}>{option.detail}</Text>
+                    ) : null}
+                  </View>
                   {isSelected ? <Check color={theme.colors.gray900} height={CHECK_SIZE} width={CHECK_SIZE} /> : null}
                 </Pressable>
               );
@@ -94,6 +104,9 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     maxHeight: 360,
   },
+  note: {
+    marginBottom: spacing.xs,
+  },
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',
@@ -104,5 +117,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xs,
     minHeight: ROW_MIN_HEIGHT,
+  },
+  withDetail: {
+    paddingVertical: spacing.xs,
   },
 });

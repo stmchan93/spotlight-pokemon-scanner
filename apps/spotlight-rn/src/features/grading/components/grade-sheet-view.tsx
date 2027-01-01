@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { NavArrowDown } from 'iconoir-react-native';
+import { InfoCircle, NavArrowDown } from 'iconoir-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import type { GradingCheckResult, GradingSheet } from '@spotlight/api-client';
@@ -15,6 +15,7 @@ import {
   packageLabel,
   rawDollars,
   sheetResult,
+  serviceDetail,
   sheetServices,
   waitLine,
   type SheetRow,
@@ -38,18 +39,22 @@ type GradeSheetViewProps = {
   testID: string;
 };
 
-/** One line that opens a list of choices: "PSA service      Value, $40 ⌄". */
+/** One line that opens a list of explained choices: "PSA service      Value, $40 ⌄". */
 function Choice({ label, value, onPress, testID }: { label: string; value: string; onPress: () => void; testID: string }) {
   const theme = useSpotlightTheme();
   return (
     <Pressable
+      accessibilityHint="Explains each choice"
       accessibilityLabel={`${label}: ${value}`}
       accessibilityRole="button"
       onPress={onPress}
       style={[styles.choice, { borderTopColor: theme.colors.gray200 }]}
       testID={testID}
     >
-      <Text style={[theme.typography.body, styles.grow, { color: theme.colors.gray700 }]}>{label}</Text>
+      <View style={styles.choiceLabel}>
+        <Text style={[theme.typography.body, { color: theme.colors.gray700 }]}>{label}</Text>
+        <InfoCircle color={theme.colors.gray600} height={ARROW_SIZE} strokeWidth={1.5} width={ARROW_SIZE} />
+      </View>
       <Text style={[theme.typography.label, { color: theme.colors.gray900 }]}>{value}</Text>
       <NavArrowDown color={theme.colors.gray900} height={ARROW_SIZE} strokeWidth={1.5} width={ARROW_SIZE} />
     </Pressable>
@@ -180,18 +185,20 @@ export function GradeSheetView({ sheet, rawPriceUsd, answer = null, testID }: Gr
         </Text>
       ) : null}
       <EventFilterSheet
+        note="You're paying for speed. Faster services cost more and take more valuable cards."
         onClose={() => setPicking(null)}
         onSelect={(value) => {
           setServiceId(value);
           setPicking(null);
         }}
-        options={services.map((item) => ({ value: item.id, label: `${item.name}, ${dollars(item.feeUsd)}` }))}
+        options={services.map((item) => ({ value: item.id, label: `${item.name}, ${dollars(item.feeUsd)}`, detail: serviceDetail(item) }))}
         selected={service.id}
         testID={`${testID}-service-sheet`}
         title={`${sheet.grader} service`}
         visible={picking === 'service'}
       />
       <EventFilterSheet
+        note="You pay to ship the package there and back. Sending more cards together splits that cost."
         onClose={() => setPicking(null)}
         onSelect={(value) => {
           setCount(Number(value));
@@ -214,6 +221,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xxs,
     minHeight: TAP_HEIGHT,
+  },
+  choiceLabel: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    gap: spacing.xxs,
   },
   fees: {
     width: FEES_WIDTH,

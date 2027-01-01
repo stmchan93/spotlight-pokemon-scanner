@@ -71,6 +71,14 @@ describe('sheetResult', () => {
     expect([squirtle.headline, squirtle.paysAt, squirtle.rows[0].todayAbove]).toEqual(['Not worth grading', null, true]);
   });
 
+  it('a grade pays off from $10 more than selling today', () => {
+    // $68 in fees at Value: a 9 at $98 keeps $30, $9 more than $21; at $99 it is $10 more.
+    const short = sheetResult(sheet({ 10: 98, 9: 50 }), 21, value, 1);
+    expect([short.headline, short.rows[0].better, short.rows[0].pays]).toEqual(['Not worth grading', true, false]);
+    expect(short.sub).toBe("A PSA 10 leaves you with $30. Selling it today gets you $21. That's less than $10 more for a long wait.");
+    expect(sheetResult(sheet({ 10: 99, 9: 50 }), 21, value, 1).headline).toBe('Only pays off at PSA 10');
+  });
+
   it('few sales never decide it', () => {
     // A stray high 8.5 and 1 don't lower the bar; a thin 10 alone gives no answer.
     expect(sheetResult(sheet({ 10: 447, 9: 60, '8.5': 900, 1: 900 }, ['8.5', '1']), 21, value, 1).paysAt).toBe('10');
@@ -97,6 +105,8 @@ describe('GradeSheetView', () => {
     expect(screen.getByTestId('t-headline')).toHaveTextContent('Pays off at PSA 9 or better');
     expect(screen.getByTestId('t-today')).toHaveTextContent('Sell it today, ungraded$21');
     fireEvent.press(screen.getByTestId('t-service'));
+    expect(screen.getByTestId('t-service-sheet-note')).toHaveTextContent(/paying for speed/);
+    expect(screen.getByText('For cards worth up to $500. About 90–100 business days.')).toBeTruthy();
     fireEvent.press(screen.getByText('Express, $199'));
     expect(screen.getByTestId('t-headline')).toHaveTextContent('Only pays off at PSA 10');
     expect(screen.getByTestId('t-row-9-keep')).toHaveTextContent('−$93');

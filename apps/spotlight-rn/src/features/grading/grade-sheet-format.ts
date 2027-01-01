@@ -8,6 +8,8 @@ import type { GradingSheet, GradingSheetService } from '@spotlight/api-client';
 /** Cards in the package; 0 = the person left shipping out. */
 export const PACKAGE_SIZES = [1, 5, 10, 20, 0] as const;
 const MAX_SERVICES = 4;
+/** A grade "pays off" from this much more than selling today (the server's MIN_PROFIT_USD rule). */
+export const MIN_GAIN_USD = 10;
 
 export function dollars(value: number): string {
   const rounded = Math.round(value);
@@ -64,6 +66,8 @@ export type SheetRow = {
   keep: number | null;
   /** More than selling it today. */
   better: boolean;
+  /** Enough more to be worth the wait. */
+  pays: boolean;
   fewSales: boolean;
   /** "Sell it today" is drawn above this row. */
   todayAbove: boolean;
@@ -97,15 +101,16 @@ export function sheetResult(
     const fees = Math.round(used.feeUsd + shippingEach(sheet, count, item.priceUsd ?? 0));
     const keep = price == null ? null : price - fees;
     const better = keep != null && keep > raw;
+    const pays = keep != null && keep - raw >= MIN_GAIN_USD;
     const todayAbove = !placed && !better;
     placed = placed || todayAbove;
-    return { grade: item.grade, price, fees, keep, better, fewSales: item.fewSales, todayAbove, service: used };
+    return { grade: item.grade, price, fees, keep, better, pays, fewSales: item.fewSales, todayAbove, service: used };
   });
   // Walk down from the top: a stray high price further down never lowers the bar.
   const solid = rows.filter((row) => row.keep != null && !row.fewSales);
   let paysAt: string | null = null;
   for (const row of solid) {
-    if (!row.better) {
+    if (!row.pays) {
       break;
     }
     paysAt = row.grade;
@@ -118,6 +123,8 @@ export function sheetResult(
   const keeps = shown?.keep == null ? ''
     : shown.keep >= 0 ? `A ${sheet.grader} ${shown.grade} leaves you with ${dollars(shown.keep)}. `
       : `A ${sheet.grader} ${shown.grade} sells for less than the fees. `;
+  // Ahead, but by too little: without this the green number and the headline disagree.
+  const close = shown?.better && !shown.pays ? ` That's less than ${dollars(MIN_GAIN_USD)} more for a long wait.` : '';
   return {
     rows,
     todayLast: !placed,
@@ -127,7 +134,7 @@ export function sheetResult(
       : paysAt == null ? 'Not worth grading'
         : paysAt === '10' ? `Only pays off at ${sheet.grader} 10` : `Pays off at ${sheet.grader} ${paysAt} or better`,
     tone: unsure || paysAt == null ? 'neutral' : paysAt === '10' ? 'caution' : 'good',
-    sub: unsure ? `Treat these as a rough guide. ${today}` : `${keeps}${today}`,
+    sub: unsure ? `Treat these as a rough guide. ${today}` : `${keeps}${today}${close}`,
   };
 }
 
@@ -138,6 +145,14 @@ export function movedServiceNote(sheet: GradingSheet, rows: SheetRow[], chosen: 
     return null;
   }
   return `${sheet.grader} ${chosen.name} is for cards worth up to ${dollars(chosen.valueCapUsd)}. Grades worth more use ${moved[moved.length - 1].service.name} or higher.`;
+}
+
+/** "For cards worth up to $500. About 90–100 business days." */
+export function serviceDetail(service: GradingSheetService): string {
+  return [
+    service.valueCapUsd == null ? 'For cards of any value.' : `For cards worth up to ${dollars(service.valueCapUsd)}.`,
+    /\d/.test(service.waitText) ? `About ${service.waitText.replace(/^~/, '')}.` : null,
+  ].filter(Boolean).join(' ');
 }
 
 /** "~90–100 business days" → "Value takes PSA about 90–100 business days." */
