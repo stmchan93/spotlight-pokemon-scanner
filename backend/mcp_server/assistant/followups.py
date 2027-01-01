@@ -107,6 +107,46 @@ def _asked(history: list[dict[str, Any]]) -> list[str]:
             if item.get("role") == "user" and str(item.get("text") or "").strip()]
 
 
+_WORTH_GRADING = re.compile(r"\bworth\s+(?:it\s+to\s+)?(?:grad(?:e|ing)|sending)\b", re.IGNORECASE)
+# Only plain wordings: "not", "Japanese", "over $100", "in total" or a grader's name ask for more than the count.
+_WORTH_GRADING_WORDS = frozenset(
+    "is are any anything my mine the of in which what r cards card collection binder worth grading grade sending to it "
+    "be would should i have do own now right today currently if they there tell me show hey pls please psa at for get "
+    "getting graded".split()
+)
+
+
+def asks_worth_grading(question: str) -> bool:
+    """ "Is my collection worth grading?", "What cards r worth grading": the count is the answer."""
+    words = re.findall(r"[\w'’$%]+", (question or "").casefold())
+    return (
+        bool(_WORTH_GRADING.search(question or "")) and bool({"collection", "cards", "binder", "any", "anything"} & set(words))
+        and all(word in _WORTH_GRADING_WORDS for word in words)
+    )
+
+
+_ADD_OFFER = re.compile(r"\b(?:what|which)\s+cards?\b[^.?!]*\b(?:start|begin|add)\b[^.?!]*\?\W*$", re.IGNORECASE)
+_WATCH_TOPIC = re.compile(r"\bwatch\s?list|\bwatch(?:ing)?\b|\balert", re.IGNORECASE)
+# "nevermind", "maybe later", "by photo": a reply, not a card.
+_NOT_A_CARD = frozenset(
+    "nevermind never mind nothing none nah nope not now later maybe cool nice great help idk dunno forget skip photo picture "
+    "pic scan camera wait hold lol haha good fine bye".split()
+)
+_ADD_TOPIC = re.compile(r"\badd\b", re.IGNORECASE)
+
+
+def answers_add_ask(history: list[dict[str, Any]], question: str) -> bool:
+    """ "Which card would you like to start with?" -> "shining celebi 1st es": the card to add (prod 2027-01-01)."""
+    last = next((item for item in reversed(history or []) if item.get("role") == "assistant"), None)
+    text = str((last or {}).get("text") or "")
+    words = _words(question)
+    return (
+        bool(_ADD_OFFER.search(text)) and bool(_ADD_TOPIC.search(text)) and not _WATCH_TOPIC.search(text)
+        and not set(words) & _NOT_A_CARD and (is_bare_name(question) or (
+            MAX_NAME_WORDS < len(words) <= 8 and "?" not in question and not set(words) & _NOT_A_NAME - {"1st", "first", "set", "my", "i"}))
+    )
+
+
 def followup_note(history: list[dict[str, Any]], question: str) -> str | None:
     """Turn note that ties a fragment or a bare card name to what was just asked; None otherwise."""
     asked = _asked(history)
@@ -137,6 +177,12 @@ def followup_note(history: list[dict[str, Any]], question: str) -> str | None:
             f"The user's message only narrows their last question ({_quote(asked[-1])}). Read the two together as one "
             "request and answer it now, keeping the same Pokémon and set (look it up if your last answer didn't show that "
             "version). It is about that question and your last answer, never an older card."
+        )
+    if answers_add_ask(history, question):
+        return (
+            "Your last answer asked which card to add to their collection, and this message names it. Look it up, give its "
+            "name, set, printing and price, then end by asking if you should add it to their collection (\"Want me to add "
+            "it?\"). If several cards fit, ask which one to add. Don't add it before they say yes."
         )
     if is_bare_name(question):
         recent = [text for text in asked if not _PICK_TEXT.match(text)][-MAX_RECENT_LOOKUPS:]

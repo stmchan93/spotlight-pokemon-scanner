@@ -421,7 +421,8 @@ class AssistantService:
         photo = (
             await asyncio.to_thread(
                 lambda: photo_scan.photo_match(
-                    self.toolbox.conn, user_id, attached_ids, question=request["text"], earlier=earlier
+                    self.toolbox.conn, user_id, attached_ids, question=request["text"], earlier=earlier,
+                    page_ids=page_context.page_card_ids(page),
                 )
             )
             if attached_ids else photo_scan.PhotoMatch()
@@ -465,7 +466,8 @@ class AssistantService:
             if typed_only and not gold else None
         )
         if typed:
-            followup, thread_refs = typed, []
+            adding = followups.answers_add_ask(history, request["text"])
+            followup, thread_refs = f"{followup}\n{typed}" if adding and followup else typed, []
         # A photo from the last few messages is still what "all the cards" means (photo_followup.py).
         last_photo = photo_followup.find(history, request["text"]) if typed_only else None
         photo_note = (

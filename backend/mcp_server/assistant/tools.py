@@ -25,8 +25,18 @@ from typing import Any
 import collection_grading
 import grading_analysis
 import grading_daily_caps
+import photo_printing
+import price_quality
 import pro_entitlements
-from catalog_tools import SUPPORTED_GAMES, _table_columns, _table_exists, card_by_id, game_display_name
+from catalog_tools import (
+    SUPPORTED_GAMES,
+    _raw_contexts_payload,
+    _table_columns,
+    _table_exists,
+    card_by_id,
+    game_display_name,
+    price_snapshot_row,
+)
 from fx_rates import ensure_fx_rate_snapshot
 
 from mcp_server.filters import ToolInputError, uses_art_filters
@@ -64,6 +74,7 @@ from mcp_server.tools import (
     WATCHLIST_DESCRIPTION,
     is_japanese_card,
     CollectionTools,
+    printing_name,
 )
 from request_auth import RequestIdentity
 from set_spotlight import _fallback_logo_url as scrydex_logo_fallback
@@ -1575,6 +1586,7 @@ MOVERS_BASIS = (
 # --- answer-shaping hints in tool results ---------------------------------------
 
 MAX_CHOICE_TILES = 6
+MAX_EDITION_ROWS = 20
 _PRICE_QUESTION = re.compile(r"\b(how much|price|priced|worth|value|cost|costs|going for)\b", re.IGNORECASE)
 # Rankings, history, the user's own cards, lists: not a single-card price lookup.
 _NOT_SINGLE_LOOKUP = re.compile(
@@ -1647,6 +1659,102 @@ def owned_printing_hint(conn: Any, owner_user_id: str, result: dict[str, Any], c
             f"filter.text \"{item.get('name')}\" and give their copy's price with its grade. Label a raw price as raw."
         )
     return {"resolved_owned_card_id": owned[0], "resolved_owned_note": note}
+
+
+# --- a printing the user named ("shining celebi 1st es", prod 2027-01-01) ------------------
+# Search rows carry the main printing's price, so the Unlimited $949.99 answered a 1st Edition question.
+_FIRST_EDITION = re.compile(r"\b(?:1st|first)\s+(?:ed|es|edition)\b", re.IGNORECASE)
+_ENDS_IN_FIRST = re.compile(r"^(?!.*\b(?:my|the|came|is|was)\b)(?:\S+\s+){1,3}1st\W*$", re.IGNORECASE)  # "shining celebi 1st"
+_SHADOWLESS = re.compile(r"\bshadow\s?less\b", re.IGNORECASE)
+_REVERSE = re.compile(r"\breverse(?:\s+holo\w*)?\b", re.IGNORECASE)
+# A comparison, a trade, a ranking, a graded copy or "not 1st edition": one printing's raw price isn't the answer.
+_NOT_ONE_PRINTING = re.compile(
+    r"\b(?:unlimited|vs|versus|compare[ds]?|difference|trade|not|non|isn'?t|without|no|or|than|cards|holos|list|all|every"
+    r"|psa|bgs|cgc|sgc|tag|slab|slabbed|graded?|grading)\b", re.IGNORECASE
+)
+_VERSION_SUFFIX = re.compile(r"[ -](?:v|vmax|vstar|v-union|ex|gx|break|lv\.?\s?x)", re.IGNORECASE)
+
+
+def asked_edition(question: str) -> str | None:
+    """The printing a raw-price question names: "firstedition", "shadowless", both, "reverse", or None."""
+    q = (question or "").replace("’", "'")
+    if _NOT_ONE_PRINTING.search(q) or _RANKING_QUESTION.search(q):
+        return None
+    first = bool(_FIRST_EDITION.search(q) or _ENDS_IN_FIRST.search(q))
+    if _SHADOWLESS.search(q):
+        return "firstedition shadowless" if first else "shadowless"
+    return "firstedition" if first else "reverse" if _REVERSE.search(q) else None
+
+
+def _edition_key(label: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(label).casefold()).replace("1stedition", "firstedition")
+
+
+def _is_edition(label: str, edition: str) -> bool:
+    key = _edition_key(label)
+    if edition == "shadowless" and "firstedition" in key:
+        return False
+    return all(part in key for part in edition.split())
+
+
+def _priced_as(item: dict[str, Any], printing: str, price: float | None) -> dict[str, Any]:
+    """A card row at the named printing's price; the main printing's price stays beside it."""
+    row = {key: value for key, value in item.items() if key not in _PRICE_FLAG_KEYS}
+    return {**row, "variant": printing, "price_usd": price, "main_printing_price_usd": item.get("price_usd")}
+
+
+_PRICE_FLAG_KEYS = frozenset(
+    {"price_stale", "price_untrusted", "price_untrusted_reason", "price_as_of", "price_source"})
+_NO_EDITION_PRICE = (
+    "{card} has a {printing} printing but no reliable price for it: say so. main_printing_price_usd is another printing's "
+    "price, never theirs."
+)
+
+
+def named_printing_prices(
+    toolbox: Any, result: dict[str, Any], card_filter: Any, question: str, *, only_id: str | None = None
+) -> dict[str, Any]:
+    """The named card's rows at the raw price of the printing the user named. only_id: the copy they own.
+    {} when no row has that printing."""
+    edition = asked_edition(question)
+    if edition is None:
+        return {}
+    text = str((card_filter or {}).get("text") or "").strip().casefold() if isinstance(card_filter, dict) else ""
+    rows = [item for item in result.get("results") or [] if isinstance(item, dict) and item.get("card_id")]
+    named = [item for item in rows if text and str(item.get("name") or "").casefold() == text] or rows
+    if only_id:
+        named = [item for item in named if str(item["card_id"]) == only_id]
+    elif edition != "reverse" and named and not (card_filter or {}).get("set"):
+        # The page holds a few of 263 Pikachu: the ones with this edition may not be on it.
+        have = {str(item["card_id"]) for item in named}
+        named = [*named, *toolbox.edition_siblings(str(named[0].get("name") or ""), have)]
+    priced: dict[str, dict[str, Any]] = {}
+    for item in named[:MAX_EDITION_ROWS]:
+        found = toolbox.edition_price(str(item["card_id"]), edition)
+        if found:
+            priced[str(item["card_id"])] = _priced_as(item, *found)
+    if not priced:
+        return {}
+    out: dict[str, Any] = {"results": [
+        *priced.values(), *(item for item in rows if str(item["card_id"]) not in priced)
+    ]}
+    english = [item for item in priced.values() if not is_japanese_card(str(item["card_id"]), item.get("language"))]
+    candidates = english or list(priced.values())
+    if edition != "reverse" and len(candidates) == 1 and not only_id:
+        item = candidates[0]
+        card = f"{item.get('name')} ({_printing_label(item)})"
+        out["default_printing_card_id"] = str(item["card_id"])
+        out["default_printing_note"] = f"{card} is the card with the {item['variant']} printing they named: answer for it, " + (
+            f"show only that card, and call its price the raw {item['variant']} price. Don't ask which one."
+            if item["price_usd"] is not None else "and show only that card. " + _NO_EDITION_PRICE.format(
+                card="It", printing=item["variant"])
+        )
+    else:
+        out["named_printing_note"] = (
+            "Rows with a variant carry that printing's raw price: say which printing it is. A null price_usd there means no "
+            "reliable price for that printing: say so, and never give main_printing_price_usd as its price."
+        )
+    return out
 
 
 _GOLD_RARITY = re.compile(r"\b(hyper|gold)\b", re.IGNORECASE)
@@ -1875,6 +1983,86 @@ class AssistantToolbox:
             "note": "Approximate: say 'about'.",
         }
 
+    def _owns_anything(self, owner_user_id: str) -> bool:
+        """Cards in a hidden collection count: totals skip them, but the collection isn't empty."""
+        return self.conn.execute(
+            "SELECT 1 FROM deck_entries WHERE owner_user_id = ? AND quantity > 0 LIMIT 1", (owner_user_id,)
+        ).fetchone() is not None
+
+    def edition_siblings(self, name: str, have: set[str]) -> list[dict[str, Any]]:
+        """Same-name cards outside `have` whose stored prices include a 1st Edition or Shadowless printing."""
+        rows = self.conn.execute(
+            "SELECT c.id FROM cards c JOIN card_price_snapshots s ON s.card_id = c.id WHERE c.name = ? "
+            "AND (s.raw_contexts_json LIKE '%First Edition%' OR s.raw_contexts_json LIKE '%Shadowless%') LIMIT ?",
+            (name, MAX_EDITION_ROWS),
+        ).fetchall()
+        ids = [str(row[0]) for row in rows if str(row[0]) not in have]
+        return list(self.tools._summaries(ids).values()) if ids else []
+
+    def edition_price(self, card_id: str, edition: str) -> tuple[str, float | None] | None:
+        """(printing name, near-mint raw USD price) of the card's printing that asked_edition() names; None when
+        it has none. The price is None when it is old, or a 1st Edition below the Unlimited one: 510 of 4,460
+        stored 1st Edition prices were, Base Charizard at $500 among them (prod 2027-01-01)."""
+        row = price_snapshot_row(self.conn, card_id)
+        if row is None:
+            return None
+        stored = _raw_contexts_payload(row["raw_contexts_json"])["variants"]
+
+        def near_mint(label: str) -> float | None:
+            price = self.printing_price(card_id, label)
+            if price is None and str(row["updated_at"] or "")[:10] >= price_quality.stale_cutoff():
+                cell = ((stored.get(label) or {}).get("conditions") or {}).get("NM") or {}
+                price = cell.get("market") if cell.get("currencyCode") == "USD" else None
+            return float(price) if isinstance(price, (int, float)) and price > 0 else None
+
+        labels = list(dict.fromkeys([*photo_printing.printing_entries(row["main_raw_printings_json"]), *stored]))
+        matches = sorted((label for label in labels if _is_edition(label, edition)), key=lambda label: (
+            "shadowless" in label.casefold() and "shadowless" not in edition, len(label)))
+        if not matches:
+            return None
+        priced = next(((label, price) for label in matches if (price := near_mint(label)) is not None), None)
+        if priced is None:
+            return printing_name(matches[0]) or matches[0], None
+        label, price = priced
+        if "firstedition" in _edition_key(label):
+            later = [near_mint(other) for other in labels if _edition_key(other).startswith("unlimited")]
+            if any(other is not None and other > price for other in later):
+                price = None
+        return printing_name(label) or label, price
+
+    def _owned_version(
+        self, owner_user_id: str, result: dict[str, Any], card_filter: Any, question: str
+    ) -> dict[str, Any]:
+        """They said "hisuian zoroark" and own only Hisuian Zoroark V: that one leads the choices (prod 2027-01-01)."""
+        flt = card_filter if isinstance(card_filter, dict) else {}
+        text = " ".join(str(flt.get("text") or "").split())
+        narrowed = any(value not in (None, "", "any", "single", [], {}) for key, value in flt.items() if key not in ("text", "game"))
+        if not text or narrowed or _RANKING_QUESTION.search(question or ""):
+            return {}
+        rows = self.conn.execute(
+            "SELECT DISTINCT c.id, c.name FROM deck_entries e JOIN cards c ON c.id = e.card_id "
+            "WHERE e.owner_user_id = ? AND e.quantity > 0 AND lower(substr(c.name, 1, ?)) = ?",
+            (owner_user_id, len(text), text.lower()),
+        ).fetchall()
+        owned = [(str(row[0]), str(row[1])) for row in rows]
+        # Owning the plain card too, or several versions, leaves it open which one they mean.
+        if len(owned) != 1 or not _VERSION_SUFFIX.fullmatch(owned[0][1][len(text):]):
+            return {}
+        card_id = owned[0][0]
+        rest = [item for item in result.get("results") or [] if not (isinstance(item, dict) and item.get("card_id") == card_id)]
+        item = self.tools._summaries([card_id]).get(card_id)
+        if item is None or not rest:
+            return {}
+        label = f"{item.get('name')} ({_printing_label(item)})"
+        return {
+            "results": [item, *rest],
+            "owned_version_card_id": card_id,
+            "owned_version_note": (
+                f"The user owns {label}, so they may mean that one. Name it first as the one they own, then ask whether "
+                "they mean it or one of the others, and show it first."
+            ),
+        }
+
     def _pro_gated(self, owner_user_id: str) -> bool:
         """Ekalight Pro free-tier limits apply to this caller. Never blocks on a read error."""
         try:
@@ -1936,7 +2124,11 @@ class AssistantToolbox:
         if name == "search_cards" and isinstance(result, dict) and uses_art_filters(kwargs.get("card_filter") or {}):
             result = self._collapse_art_results(result, kwargs.get("card_filter") or {}, question)
         if name == "get_portfolio_summary" and isinstance(result, dict):
+            empty = movers and not result.get("holdings_count") and not self._owns_anything(owner_user_id)
             result = movers_only(result) if movers else result
+            if empty:
+                # "No price history for these holdings" was read as "prices stayed flat" (prod 2026-12-31).
+                result.update(collection_empty=True, change_note="The user's collection is empty: no cards to move.")
         if name in ("get_portfolio_summary", "get_my_collection") and isinstance(result, dict):
             result.pop("unpriced_count", None)  # owner (L001): no unpriced-holdings note
             result = with_not_counted(result)
@@ -1945,10 +2137,30 @@ class AssistantToolbox:
         if name == "search_cards" and isinstance(result, dict) and not uses_art_filters(kwargs.get("card_filter") or {}):
             owned_hint = owned_printing_hint(self.conn, owner_user_id, result, kwargs.get("card_filter"), question)
             default_hint = owned_hint or default_printing_hint(self.conn, result, kwargs.get("card_filter"), question)
-            result = {**result, **(default_hint or ambiguity_hint(result, kwargs.get("card_filter"), question))}
+            owned_id = owned_hint.get("resolved_owned_card_id")
+            # Their only copy is a slab: its graded price is the answer, not a printing's raw one.
+            edition_hint = {} if "graded:" in str(owned_hint.get("resolved_owned_note")) else named_printing_prices(
+                self, result, kwargs.get("card_filter"), question, only_id=owned_id)
+            hint = {**owned_hint, **edition_hint} if edition_hint else (
+                default_hint or ambiguity_hint(result, kwargs.get("card_filter"), question))
+            plain_search = kwargs.get("owned") in (None, "any") and not kwargs.get("cursor")
+            if not hint and plain_search:  # "how much is Charizard" keeps its own "which one?" (owner 2026-11-22)
+                hint = self._owned_version(owner_user_id, result, kwargs.get("card_filter"), question)
+            result = {**result, **hint}
             result = self._with_set_versions(result, kwargs.get("card_filter") or {})
         if name == "search_cards" and isinstance(result, dict) and isinstance(result.get("art_coverage"), dict):
             result = {**result, "art_coverage": neutral_art_coverage(result["art_coverage"])}
+        if name == "get_card" and isinstance(result, dict) and (edition := asked_edition(question)):
+            card_name = str(result.get("name") or "")
+            slab_only = any(h.get("grader") for h in result.get("my_holdings") or [] if isinstance(h, dict))
+            named = card_name and card_name.casefold() in question.casefold() or followups.is_fragment(question)
+            found = self.edition_price(str(result.get("card_id") or ""), edition) if named and not slab_only else None
+            if found:
+                result = _priced_as(result, *found)
+                result["named_printing_note"] = (
+                    f"price_usd is the raw {found[0]} price, the printing they named." if found[1] is not None
+                    else _NO_EDITION_PRICE.format(card=card_name, printing=found[0])
+                )
         if name == "get_card" and isinstance(result, dict) and "tags" in result:
             result = {("artwork" if key == "tags" else key): value for key, value in result.items()}
         if name == "get_price_history" and isinstance(result, dict) and result.get("grader"):
@@ -2016,12 +2228,17 @@ class AssistantToolbox:
         else:
             result = collection_grading.collection_candidates(service, self.conn, owner_user_id, fees=fees)
             result.update(costs)
+            sentence = None if costs else collection_grading.list_sentence(result)
             summary = None if costs else self._grading_plans(lambda: collection_grading.plan_summary(service, owner_user_id))
             if summary:
                 result = {**result, "plan_summary": collection_grading.gate_plan_summary(summary, free_rows) if gated else summary}
             if gated:
                 # Grade my collection is Pro past the top rows; the chat list matches it.
                 result = collection_grading.gate_candidates(result, free_rows)
+            if sentence:
+                locked = (result.get("locked") or {}).get("count")
+                result = {**result, "list_answer": sentence + (
+                    f" Ekalight Pro unlocks the other **{locked}**." if locked else "")}
             # The list card shows every card; no tiles, and the AI reads only the top few.
             return ToolOutcome(
                 strip_for_model(collection_grading.for_model(result)),

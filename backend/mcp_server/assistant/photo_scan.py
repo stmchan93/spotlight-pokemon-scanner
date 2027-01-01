@@ -31,9 +31,13 @@ UNSURE_WORD_LIMIT = 75
 # "low" alone is nearly half of all scans, and people keep the top match on 94% of those (prod, Dec 16-22),
 # so asking every time would nag. Ask only when the top two are this close, or the user named a store or stamp.
 CLOSE_CALL_GAP = 0.01
+# Prod 2026-12-31: asked from the 30th Celebration Charizard page, answered for Celebrations (0.666 vs 0.640).
+PAGE_CARD_GAP = 0.05
 _STORE_OR_STAMP = re.compile(
     r"7\W?-?\W?el\w*n\b|seven\W?eleven|mc\W?donald\w*|game\W?stop|build\W?a\W?bear|\bstamp(?:ed)?\b", re.IGNORECASE
 )
+
+_SAME_CARD = re.compile(r"\b(?:same|different|which (?:one|version))\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -80,13 +84,42 @@ def _candidates(conn: sqlite3.Connection, owner_user_id: str, scan_id: str) -> l
     return list(out.values())
 
 
-def _reader_unsure(conn: sqlite3.Connection, owner_user_id: str, scan_id: str) -> bool:
-    """The AI photo reader (photo_card_choice.py) could not confirm this card."""
+def _reader(conn: sqlite3.Connection, owner_user_id: str, scan_id: str) -> tuple[bool, str]:
+    """(the AI photo reader could not confirm this card, the finish or stamp it saw); photo_card_choice.py."""
     row = conn.execute(
-        "SELECT json_extract(response_json, '$.rawDecisionDebug.visualOnly.photoReader.outcome') "
+        "SELECT json_extract(response_json, '$.rawDecisionDebug.visualOnly.photoReader.outcome'), "
+        "json_extract(response_json, '$.rawDecisionDebug.visualOnly.photoReader.finish') "
         "FROM scan_events WHERE scan_id = ? AND owner_user_id = ?", (scan_id, owner_user_id)
     ).fetchone()
-    return bool(row) and row[0] == "ask"
+    return (row[0] == "ask", str(row[1] or "")) if row else (False, "")
+
+
+def _score_gap(first: dict[str, Any], other: dict[str, Any]) -> float:
+    scores = first["score"], other["score"]
+    return scores[0] - scores[1] if all(isinstance(score, (int, float)) for score in scores) else float("inf")
+
+
+def _open_page_card(candidates: list[dict[str, Any]], page_ids: list[str], finish: str) -> str | None:
+    """The card page they asked from, when the photo matches it nearly as well as the scanner's first pick."""
+    first, stamp = candidates[0], _anniversary(finish)
+    return next((
+        card["card_id"] for card in candidates[1:]
+        if card["card_id"] in page_ids and card["name"].casefold() == first["name"].casefold()
+        and _score_gap(first, card) <= PAGE_CARD_GAP
+        and not (stamp and _anniversary(card["set"]) and not stamp & _anniversary(card["set"]))
+    ), None)
+
+
+def _anniversary(text: str) -> set[str]:
+    return set(re.findall(r"\b\d+th\b", text.casefold()))
+
+
+def _stamped_sets(candidates: list[dict[str, Any]], finish: str) -> list[str]:
+    """Candidates from the anniversary set the stamp names, when the first pick isn't one ("30th anniversary" stamp)."""
+    seen = _anniversary(finish) if "stamp" in finish.casefold() else set()
+    if not seen or seen & _anniversary(candidates[0]["set"]):
+        return []
+    return [card["card_id"] for card in candidates[1:] if seen & _anniversary(card["set"])]
 
 
 def _says(phrase: str, text: str) -> bool:
@@ -120,7 +153,7 @@ def _worth_asking(candidates: list[dict[str, Any]], question: str, earlier: list
 
 def photo_match(
     conn: sqlite3.Connection, owner_user_id: str, attached_ids: list[str], *, question: str, earlier: list[str],
-    now: datetime | None = None,
+    now: datetime | None = None, page_ids: list[str] | None = None,
 ) -> PhotoMatch:
     """PhotoMatch() (nothing to hedge) when every match was solid, picked by the user, or not found."""
     if not attached_ids:
@@ -132,7 +165,8 @@ def photo_match(
         if len(attached_ids) > 1:
             return PhotoMatch(unsure_ids=[card_id for card_id in attached_ids if card_id in low])
         candidates = _candidates(conn, owner_user_id, low[attached_ids[0]])
-        stated = PhotoMatch(unsure_ids=attached_ids if _reader_unsure(conn, owner_user_id, low[attached_ids[0]]) else [])
+        unsure, finish = _reader(conn, owner_user_id, low[attached_ids[0]])
+        stated = PhotoMatch(unsure_ids=attached_ids if unsure else [])
     except (sqlite3.Error, ValueError, TypeError, AttributeError):
         logger.exception("assistant photo scan lookup failed")
         return PhotoMatch()
@@ -143,6 +177,15 @@ def photo_match(
     described = [card for card in candidates if _described(card, said, before)]
     if len(described) == 1:
         return PhotoMatch(resolved_id=described[0]["card_id"])
+    # A store, a stamp or "is it the same card as this page's?" is a real question: the page can't answer it.
+    asks_version = any(_STORE_OR_STAMP.search(text) or _SAME_CARD.search(text) for text in [said, *before])
+    on_page = None if asks_version else _open_page_card(candidates, page_ids or [], finish)
+    if on_page:
+        return PhotoMatch(resolved_id=on_page, unsure_ids=[on_page])
+    stamped = _stamped_sets(candidates, finish)
+    if stamped:
+        candidates.sort(key=lambda card: card["card_id"] not in stamped)
+        return PhotoMatch(candidates=candidates[:MAX_PHOTO_CANDIDATES])
     if not _worth_asking(candidates, said, before):
         return stated
     # A card the user named goes ahead of a lookalike with another name; else the scanner's order.

@@ -1335,6 +1335,8 @@ class AssistantEngine:
         collection_reads: list[CollectionRead] = []
         not_counted: list[NotCounted | None] = []
         mover_lists: list[dict[str, Any]] = []
+        grading_lines: list[str | None] = []  # the server's sentence per worth_grading call (None: card_ids given)
+        owned_version_id: str | None = None  # they own only the V / ex of the card they named
         # "more" / "next 10" after a movers list: the server, not the model, decides which cards come next.
         next_movers = mover_pages.next_page(history, question)
         asks_movers = next_movers is not None or is_movers_question(question)
@@ -1431,6 +1433,9 @@ class AssistantEngine:
                 content = outcome.content if isinstance(outcome.content, dict) else {}
                 if content.get("resolved_owned_card_id") or content.get("default_printing_card_id"):
                     printing_settled = True
+                owned_version_id = content.get("owned_version_card_id") or owned_version_id
+                if block.name == "worth_grading" and not outcome.is_error:
+                    grading_lines.append(content.get("list_answer"))
                 if block.name in ("search_cards", "check_deal", "compare_trade") and content.get("ask_which") and (
                     content.get("ambiguous")
                 ):
@@ -1513,20 +1518,29 @@ class AssistantEngine:
         text = strip_pseudo_calls(_ECHOED_NOTE.sub("", text)).strip()
         executed = [action for action in result.actions if action.get("state") == "done"]
         # The user's top movers: the server writes the list (every card, in order, exact figures).
+        # "Went up this week" isn't is_movers_question's wording, and the model's own list was cut (prod 2026-12-31).
+        asks_movers = asks_movers or bool(mover_lists) and mover_pages.asks_list(question)
+        empty_collection = bool(mover_lists) and all(content.get("collection_empty") for content in mover_lists)
         listed = (
-            mover_pages.answer(mover_lists[0])
+            mover_pages.EMPTY_ANSWER if empty_collection and set(result.tools_used) <= {mover_pages.TOOL, SHOW_CARDS}
+            else mover_pages.answer(mover_lists[0])
             if asks_movers and mover_lists and all(content == mover_lists[0] for content in mover_lists)
             and set(result.tools_used) <= {mover_pages.TOOL, SHOW_CARDS} and not is_collection_value_question(question)
             and (next_movers is not None or mover_pages.asked_count(question) > 1)
             and length_guard.turn_kind(question, [mover_pages.TOOL]) != "explanation"
             else None
         )
+        grading_line = (
+            grading_lines[0]
+            if len(grading_lines) == 1 and set(result.tools_used) <= {"worth_grading", SHOW_CARDS}
+            and followups.asks_worth_grading(question) else None
+        )
         if result.stop_reason != "refusal":
             earlier = [part for part in (substantive_text(raw) for raw in earlier_texts) if part]
             if not suggestions:
                 suggestions = next((s for raw in reversed(earlier_texts) if (s := split_suggestions(raw)[1])), [])
             text = merge_answer_parts([*earlier, text])
-            if not text and not executed and not listed and result.stop_reason in ("end_turn", "tool_use"):
+            if not text and not executed and not (listed or grading_line) and result.stop_reason in ("end_turn", "tool_use"):
                 retry = await self._answer_now(messages, result, deadline)
                 if retry is not None and getattr(retry, "stop_reason", None) != "refusal":
                     result.stop_reason = getattr(retry, "stop_reason", None)
@@ -1538,7 +1552,9 @@ class AssistantEngine:
             photo_tiles = []
         # Only a card name typed, and the answer asks which one: the server lists every printing.
         printing_list = None
-        if text and result.stop_reason != "refusal" and not (writing or listed or photo_card_count or photo_refs):
+        if text and result.stop_reason != "refusal" and not (
+            writing or listed or photo_card_count or photo_refs or owned_version_id
+        ):
             printing_list = await self._tiles(
                 deadline, lambda: printings.full_list(
                     self.toolbox, question, primary_refs + other_refs, text,
@@ -1556,6 +1572,10 @@ class AssistantEngine:
             result.text, result.word_limit = listed, mover_pages.word_limit(mover_lists[0])
             chip = mover_pages.suggestion(mover_lists[0])
             result.suggestions = list(dict.fromkeys([*([chip] if chip else []), *suggestions]))[:MAX_SUGGESTIONS]
+            if empty_collection:
+                result.suggestions = [mover_pages.EMPTY_SUGGESTION]
+        elif grading_line:
+            result.text, result.suggestions = grading_line, suggestions
         elif printing_list is not None:
             result.text, result.suggestions = printing_list.text, suggestions
             other_refs.extend(printing_list.cards)  # they are this turn's candidates (choice)
@@ -1601,7 +1621,7 @@ class AssistantEngine:
                 # Several very short sentences: capped by words only.
                 result.word_limit = max(result.word_limit, photo_scan.UNSURE_WORD_LIMIT if photo_refs else 60)
                 result.sentence_limit = None
-            if asks_movers and mover_lists:
+            if mover_lists and (asks_movers or len(re.findall(r"^- ", text, re.MULTILINE)) > 1):
                 # One bullet per mover: the usual cap would cut a 10-card list.
                 result.word_limit = max(result.word_limit, mover_pages.word_limit(mover_lists[-1]))
                 result.sentence_limit = None
@@ -1646,7 +1666,12 @@ class AssistantEngine:
                 ]
             elif printing_list is not None or photo_tiles:
                 selection, cards_label = printing_list.cards if printing_list is not None else photo_tiles, None
-            fixed = bool(executed_refs or listed or printing_list is not None or photo_tiles)
+            elif grading_line:
+                selection, cards_label = [], None  # the list card shows every card
+            elif owned_version_id and selection and asks_to_pick(result.text):
+                own = [ref for ref in other_refs if ref["card_id"] == owned_version_id][:1]
+                selection = own + [ref for ref in selection if ref["card_id"] != owned_version_id]
+            fixed = bool(executed_refs or listed or grading_line or printing_list is not None or photo_tiles)
             turn_refs = primary_refs + other_refs
             answered = [] if fixed else reads_answered(collection_reads, result.text, question, _mentions_amount)
             if answered:
@@ -1698,7 +1723,8 @@ class AssistantEngine:
             # candidates: the candidate tiles become tap-to-pick choices.
             turn_card_ids = {str(ref["card_id"]) for ref in primary_refs + other_refs}
             result.choice = pick_choice.pick_printing_choice(
-                question, cards=result.cards, actions=result.actions, turn_card_ids=turn_card_ids,
+                f"add {question}" if followups.answers_add_ask(history, question) else question,
+                cards=result.cards, actions=result.actions, turn_card_ids=turn_card_ids,
                 asks_to_pick=bool(ask_which) or asks_to_pick(result.text),
             ) if not photo_tiles else None
             if result.choice is not None:

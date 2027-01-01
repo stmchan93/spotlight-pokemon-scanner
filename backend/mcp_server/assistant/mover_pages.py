@@ -50,6 +50,19 @@ _SINGLE = re.compile(
     re.IGNORECASE,
 )
 
+# Only plain wordings: any other word narrows the question ("Japanese", "over $12"), turns it round
+# ("haven't") or asks about the future ("will"), and the whole list would be the wrong answer.
+_LIST_SUBJECT = re.compile(r"\b(?:cards?|which|what|any|anything|ones|slabs)\b", re.IGNORECASE)
+_LIST_WORDS = frozenset(
+    "which what what's whats any anything of my mine the me show list tell see are is were was did do does have has had "
+    "been gone go goes going went cards card ones that in from own i collection portfolio binder value price prices "
+    "this last past week month year today day days 7 30 90 over recently lately so far pls please hey ok and "
+    "up down gain gains gained gaining rose rise risen rising grew grown climb climbed climbing jump jumped jumping "
+    "increase increased loss losses lost lose losing drop drops dropped dropping fell fall falls fallen falling "
+    "decline declined declining decrease decreased tanked tanking most".split()
+)
+_WHOLE_MOVE = re.compile(r"^\W*(?:is|did|has|what'?s|whats|what is)\s+my\s+(?:collection|portfolio|binder)\b", re.IGNORECASE)
+
 _LEAD_IN = r"^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|sure|please|and|cool|great|nice)\b\W*)*"
 _MORE = re.compile(
     _LEAD_IN
@@ -75,6 +88,17 @@ def stated_direction(question: str) -> str | None:
         if rises or falls:
             return "split" if rises and falls else "up" if rises else "down"
     return None
+
+
+def asks_list(question: str) -> bool:
+    """ "Which of my cards went up this week?", "Any go down?": asks for the cards themselves. Not the
+    collection's own move ("is my collection up?") and not one named part of it ("did my Umbreon go up?")."""
+    text = (question or "").replace("’", "'")
+    words = re.findall(r"[\w']+", text.casefold())
+    return (
+        stated_direction(text) is not None and bool(_LIST_SUBJECT.search(text)) and not _WHOLE_MOVE.search(text)
+        and all(word in _LIST_WORDS for word in words) and "$" not in text and "%" not in text
+    )
 
 
 def asked_count(question: str) -> int:
@@ -122,6 +146,9 @@ def previous_page(history: list[dict[str, Any]]) -> dict[str, Any] | None:
         except (KeyError, ValueError):
             continue
         if page["range"] in WINDOW_DAYS and page["direction"] in DIRECTIONS and page["rank_by"] in RANKS:
+            # The model's own list can hold fewer cards than the page: the next one starts after those.
+            shown = len(re.findall(r"^- ", str((last or {}).get("text") or ""), re.MULTILINE))
+            page["shown"] = min(shown or page["count"], page["count"])
             return {**page, "offered": bool(_OFFER.search(str((last or {}).get("text") or "")))}
     return None
 
@@ -131,13 +158,13 @@ def next_page(history: list[dict[str, Any]], question: str) -> dict[str, Any] | 
     previous = previous_page(history)
     if previous is None:
         return None
-    offered = previous.pop("offered")
+    offered, shown = previous.pop("offered"), previous.pop("shown")
     if not (_MORE.match(question or "") or (offered and _YES.match(question or ""))):
         return None
     if stated_direction(question) not in (None, previous["direction"]):
         return None  # "more gainers" after a list of losers starts a new list
     count = asked_count(question) if _ASKED_COUNT.search(question or "") else PAGE_SIZE
-    return {**previous, "offset": previous["offset"] + previous["count"], "count": count}
+    return {**previous, "offset": previous["offset"] + shown, "count": count}
 
 
 def more_note(history: list[dict[str, Any]], question: str) -> str | None:
@@ -198,6 +225,13 @@ def suggestion(content: dict[str, Any]) -> str | None:
     page = content["movers_page"]
     left = min(page["total"] - page["last"], PAGE_SIZE)
     return None if not page["has_more"] else "Show me more" if left == 1 else f"Show the next {left}"
+
+
+EMPTY_ANSWER = (
+    "Your collection is empty, so there are no price moves to show yet. Scan a card in the Scan tab, or tell me "
+    "its name, set and number and I'll add it."
+)
+EMPTY_SUGGESTION = "How do I add a card?"
 
 
 def answer(content: dict[str, Any]) -> str | None:

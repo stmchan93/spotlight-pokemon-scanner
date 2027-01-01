@@ -574,6 +574,34 @@ def list_card(result: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def list_sentence(result: dict[str, Any]) -> str:
+    """The chat's one sentence over list_card. Written here: the AI repeated its shipping notes as
+    "the gains are split across one package" (prod 2026-12-31)."""
+    cards = result.get("worth_grading") or []
+    count = int(result.get("worth_grading_count") or 0)
+    if not count:
+        if not result.get("raw_singles_count"):
+            return "There are no raw single cards in your collection to check yet."
+        if not result.get("checked_count"):
+            return "I don't have PSA prices for your raw cards yet, so I can't say if they're worth grading."
+        return "None of your raw cards are worth grading right now."
+    at_ten = all(card.get("best_grade") == "PSA 10" for card in cards)
+    goal = "PSA 10" if at_ten else "at its best grade" if count == 1 else "at their best grade"
+    lower = int(result.get("worth_grading_even_at_next_grade_count") or 0)
+    one = count == 1
+    line = f"**{count} of your cards** {'is' if one else 'are'} worth grading if {'it comes' if one else 'they come'} back {goal}"
+    if count <= 3:
+        names = [f"**{card.get('name')}**" for card in cards]
+        line += ": " + (names[0] if one else ", ".join(names[:-1]) + f" and {names[-1]}")
+    down = "a PSA 9" if all(card.get("next_grade") in (None, "PSA 9") for card in cards) else "one grade lower"
+    if not lower:
+        return f"{line}. {'It loses' if one else 'None of them gains'} {'money ' if one else ''}at {down}." if any(
+            card.get("next_grade_gain_vs_raw_usd") is not None for card in cards) else f"{line}."
+    if lower == count:
+        return f"{line}. {'It still gains' if one else 'All of them still gain'} at {down}."
+    return f"{line}. **{lower}** still {'gains' if lower == 1 else 'gain'} at {down}."
+
+
 def for_model(result: dict[str, Any]) -> dict[str, Any]:
     """What the AI reads: the count and the top few (the app shows the rest)."""
     return {**result, "worth_grading": (result.get("worth_grading") or [])[:MODEL_TOP]}

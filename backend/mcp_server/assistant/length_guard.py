@@ -806,6 +806,13 @@ _NOUN_PHRASE = re.compile(
     r"(?:\s+(?:by|in|this|under|over|from)(?:\s+[\w$'’]+){1,4}?)?(?:\s+are)?)$",
     re.IGNORECASE,
 )
+# "You can add a card in three ways:" over two bullets (prod 2027-01-01).
+_WAYS = re.compile(
+    r"\b(?P<lead>(?:in|are|have|with)\s+)" + _LIST_NUM + r"(?P<tail>\s+(?:\w+\s+)?(?:ways|steps|options|reasons|tips)\b[^:]*)$",
+    re.IGNORECASE,
+)
+# A statement after the bullets can be one more way ("Or just tell me its name here."); a question isn't.
+_MORE_AFTER_LIST = re.compile(r"^(?!\s*(?:[-*•]|\d+[.)])\s)\s*\S.*[.!]\W*$", re.MULTILINE)
 # The bullets are only some of the counted cards, or two counts share the list.
 _NOT_THE_WHOLE_LIST = re.compile(
     r"\b(?:including|such\s+as|led\s+by|starting\s+with|highlights?|each)\b"
@@ -850,6 +857,8 @@ def _list_counts(text: str) -> list[tuple[int, re.Match[str], int]]:
         begin += len(intro[begin:]) - len(intro[begin:].lstrip(" *_"))
         sentence = intro[begin:-1].rstrip(" *_")
         match = _HERE_ARE.search(sentence) or _NOUN_PHRASE.search(sentence)
+        if match is None and not _MORE_AFTER_LIST.search("\n".join(lines[index + 1:])):
+            match = _WAYS.search(sentence)
         if match is None or _NOT_THE_WHOLE_LIST.search(match["tail"]):
             continue
         stated = _count_value(match["n"])

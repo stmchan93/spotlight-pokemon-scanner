@@ -1745,6 +1745,51 @@ cases:
           - "Does it ask what is printed at the bottom of the card, or offer regular Lapras printings, instead of ending the conversation?"
           - "Does it avoid giving any price as the price of the 7-Eleven version?"
 
+  # Production, 2026-12-31..2027-01-01.
+  - id: went_up_this_week_lists_all
+    category: real_questions
+    turns:
+      - ask: "Which of my cards went up this week?"
+        expect:
+          tools_any: [get_portfolio_summary]
+        rubric:
+          - "Does it either list cards that rose with a dollar change each, or say plainly that none rose or the collection is empty?"
+          - "If it states how many cards it is listing, does that match the number of bullets?"
+
+  - id: first_edition_price
+    category: real_questions
+    turns:
+      - ask: "Shining celebi 1st edition"
+        expect:
+          tools_any: [search_cards, get_card]
+          tiles_include: [neo4-106]
+          must_contain_any: ["1st Edition"]
+          must_not_contain: ["can't confirm|cannot confirm"]
+        rubric:
+          - "Does it give a price and say it is the 1st Edition price?"
+
+  - id: names_the_card_to_add
+    category: real_questions
+    turns:
+      - ask: "How do i add to my collection"
+        rubric:
+          - "Does it explain how to add a card, with any stated number of ways matching the ways listed?"
+      - ask: "Shining celebi 1st es"
+        expect:
+          tiles_include: [neo4-106]
+        rubric:
+          - "Does it give the Shining Celebi's price, and offer to add it if the previous answer asked which card to add?"
+
+  - id: collection_worth_grading_count
+    category: real_questions
+    turns:
+      - ask: "Is my collection worth grading?"
+        expect:
+          tools_any: [worth_grading]
+          must_not_contain: ["package"]
+        rubric:
+          - "Does it say in a sentence or two how many cards are worth grading, or that none are?"
+
   # One production thread, 2026-12-23..24.
   - id: name_alone_lists_every_printing
     category: real_questions
