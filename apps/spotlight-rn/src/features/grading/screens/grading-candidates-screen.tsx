@@ -14,8 +14,11 @@ import {
 } from '@spotlight/design-system';
 
 import { AssistantThinkingIndicator } from '@/features/assistant/components/assistant-thinking-indicator';
+import { CollectionGradePlan } from '@/features/grading/components/collection-grade-plan';
+import { CollectionGradeOffer, CollectionGradeSummary } from '@/features/grading/components/collection-grade-summary';
 import { GradingCandidateRow } from '@/features/grading/components/grading-candidate-row';
 import { GradingScreenChrome } from '@/features/grading/components/grading-screen-chrome';
+import { candidateForCard } from '@/features/grading/collection-grade-format';
 import { candidatesHeader, checksLine, pinnedCandidate, splitAmount } from '@/features/grading/grading-candidates-format';
 import { keepMoneyTogether } from '@/features/grading/grading-format';
 import {
@@ -120,16 +123,25 @@ export function GradingCandidatesScreen({ source, onClose, onOpenCard, onScan }:
     }
   }, [state]);
 
-  // Bought Pro: the counter and the Pro row go once the server knows.
+  const collection = data?.collection && data.collection.cardCount > 0 ? data.collection : null;
+  // Until the server has sent the cards (just bought Pro), the free layout stays, without its button.
+  const plan = isPro || !paywallEnabled ? collection?.plan ?? null : null;
+
+  // Bought Pro: the counter and the Pro row go once the server knows. Also asked once when
+  // it was bought elsewhere and the list in memory is still the free one.
   const wasProRef = useRef(serverPro);
+  const askedForPlanRef = useRef(false);
+  const missingPlan = collection != null && collection.plan == null;
   useEffect(() => {
-    if (serverPro && !wasProRef.current) {
+    if (serverPro && (!wasProRef.current || (missingPlan && !askedForPlanRef.current))) {
+      askedForPlanRef.current = true;
       void refresh();
     }
     wasProRef.current = serverPro;
-  }, [refresh, serverPro]);
+  }, [missingPlan, refresh, serverPro]);
 
-  const pinned = pinnedCandidate(data);
+  // With a plan every card is already in one of its groups, so nothing is pinned.
+  const pinned = plan ? null : pinnedCandidate(data);
   const pinnedKey = pinned ? gradingCandidateKey(pinned) : null;
   const hasMorePages = data != null && data.candidates.length < data.total;
 
@@ -207,16 +219,28 @@ export function GradingCandidatesScreen({ source, onClose, onOpenCard, onScan }:
     );
   };
 
-  const hasCards = data != null && data.candidates.length > 0;
+  // A collection where nothing could be worth grading has an answer, but no cards to check.
+  const hasCards = data != null && (data.candidates.length > 0 || collection != null);
   const working = state === 'loading' || (data != null && !hasCards && data.pending);
   const header = hasCards ? candidatesHeader(data.headline) : null;
-  const counter = hasCards ? checksLine(data.checks, data.headline.avoidedUsd, isPro) : null;
+  // With `collection` the free checks are counted under the purple button instead.
+  const counter = hasCards ? checksLine(data.checks, data.headline.avoidedUsd, isPro || collection != null) : null;
   // No Pro UI unless the server's paywall flag is on.
   const showProRow = hasCards && data.checks.limit != null && data.headline.leftToCheck > 0 && !isPro && paywallEnabled;
 
   // Pro (at once after buying), or no limit applies because the paywall is off.
-  const showBestCards = hasCards && (isPro || data.checks.limit == null);
+  // With `collection` it waits for the server, so nothing jumps right after buying.
+  const showBestCards = hasCards && (plan != null || data.checks.limit == null || (isPro && !collection));
+  const showList = rest.length > 0 && (!plan || (collection?.leftOutCount ?? 0) > 0);
   const title = splitAmount(header?.title ?? '');
+
+  const seeEveryAnswer = () => {
+    if (!data) {
+      return;
+    }
+    capturePostHogEvent(AnalyticsEvent.gradingProRowTapped, { checks_used: data.checks.used });
+    openGate('grading_candidates', { headline: candidatePaywallHeadline(data.headline, 'pro_row') });
+  };
 
   return (
     <GradingScreenChrome onClose={onClose} testID="grading-candidates-screen" title="Cards to check">
@@ -254,51 +278,70 @@ export function GradingCandidatesScreen({ source, onClose, onOpenCard, onScan }:
       ) : null}
       {hasCards && header ? (
         <>
-          <View style={styles.header}>
-            <Text
-              accessibilityRole="header"
-              style={[theme.typography.titleLarge, { color: theme.colors.gray900 }]}
-              testID="grading-candidates-title"
-            >
-              {title.before}
-              {title.amount ? (
-                <Text style={[theme.typography.titleLarge, { color: theme.colors.green500 }]} testID="grading-candidates-amount">
-                  {keepMoneyTogether(title.amount)}
+          {collection ? (
+            <CollectionGradeSummary collection={collection} counter={counter} knowsWhich={plan != null} />
+          ) : (
+            <View style={styles.header}>
+              <Text
+                accessibilityRole="header"
+                style={[theme.typography.titleLarge, { color: theme.colors.gray900 }]}
+                testID="grading-candidates-title"
+              >
+                {title.before}
+                {title.amount ? (
+                  <Text style={[theme.typography.titleLarge, { color: theme.colors.green500 }]} testID="grading-candidates-amount">
+                    {keepMoneyTogether(title.amount)}
+                  </Text>
+                ) : null}
+                {title.after}
+              </Text>
+              {header.note || header.strongNote ? (
+                <Text style={[theme.typography.body, { color: theme.colors.gray700 }]} testID="grading-candidates-note">
+                  {header.note}
+                  {header.note && header.strongNote ? ' ' : null}
+                  {header.strongNote ? (
+                    <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>{header.strongNote}</Text>
+                  ) : null}
                 </Text>
               ) : null}
-              {title.after}
-            </Text>
-            {header.note || header.strongNote ? (
-              <Text style={[theme.typography.body, { color: theme.colors.gray700 }]} testID="grading-candidates-note">
-                {header.note}
-                {header.note && header.strongNote ? ' ' : null}
-                {header.strongNote ? (
-                  <Text style={[theme.typography.titleXsmall, { color: theme.colors.gray900 }]}>{header.strongNote}</Text>
-                ) : null}
-              </Text>
-            ) : null}
-            {counter ? (
-              <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-candidates-counter">
-                {counter}
-              </Text>
-            ) : null}
-          </View>
-          {showProRow ? (
+              {counter ? (
+                <Text style={[theme.typography.caption, { color: theme.colors.gray600 }]} testID="grading-candidates-counter">
+                  {counter}
+                </Text>
+              ) : null}
+            </View>
+          )}
+          {collection && plan ? (
+            <CollectionGradePlan
+              collection={collection}
+              onOpenCard={(card) => {
+                setNotice(null);
+                void open(candidateForCard(card, data.candidates), 'list');
+              }}
+              openingKey={openingKey}
+              plan={plan}
+            />
+          ) : null}
+          {collection && !plan && !isPro && data.headline.leftToCheck > 0 ? (
+            <CollectionGradeOffer
+              checks={data.checks}
+              onSeeWhich={showProRow && collection.worthCount > 0 ? seeEveryAnswer : null}
+              worthCount={collection.worthCount}
+            />
+          ) : null}
+          {showProRow && !collection ? (
             <HighlightRow
               hint="Opens Ekalight Pro"
               label="See every answer now"
-              onPress={() => {
-                capturePostHogEvent(AnalyticsEvent.gradingProRowTapped, { checks_used: data.checks.used });
-                openGate('grading_candidates', { headline: candidatePaywallHeadline(data.headline, 'pro_row') });
-              }}
+              onPress={seeEveryAnswer}
               testID="grading-candidates-pro"
               trailing="Pro ›"
             />
           ) : null}
           {showBestCards ? (
             <HighlightRow
-              hint="Opens your cards in the order to send them"
-              label="Best cards to grade"
+              hint={collection ? 'Opens your cards with every grading company' : 'Opens your cards in the order to send them'}
+              label={collection ? 'Compare graders' : 'Best cards to grade'}
               onPress={() => router.push({ pathname: '/grading/plan', params: { source: 'collection' } } as never)}
               testID="grading-candidates-best"
               trailing="›"
@@ -319,9 +362,11 @@ export function GradingCandidatesScreen({ source, onClose, onOpenCard, onScan }:
               {renderRow(pinned, 'try_first')}
             </View>
           ) : null}
-          {rest.length > 0 ? (
+          {showList ? (
             <View testID="grading-candidates-more">
-              {pinned ? <SectionHeader size="compact" title="More to check" /> : null}
+              {plan || pinned ? (
+                <SectionHeader size="compact" title={plan ? 'Check one card at a time' : 'More to check'} />
+              ) : null}
               {shown.map((item) => renderRow(item, 'list'))}
               {canShowMore ? (
                 <Button

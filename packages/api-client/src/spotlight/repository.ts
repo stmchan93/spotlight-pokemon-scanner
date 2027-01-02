@@ -5133,13 +5133,14 @@ export class MockSpotlightRepository implements SpotlightRepository {
     if (!this.gradingAgentEnabled) {
       return null;
     }
-    const { cards, pending } = this.gradingCandidatesFixture;
+    const { cards, collection, pending } = this.gradingCandidatesFixture;
     return buildMockGradingCandidates(
       cards.filter((seed) => !this.gradingDismissed.has(gradingCandidateKey(seed))),
       this.gradingAnswers,
       this.mockGradingChecks(),
       pending === true,
       query,
+      collection ?? null,
     );
   }
 

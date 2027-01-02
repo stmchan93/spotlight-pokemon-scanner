@@ -81,7 +81,12 @@ export function currentGradingCandidates(owner: string): GradingCandidates | nul
 
 function appendPage(data: GradingCandidates, page: GradingCandidates): GradingCandidates {
   const seen = new Set(data.candidates.map(gradingCandidateKey));
-  return { ...page, candidates: [...data.candidates, ...page.candidates.filter((item) => !seen.has(gradingCandidateKey(item)))] };
+  return {
+    ...page,
+    // Only the first page carries it.
+    collection: data.collection,
+    candidates: [...data.candidates, ...page.candidates.filter((item) => !seen.has(gradingCandidateKey(item)))],
+  };
 }
 
 /** Page 1, then as many more as were already on screen, so a refresh never shortens the list. */

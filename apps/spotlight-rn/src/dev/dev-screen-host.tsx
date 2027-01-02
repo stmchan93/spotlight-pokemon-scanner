@@ -397,6 +397,9 @@ const devScreens: Record<string, () => ReactElement> = {
   'grading-candidates-caught-up': renderDevGradingCandidates,
   'grading-candidates-pending': renderDevGradingCandidates,
   'grading-candidates-over-limit': renderDevGradingCandidates,
+  // The whole-collection answer: a free user's, then a Pro's.
+  'grading-candidates-collection-free': renderDevGradingCandidates,
+  'grading-candidates-collection-pro': renderDevGradingCandidates,
   // A best bet goes straight to its answer; Umbreon asks "How does yours look?".
   'grading-candidates-check': () => (
     <GradingCheckScreen
@@ -497,7 +500,7 @@ function noop() {
   return undefined;
 }
 
-// All as a free user with the paywall on.
+// All as a free user with the paywall on, except `-pro`.
 const devGradingCandidates: Readonly<Record<string, DevGradingCandidates>> = {
   'grading-candidates-button': 'money',
   'grading-candidates-button-scan-more': 'scan_more',
@@ -507,6 +510,8 @@ const devGradingCandidates: Readonly<Record<string, DevGradingCandidates>> = {
   'grading-candidates-caught-up': 'caught_up',
   'grading-candidates-pending': 'pending',
   'grading-candidates-over-limit': 'over_limit',
+  'grading-candidates-collection-free': 'collection',
+  'grading-candidates-collection-pro': 'collection',
   'grading-candidates-check': 'money',
   'grading-candidates-check-question': 'money',
   'grading-candidates-check-keep-raw': 'caught_up',
@@ -776,7 +781,7 @@ export function DevScreenHost({ screen }: { screen: string }) {
       rawPricingMatrices: devScannerPricingMatrices,
       seedFavorites: screen !== 'watchlist-empty',
       grading: screen.startsWith('grading-'),
-      proGate: screen.endsWith('-pro-locked') || screen in devGradingCandidates,
+      proGate: screen.endsWith('-pro-locked') || (screen in devGradingCandidates && !screen.endsWith('-pro')),
       gradingCandidates: devGradingCandidates[screen],
     }).then((repo) => {
       if (!cancelled) {

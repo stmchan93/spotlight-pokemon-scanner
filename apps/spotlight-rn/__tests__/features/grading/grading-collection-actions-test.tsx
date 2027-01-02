@@ -282,6 +282,13 @@ describe('dev screens', () => {
     expect(data?.checks).toEqual({ used, limit: 3 });
     expect(data?.pending).toBe(gradingCandidates === 'pending');
   });
+
+  it.each([[true, false], [false, true]])('the whole collection: gated %s, plan sent %s', async (proGate, sent) => {
+    const dev = await createDevRepository({ grading: true, gradingCandidates: 'collection', proGate });
+    const data = await dev.getGradingCandidates();
+    expect(data?.collection?.worthCount).toBe(4);
+    expect(data?.collection?.plan != null).toBe(sent);
+  });
 });
 
 describe('analytics', () => {

@@ -8,6 +8,9 @@ import type {
   GradingCheckAnswerResponse,
   GradingCheckResult,
   GradingChecks,
+  GradingCollection,
+  GradingCollectionCard,
+  GradingCollectionPlan,
   GradingTryFirst,
 } from './types';
 
@@ -132,6 +135,52 @@ function headline(value: unknown, total: number, candidates: GradingCandidate[])
   };
 }
 
+/** Every named field as a whole number, or null when one is missing. */
+function wholeNumbers<K extends string>(raw: Raw, keys: readonly K[]): Record<K, number> | null {
+  const entries = keys.map((key) => [key, numOrNull(raw[key])] as const);
+  return entries.some(([, value]) => value == null)
+    ? null
+    : Object.fromEntries(entries.map(([key, value]) => [key, Math.round(value as number)])) as Record<K, number>;
+}
+
+function collectionCard(value: unknown): GradingCollectionCard | null {
+  const row = candidate(value);
+  const nineUsd = numOrNull(recordOrNull(value)?.nineUsd);
+  if (!row || row.rawPriceUsd == null || nineUsd == null) {
+    return null;
+  }
+  const { answer: _answer, rawPriceUsd, ...card } = row;
+  return { ...card, rawPriceUsd, nineUsd: Math.round(nineUsd) };
+}
+
+/** Null when any card is unreadable: its dollars would be missing from a table that must add up. */
+function collectionCards(value: unknown): GradingCollectionCard[] | null {
+  const cards = Array.isArray(value) ? value.map(collectionCard) : [null];
+  return cards.every((item): item is GradingCollectionCard => item != null) ? cards : null;
+}
+
+function collectionPlan(value: unknown): GradingCollectionPlan | null {
+  const raw = recordOrNull(value);
+  const totals = raw && wholeNumbers(raw, ['todayUsd', 'sellForUsd', 'feesUsd', 'shippingUsd', 'keepUsd']);
+  const worth = collectionCards(raw?.worth);
+  const tenOnly = collectionCards(raw?.tenOnly);
+  const notWorth = collectionCards(raw?.notWorth);
+  return totals && worth && tenOnly && notWorth ? { worth, tenOnly, notWorth, ...totals } : null;
+}
+
+/** All or nothing: with any part missing the screen shows its older layout instead. */
+function collection(value: unknown): GradingCollection | null {
+  const raw = recordOrNull(value);
+  const numbers = raw && wholeNumbers(raw, [
+    'cardCount', 'leftOutCount', 'worthCount', 'tenOnlyCount', 'notWorthCount', 'sellAllUsd', 'gradeAllUsd', 'bestUsd',
+  ]);
+  if (!raw || !numbers) {
+    return null;
+  }
+  const plan = raw.plan == null ? null : collectionPlan(raw.plan);
+  return raw.plan != null && !plan ? null : { ...numbers, plan };
+}
+
 /** Null when the payload is unusable (no candidate list) or not in USD. */
 export function parseGradingCandidatesPayload(value: unknown): GradingCandidates | null {
   const raw = recordOrNull(value);
@@ -147,6 +196,7 @@ export function parseGradingCandidatesPayload(value: unknown): GradingCandidates
     total,
     checks: parseGradingChecks(raw.checks),
     pending: raw.pending === true,
+    collection: collection(raw.collection),
   };
 }
 

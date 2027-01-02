@@ -8,6 +8,8 @@ import type {
   GradingCheckAnswer,
   GradingCheckSelfCondition,
   GradingChecks,
+  GradingCollection,
+  GradingCollectionCard,
   GradingSheet,
 } from './types';
 
@@ -32,6 +34,8 @@ export type MockGradingCandidatesFixture = {
   /** Free checks already used this month. */
   checksUsed?: number;
   pending?: boolean;
+  /** The "whole collection" answer, as a Pro sees it; a gated owner gets it without `plan`. */
+  collection?: GradingCollection;
 };
 
 const image = (cardId: string) => `https://images.scrydex.com/pokemon/${cardId}/large`;
@@ -67,6 +71,63 @@ const sudowoodo: MockGradingCandidateSeed = {
   band: 'thin', net9Usd: 20, net10Usd: 90, costUsd: 46,
 };
 
+const kecleon: MockGradingCandidateSeed = {
+  cardId: 'me6-117', variant: 'Holofoil', name: 'Kecleon', setName: 'Delta Reign', number: '117/103',
+  imageUrl: image('me6-117'), rawPriceUsd: 19, quantity: 1,
+  band: 'gem', net9Usd: 33, net10Usd: 240, costUsd: 46,
+};
+const sprigatito: MockGradingCandidateSeed = {
+  cardId: 'me6-105', variant: 'Holofoil', name: 'Sprigatito', setName: 'Delta Reign', number: '105/103',
+  imageUrl: image('me6-105'), rawPriceUsd: 8, quantity: 1,
+  band: 'gem', net9Usd: 41, net10Usd: 210, costUsd: 46,
+};
+
+function owned(seed: MockGradingCandidateSeed, nineUsd: number): GradingCollectionCard {
+  const { cardId, variant, name, setName, number, imageUrl, rawPriceUsd, quantity } = seed;
+  return { cardId, variant, name, setName, number, imageUrl, rawPriceUsd, nineUsd, quantity };
+}
+
+/** A card from the English "151" set: number, name, raw, PSA 9, copies. */
+function from151(number: number, name: string, rawPriceUsd: number, nineUsd: number, quantity = 1): GradingCollectionCard {
+  const cardId = `sv3pt5-${number}`;
+  return {
+    cardId, variant: 'Holofoil', name, setName: '151', number: `${number}/165`, imageUrl: image(cardId), rawPriceUsd, nineUsd, quantity,
+  };
+}
+
+/** The approved mockup's numbers. 40 cards, $40 a card in PSA fees; every total adds up from the rows. */
+const mockGradingCollection: GradingCollection = {
+  cardCount: 40,
+  leftOutCount: 3,
+  worthCount: 4,
+  tenOnlyCount: 11,
+  notWorthCount: 25,
+  sellAllUsd: 612,
+  gradeAllUsd: 50,
+  bestUsd: 849,
+  plan: {
+    worth: [owned(venusaur, 290), owned(vaporeon, 134), owned(kecleon, 98), owned(sprigatito, 95)],
+    tenOnly: [
+      owned(charmander, 112), owned(pikachu, 65),
+      from151(170, 'Squirtle', 48, 61), from151(166, 'Bulbasaur', 45, 58), from151(175, 'Psyduck', 28, 44),
+      from151(172, 'Caterpie', 20, 38), from151(151, 'Mew ex', 14, 37), from151(6, 'Charizard ex', 13, 36),
+      from151(94, 'Gengar', 6, 32), from151(25, 'Pikachu', 5, 31, 2),
+    ],
+    notWorth: [
+      from151(9, 'Blastoise ex', 9, 27, 2), from151(3, 'Venusaur ex', 8, 25, 2), from151(150, 'Mewtwo', 8, 24),
+      from151(149, 'Dragonite', 7, 25, 2), from151(38, 'Ninetales ex', 5, 23, 2), from151(143, 'Snorlax', 4, 23, 2),
+      from151(133, 'Eevee', 3, 22, 2), from151(131, 'Lapras', 3, 21, 2), from151(4, 'Charmander', 2, 19, 2),
+      from151(26, 'Raichu', 2, 19, 2), from151(7, 'Squirtle', 1, 18, 2), from151(1, 'Bulbasaur', 1, 17, 2),
+      from151(54, 'Psyduck', 1, 16, 2),
+    ],
+    todayUsd: 192,
+    sellForUsd: 617,
+    feesUsd: 160,
+    shippingUsd: 28,
+    keepUsd: 429,
+  },
+};
+
 const five = [vaporeon, umbreon, venusaur, charmander, pikachu] as const;
 
 export const mockGradingCandidatesFixtures = {
@@ -88,6 +149,14 @@ export const mockGradingCandidatesFixtures = {
   },
   /** First load: nothing worked out yet. Any other fixture can also set `pending`. */
   pending: { cards: [], pending: true },
+  /** The "whole collection" answer. The three Sudowoodo have too few sales to be in it. */
+  collection: {
+    cards: [
+      { ...venusaur, net9Usd: 78, costUsd: 68 }, { ...vaporeon, net9Usd: 67 }, kecleon, sprigatito,
+      charmander, pikachu, { ...sudowoodo, quantity: 3 },
+    ],
+    collection: mockGradingCollection,
+  },
 } satisfies Record<string, MockGradingCandidatesFixture>;
 
 export type MockGradingCandidatesFixtureName = keyof typeof mockGradingCandidatesFixtures;
@@ -127,6 +196,7 @@ export function buildMockGradingCandidates(
   checks: GradingChecks,
   pending: boolean,
   query: GradingCandidatesQuery = {},
+  collection: GradingCollection | null = null,
 ): GradingCandidates {
   const cards = [...seeds].sort(byRawPrice);
   const answerOf = (seed: MockGradingCandidateSeed) => answers.get(gradingCandidateKey(seed)) ?? null;
@@ -173,6 +243,8 @@ export function buildMockGradingCandidates(
     total: cards.length,
     checks: { ...checks },
     pending,
+    // First page only, like the server; which cards they are is for people without a limit.
+    collection: collection && offset === 0 ? { ...collection, plan: checks.limit == null ? collection.plan : null } : null,
   };
 }
 

@@ -44,6 +44,7 @@ const wire = {
   total: 5,
   checks: { used: 0, limit: 3 },
   pending: false,
+  collection: null,
 };
 const monthlyLimitWire = {
   error: "You've used your 3 free grading checks this month.",
@@ -95,6 +96,7 @@ describe('grading candidates wire', () => {
       total: 2,
       checks: { used: 0, limit: null },
       pending: false,
+      collection: null,
     });
   });
 
@@ -125,6 +127,51 @@ describe('grading candidates wire', () => {
     for (const value of [null, [], 'x', {}, { ...wire, candidates: null }, { ...wire, currencyCode: 'JPY' }]) {
       expect(parseGradingCandidatesPayload(value)).toBeNull();
     }
+  });
+});
+
+describe('grading candidates wire: the whole collection', () => {
+  const cardWire = {
+    cardId: 'base2-28', variant: 'Unlimited', name: 'Vaporeon', setName: 'Jungle', number: '28/64',
+    imageUrl: null, rawPriceUsd: 21.44, nineUsd: 134, quantity: 2,
+  };
+  const planWire = {
+    worth: [cardWire], tenOnly: [], notWorth: [], todayUsd: 42, sellForUsd: 268, feesUsd: 80, shippingUsd: 28, keepUsd: 160,
+  };
+  const collectionWire = {
+    cardCount: 2, leftOutCount: 1, worthCount: 2, tenOnlyCount: 0, notWorthCount: 0,
+    sellAllUsd: 42, gradeAllUsd: -12, bestUsd: 160, plan: planWire,
+  };
+  const parse = (collection: unknown) => parseGradingCandidatesPayload({ ...wire, collection })?.collection;
+  const without = (value: Record<string, unknown>, key: string) =>
+    Object.fromEntries(Object.entries(value).filter(([name]) => name !== key));
+
+  it('reads it unchanged, negative dollars included, with or without the plan', () => {
+    expect(parse(collectionWire)).toEqual(collectionWire);
+    expect(parse({ ...collectionWire, plan: null })).toEqual({ ...collectionWire, plan: null });
+    expect(parse(without(collectionWire, 'plan'))).toEqual({ ...collectionWire, plan: null });
+  });
+
+  it('is null when missing or null, and the cards still load', () => {
+    expect(parseGradingCandidatesPayload(without(wire, 'collection'))).toEqual(wire);
+    expect(parse(null)).toBeNull();
+  });
+
+  it.each([
+    ['not an object', 'x'],
+    ['a list', []],
+    ['empty', {}],
+    ['a missing total', without(collectionWire, 'bestUsd')],
+    ['a total that is not a number', { ...collectionWire, sellAllUsd: 'lots' }],
+    ['a plan that is not an object', { ...collectionWire, plan: 'x' }],
+    ['a plan without a total', { ...collectionWire, plan: without(planWire, 'keepUsd') }],
+    ['a plan without a list', { ...collectionWire, plan: without(planWire, 'notWorth') }],
+    ['a card without a PSA 9 price', { ...collectionWire, plan: { ...planWire, worth: [without(cardWire, 'nineUsd')] } }],
+    ['a card without an id', { ...collectionWire, plan: { ...planWire, tenOnly: [without(cardWire, 'cardId')] } }],
+  ])('malformed is null: %s', (_label, collection) => {
+    const parsed = parseGradingCandidatesPayload({ ...wire, collection });
+    expect(parsed?.collection).toBeNull();
+    expect(parsed?.candidates).toHaveLength(1);
   });
 });
 
@@ -258,6 +305,30 @@ describe('MockSpotlightRepository grading candidates', () => {
     expect((await mock.getGradingCandidates())?.headline).toMatchObject({ kind: 'single', count: 2, totalUpToUsd: null, bestBetCount: null });
     mock.setGradingCandidatesFixture('pending');
     expect(await mock.getGradingCandidates()).toMatchObject({ pending: true, total: 0 });
+  });
+
+  it('the collection fixture adds up, and only people without a limit get the cards', async () => {
+    const mock = mockRepository();
+    mock.setGradingCandidatesFixture('collection');
+    const result = await mock.getGradingCandidates();
+    expect(parseGradingCandidatesPayload(result)).toEqual(result);
+    const { plan, ...totals } = result!.collection!;
+    const sum = (cards: { rawPriceUsd: number; nineUsd: number; quantity: number }[], field: 'rawPriceUsd' | 'nineUsd' | null) =>
+      cards.reduce((total, card) => total + (field ? card[field] : 1) * card.quantity, 0);
+    const { worth, tenOnly, notWorth, todayUsd, sellForUsd, feesUsd, shippingUsd, keepUsd } = plan!;
+    const all = [...worth, ...tenOnly, ...notWorth];
+    expect([worth, tenOnly, notWorth, all].map((cards) => sum(cards, null)))
+      .toEqual([totals.worthCount, totals.tenOnlyCount, totals.notWorthCount, totals.cardCount]);
+    expect([sum(worth, 'rawPriceUsd'), sum(worth, 'nineUsd'), sellForUsd - feesUsd - shippingUsd]).toEqual([todayUsd, sellForUsd, keepUsd]);
+    expect(sum(all, 'rawPriceUsd')).toBe(totals.sellAllUsd);
+    expect(totals.sellAllUsd - todayUsd + keepUsd).toBe(totals.bestUsd);
+    // 40 cards: $40 each at PSA, $46 to ship the package both ways.
+    expect(sum(all, 'nineUsd') - 40 * 40 - 46).toBe(totals.gradeAllUsd);
+
+    expect((await mock.getGradingCandidates({ limit: 2, offset: 2 }))?.collection).toBeNull();
+    const gated = mockRepository({ gated: true });
+    gated.setGradingCandidatesFixture('collection');
+    expect((await gated.getGradingCandidates())?.collection).toEqual({ ...totals, plan: null });
   });
 
   it('pages', async () => {

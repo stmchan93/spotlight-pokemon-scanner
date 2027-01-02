@@ -4386,6 +4386,50 @@ export type GradingCandidates = {
   checks: GradingChecks;
   /** The server is still working some cards out; reload later for more. */
   pending: boolean;
+  /** Null on older servers and when it can't be worked out. Only the first page carries it. */
+  collection: GradingCollection | null;
+};
+
+/** One owned card in the "whole collection" answer. Prices are for one copy. */
+export type GradingCollectionCard = GradingCandidateRef & {
+  name: string;
+  setName: string;
+  number: string;
+  imageUrl: string | null;
+  rawPriceUsd: number;
+  nineUsd: number;
+  quantity: number;
+};
+
+/** Which cards are which. Lists can be capped; the counts in `GradingCollection` are not. */
+export type GradingCollectionPlan = {
+  /** Worth grading at a PSA 9. */
+  worth: GradingCollectionCard[];
+  /** Only pay off at a PSA 10. */
+  tenOnly: GradingCollectionCard[];
+  notWorth: GradingCollectionCard[];
+  /** The rest is about the `worth` cards only, as one PSA package. */
+  todayUsd: number;
+  sellForUsd: number;
+  feesUsd: number;
+  shippingUsd: number;
+  keepUsd: number;
+};
+
+/** Sell everything, grade everything, or grade only the cards worth it. Counts are copies. */
+export type GradingCollection = {
+  cardCount: number;
+  /** Copies without dependable prices; in no dollar figure. */
+  leftOutCount: number;
+  worthCount: number;
+  tenOnlyCount: number;
+  notWorthCount: number;
+  sellAllUsd: number;
+  /** Can be negative. */
+  gradeAllUsd: number;
+  bestUsd: number;
+  /** Null for free people: the server doesn't say which cards. */
+  plan: GradingCollectionPlan | null;
 };
 
 export type GradingCandidatesQuery = {

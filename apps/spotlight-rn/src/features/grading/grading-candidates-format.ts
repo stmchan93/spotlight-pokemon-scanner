@@ -117,7 +117,10 @@ export function hasAnyAnswer(data: GradingCandidates | null): boolean {
 }
 
 /** "Jungle · #28/64"; the printing too when another row is the same card. */
-export function candidateMeta(item: GradingCandidate, showVariant: boolean): string {
+export function candidateMeta(
+  item: Pick<GradingCandidate, 'setName' | 'number' | 'variant'>,
+  showVariant: boolean,
+): string {
   return [
     item.setName,
     item.number ? `#${item.number.replace(/^#/, '')}` : null,
