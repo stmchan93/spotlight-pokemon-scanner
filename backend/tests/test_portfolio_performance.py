@@ -26,6 +26,11 @@ from request_auth import RequestIdentity  # noqa: E402
 from server import SpotlightScanService  # noqa: E402
 
 
+def _utc_today() -> date:
+    """The server's day. The Mac's own date is a day behind on a Pacific evening (the Jan 1 case failed then)."""
+    return datetime.now(timezone.utc).date()
+
+
 class PortfolioPerformanceTests(unittest.TestCase):
     """GET /api/v1/portfolio/performance — per-card 2026 YTD performance table."""
 
@@ -38,11 +43,11 @@ class PortfolioPerformanceTests(unittest.TestCase):
         self.service = SpotlightScanService(self.database_path, REPO_ROOT)
         self.owner = "owner-user"
 
-        self.year = date.today().year
+        self.year = _utc_today().year
         self.jan1 = date(self.year, 1, 1)
         # A mid-year point that is guaranteed on-or-before today (clamped), used
         # to exercise the oldest->newest sparkline series.
-        self.mid = min(self.jan1 + timedelta(days=30), date.today())
+        self.mid = min(self.jan1 + timedelta(days=30), _utc_today())
 
         # --- Card 1: RAW with history + cost basis ---
         self._insert_card("base1-4", "Charizard", "4/102", "Base Set")
@@ -326,7 +331,7 @@ class PortfolioPerformanceTests(unittest.TestCase):
     def test_month_gain_computed_from_30_day_baseline(self) -> None:
         # Seed a priced point strictly before (today - 30 days) so the "month"
         # baseline resolves. Use today-45d to stay clear of the boundary.
-        baseline_day = date.today() - timedelta(days=45)
+        baseline_day = _utc_today() - timedelta(days=45)
         self._seed_raw_history("base1-4", baseline_day, 90.0)
         self.service.connection.commit()
 
@@ -345,14 +350,14 @@ class PortfolioPerformanceTests(unittest.TestCase):
 
     def test_raw_entry_today_gain(self) -> None:
         row = self._row(self._performance(), "e-raw")
-        if date.today() == self.jan1:
+        if _utc_today() == self.jan1:
             # No point strictly before today exists on Jan 1.
             self.assertIsNone(row["todayGainDollar"])
             self.assertIsNone(row["todayGainPercent"])
             return
         # "Yesterday" = the latest priced point strictly before today: the mid
         # point when it has passed, else the Jan 1 baseline.
-        prev = 110.0 if self.mid < date.today() else 100.0
+        prev = 110.0 if self.mid < _utc_today() else 100.0
         self.assertEqual(row["todayGainDollar"], round((130.0 - prev) * 2, 2))
         self.assertEqual(
             row["todayGainPercent"], round((130.0 - prev) / prev * 100.0, 2)
