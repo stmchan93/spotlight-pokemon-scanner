@@ -381,11 +381,26 @@ class ListTests(Base):
 
 
 class LeakTests(Base):
-    """Nothing about an unchecked card beyond identity, image, raw price and quantity."""
+    """Nothing about an unchecked card beyond identity, image, raw price and quantity, for a
+    free person. People with no limit get more, but only inside ``collection``."""
 
-    TOP_KEYS = {"headline", "tryFirst", "candidates", "total", "checks", "pending"}
+    TOP_KEYS = {"headline", "tryFirst", "candidates", "total", "checks", "pending", "collection"}
     HEADLINE_KEYS = {"kind", "count", "totalUpToUsd", "bestBetCount", "foundUsd", "bestBetsFound", "avoidedUsd", "leftToCheck"}
-    ALLOWED = TOP_KEYS | HEADLINE_KEYS | UNCHECKED_KEYS | {"used", "limit"}
+    COLLECTION_KEYS = {"cardCount", "leftOutCount", "worthCount", "tenOnlyCount", "notWorthCount",
+                       "sellAllUsd", "gradeAllUsd", "bestUsd", "plan"}
+    ALLOWED = TOP_KEYS | HEADLINE_KEYS | UNCHECKED_KEYS | COLLECTION_KEYS | {"used", "limit"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        pro_entitlements.set_paywall_tester(self.conn, "alice", enabled=True)
+
+    def served(self, card_id: str, variant: str | None = None, owner: str = "alice") -> None:
+        caps.charge_month_check(self.conn, owner, caps.card_key(card_id, variant), self.day)
+
+    def enough_for_totals(self) -> None:
+        """Enough ordinary cards that a free person gets the collection's totals."""
+        for i in range(5):
+            self.add(f"plain{i}", None, raw=30, net9=-70)
 
     def walk(self, node: Any, path: str = "$") -> None:
         if isinstance(node, dict):
@@ -420,6 +435,24 @@ class LeakTests(Base):
     def checked(self) -> set[str]:
         return {r[0] for r in self.conn.execute("SELECT card_id FROM grading_check_answers")}
 
+    def test_whole_response_with_the_collection_totals(self) -> None:
+        self.mix()
+        self.enough_for_totals()
+        payload = self.get()
+        self.walk(payload)
+        self.assertEqual(set(payload["collection"]), self.COLLECTION_KEYS)
+        self.assertIsNone(payload["collection"]["plan"])
+
+    def test_no_limit_changes_nothing_outside_the_collection(self) -> None:
+        self.mix()
+        self.enough_for_totals()
+        pro_entitlements.grant(self.conn, "alice", days=None)
+        payload = self.get()
+        self.assertIsNotNone(payload["collection"]["plan"])
+        with self.assertRaises(AssertionError):
+            self.walk(payload)
+        self.walk({**payload, "collection": None})
+
     def test_the_walker_catches_an_extra_key(self) -> None:
         self.mix()
         payload = self.get()
@@ -430,7 +463,13 @@ class LeakTests(Base):
     def test_values_of_unchecked_cards_never_appear(self) -> None:
         self.add("gem", "gem", raw=20, net9=68.41, net10=301.23, cost=77.77)
         self.add("ten", "needs_ten", raw=90, net9=-15.51, net10=512.34, cost=88.88)
-        text = str(self.get())
+        self.enough_for_totals()
+        payload = self.get()
+        self.assertIsNotNone(payload["collection"])
+        text = str(payload)
+        # 166 and 163: the two PSA 9 prices (profit + cost + raw).
+        for secret in ("nineUsd", "166", "163"):
+            self.assertNotIn(secret, text)
         for secret in ("68.41", "301.23", "77.77", "15.51", "512.34", "88.88", "needs_ten", "'gem'}"):
             self.assertNotIn(secret, text)
 

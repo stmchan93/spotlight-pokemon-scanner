@@ -5,8 +5,9 @@ nets (``grading_candidates``). The list reads stored rows only; missing or old r
 worked out by one background runner here and by refresh_grading_candidates.py each night.
 No AI call and no provider credit anywhere.
 
-An unchecked card never says more than its raw price: band, nets and cost leave the
-server only as collection totals, or as the card's own answer once its check was served.
+For a free person an unchecked card never says more than its raw price: band, nets and cost
+leave the server only as collection totals, or as the card's own answer once its check was
+served. People with no monthly limit also get ``collection.plan``, which names the cards.
 Contract: docs/grading-gems-plan-2026-12-29.md section 10.
 """
 
@@ -24,6 +25,7 @@ from typing import Any, Callable, ContextManager, Iterable, Iterator
 
 import client_day
 import grading_analysis
+import grading_collection_totals
 import grading_daily_caps
 import grading_plan
 import grading_trust
@@ -506,8 +508,7 @@ def _try_first(listed: list[tuple[Pair, Any]], answers: dict[tuple[str, str], An
     return None
 
 
-def _candidate(pair: Pair, row: Any, card: dict[str, Any], answer: Any) -> dict[str, Any]:
-    # Nothing else about an unchecked card may be added here (test: LeakTests).
+def _identity(pair: Pair, card: dict[str, Any], raw_usd: float | None) -> dict[str, Any]:
     return {
         "cardId": pair.card_id,
         "variant": pair.variant,
@@ -515,10 +516,37 @@ def _candidate(pair: Pair, row: Any, card: dict[str, Any], answer: Any) -> dict[
         "setName": card.get("setName"),
         "number": card.get("number"),
         "imageUrl": card.get("imageSmallURL") or card.get("imageURL"),
-        "rawPriceUsd": row["raw_usd"],
+        "rawPriceUsd": raw_usd,
         "quantity": pair.quantity,
+    }
+
+
+def _candidate(pair: Pair, row: Any, card: dict[str, Any], answer: Any) -> dict[str, Any]:
+    # Nothing else about an unchecked card may be added here (test: LeakTests).
+    return {
+        **_identity(pair, card, row["raw_usd"]),
         "answer": _answer_payload(answer) if answer is not None else None,
     }
+
+
+def _compare_collection(
+    pairs: list[Pair], rows: dict[tuple[str, str], Any], dismissed: Iterable[tuple[str, str]], *, no_limit: bool
+) -> grading_collection_totals.Comparison | None:
+    """Sell all, grade all or grade the best; None when there is nothing this person may see."""
+    try:
+        if no_limit:
+            pairs = [pair for pair in pairs if pair.id not in dismissed]
+        # For a free person dismissed cards stay in: a changed total would say what one was worth.
+        compared = grading_collection_totals.compare(pairs, rows, grading_analysis.load_all_fees()["PSA"])
+    except Exception:  # noqa: BLE001 - the list works without the comparison
+        traceback.print_exc()
+        return None
+    return compared if compared and (no_limit or compared.free_may_see) else None
+
+
+def _plan_groups(compared: grading_collection_totals.Comparison) -> dict[str, list[grading_collection_totals.Card]]:
+    cap = grading_collection_totals.MAX_PLAN_ROWS
+    return {"worth": compared.worth, "tenOnly": compared.ten_only[:cap], "notWorth": compared.not_worth[:cap]}
 
 
 def list_view(
@@ -548,18 +576,32 @@ def list_view(
     page = listed[offset : offset + limit]
     first = _try_first(listed, answers)  # may be past this page, so it goes out as a full row
     shown = page + ([first] if first else [])
-    cards = cards_by_ids(connection, [pair.card_id for pair, _ in shown], include_source_payload=False)
+
+    checks = checks_payload(connection, owner, time_zone)
+    no_limit = checks["limit"] is None
+    compared = None
+    if offset == 0 and not missing:
+        compared = _compare_collection(pairs, rows, dismissed, no_limit=no_limit)
+    groups = _plan_groups(compared) if compared and no_limit else None
+    named = [pair.card_id for pair, _ in shown]
+    named += [item.pair.card_id for group in (groups or {}).values() for item in group]
+    cards = cards_by_ids(connection, named, include_source_payload=False)
 
     def candidate(item: tuple[Pair, Any]) -> dict[str, Any]:
         return _candidate(*item, cards.get(item[0].card_id) or {}, answers.get(item[0].id))
 
+    def planned(item: grading_collection_totals.Card) -> dict[str, Any]:
+        return {**_identity(item.pair, cards.get(item.pair.card_id) or {}, item.raw_usd), "nineUsd": item.nine_usd}
+
+    plan = {**{key: [planned(item) for item in group] for key, group in groups.items()}, **compared.plan} if groups else None
     return {
         "headline": _headline(listed, answers, hidden),
         "tryFirst": candidate(first) if first else None,
         "candidates": [candidate(item) for item in page],
         "total": len(listed),
-        "checks": checks_payload(connection, owner, time_zone),
+        "checks": checks,
         "pending": bool(missing),
+        "collection": {**compared.totals, "plan": plan} if compared else None,
     }
 
 
